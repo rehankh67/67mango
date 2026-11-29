@@ -27,10 +27,9 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 rail(geo.size)
-                if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f)) }
+                if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f, anchor: ed.flyAnchor)) }
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
-                ForEach(ed.cmPins) { p in CommentPin(pin: p) { ed.cmOpen = p.id } }
                 if let id = ed.cmOpen, let p = ed.cmPins.first(where: { $0.id == id }) {
                     CommentPop(ed: ed, id: id).id(id).fixedSize()
                         .alignmentGuide(.leading) { _ in -max(10, min(p.pt.x - 320, geo.size.width - 310)) }
@@ -43,9 +42,10 @@ struct DocHost: View {
                         if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
                         else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(16)
+                    .modifier(NearPlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size))
                 }
             }
+            .coordinateSpace(.named("doc"))
         }
         .onAppear {
             ui.editor = ed
@@ -85,16 +85,45 @@ struct DocHost: View {
 struct FlyPlace: ViewModifier {
     let size: CGSize
     let kind: String
+    let anchor: CGRect
     @EnvironmentObject var set: Settings
+    /// Opens beside the rail button that opened it, kept on screen.
     func body(content: Content) -> some View {
         let w: CGFloat = kind == "tool" ? 262 : 300
-        let c = content.frame(width: w).frame(maxHeight: size.height - 16, alignment: .top).fixedSize(horizontal: false, vertical: true)
-        switch set.t.railPos {
-        case "right": c.padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 82)
-        case "top": c.padding(.top, 78).frame(maxWidth: .infinity)
-        case "bottom": c.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 78)
-        default: c.padding(.top, 12).padding(.leading, 82)
-        }
+        let a = anchor == .zero ? CGRect(x: 0, y: 80, width: 0, height: 0) : anchor
+        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
+        return content.frame(width: w).frame(maxHeight: size.height - 24, alignment: .top).fixedSize(horizontal: false, vertical: true)
+            .alignmentGuide(.leading) { d in
+                switch set.t.railPos {
+                case "right": return -(size.width - 82 - d.width)
+                case "top", "bottom": return -cl(a.midX - d.width / 2, 12, size.width - d.width - 12)
+                default: return -82
+                }
+            }
+            .alignmentGuide(.top) { d in
+                switch set.t.railPos {
+                case "top": return -78
+                case "bottom": return -(size.height - 78 - d.height)
+                default: return -cl(a.minY - 8, 12, size.height - d.height - 12)
+                }
+            }
+    }
+}
+
+/// Puts a panel right beside a shape on the page (right if it fits, else left), kept on screen.
+struct NearPlace: ViewModifier {
+    let rect: CGRect
+    let size: CGSize
+    func body(content: Content) -> some View {
+        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
+        return content.fixedSize()
+            .alignmentGuide(.leading) { d in
+                let gap: CGFloat = 16
+                if rect.maxX + gap + d.width < size.width - 12 { return -(rect.maxX + gap) }
+                if rect.minX - gap - d.width > 82 { return -(rect.minX - gap - d.width) }
+                return -cl(rect.maxX - d.width, 82, size.width - d.width - 12)
+            }
+            .alignmentGuide(.top) { d in -cl(rect.minY, 12, size.height - d.height - 12) }
     }
 }
 
@@ -130,24 +159,26 @@ struct Rail: View {
             stack {
                 ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
                     RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
-                        .accessibilityLabel(l)
+                        .accessibilityLabel(l).modifier(RailFrame(ed: ed, key: k))
                 }
                 if inkTool {
                     collapseToggle
                     if t.railColl["pre"] != true { presets }
                 } else { sep }
                 if t.tool != "image" {
-                    RailButton(on: false) { optionsGlyph } action: { ed.fly = ed.fly == "tool" ? nil : "tool" }
+                    RailButton(on: false) { optionsGlyph } action: { ed.openFly(ed.fly == "tool" ? nil : "tool", from: "opts") }
+                        .modifier(RailFrame(ed: ed, key: "opts"))
                 }
                 sep
                 RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
                     .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
+                    .modifier(RailFrame(ed: ed, key: "undo"))
                 RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
                     .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
                 RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }
-                moreMenu
+                moreMenu.modifier(RailFrame(ed: ed, key: "more"))
             }
             .padding(vertical ? .vertical : .horizontal, 8)
         }
@@ -162,7 +193,7 @@ struct Rail: View {
 
     func toolTap(_ k: String) {
         if k == "image" { picking = true; return }
-        if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
+        if t.tool == k { ed.openFly(ed.fly == "tool" ? nil : "tool", from: k); return }
         ed.prevTool = t.tool
         set.t.tool = k
         if k != "lasso" { ed.clearSel() }
@@ -223,9 +254,9 @@ struct Rail: View {
         let i = ed.curPage
         let pg = i < ed.nb.pages.count ? ed.nb.pages[i] : Page()
         return Menu {
-            Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
-            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
-            Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
+            Button("Index", systemImage: Icon.sf("index")) { ed.openFly("index", from: "more") }
+            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.openFly("clip", from: "more") }
+            Button("History", systemImage: Icon.sf("history")) { ed.openFly("hist", from: "more") }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
@@ -253,6 +284,15 @@ struct Rail: View {
             Ic(name: "more", size: 21).foregroundStyle(pal.ink).frame(width: 46, height: 42).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Records where a rail button sits so the panel it opens can appear beside it.
+struct RailFrame: ViewModifier {
+    let ed: EditorController
+    let key: String
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { ed.railFrames[key] = $0 }
     }
 }
 
@@ -427,11 +467,11 @@ struct FlyPanel: View {
             slider("Size", $set.t.text.size, 10...48, 1)
         case "eraser":
             h4("Eraser", first: true)
-            Seg(options: [("stroke", "Whole stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
+            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
             slider("Size", $set.t.er.r, 3...60, 1)
         case "lasso":
             h4("Select", first: true)
-            Seg(options: [("stroke", "Whole strokes"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
+            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
             h4("When resizing")
             Seg(options: [("keep", "Keep line width"), ("scale", "Scale line width")], value: $set.t.wmode).padding(.bottom, 12)
         default: EmptyView()

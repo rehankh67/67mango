@@ -98,6 +98,8 @@ jobs:
           path: build.log
 
   screens:
+    # simulator screenshots + stress test: only on request (slow)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[screens]')
     runs-on: macos-26
     timeout-minutes: 45
     steps:

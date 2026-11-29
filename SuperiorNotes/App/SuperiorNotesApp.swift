@@ -2,7 +2,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        UserDefaults.standard.string(forKey: "SNSnap") != nil ? .landscape : .all
+        .landscape   // landscape-only app
     }
 }
 

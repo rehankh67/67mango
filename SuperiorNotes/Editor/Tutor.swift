@@ -37,6 +37,7 @@ extension EditorController {
         let shown = text.isEmpty ? (Claude.modes.first { $0.0 == mode }?.1 ?? "Check my work") : text
         let prompt = (mode.flatMap { Claude.modePrompts[$0] } ?? "") + (text.isEmpty ? "" : "\n\nStudent: \(text)")
         let history = nb.chat
+        objectWillChange.send()
         nb.chat.append(TutorMsg(role: "user", text: shown, scope: scopeLabel))
         aiBusy = true; aiError = nil; rev += 1
         defer { aiBusy = false; rev += 1 }
@@ -67,12 +68,14 @@ extension EditorController {
             }
             var msg = TutorMsg(id: msgID, role: "assistant", text: r.text, marks: ids)
             if !blocks.isEmpty { msg.sheet = blocks; msg.sheetTitle = r.sheetTitle }
+            objectWillChange.send()
             nb.chat.append(msg)
             aiScope = nil
             changed()
             canvas?.refreshMarks()
         } catch {
             aiError = error.localizedDescription
+            objectWillChange.send()
             nb.chat.removeLast()
         }
     }

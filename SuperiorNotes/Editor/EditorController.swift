@@ -26,7 +26,9 @@ struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; 
 final class EditorController: ObservableObject {
     let pkg: URL
     let itemID: String
-    @Published var nb: Notebook
+    /// Not @Published: ink changes many times a second and must not rebuild the SwiftUI chrome.
+    /// UI that shows notebook data refreshes through `rev` (bumped by `changed()`) or an explicit objectWillChange.
+    var nb: Notebook
     let pdf: CGPDFDocument?
     @Published var curPage = 0
     @Published var zoom: CGFloat = 1
@@ -43,7 +45,10 @@ final class EditorController: ObservableObject {
     @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
-    @Published var eqOpen = false          // axis settings / equation panel
+    @Published var eqOpen = false
+    var flyAnchor: CGRect = .zero          // rail button that opened the current panel (editor coordinates)
+    var railFrames: [String: CGRect] = [:]
+    func openFly(_ k: String?, from key: String) { flyAnchor = railFrames[key] ?? .zero; fly = k }          // axis settings / equation panel
     @Published var aiBusy = false
     @Published var aiError: String?
     var undoS: [UndoOp] = []
@@ -67,6 +72,7 @@ final class EditorController: ObservableObject {
 
     // MARK: saving
     func changed() {
+        objectWillChange.send()
         rev += 1
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -157,21 +163,37 @@ final class EditorController: ObservableObject {
     }
 
     var eraseBefores: [Int: (Int, [Stroke], [PageObject])] = [:]
-    func eraseBegin() { eraseBefores = [:] }
+    var eraseLast: (Int, Double, Double)?
+    func eraseBegin() { eraseBefores = [:]; eraseLast = nil }
+    /// Erases along the path from the last eraser position, so fast swipes don't skip strokes,
+    /// and redraws everything that changed (a whole-stroke erase can remove ink far from the tip).
     func eraseAt(_ i: Int, _ x: Double, _ y: Double) {
-        let pg = nb.pages[i], r = t.er.r, prec = t.er.mode == "precision"
-        var out: [Stroke] = [], changed = false
-        for s in pg.strokes {
-            if !Geo.hits(s, x, y, r + (prec ? s.w * 0.3 : s.w / 2)) { out.append(s); continue }
-            changed = true
-            if !prec { continue }
-            let rr = (r + s.w * 0.3) * (r + s.w * 0.3)
-            out += Geo.splitBy(s) { ($0 - x) * ($0 - x) + ($1 - y) * ($1 - y) < rr }.outs
+        guard i < nb.pages.count, x.isFinite, y.isFinite else { return }
+        let r = max(t.er.r, 1), prec = t.er.mode == "precision"
+        var samples: [(Double, Double)] = [(x, y)]
+        if let (li, lx, ly) = eraseLast, li == i {
+            let d = hypot(x - lx, y - ly), n = min(60, Int(d / max(r * 0.5, 1)))
+            if n > 0 { samples = (1...n).map { k in let f = Double(k) / Double(n + 1); return (lx + (x - lx) * f, ly + (y - ly) * f) } + samples }
+        }
+        eraseLast = (i, x, y)
+        var strokes = nb.pages[i].strokes, changed = false
+        var dirty = [x - r, y - r, x + r, y + r]
+        func grow(_ b: [Double]) { dirty = [min(dirty[0], b[0]), min(dirty[1], b[1]), max(dirty[2], b[2]), max(dirty[3], b[3])] }
+        for (sx, sy) in samples {
+            var out: [Stroke] = []; out.reserveCapacity(strokes.count)
+            for st in strokes {
+                if !Geo.hits(st, sx, sy, r + (prec ? st.w * 0.3 : st.w / 2)) { out.append(st); continue }
+                changed = true; grow(Geo.bb(st))
+                if !prec { continue }
+                let rr = (r + st.w * 0.3) * (r + st.w * 0.3)
+                out += Geo.splitBy(st) { ($0 - sx) * ($0 - sx) + ($1 - sy) * ($1 - sy) < rr }.outs
+            }
+            strokes = out
         }
         if changed {
             if eraseBefores[i] == nil { eraseBefores[i] = snap(i) }
-            nb.pages[i].strokes = out
-            canvas?.refresh(i, rect: [x - r - 20, y - r - 20, x + r + 20, y + r + 20])
+            nb.pages[i].strokes = strokes
+            canvas?.refresh(i, rect: [dirty[0] - 20, dirty[1] - 20, dirty[2] + 20, dirty[3] + 20])
         }
     }
     func eraseEnd() {

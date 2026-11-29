@@ -114,15 +114,59 @@ final class LiveLayer: UIView {
     }
 }
 
+/// A comment marker in the page margin. Lives inside the page so it scrolls and zooms with the ink, with a 44pt tap area.
+final class PinButton: UIControl {
+    var cid = ""
+    private let bubble = UIView(), icon = UIImageView(), dot = UIView()
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        bubble.frame = CGRect(x: 7, y: 8, width: 30, height: 28); bubble.isUserInteractionEnabled = false
+        bubble.layer.cornerRadius = 9; bubble.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        bubble.layer.borderColor = UIColor.white.withAlphaComponent(0.75).cgColor; bubble.layer.borderWidth = 1.5
+        bubble.layer.shadowColor = UIColor.black.cgColor; bubble.layer.shadowOpacity = 0.28; bubble.layer.shadowRadius = 4; bubble.layer.shadowOffset = CGSize(width: 0, height: 2)
+        icon.image = UIImage(systemName: "text.bubble", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        icon.tintColor = UIColor(hex: "#1d1d1f"); icon.contentMode = .center; icon.frame = bubble.bounds
+        bubble.addSubview(icon)
+        dot.frame = CGRect(x: 31, y: 5, width: 9, height: 9); dot.layer.cornerRadius = 4.5; dot.backgroundColor = UIColor(hex: "#1d1d1f")
+        dot.layer.borderColor = UIColor.white.cgColor; dot.layer.borderWidth = 1.5; dot.isUserInteractionEnabled = false
+        addSubview(bubble); addSubview(dot)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ color: String, ink: Bool) { bubble.backgroundColor = UIColor(hex: color); dot.isHidden = !ink }
+    override var isHighlighted: Bool { didSet { bubble.alpha = isHighlighted ? 0.6 : 1 } }
+}
+
 final class PageView: UIView {
     let index: Int
     let tiles: PageTiles
     let live = LiveLayer(frame: .zero)
     let num = UILabel()
+    let pins = UIView()
+    var onPin: ((String) -> Void)?
+    /// Places comment pins in page coordinates (the page scales them with zoom; they keep a fixed on-screen size).
+    func setPins(_ list: [(String, CGFloat, String, Bool)], zoom: CGFloat) {
+        let have = pins.subviews.compactMap { $0 as? PinButton }
+        for (j, item) in list.enumerated() {
+            let b: PinButton
+            if j < have.count { b = have[j] } else {
+                b = PinButton(); pins.addSubview(b)
+                b.addAction(UIAction { [weak self, weak b] _ in if let id = b?.cid { self?.onPin?(id) } }, for: .touchUpInside)
+            }
+            b.cid = item.0; b.set(item.2, ink: item.3)
+            let s = 1 / max(zoom, 0.01)
+            b.transform = CGAffineTransform(scaleX: s, y: s)
+            b.center = CGPoint(x: bounds.width - 21 * s, y: item.1 + 14 * s)
+        }
+        for b in have.dropFirst(list.count) { b.removeFromSuperview() }
+    }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        for b in pins.subviews.reversed() where b.frame.contains(point) { return b }
+        return super.hitTest(point, with: event)
+    }
     init(index: Int, tiles: PageTiles) {
         self.index = index; self.tiles = tiles
         super.init(frame: .zero)
-        addSubview(tiles); addSubview(live); addSubview(num)
+        addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins)
         layer.cornerRadius = 3
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
         tiles.layer.cornerRadius = 3; tiles.clipsToBounds = true
@@ -131,7 +175,7 @@ final class PageView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSubviews() {
         super.layoutSubviews()
-        tiles.frame = bounds; live.frame = bounds
+        tiles.frame = bounds; live.frame = bounds; pins.frame = bounds
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
     }
@@ -350,8 +394,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel(); refreshShape(); refreshPins() }
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { updateLiveScale() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins() }
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { ctrl?.zoom = scale; updateLiveScale() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
         for p in pages { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
@@ -368,7 +412,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
         refreshSel()
         if c.shp != nil { refreshShape() }
-        if !c.nb.comments.isEmpty { refreshPins() }
+        if c.cmOpen != nil { refreshPins() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
@@ -441,7 +485,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let x = p.x / k, y = p.y / k, pad = 14 / k
         let b = s.box
         let hx = CGFloat(b[2]) + (8 + 10) / k, hy = CGFloat(b[3]) + (8 + 10) / k
-        if hypot(x - hx, y - hy) < 22 / k { return (true, true) }
+        if hypot(x - hx, y - hy) < max(24, 32 / zoomScale) / k { return (true, true) }
         if x >= CGFloat(b[0]) - pad && x <= CGFloat(b[2]) + pad && y >= CGFloat(b[1]) - pad && y <= CGFloat(b[3]) + pad { return (true, false) }
         return nil
     }
@@ -449,11 +493,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func handleHit(_ t: UITouch) -> (Int, String, Double, Double)? {
         guard let c = ctrl, let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { return nil }
         let pv = pages[sh.page], kk = pv.bounds.width / Ink.PW, p = t.location(in: pv)
+        // nearest handle within ~30pt on screen, whatever the zoom
+        var best: (Int, String, Double, Double)?, bd = max(26, 32 / zoomScale)
         for h in c.handles(s, page: sh.page) {
             let hx = CGFloat(h.1) * kk + CGFloat(h.3) * Self.OFF, hy = CGFloat(h.2) * kk + CGFloat(h.4) * Self.OFF
-            if hypot(p.x - hx, p.y - hy) < 24 { return (sh.page, h.0, h.3, h.4) }
+            let d = hypot(p.x - hx, p.y - hy)
+            if d < bd { bd = d; best = (sh.page, h.0, h.3, h.4) }
         }
-        return nil
+        return best
     }
 
     func accepts(_ t: UITouch) -> Bool {
@@ -464,6 +511,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if touch.view is PinButton { return false }
         if g === ink { return accepts(touch) }
         return touch.type != .pencil
     }
@@ -720,16 +768,24 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// Comment markers in each page's right margin, in the editor's coordinates.
     func refreshPins() {
         guard let c = ctrl else { return }
-        guard Settings.shared.t.showComments else { if !c.cmPins.isEmpty { c.cmPins = [] }; return }
+        let show = Settings.shared.t.showComments
         var out: [CmPin] = []
         for (i, pv) in pages.enumerated() {
             let k = pv.bounds.width / Ink.PW
-            var lastY: CGFloat = -99
-            for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
-                let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30); lastY = y
-                let p = pv.convert(CGPoint(x: pv.bounds.width - 6 - 15, y: y + 14), to: self)
-                out.append(CmPin(id: cm.id, pt: CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y), color: cm.color, ink: !cm.ink.isEmpty))
+            var lastY: CGFloat = -99, list: [(String, CGFloat, String, Bool)] = []
+            if pv.onPin == nil { pv.onPin = { [weak self] id in self?.ctrl?.cmOpen = id; self?.refreshPins() } }
+            if show {
+                for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
+                    let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30 / max(zoomScale, 0.01)); lastY = y
+                    list.append((cm.id, y, cm.color, !cm.ink.isEmpty))
+                    // only the open comment's anchor is needed by the popover
+                    if cm.id == c.cmOpen {
+                        let p = pv.convert(CGPoint(x: pv.bounds.width - 21, y: y + 14), to: self)
+                        out.append(CmPin(id: cm.id, pt: CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y), color: cm.color, ink: !cm.ink.isEmpty))
+                    }
+                }
             }
+            pv.setPins(list, zoom: zoomScale)
         }
         if out != c.cmPins { c.cmPins = out }
     }
