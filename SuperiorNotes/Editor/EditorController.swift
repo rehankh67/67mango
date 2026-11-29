@@ -273,6 +273,20 @@ final class EditorController: ObservableObject {
         sel = Selection(page: i, strokes: ss, objects: objs, box: box)
         canvas?.refresh(i)
     }
+    /// Recolours and/or rescales the line width of the selected strokes (one undo step).
+    func restyleSel(color: String?, scale: Double?) {
+        guard let s = sel, s.page < nb.pages.count, !s.strokes.isEmpty else { return }
+        let before = snap(s.page)
+        nb.pages[s.page].strokes = nb.pages[s.page].strokes.map { st in
+            guard s.strokes.contains(st.id) else { return st }
+            var n = st
+            if let color, st.tool != "pencil" { n.color = color }
+            if let scale, scale.isFinite { n.w = Geo.clamp(st.w * scale, 0.3, 80) }
+            return n
+        }
+        push(s.page, before, color != nil ? "Recoloured" : "Line width")
+        canvas?.refresh(s.page)
+    }
     func copySelText() {
         guard let tx = sel?.tx, !tx.isEmpty else { return }
         UIPasteboard.general.string = PDFText.text(tx); UIState.shared.say("Text copied")

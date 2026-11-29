@@ -67,7 +67,7 @@ struct ToolState: Codable, Equatable {
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
-        awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime)
+        awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -76,6 +76,7 @@ struct ToolState: Codable, Equatable {
     var awake = false         // keep the screen on while writing
     var haptics = true
     var holdTime = "normal"   // hold-to-snap: fast / normal / slow
+    var hand = "right"        // writing hand: panels open on the other side
 }
 
 @MainActor

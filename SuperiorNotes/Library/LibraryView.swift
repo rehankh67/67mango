@@ -15,6 +15,7 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(width: geo.size.width)
+                    if !lib.tabs.isEmpty { openRow }
                     grid
                     if !lib.query.trimmingCharacters(in: .whitespaces).isEmpty { hitList.padding(.top, 28) }
                 }
@@ -36,6 +37,26 @@ struct LibraryView: View {
             let docs = lib.allDocs
             hits = await Task.detached { Search.run(q, docs: docs) }.value
         }
+    }
+
+    /// Open notebooks (the tab bar only shows inside a notebook).
+    var openRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(lib.tabs, id: \.self) { id in
+                        if let it = lib.items[id] {
+                            Button { lib.go(.doc(id)) } label: {
+                                Label(it.name, systemImage: it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
+                            }
+                            .buttonStyle(.glass)
+                            .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(id) } }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.bottom, 18)
     }
 
     // MARK: header: crumbs, search, sort, settings, new
@@ -110,8 +131,8 @@ struct LibraryView: View {
                 VStack(spacing: 6) {
                     Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
                     HStack(spacing: 10) {
-                        Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(PillButton(primary: true))
-                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(PillButton())
+                        Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(.glassProminent)
+                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass)
                     }
                     .padding(.top, 14)
                 }

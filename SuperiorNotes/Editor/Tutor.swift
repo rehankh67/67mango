@@ -206,8 +206,8 @@ struct TutorPanel: View {
                 if !marks.isEmpty {
                     HStack(spacing: 8) {
                         let kept = marks.allSatisfy(\.kept)
-                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(PillButton(small: true))
-                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(PillButton(small: true))
+                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(.glass).controlSize(.small)
+                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(.glass).controlSize(.small)
                     }
                 }
             }
@@ -256,7 +256,7 @@ struct TutorPanel: View {
                 default: Text(TeX.plain(b.text ?? b.tex ?? "")).font(.system(size: 14)).foregroundStyle(b.type == "check" || b.type == "problem" ? pal.mut : pal.ink)
                 }
             }
-            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(PillButton(small: true))
+            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(.glass).controlSize(.small)
         }
         .padding(10)
         .background(pal.field, in: RoundedRectangle(cornerRadius: 12))

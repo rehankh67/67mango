@@ -33,12 +33,14 @@ struct CommentPop: View {
         VStack(alignment: .leading, spacing: 10) {
             if let cm = c {
                 HStack(spacing: 8) {
+                    // delete sits on the far left, well away from close
+                    Button(role: .destructive) { c = nil; ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 15)).frame(width: 40, height: 40).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).foregroundStyle(.red.opacity(0.85)).accessibilityLabel("Delete comment")
                     RoundedRectangle(cornerRadius: 4).fill(Color(hex: cm.color)).frame(width: 12, height: 12)
-                    Text("Comment").font(.system(size: 14, weight: .bold))
                     Text("\(cm.created.formatted(.dateTime.month(.abbreviated).day())) · p. \(cm.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
                     Spacer()
-                    Button { c = nil; ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Delete comment")
-                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close comment")
+                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 40, height: 40).contentShape(Rectangle()) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close comment")
                 }
                 Seg(options: [("type", "Type"), ("write", "Write")], value: $mode)
                 if mode == "type" {

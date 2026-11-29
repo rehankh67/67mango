@@ -64,20 +64,11 @@ enum Hex {
 }
 
 /// The desk behind everything: near-black with two soft colour glows (the prototype's --wall).
+/// The desk behind pages: a plain system background (no gradient), so glass shows the content, not a wash.
 struct DeskBackground: View {
     @Environment(\.pal) private var pal
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            ZStack {
-                pal.wallBase
-                RadialGradient(colors: [pal.wallA, pal.wallA.opacity(0)], center: UnitPoint(x: 0.08, y: -0.12), startRadius: 0, endRadius: max(w, h) * 0.62)
-                    .scaleEffect(x: 1, y: 640.0 / 1100.0, anchor: UnitPoint(x: 0.08, y: -0.12))
-                RadialGradient(colors: [pal.wallB, pal.wallB.opacity(0)], center: UnitPoint(x: 1.08, y: 0.06), startRadius: 0, endRadius: max(w, h) * 0.52)
-                    .scaleEffect(x: 1, y: 620.0 / 900.0, anchor: UnitPoint(x: 1.08, y: 0.06))
-            }
-        }
-        .ignoresSafeArea()
+        (pal.dark ? Color(red: 0.11, green: 0.11, blue: 0.12) : Color(red: 0.93, green: 0.93, blue: 0.95)).ignoresSafeArea()
     }
 }
 
@@ -87,10 +78,8 @@ struct GlassBG<S: Shape>: ViewModifier {
     var interactive = false
     @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
-        // Tinted like the prototype's --glass so it reads the same over the desk and over white paper.
-        let tint = pal.dark ? Color(red: 38/255, green: 38/255, blue: 44/255).opacity(0.14) : Color.white.opacity(0.2)
-        let g: Glass = interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
-        content.glassEffect(g, in: shape)
+        // Plain system glass: no tint, no extra background — iPadOS adapts it to whatever is behind.
+        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     }
 }
 extension View {

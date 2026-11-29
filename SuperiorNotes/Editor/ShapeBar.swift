@@ -221,7 +221,7 @@ struct CurvePanel: View {
                                live: { set(k, k == "b" ? $0.rounded() : $0, commit: false) }, done: { set(k, k == "b" ? $0.rounded() : $0, commit: true) })
                 }
             }
-            Button("Full turn") { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) }.buttonStyle(PillButton(small: true))
+            Button("Full turn") { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) }.buttonStyle(.glass).controlSize(.small)
         }
         .padding(14)
         .frame(width: 340)
@@ -289,7 +289,7 @@ struct CurvePanel: View {
                 }
             }
             HStack(spacing: 8) {
-                Button("Full width") { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) }.buttonStyle(PillButton(small: true))
+                Button("Full width") { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) }.buttonStyle(.glass).controlSize(.small)
             }
         }
         .padding(14)

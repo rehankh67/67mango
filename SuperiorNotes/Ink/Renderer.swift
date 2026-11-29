@@ -54,8 +54,8 @@ enum Paper {
                 var y = G; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G }
             }
         case "dots":
-            ctx.setFillColor(UIColor(hex: "#c3c8d0").cgColor)
-            let dr = max(1.6, 1 / k)
+            ctx.setFillColor(UIColor(hex: "#d9dde3").cgColor)
+            let dr = max(1.05, 0.7 / k)   // small, soft dots
             var x = G
             while x < W { var y = G; while y < H { ctx.addEllipse(in: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)); y += G }; x += G }
             ctx.fillPath()

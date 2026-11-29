@@ -116,7 +116,7 @@ struct PeekLayer: View {
                         }
                         Spacer()
                         Button { open = false; ui.editor?.fly = "ai" } label: { Label("Claude", systemImage: "sparkle").font(.system(size: 13, weight: .semibold)) }
-                            .buttonStyle(PillButton(small: true))
+                            .buttonStyle(.glass).controlSize(.small)
                         Button { open = false } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 36, height: 36).contentShape(Rectangle()) }
                             .buttonStyle(.plain).accessibilityLabel("Close quick view")
                     }

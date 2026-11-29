@@ -20,23 +20,15 @@ struct DialogScroll: ViewModifier {
 struct ModalHost: View {
     let kind: ModalKind
     @EnvironmentObject var ui: UIState
+    /// A system sheet: Liquid Glass, corners and behaviour come from iPadOS.
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.black.opacity(0.4).ignoresSafeArea().onTapGesture { ui.modal = nil }
-                content
-                    .environment(\.modalMaxH, max(240, geo.size.height - 32))
-                    .padding(22)
-                    .frame(maxWidth: width)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .glassRect(24)
-                    .shadow(color: .black.opacity(0.5), radius: 40, y: 30)
-                    .padding(16)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
+        content
+            .environment(\.modalMaxH, 700)
+            .padding(isSettings ? 0 : 24)
+            .presentationSizing(isSettings ? .page : .form)
+            .presentationDragIndicator(.hidden)
     }
-    var width: CGFloat { if case .settings = kind { return 780 }; if case .export = kind { return 620 }; return 580 }
+    var isSettings: Bool { if case .settings = kind { return true }; return false }
 
     @ViewBuilder var content: some View {
         switch kind {
@@ -95,8 +87,8 @@ struct DialogActions: View {
     var body: some View {
         HStack(spacing: 10) {
             Spacer()
-            Button("Cancel") { ui.modal = nil }.buttonStyle(PillButton())
-            Button(ok) { action() }.buttonStyle(PillButton(primary: !danger, danger: danger)).disabled(disabled)
+            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
+            Button(ok, role: danger ? .destructive : nil) { action() }.buttonStyle(.glassProminent).tint(danger ? .red : nil).disabled(disabled)
         }
         .padding(.top, 20)
     }
@@ -106,20 +98,10 @@ struct Seg: View {
     let options: [(String, String)]
     @Binding var value: String
     @Environment(\.pal) var pal
+    /// The system segmented control (Liquid Glass comes with it).
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.0) { o in
-                Button { value = o.0 } label: {
-                    Text(o.1).font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
-                        .background(value == o.0 ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .shadow(color: value == o.0 ? .black.opacity(0.25) : .clear, radius: 2, y: 1)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(pal.field, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        Picker("", selection: $value) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }
+            .pickerStyle(.segmented).labelsHidden()
     }
 }
 
@@ -349,7 +331,7 @@ struct MoveDialog: View {
                 }
             }
             .frame(maxHeight: 420)
-            HStack { Spacer(); Button("Cancel") { ui.modal = nil }.buttonStyle(PillButton()) }.padding(.top, 20)
+            HStack { Spacer(); Button("Cancel") { ui.modal = nil }.buttonStyle(.glass) }.padding(.top, 20)
         }
     }
 }

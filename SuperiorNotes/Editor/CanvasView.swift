@@ -801,7 +801,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for (i, pv) in pages.enumerated() {
             let k = pv.bounds.width / Ink.PW
             var lastY: CGFloat = -99, list: [(String, CGFloat, String, Bool)] = []
-            if pv.onPin == nil { pv.onPin = { [weak self] id in self?.ctrl?.cmOpen = id; self?.refreshPins() } }
+            if pv.onPin == nil { pv.onPin = { [weak self] id in guard let c = self?.ctrl else { return }; c.cmOpen = c.cmOpen == id ? nil : id; self?.refreshPins() }   // tap again to close }
             if show {
                 for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
                     let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30 / max(zoomScale, 0.01)); lastY = y

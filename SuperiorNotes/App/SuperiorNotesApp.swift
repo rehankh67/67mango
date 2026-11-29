@@ -85,21 +85,27 @@ struct RootView: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
 
+    var inDoc: Bool { if case .doc = lib.view { return true }; return false }
+
     var body: some View {
         ZStack {
             DeskBackground()
             VStack(spacing: 0) {
-                if set.t.tabsPos != "bottom" { TabBar().padding(.horizontal, 8).padding(.top, 8) }
+                // tabs only while a notebook is open; the library is home
+                if inDoc && set.t.tabsPos != "bottom" { TabBar().padding(.horizontal, 8).padding(.top, 8) }
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if set.t.tabsPos == "bottom" { TabBar().padding(.horizontal, 8).padding(.bottom, 8) }
+                if inDoc && set.t.tabsPos == "bottom" { TabBar().padding(.horizontal, 8).padding(.bottom, 8) }
             }
-            if let m = ui.modal { ModalHost(kind: m).transition(.opacity) }
+            .sheet(item: $ui.modal) { m in
+                ModalHost(kind: m)
+                    .environmentObject(set).environmentObject(ui).environmentObject(lib)
+                    .environment(\.pal, pal)
+            }
             if let t = ui.toast {
                 VStack { Spacer(); Text(t).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 12).glassRect(16).padding(.bottom, 28) }
                     .transition(.move(edge: .bottom).combined(with: .opacity)).allowsHitTesting(false)
             }
         }
-        .animation(.snappy(duration: 0.2), value: ui.modal?.id)
         .animation(.snappy(duration: 0.2), value: ui.toast)
         .foregroundStyle(pal.ink)
         .sheet(item: $ui.share) { ActivityView(items: $0.items).ignoresSafeArea() }

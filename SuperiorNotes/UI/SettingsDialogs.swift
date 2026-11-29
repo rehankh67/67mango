@@ -23,17 +23,7 @@ struct PickRow: View {
     @Binding var value: String
     @Environment(\.pal) var pal
     var body: some View {
-        HStack(spacing: 12) {
-            Text(label).font(.system(size: 14))
-            Spacer()
-            Menu {
-                Picker(label, selection: $value) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }
-            } label: {
-                HStack(spacing: 6) { Text(options.first { $0.0 == value }?.1 ?? value).font(.system(size: 14)).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)) }
-                    .foregroundStyle(pal.ink).padding(.horizontal, 10).padding(.vertical, 6).glassRect(12)
-            }
-            .buttonStyle(.plain)
-        }
+        Picker(label, selection: $value) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.menu)
     }
 }
 
@@ -65,130 +55,105 @@ struct RulesEditor: View {
                     }
                 }
             }
-            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(PillButton(small: true))
+            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass).controlSize(.small)
         }
     }
 }
 
-/// Settings: sections on the left, controls on the right.
+/// Settings: a native iPad settings sheet — section sidebar, grouped forms, standard controls.
 struct SettingsDialog: View {
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
-    @Environment(\.modalMaxH) var maxH
     @State private var key = ""
-    @State private var sec = "general"
+    @State private var sec: String? = "general"
     static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "Claude"), ("clip", "Clipboard"), ("index", "Index")]
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"), ("claude", "Claude", "sparkle")]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Settings").font(.system(size: 22, weight: .bold)).padding(.bottom, 12).padding(.leading, 6)
-                ForEach(Self.secs, id: \.0) { k, l, ic in
-                    Button { sec = k } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: ic).font(.system(size: 15, weight: .medium)).frame(width: 22)
-                            Text(l).font(.system(size: 15, weight: sec == k ? .semibold : .regular)).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(sec == k ? .white : pal.ink)
-                        .padding(.horizontal, 10).frame(height: 40)
-                        .background(sec == k ? pal.acc : .clear, in: RoundedRectangle(cornerRadius: 10))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-                Spacer(minLength: 12)
-                Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil }.buttonStyle(PillButton(primary: true))
+        NavigationSplitView {
+            List(selection: $sec) {
+                ForEach(Self.secs, id: \.0) { k, l, ic in Label(l, systemImage: ic).tag(k) }
             }
-            .frame(width: 200)
-            .padding(.trailing, 18)
-
-            Rectangle().fill(pal.line).frame(width: 1)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { section }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentMargins(.horizontal, 22, for: .scrollContent)
-            .contentMargins(.vertical, 16, for: .scrollIndicators)
-            .scrollBounceBehavior(.basedOnSize)
-            .padding(.trailing, -22).padding(.vertical, -22)
-            .id(sec)
+            .navigationTitle("Settings")
+        } detail: {
+            Form { section }
+                .formStyle(.grouped)
+                .navigationTitle(Self.secs.first { $0.0 == sec }?.1 ?? "")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
         }
-        .frame(height: min(maxH - 44, 600))
         .onAppear { key = set.apiKey }
     }
 
     @ViewBuilder var section: some View {
-        switch sec {
+        switch sec ?? "general" {
         case "general":
-            H3(s: "Look")
-            Field(label: "Appearance") { Seg(options: [("dark", "Dark"), ("light", "Light")], value: $set.t.theme) }
-            Field(label: "Tabs") { Seg(options: [("top", "Top"), ("bottom", "Bottom")], value: $set.t.tabsPos) }
-            Field(label: "Toolbar") { Seg(options: [("left", "Left"), ("right", "Right"), ("top", "Top"), ("bottom", "Bottom")], value: $set.t.railPos) }
-            H3(s: "Pages")
-            Field(label: "Layout") { Seg(options: [("1", "1 page"), ("2", "2 pages")], value: Binding(get: { String(set.t.cols) }, set: { set.t.cols = $0 == "2" ? 2 : 1 })) }
-            Check(label: "Page numbers", on: $set.t.pageNums)
-            Check(label: "Comment markers", on: $set.t.showComments)
-            Check(label: "Keep screen on", on: $set.t.awake)
-            Check(label: "Haptics", on: $set.t.haptics)
+            Section("Look") {
+                Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
+                Picker("Tabs", selection: $set.t.tabsPos) { Text("Top").tag("top"); Text("Bottom").tag("bottom") }
+                Picker("Toolbar", selection: $set.t.railPos) { Text("Left").tag("left"); Text("Right").tag("right"); Text("Top").tag("top"); Text("Bottom").tag("bottom") }
+                Picker("Writing hand", selection: $set.t.hand) { Text("Right").tag("right"); Text("Left").tag("left") }
+            }
+            Section("Pages") {
+                Picker("Layout", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("1 page").tag(1); Text("2 pages").tag(2) }
+                Toggle("Page numbers", isOn: $set.t.pageNums)
+                Toggle("Comment markers", isOn: $set.t.showComments)
+                Toggle("Keep screen on", isOn: $set.t.awake)
+                Toggle("Haptics", isOn: $set.t.haptics)
+            }
         case "writing":
-            H3(s: "Apple Pencil")
-            Check(label: "Pressure", on: $set.t.pressure)
-            Check(label: "Hover preview", on: $set.t.hoverPreview)
-            Check(label: "Circle to select", on: $set.t.loopSel)
-            Check(label: "Scribble to erase", on: $set.t.scribble)
-            H3(s: "New notebooks")
-            Field(label: "Paper") { Seg(options: Ink.papers, value: $set.t.lastPaper) }
+            Section("Apple Pencil") {
+                Toggle("Pressure", isOn: $set.t.pressure)
+                Toggle("Hover preview", isOn: $set.t.hoverPreview)
+                Toggle("Circle to select", isOn: $set.t.loopSel)
+                Toggle("Scribble to erase", isOn: $set.t.scribble)
+            }
+            Section("New notebooks") {
+                Picker("Paper", selection: $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
+            }
         case "shapes":
-            H3(s: "Shapes")
-            Check(label: "Hold to snap", on: $set.t.holdShape)
-            Field(label: "Hold time") { Seg(options: [("fast", "Short"), ("normal", "Normal"), ("slow", "Long")], value: $set.t.holdTime) }
-            Check(label: "Snap to grid", on: $set.t.gridsnap)
-            Check(label: "Show handles", on: $set.t.autoHandles)
-            Check(label: "More shapes", on: $set.t.xshapes)
-            H3(s: "Graphs")
-            Check(label: "Open graph panel", on: $set.t.eqAuto)
+            Section("Shapes") {
+                Toggle("Hold to snap", isOn: $set.t.holdShape)
+                Picker("Hold time", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
+                Toggle("Snap to grid", isOn: $set.t.gridsnap)
+                Toggle("Show handles", isOn: $set.t.autoHandles)
+                Toggle("More shapes", isOn: $set.t.xshapes)
+            }
+            Section("Graphs") { Toggle("Open graph panel", isOn: $set.t.eqAuto) }
         case "hl":
-            H3(s: "Highlighter")
-            Check(label: "Snap to PDF text", on: Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 }))
-            H3(s: "Index rules")
-            RulesEditor(rules: $set.t.smart, on: $set.t.smartOn)
+            Section("Highlighter") { Toggle("Snap to PDF text", isOn: Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) }
+            Section("Index rules") { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) }
         case "gestures":
-            H3(s: "Finger")
-            VStack(spacing: 8) {
+            Section("Finger") {
                 PickRow(label: "One finger", options: [("scroll", "Scroll"), ("draw", "Draw")], value: $set.t.g.finger)
                 PickRow(label: "Tap", options: [("edit", "Edit"), ("none", "Nothing")], value: $set.t.g.tap)
                 PickRow(label: "Double tap", options: Self.gact, value: $set.t.g.dtap)
-                PickRow(label: "Hold, then draw", options: [("lasso", "Select"), ("none", "Nothing")], value: $set.t.g.hold)
+                PickRow(label: "Hold", options: [("lasso", "Select"), ("none", "Nothing")], value: $set.t.g.hold)
                 PickRow(label: "Two-finger tap", options: Self.gact, value: $set.t.g.tap2)
                 PickRow(label: "Three-finger tap", options: Self.gact, value: $set.t.g.tap3)
             }
-            H3(s: "Apple Pencil")
-            VStack(spacing: 8) {
+            Section("Apple Pencil") {
                 PickRow(label: "Double tap", options: Self.pact, value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
                 PickRow(label: "Squeeze", options: Self.pact, value: Binding(get: { set.t.g.psq ?? "system" }, set: { set.t.g.psq = $0 }))
             }
         case "files":
-            H3(s: "Library")
-            Field(label: "Sort") { Seg(options: [("recent", "Recent"), ("name", "Name")], value: $set.t.sort) }
-            Check(label: "PDF copy in Files", on: $set.t.keepPDF)
-            H3(s: "Search")
-            Check(label: "Handwriting search", on: $set.t.localOcr)
-            Button { OCR.rebuildAll(); ui.say("Rebuilding search") } label: { Label("Rebuild search", systemImage: "arrow.clockwise") }.buttonStyle(PillButton(small: true)).padding(.top, 6)
-            H3(s: "Export")
-            Button { ui.modal = nil; ZipExport.share(root: nil) } label: { Label("Export everything", systemImage: "doc.zipper") }.buttonStyle(PillButton(small: true))
-        default:
-            H3(s: "Claude")
-            Field(label: "API key") {
-                SecureField("sk-ant-…", text: $key).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .padding(.horizontal, 14).padding(.vertical, 12).background(pal.field, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(pal.line))
+            Section("Library") {
+                Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
+                Toggle("PDF copy in Files", isOn: $set.t.keepPDF)
             }
-            Field(label: "Model") { Seg(options: [("claude-haiku-5-5", "Haiku"), ("claude-sonnet-5-5", "Sonnet"), ("claude-opus-5-5", "Opus")], value: $set.t.claudeModel) }
-            Check(label: "Name new notebooks", on: $set.t.autoName)
+            Section("Search") {
+                Toggle("Handwriting search", isOn: $set.t.localOcr)
+                Button("Rebuild search") { OCR.rebuildAll(); ui.say("Rebuilding search") }
+            }
+            Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
+        default:
+            Section("Claude") {
+                SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
+                Toggle("Name new notebooks", isOn: $set.t.autoName)
+            }
         }
     }
 }
@@ -215,18 +180,18 @@ struct NotebookSettingsDialog: View {
                 Field(label: "Paper") { PaperPicker(paper: $paper) }
                 Check(label: "Only change page \(i + 1)", on: $only)
                 HStack(spacing: 10) {
-                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(PillButton(small: true))
-                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(PillButton(small: true))
+                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass).controlSize(.small)
+                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass).controlSize(.small)
                 }
                 .padding(.top, 14)
                 H3(s: "Index rules")
                 Check(label: "Custom rules", on: $ov)
                 if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
                 HStack(spacing: 10) {
-                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(PillButton(small: true))
+                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass).controlSize(.small)
                     Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(PillButton())
-                    Button("Done") { save(ed, i) }.buttonStyle(PillButton(primary: true))
+                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
+                    Button("Done") { save(ed, i) }.buttonStyle(.glassProminent)
                 }
                 .padding(.top, 20)
             }
@@ -300,9 +265,9 @@ struct ExportDialog: View {
                 Field(label: "Quality") { Seg(options: [("std", "Standard"), ("hi", "High")], value: $o.q) }
                 HStack(spacing: 10) {
                     Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(PillButton())
-                    Button { run(print: true) } label: { Label("Print", systemImage: "printer") }.buttonStyle(PillButton())
-                    Button { run(print: false) } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }.buttonStyle(PillButton(primary: true))
+                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
+                    Button { run(print: true) } label: { Label("Print", systemImage: "printer") }.buttonStyle(.glass)
+                    Button { run(print: false) } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }.buttonStyle(.glassProminent)
                 }
                 .padding(.top, 20)
             }

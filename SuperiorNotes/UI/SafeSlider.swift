@@ -1,18 +1,17 @@
 import SwiftUI
+import UIKit
 
-/// The app's slider. Hand-built (no SwiftUI Slider): a track, a fill and a thumb driven by one drag.
-/// It can't be given a broken range, keeps its own value while dragging, and calls `done` once on release.
+/// The app's slider: Apple's own UISlider (it gets the Liquid Glass knob from the system), wrapped so values only
+/// flow one way — `live` while dragging, `done` once on release. It can't be given a broken range.
 /// `curve` > 1 gives the low end more travel (fine brush sizes).
-struct SafeSlider: View {
+struct SafeSlider: UIViewRepresentable {
     let value: Double
     let lo: Double
     let hi: Double
     var step: Double? = nil
     var curve: Double = 1
-    var live: ((Double) -> Void)? = nil      // while dragging
-    let done: (Double) -> Void               // once, on release
-    @State private var drag: Double?
-    @Environment(\.pal) var pal
+    var live: ((Double) -> Void)? = nil
+    let done: (Double) -> Void
 
     static func clean(_ lo: Double, _ hi: Double, _ v: Double) -> (Double, Double, Double) {
         var a = lo.isFinite ? lo : 0, b = hi.isFinite ? hi : 1
@@ -22,52 +21,57 @@ struct SafeSlider: View {
         return (a, b, x)
     }
 
-    func frac(_ v: Double, _ a: Double, _ b: Double) -> Double {
-        let t = min(max((v - a) / (b - a), 0), 1)
-        return curve == 1 ? t : pow(t, 1 / curve)
-    }
-    func value(at t0: Double, _ a: Double, _ b: Double) -> Double {
-        let t = min(max(t0, 0), 1)
-        var v = a + (b - a) * (curve == 1 ? t : pow(t, curve))
-        if let s = step, s > 0 { v = a + ((v - a) / s).rounded() * s }
-        return min(max(v, a), b)
+    final class Coordinator: NSObject {
+        var parent: SafeSlider
+        var last: Double?
+        init(_ p: SafeSlider) { parent = p }
+        func toValue(_ t: Float) -> Double {
+            let (a, b, _) = SafeSlider.clean(parent.lo, parent.hi, parent.lo)
+            let u = min(max(Double(t), 0), 1)
+            var v = a + (b - a) * (parent.curve == 1 ? u : pow(u, parent.curve))
+            if let s = parent.step, s > 0 { v = a + ((v - a) / s).rounded() * s }
+            return min(max(v, a), b)
+        }
+        func toPos(_ v: Double) -> Float {
+            let (a, b, x) = SafeSlider.clean(parent.lo, parent.hi, v)
+            let t = (x - a) / (b - a)
+            return Float(parent.curve == 1 ? t : pow(t, 1 / parent.curve))
+        }
+        @objc func changed(_ s: UISlider) {
+            let v = toValue(s.value)
+            guard v.isFinite, v != last else { return }
+            last = v
+            parent.live?(v)
+        }
+        @objc func ended(_ s: UISlider) {
+            let v = toValue(s.value)
+            last = nil
+            if v.isFinite { parent.done(v) }
+        }
     }
 
-    var body: some View {
-        let (a, b, v0) = Self.clean(lo, hi, value)
-        let v = drag ?? v0
-        let thumb: CGFloat = 26
-        GeometryReader { geo in
-            let w = max(geo.size.width, thumb + 1), run = w - thumb
-            let x = CGFloat(frac(v, a, b)) * run
-            ZStack(alignment: .leading) {
-                Capsule().fill(pal.line).frame(height: 5).padding(.horizontal, thumb / 2)
-                Capsule().fill(.tint).frame(width: x + 2.5, height: 5).padding(.leading, thumb / 2)
-                Circle().fill(.white)
-                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
-                    .frame(width: thumb, height: thumb)
-                    .offset(x: x)
-            }
-            .frame(width: w, height: 36)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                let n = value(at: Double((g.location.x - thumb / 2) / max(run, 1)), a, b)
-                if n != drag { drag = n; live?(n) }
-            }.onEnded { g in
-                let n = value(at: Double((g.location.x - thumb / 2) / max(run, 1)), a, b)
-                drag = nil; done(n)
-            })
-        }
-        .frame(height: 36)
-        .transaction { $0.animation = nil }
-        .accessibilityElement()
-        .accessibilityIdentifier("slider")
-        .accessibilityAddTraits(.allowsDirectInteraction)
-        .accessibilityValue(String(format: "%g", v))
-        .accessibilityAdjustableAction { dir in
-            let s = step ?? (b - a) / 20
-            done(min(max(v + (dir == .increment ? s : -s), a), b))
-        }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let s = UISlider()
+        s.minimumValue = 0; s.maximumValue = 1
+        s.isContinuous = true
+        s.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.ended(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        s.accessibilityIdentifier = "slider"
+        s.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        s.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        s.value = context.coordinator.toPos(value)
+        return s
+    }
+
+    func updateUIView(_ s: UISlider, context: Context) {
+        context.coordinator.parent = self
+        // never fight the finger: only move the knob when it isn't being dragged
+        if !s.isTracking { s.value = context.coordinator.toPos(value) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISlider, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 200, height: 34)
     }
 }

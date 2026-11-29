@@ -27,7 +27,7 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 rail(geo.size)
-                if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f, anchor: ed.flyAnchor)) }
+
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
                 if let id = ed.cmOpen, let p = ed.cmPins.first(where: { $0.id == id }) {
@@ -134,11 +134,10 @@ struct SelPlace: ViewModifier {
     let rect: CGRect
     let size: CGSize
     func body(content: Content) -> some View {
-        let top = rect.minY - 54
-        let y = top < 4 ? rect.maxY + 10 : top
+        // above the selection (below if no room), always fully on screen — never pushes or clips
         content.fixedSize()
-            .alignmentGuide(.leading) { _ in -max(4, min(rect.minX, size.width - 520)) }
-            .alignmentGuide(.top) { _ in -y }
+            .alignmentGuide(.leading) { d in -max(8, min(rect.midX - d.width / 2, size.width - d.width - 8)) }
+            .alignmentGuide(.top) { d in let top = rect.minY - d.height - 10; return -(top < 8 ? min(rect.maxY + 10, size.height - d.height - 8) : top) }
     }
 }
 
@@ -162,27 +161,26 @@ struct Rail: View {
             stack {
                 ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
                     RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
-                        .accessibilityLabel(l).modifier(RailFrame(ed: ed, key: k))
+                        .accessibilityLabel(l)
+                        .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
                 }
                 if inkTool {
                     collapseToggle
                     if t.railColl["pre"] != true { presets }
-                } else { sep }
-                if t.tool != "image" {
-                    RailButton(on: false) { optionsGlyph } action: { ed.openFly(ed.fly == "tool" ? nil : "tool", from: "opts") }
-                        .modifier(RailFrame(ed: ed, key: "opts")).accessibilityLabel("Options")
                 }
                 sep
                 RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
                     .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
-                    .modifier(RailFrame(ed: ed, key: "undo")).accessibilityLabel("Undo")
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                    .accessibilityLabel("Undo")
+                    .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrowEdge))
                 RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
                     .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                     .accessibilityLabel("Redo")
                 RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("Claude")
-                moreMenu.modifier(RailFrame(ed: ed, key: "more")).accessibilityLabel("More")
+                moreMenu.accessibilityLabel("More")
+                    .modifier(FlyPopover(ed: ed, kinds: ["index", "clip"], active: true, edge: arrowEdge))
             }
             .padding(vertical ? .vertical : .horizontal, 8)
         }
@@ -195,9 +193,11 @@ struct Rail: View {
         }
     }
 
+    var arrowEdge: Edge { switch t.railPos { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
+
     func toolTap(_ k: String) {
         if k == "image" { picking = true; return }
-        if t.tool == k { ed.openFly(ed.fly == "tool" ? nil : "tool", from: k); return }
+        if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
         if k != "lasso" { ed.clearSel() }
@@ -223,23 +223,50 @@ struct Rail: View {
         .buttonStyle(.plain)
     }
 
+    /// Presets: tap to use, hold for Update / Delete. When the brush doesn't match a preset, it shows on top
+    /// as the current (unsaved) brush with a +, tap to save it.
     @ViewBuilder var presets: some View {
         switch t.tool {
         case "pencil":
+            if !t.presets.pencil.contains(where: { pencilMatch($0) }) { current { set.t.presets.pencil.append(t.pencil); trim() } }
             ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
-                PencilPreset(p: p, on: p.grade == t.pencil.grade && abs(p.w - t.pencil.w) < 0.05 && p.tip == t.pencil.tip) { set.t.pencil = p }
+                PencilPreset(p: p, on: pencilMatch(p)) { set.t.pencil = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.pencil.count { set.t.presets.pencil[i] = t.pencil } }, delete: { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }) }
             }
         case "hl":
+            if !t.presets.hl.contains(where: { hlMatch($0) }) { current { set.t.presets.hl.append(t.hl); trim() } }
             ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
-                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true,
-                          on: p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true)) { set.t.hl = p }
+                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p)) { set.t.hl = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }
             }
         default:
+            if !t.presets.pen.contains(where: { penMatch($0) }) { current { set.t.presets.pen.append(t.pen); trim() } }
             ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
-                InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false,
-                          on: p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash) { set.t.pen = p }
+                InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: penMatch(p)) { set.t.pen = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.pen.count { set.t.presets.pen[i] = t.pen } }, delete: { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }) }
             }
         }
+    }
+    func pencilMatch(_ p: PencilCfg) -> Bool { p.grade == t.pencil.grade && abs(p.w - t.pencil.w) < 0.05 && p.tip == t.pencil.tip }
+    func hlMatch(_ p: HLCfg) -> Bool { p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true) }
+    func penMatch(_ p: PenCfg) -> Bool { p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash }
+    func trim() {
+        if set.t.presets.pen.count > 10 { set.t.presets.pen.removeFirst() }
+        if set.t.presets.hl.count > 10 { set.t.presets.hl.removeFirst() }
+        if set.t.presets.pencil.count > 10 { set.t.presets.pencil.removeFirst() }
+    }
+    @ViewBuilder func presetMenu(update: @escaping () -> Void, delete: @escaping () -> Void) -> some View {
+        Button("Update to current brush", systemImage: "arrow.triangle.2.circlepath") { update() }
+        Button("Delete", systemImage: "trash", role: .destructive) { delete() }
+    }
+    /// The brush in use when it isn't saved: its swatch with a small +.
+    func current(_ save: @escaping () -> Void) -> some View {
+        RailButton(on: true) {
+            optionsGlyph.overlay(alignment: .bottomTrailing) {
+                Image(systemName: "plus.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.white, pal.acc).offset(x: 7, y: 7)
+            }
+        } action: { save() }
+        .accessibilityLabel("Save brush as preset")
     }
 
     @ViewBuilder var optionsGlyph: some View {
@@ -258,9 +285,9 @@ struct Rail: View {
         let i = ed.curPage
         let pg = i < ed.nb.pages.count ? ed.nb.pages[i] : Page()
         return Menu {
-            Button("Index", systemImage: Icon.sf("index")) { ed.openFly("index", from: "more") }
-            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.openFly("clip", from: "more") }
-            Button("History", systemImage: Icon.sf("history")) { ed.openFly("hist", from: "more") }
+            Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
+            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
+            Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
@@ -388,10 +415,9 @@ struct FlyPanel: View {
                 default: toolFly
                 }
             }
-            .padding(14)
+            .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .glassRect(20)
     }
 
     func h4(_ s: String, first: Bool = false) -> some View {
@@ -521,7 +547,7 @@ struct FlyPanel: View {
             }
             UIState.shared.say("Preset saved")
         } label: { Label("Save current as preset", systemImage: "plus") }
-        .buttonStyle(PillButton(small: true))
+        .buttonStyle(.glass).controlSize(.small)
         .disabled(exists).opacity(exists ? 0.45 : 1)
     }
 
@@ -563,49 +589,94 @@ struct SelBar: View {
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
+    @State private var styling = false
+    var hasInk: Bool { ed.sel?.strokes.isEmpty == false || ed.sel?.objects.isEmpty == false }
+    var hasText: Bool { ed.sel?.tx?.isEmpty == false }
+
+    /// A short row of icons in one glass group; everything else lives in the system More menu.
     var body: some View {
-        HStack(spacing: 2) {
-            if ed.sel?.tx?.isEmpty == false {
-                b("Copy text", "copy") { ed.copySelText() }
-                b("Highlight", "hl") { ed.highlightSelText() }
-                if ed.sel?.strokes.isEmpty == false || ed.sel?.objects.isEmpty == false { Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2) }
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    if hasText && !hasInk {
+                        icon("doc.on.doc", "Copy text") { ed.copySelText() }
+                        icon("highlighter", "Highlight") { ed.highlightSelText() }
+                    }
+                    if hasInk {
+                        icon("doc.on.doc", "Copy") { ed.copy() }
+                        icon("scissors", "Cut") { ed.cut() }
+                        icon("plus.square.on.square", "Duplicate") { ed.dup() }
+                        icon("paintpalette", "Style") { styling.toggle() }
+                            .popover(isPresented: $styling, arrowEdge: .bottom) {
+                                SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover)
+                                    .environmentObject(set).environment(\.pal, pal)
+                            }
+                    }
+                    more
+                }
+                .padding(.horizontal, 4)
+                .glassEffect(.regular, in: Capsule())
+
+                Button(role: .destructive) { ed.delSel() } label: {
+                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle).tint(.red)
+                .accessibilityLabel("Delete")
             }
-            if ed.sel?.strokes.isEmpty == false || ed.sel?.objects.isEmpty == false {
-            b("Copy", "copy") { ed.copy() }
-            b("Cut", nil) { ed.cut() }
-            b("Duplicate", "dup") { ed.dup() }
-            b("Snippet", "save") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
-            b("Comment", "comment") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
-            b("Ask Claude", "spark", color: Color(hex: "#c49bff")) { ed.askAboutSelection() }
-            Menu {
-                Button("Share or save image", systemImage: Icon.sf("share")) { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
-                Button("Share ink only", systemImage: Icon.sf("share")) { if let s = ed.sel, let im = ed.selImage(ink: false, page: s.page) { ui.share = ShareItems(items: [im]) } }
-                Button("Copy image", systemImage: Icon.sf("copy")) { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
-            } label: { lbl("Image", "share") }.buttonStyle(.plain)
-            b("Add to index", "index") { ed.addSelToIndex() }
+        }
+    }
+
+    var more: some View {
+        Menu {
+            if hasText {
+                Button("Copy text", systemImage: "doc.on.doc") { ed.copySelText() }
+                Button("Highlight text", systemImage: "highlighter") { ed.highlightSelText() }
             }
-            Button { ed.delSel() } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(hex: "#ff6961")).frame(height: 36).padding(.horizontal, 10) }.buttonStyle(.plain)
-            Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2)
-            Button { set.t.wmode = set.t.wmode == "scale" ? "keep" : "scale" } label: {
-                Text(set.t.wmode == "scale" ? "Scale width" : "Keep width").font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(set.t.wmode == "scale" ? .white : pal.ink)
-                    .padding(.horizontal, 10).frame(height: 36)
-                    .background(set.t.wmode == "scale" ? pal.acc : .clear, in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(.plain)
+            if hasInk {
+                Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
+                Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
+                Button("Add to index", systemImage: "list.bullet.indent") { ed.addSelToIndex() }
+                Button("Ask Claude", systemImage: "sparkle") { ed.askAboutSelection() }
+                Divider()
+                Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
+                Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
+                Divider()
+                Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .padding(4)
-        .glassRect(14)
+        .accessibilityLabel("More")
     }
-    func lbl(_ s: String, _ icon: String?, color: Color? = nil) -> some View {
-        HStack(spacing: 5) {
-            if let icon { Ic(name: icon, size: 15) }
-            Text(s).font(.system(size: 13, weight: .semibold))
+
+    func icon(_ sf: String, _ label: String, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) { Image(systemName: sf).font(.system(size: 16, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel(label)
+    }
+}
+
+/// Colour and line width for whatever is selected.
+struct SelStyle: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var set: Settings
+    @Environment(\.pal) var pal
+    @State private var scale = 1.0
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Colour").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), spacing: 6) {
+                ForEach(Ink.penColors + set.t.cpen, id: \.self) { c in
+                    Button { ed.restyleSel(color: c, scale: nil) } label: { Swatch(hex: c, on: false, size: 28) }.buttonStyle(.plain)
+                }
+            }
+            Text("Line width").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            HStack {
+                Image(systemName: "minus").foregroundStyle(.secondary)
+                SafeSlider(value: scale, lo: 0.25, hi: 4, curve: 1.6, live: { scale = $0 }, done: { v in ed.restyleSel(color: nil, scale: v); scale = 1 })
+                Image(systemName: "plus").foregroundStyle(.secondary)
+            }
         }
-        .foregroundStyle(color ?? pal.ink)
-        .padding(.horizontal, 10).frame(height: 36).contentShape(Rectangle())
-    }
-    func b(_ s: String, _ icon: String?, color: Color? = nil, _ a: @escaping () -> Void) -> some View {
-        Button(action: a) { lbl(s, icon, color: color) }.buttonStyle(.plain)
+        .padding(16)
     }
 }
 
@@ -780,7 +851,7 @@ struct LinkView: View {
             Text(item.name).font(.system(size: 22, weight: .bold))
             if let n = item.note { Text(n).foregroundStyle(pal.mut).multilineTextAlignment(.center).frame(maxWidth: 480) }
             if let s = item.link, let u = URL(string: s) {
-                Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.buttonStyle(PillButton(primary: true))
+                Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.buttonStyle(.glassProminent)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -808,3 +879,26 @@ struct ToolSlider: View {
         }
     }
 }
+
+/// Shows a tool panel as a system popover anchored to the button that opened it (Liquid Glass comes from the system).
+struct FlyPopover: ViewModifier {
+    @ObservedObject var ed: EditorController
+    let kinds: Set<String>
+    let active: Bool
+    let edge: Edge
+    @Environment(\.pal) var pal
+    func body(content: Content) -> some View {
+        content.popover(isPresented: Binding(
+            get: { active && ed.fly.map { kinds.contains($0) } == true },
+            set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
+        ), arrowEdge: edge.opposite) {
+            FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
+                .frame(width: ed.fly == "tool" ? 290 : 330)
+                .frame(maxHeight: 660)
+                .presentationCompactAdaptation(.popover)
+                .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
+                .environment(\.pal, pal)
+        }
+    }
+}
+extension Edge { var opposite: Edge { switch self { case .leading: return .trailing; case .trailing: return .leading; case .top: return .bottom; case .bottom: return .top } } }
