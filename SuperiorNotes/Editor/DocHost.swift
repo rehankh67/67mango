@@ -51,7 +51,10 @@ struct DocHost: View {
             ui.editor = ed
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
         }
-        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil } }
+        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
+        .onChange(of: set.t.awake) { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
+        .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly) { old, new in
@@ -167,18 +170,19 @@ struct Rail: View {
                 } else { sep }
                 if t.tool != "image" {
                     RailButton(on: false) { optionsGlyph } action: { ed.openFly(ed.fly == "tool" ? nil : "tool", from: "opts") }
-                        .modifier(RailFrame(ed: ed, key: "opts"))
+                        .modifier(RailFrame(ed: ed, key: "opts")).accessibilityLabel("Options")
                 }
                 sep
                 RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
                     .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
-                    .modifier(RailFrame(ed: ed, key: "undo"))
+                    .modifier(RailFrame(ed: ed, key: "undo")).accessibilityLabel("Undo")
                 RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
                     .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.openFly("hist", from: "undo") })
-                RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }
-                moreMenu.modifier(RailFrame(ed: ed, key: "more"))
+                    .accessibilityLabel("Redo")
+                RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("Claude")
+                moreMenu.modifier(RailFrame(ed: ed, key: "more")).accessibilityLabel("More")
             }
             .padding(vertical ? .vertical : .horizontal, 8)
         }
@@ -394,8 +398,8 @@ struct FlyPanel: View {
         Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10).padding(.top, first ? 0 : 14)
     }
 
-    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double) -> some View {
-        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step).padding(.bottom, 12)
+    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1) -> some View {
+        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve).padding(.bottom, 12)
     }
 
     func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {
@@ -433,7 +437,7 @@ struct FlyPanel: View {
                 }
             }
             .padding(2).background(pal.field, in: RoundedRectangle(cornerRadius: 11)).padding(.bottom, 12)
-            slider("Thickness", $set.t.pencil.w, 0.6...6, 0.1)
+            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2)
             Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
             presetsEditor
         case "pen", "hl":
@@ -441,16 +445,16 @@ struct FlyPanel: View {
             h4("Colour", first: true)
             colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
             if hl {
-                slider("Thickness", $set.t.hl.w, 6...48, 1)
+                slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
                 Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
                 Button { set.t.hl.cm = set.t.hl.cm == true ? nil : true } label: {
-                    Label("Opens a comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
+                    Label("Comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 11).frame(height: 30)
                         .foregroundStyle(t.hl.cm == true ? .white : pal.ink)
                         .background(t.hl.cm == true ? pal.acc : pal.field, in: Capsule())
                 }.buttonStyle(.plain).padding(.bottom, 12)
             } else {
-                slider("Thickness", $set.t.pen.w, 0.6...16, 0.2)
+                slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
                 HStack(spacing: 2) {
                     ForEach(["solid", "dash", "dot"], id: \.self) { d in
                         Button { set.t.pen.dash = d } label: {
@@ -790,6 +794,7 @@ struct ToolSlider: View {
     let label: String
     @Binding var value: Double
     let lo: Double, hi: Double, step: Double
+    var curve: Double = 1
     @Environment(\.pal) var pal
     @State private var live: Double?
     var body: some View {
@@ -799,7 +804,7 @@ struct ToolSlider: View {
                 Text(label).font(.system(size: 14, weight: .semibold)); Spacer()
                 Text(step < 1 ? String(format: "%.1f", v) : "\(Int(v.isFinite ? v : 0))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
             }
-            SafeSlider(value: value, lo: lo, hi: hi, step: step, live: { live = $0 }, done: { value = $0; live = nil }).tint(pal.acc)
+            SafeSlider(value: value, lo: lo, hi: hi, step: step, curve: curve, live: { live = $0 }, done: { value = $0; live = nil }).tint(pal.acc)
         }
     }
 }

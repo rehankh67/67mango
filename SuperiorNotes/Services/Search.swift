@@ -39,6 +39,16 @@ enum OCR {
         idx = idx.filter { ids.contains($0.key) }
         if let d = try? JSONEncoder().encode(idx) { try? d.write(to: u.appendingPathComponent("ocr.json"), options: .atomic) }
     }
+    /// Forgets every handwriting index and reads all notebooks again, in the background.
+    @MainActor static func rebuildAll() {
+        let urls = Library.shared.items.values.filter { $0.type == .notebook || $0.type == .pdf }.map(\.url)
+        Task.detached(priority: .utility) {
+            for u in urls {
+                try? FileManager.default.removeItem(at: u.appendingPathComponent("ocr.json"))
+                await OCR.index(u)
+            }
+        }
+    }
     static func recognize(_ img: CGImage, scale: CGFloat) -> [OCRLine] {
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate

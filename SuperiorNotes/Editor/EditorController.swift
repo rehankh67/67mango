@@ -703,6 +703,7 @@ final class EditorController: ObservableObject {
         case "two": setCols()
         case "claude": fly = "ai"
         case "clip", "index": fly = fly == a ? nil : a
+        case "opts": fly = fly == "tool" ? nil : "tool"
         default: break
         }
     }

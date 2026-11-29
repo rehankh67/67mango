@@ -68,7 +68,7 @@ struct LibraryView: View {
             }
             .buttonStyle(.plain)
             Button { ui.modal = .settings } label: {
-                Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true)
+                Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Settings")
             }
             .buttonStyle(.plain)
             } }
@@ -80,7 +80,7 @@ struct LibraryView: View {
                 Button("Import PDF", systemImage: Icon.sf("pdf")) { importing = true }
                 Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: folder) }
             } label: {
-                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).accessibilityLabel("New")
                     .frame(width: 40, height: 40).background(pal.acc, in: Circle())
                     .shadow(color: Color(hex: "#0a84ff").opacity(0.4), radius: 9, y: 6)
             }
@@ -108,7 +108,7 @@ struct LibraryView: View {
         if l.isEmpty {
             if lib.query.trimmingCharacters(in: .whitespaces).isEmpty {
                 VStack(spacing: 6) {
-                    Text(folder == nil ? "No notes yet" : "This folder is empty").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
+                    Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
                     HStack(spacing: 10) {
                         Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(PillButton(primary: true))
                         Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(PillButton())
@@ -133,7 +133,7 @@ struct LibraryView: View {
         if !hits.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("INSIDE YOUR NOTES").font(.system(size: 13, weight: .bold)).kerning(0.65).foregroundStyle(pal.mut)
+                    Text("IN NOTES").font(.system(size: 13, weight: .bold)).kerning(0.65).foregroundStyle(pal.mut)
                     Text(hits.count >= 300 ? "300+" : "\(hits.count)").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut.opacity(0.7))
                 }
                 .padding(.leading, 4).padding(.bottom, 6)

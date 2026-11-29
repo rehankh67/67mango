@@ -36,7 +36,7 @@ struct ModalHost: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
-    var width: CGFloat { if case .settings = kind { return 620 }; if case .export = kind { return 620 }; return 580 }
+    var width: CGFloat { if case .settings = kind { return 780 }; if case .export = kind { return 620 }; return 580 }
 
     @ViewBuilder var content: some View {
         switch kind {
@@ -364,7 +364,7 @@ struct DeleteDialog: View {
         let n = lib.items.keys.filter { $0.hasPrefix(id + "/") }.count
         VStack(alignment: .leading, spacing: 0) {
             DialogTitle(s: "Delete “\(it?.name ?? "")”?")
-            Text(n > 0 ? "This also deletes \(plural(n, "item")) inside it. It can't be undone." : "This can't be undone.").foregroundStyle(pal.mut)
+            if n > 0 { Text("Includes \(plural(n, "item")).").foregroundStyle(pal.mut) }
             DialogActions(ok: "Delete", danger: true) { lib.delete(id); ui.modal = nil }
         }
     }

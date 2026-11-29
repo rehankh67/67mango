@@ -257,7 +257,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pullButton.configuration = {
             var c = UIButton.Configuration.plain()
             c.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-            c.imagePadding = 8; c.title = "Pull up to add a page"
+            c.imagePadding = 8; c.title = "New page"
             c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
             return c
         }()
@@ -367,6 +367,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let col = i % cols
             if col == 0 && i > 0 { y += rowH + gap; rowH = 0 }
             pv.frame = CGRect(x: x0 + CGFloat(col) * (W + gap), y: y, width: W, height: H)
+            pv.num.isHidden = !Settings.shared.t.pageNums
             rowH = max(rowH, H)
         }
         y += rowH + 6
@@ -388,7 +389,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func stylePull() {
         let ready = (ctrl?.pull ?? 0) > 80
         let acc = UIColor(hex: Settings.shared.dark ? "#0a84ff" : "#007aff")
-        pullButton.configuration?.title = ready ? "Release to add a page" : "Pull up to add a page"
+        pullButton.configuration?.title = ready ? "Release" : "New page"
         pullButton.configuration?.baseForegroundColor = ready ? acc : UIColor(Settings.shared.pal.mut)
         pullButton.layer.borderColor = ready ? acc.cgColor : UIColor.white.withAlphaComponent(Settings.shared.dark ? 0.13 : 0.85).cgColor
         pullButton.backgroundColor = ready ? acc.withAlphaComponent(0.2) : .clear
@@ -535,6 +536,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     private func pressure(_ t: UITouch) -> Double {
         guard t.type == .pencil, t.maximumPossibleForce > 0 else { return 0.5 }
+        guard Settings.shared.t.pressure else { return 0.5 }
         return Geo.clamp(Double(t.force / t.maximumPossibleForce) * 1.35, 0.05, 1)
     }
 
@@ -591,16 +593,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func armHold() {
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, c.t.tool != "pencil", snapped == nil else { return }
+        let k = c.t.holdTime == "fast" ? 0.7 : c.t.holdTime == "slow" ? 1.45 : 1
         let h = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if !self.snapShape(force: false) {
                 let f = DispatchWorkItem { [weak self] in _ = self?.snapShape(force: true) }
                 self.forceT = f
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: f)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65 * k, execute: f)
             }
         }
         holdT = h
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: h)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48 * k, execute: h)
     }
 
     @discardableResult
@@ -612,7 +615,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         snapped = r.0
         cur = .ink(page: i, stroke: ns)
         pages[i].live.stroke = ns; pages[i].live.predicted = []; pages[i].live.setNeedsDisplay()
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         return true
     }
 
@@ -849,7 +852,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
         clearHover()
-        guard ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
+        guard Settings.shared.t.hoverPreview, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
         let (i, p) = hit
         let tool = c.t.tool
         let r: CGFloat, col: String
@@ -866,6 +869,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: Apple Pencil double-tap / squeeze
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         guard let c = ctrl else { return }
+        if let a = Settings.shared.t.g.ptap, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredTapAction {
         case .switchPrevious: c.runGest("last")
         case .showColorPalette, .showInkAttributes: c.fly = c.fly == "tool" ? nil : "tool"
@@ -875,6 +879,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard squeeze.phase == .ended, let c = ctrl else { return }
+        if let a = Settings.shared.t.g.psq, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredSqueezeAction {
         case .switchPrevious: c.runGest("last")
         case .ignore: break

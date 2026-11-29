@@ -66,3 +66,26 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - com.adobe.pdf
+  SuperiorNotesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SuperiorNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rehankh67.superiornotes.robot
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: SuperiorNotes
+schemes:
+  SuperiorNotes:
+    build:
+      targets:
+        SuperiorNotes: all
+        SuperiorNotesUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - SuperiorNotesUITests
+

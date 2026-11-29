@@ -37,8 +37,8 @@ struct CommentPop: View {
                     Text("Comment").font(.system(size: 14, weight: .bold))
                     Text("\(cm.created.formatted(.dateTime.month(.abbreviated).day())) · p. \(cm.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
                     Spacer()
-                    Button { c = nil; ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
-                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    Button { c = nil; ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Delete comment")
+                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Close comment")
                 }
                 Seg(options: [("type", "Type"), ("write", "Write")], value: $mode)
                 if mode == "type" {

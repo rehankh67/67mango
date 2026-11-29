@@ -78,18 +78,18 @@ struct AxisPanel: View {
             }
             if polar {
                 slider("Radius", abs(g.xmax ?? 5), rng(1, max(50, abs(g.xmax ?? 5)))) { v, c in edit(c) { $0.polarR(v.rounded()) } }
-                stepSlider("Rings every", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v; $0.ystep = v } }
-                stepSlider("Angle every", g.tstep ?? 30, Self.angleSteps, unit: "°") { v, c in edit(c) { $0.tstep = v } }
+                stepSlider("Ring spacing", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v; $0.ystep = v } }
+                stepSlider("Angle spacing", g.tstep ?? 30, Self.angleSteps, unit: "°") { v, c in edit(c) { $0.tstep = v } }
                 HStack(spacing: 8) {
                     toggle("Numbers", g.labels == true) { edit(true) { $0.labels = !($0.labels == true) } }
                     toggle("Angles", g.angles != false) { edit(true) { $0.angles = !($0.angles != false) } }
                     toggle("π", g.pia == true) { edit(true) { $0.pia = !($0.pia == true) } }
                 }
             } else {
-                slider("x to", g.xmax ?? 10, rng(1, max(50, g.xmax ?? 10))) { v, c in edit(c) { $0.setX(v.rounded()) } }
-                slider("y to", g.ymax ?? 10, rng(1, max(50, g.ymax ?? 10))) { v, c in edit(c) { $0.setY(v.rounded()) } }
-                stepSlider("x ticks every", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v } }
-                stepSlider("y ticks every", g.ystep ?? 1, Self.steps) { v, c in edit(c) { $0.ystep = v } }
+                slider("x max", g.xmax ?? 10, rng(1, max(50, g.xmax ?? 10))) { v, c in edit(c) { $0.setX(v.rounded()) } }
+                slider("y max", g.ymax ?? 10, rng(1, max(50, g.ymax ?? 10))) { v, c in edit(c) { $0.setY(v.rounded()) } }
+                stepSlider("x spacing", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v } }
+                stepSlider("y spacing", g.ystep ?? 1, Self.steps) { v, c in edit(c) { $0.ystep = v } }
                 HStack(spacing: 8) {
                     toggle("Arrows", g.arrows == true) { edit(true) { $0.arrows = !($0.arrows == true) } }
                     toggle("Numbers", g.labels == true) { edit(true) { $0.labels = !($0.labels == true) } }
@@ -185,7 +185,7 @@ struct CurvePanel: View {
     var polarBody: some View {
         let g = ed.shpStroke?.geo ?? ShapeGeo()
         let RR = abs(axes?.xmax ?? 5)
-        let P: [String: [(String, String, Double, Double)]] = ["pcirc": [("a", "Radius", 0, RR)], "rose": [("a", "Size", 0, RR), ("b", "Petal number", 1, 12)],
+        let P: [String: [(String, String, Double, Double)]] = ["pcirc": [("a", "Radius", 0, RR)], "rose": [("a", "Size", 0, RR), ("b", "Petals", 1, 12)],
                                                               "card": [("a", "Size", 0, RR / 2)], "spiral": [("a", "Growth", 0, RR / .pi)]]
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -251,9 +251,9 @@ struct CurvePanel: View {
         let R = (A.ymax ?? 10) - (A.ymin ?? 0), Wd = (A.xmax ?? 10) - (A.xmin ?? 0)
         let params: [String: [(String, String, Double, Double)]] = [
             "lin": [("a", "Slope", -10, 10), ("b", "Intercept", A.ymin! - R, A.ymax! + R)],
-            "quad": [("a", "x² term", -5, 5), ("b", "x term", -10, 10), ("c", "Constant", A.ymin! - R, A.ymax! + R)],
-            "sin": [("a", "Amplitude", -R, R), ("b", "Frequency", 0, 40 * .pi / Wd), ("c", "Phase", -.pi, .pi), ("d", "Shift up", A.ymin! - R, A.ymax! + R)],
-            "exp": [("a", "Scale", -R, R), ("b", "Rate", -5, 5), ("c", "Shift up", A.ymin! - R, A.ymax! + R)]]
+            "quad": [("a", "x²", -5, 5), ("b", "x", -10, 10), ("c", "Constant", A.ymin! - R, A.ymax! + R)],
+            "sin": [("a", "Amplitude", -R, R), ("b", "Frequency", 0, 40 * .pi / Wd), ("c", "Phase", -.pi, .pi), ("d", "Shift", A.ymin! - R, A.ymax! + R)],
+            "exp": [("a", "Scale", -R, R), ("b", "Rate", -5, 5), ("c", "Shift", A.ymin! - R, A.ymax! + R)]]
         let ps = params[g.tpl == "cos" ? "sin" : (g.tpl ?? "")] ?? []
         return VStack(alignment: .leading, spacing: 10) {
             HStack {

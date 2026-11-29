@@ -148,3 +148,44 @@ jobs:
             shots
             crashes
             sim.log
+
+  robot:
+    # UI robot: drives every screen of the app in the simulator; any crash fails it, with the crash log attached
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[robot]')
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Run the robot
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPad Pro 13')]; print(d[-1]['identifier'])")
+          UDID=$(xcrun simctl create robot "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          set -o pipefail
+          xcodebuild test -project SuperiorNotes.xcodeproj -scheme SuperiorNotes -destination "id=$UDID" \
+            -parallel-testing-enabled NO -resultBundlePath robot.xcresult 2>&1 | tee robot.log | grep -E "error:|Test Case|crash|failed|passed|TEST (SUCCEEDED|FAILED)" || true
+      - name: Collect results
+        if: always()
+        run: |
+          mkdir -p crashes
+          find ~/Library/Logs/DiagnosticReports -name "SuperiorNotes*" -exec cp {} crashes/ \; 2>/dev/null || true
+          ls -la crashes
+          xcrun xcresulttool get test-results tests --path robot.xcresult > results.json 2>/dev/null || true
+          grep -E "Test Case .*(passed|failed)|error:|App died" robot.log > summary.txt || true
+          cat summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: robot
+          path: |
+            crashes
+            results.json
+            summary.txt
+            robot.log

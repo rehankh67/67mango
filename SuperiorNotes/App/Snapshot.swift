@@ -14,6 +14,8 @@ enum Snapshot {
         rotate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rotate() }
         if let th = UserDefaults.standard.string(forKey: "SNTheme") { Settings.shared.t.theme = th }
+        // UI robot: fingers draw (it has no Pencil), and no background handwriting reading
+        if UserDefaults.standard.bool(forKey: "SNFinger") { Settings.shared.t.g.finger = "draw"; Settings.shared.t.localOcr = false }
         let lib = Library.shared, ui = UIState.shared
         lib.scan()
         func find(_ name: String) -> Item? { lib.items.values.first { $0.name == name } }
@@ -56,6 +58,19 @@ enum Snapshot {
                             }
                             var el = Stroke(); el.pts = (0...40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [620 + 80 * cos(a), 300 + 60 * sin(a), 0.5] }
                             if let r = Shapes.recognize(el.pts, force: false, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) { ed.commit(Shapes.make(el, r.0, r.1), page: 0) }
+                        case "axes", "polaraxes":
+                            ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
+                            var st = Stroke(); st.pts = [300, 480, 0.5, 300, 600, 0.5, 300, 720, 0.5, 450, 720, 0.5, 600, 720, 0.5]
+                            if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
+                                var ax = ed.shapeFrom(st, r.0, r.1, page: 0)
+                                if s == "polaraxes" { ax = ed.makePolar(ax, page: 0) }
+                                ed.commit(ax, page: 0); ed.shp = ShapeSel(page: 0, id: ax.id); ed.eqOpen = true; ed.canvas?.refreshShape()
+                            }
+                        case "comment":
+                            Settings.shared.t.tool = "lasso"
+                            let ids = Set(ed.nb.pages[0].strokes.prefix(2).map(\.id))
+                            ed.select(0, ids, [])
+                            if let sl = ed.sel { ed.clearSel(); _ = ed.cmNew(0, sl.box, "#c9a3ff", sid: nil) }
                         case "polar":
                             ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
                             var st = Stroke(); st.pts = [400, 520, 0.5, 400, 610, 0.5, 400, 700, 0.5, 480, 700, 0.5, 560, 700, 0.5]

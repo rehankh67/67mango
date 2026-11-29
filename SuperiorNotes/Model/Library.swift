@@ -169,7 +169,7 @@ final class Library: ObservableObject {
         defer { if access { src.stopAccessingSecurityScopedResource() } }
         let u = unique(src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
         do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) }
-        catch { try? fm.removeItem(at: u); UIState.shared.say("Couldn’t import that PDF"); return nil }   // no half-made notebook left behind
+        catch { try? fm.removeItem(at: u); UIState.shared.say("Import failed"); return nil }   // no half-made notebook left behind
     }
 
     @discardableResult
