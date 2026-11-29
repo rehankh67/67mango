@@ -76,6 +76,7 @@ final class Library: ObservableObject {
     private func walk(_ dir: URL, parent: String?, into out: inout [String: Item]) {
         guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey], options: [.skipsHiddenFiles]) else { return }
         for u in urls {
+            if parent == nil && (u.lastPathComponent == "Crash Reports" || u.lastPathComponent == "stress.txt") { continue }
             let rv = try? u.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey])
             let mod = rv?.contentModificationDate ?? Date.distantPast
             let cre = rv?.creationDate ?? mod

@@ -191,6 +191,7 @@ final class InkGesture: UIGestureRecognizer {
             return
         }
         touch = t
+        canvas?.clearHover()
         state = .began
         c.inkBegan(t, event)
     }
@@ -828,10 +829,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             fingerLasso = nil
         }
     }
+    func clearHover() { for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() } }
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
-        for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() }
-        guard g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
+        clearHover()
+        guard ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
         let (i, p) = hit
         let tool = c.t.tool
         let r: CGFloat, col: String
