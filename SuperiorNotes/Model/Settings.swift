@@ -65,6 +65,7 @@ struct ToolState: Codable, Equatable {
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
     }
+    var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
 }
 
 @MainActor

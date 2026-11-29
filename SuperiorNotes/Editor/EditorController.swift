@@ -7,6 +7,7 @@ struct Selection: Equatable {
     var strokes: Set<String>
     var objects: Set<String>
     var box: [Double]
+    var tx: [TextWord]? = nil       // PDF words inside the lasso
 }
 
 struct UndoOp {
@@ -19,7 +20,7 @@ struct UndoOp {
 struct ShapeSel: Equatable { var page: Int; var id: String }
 struct CmPin: Equatable, Identifiable { var id: String; var pt: CGPoint; var color: String; var ink: Bool }
 
-struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var t = Date() }
+struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var src: URL? = nil; var t = Date() }   // src: folder holding the pictures' files
 
 /// The notebook being edited: data, undo, tools and everything the rail and canvas share.
 @MainActor
@@ -64,6 +65,8 @@ final class EditorController: ObservableObject {
         itemID = item.id
         nb = NotebookFile.load(item.url)
         pdf = NotebookFile.pdf(item.url)
+        // start reading PDF words so highlights can snap right away
+        for p in nb.pages.compactMap(\.pdf).prefix(300) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
     }
 
     var set: Settings { Settings.shared }
@@ -140,10 +143,17 @@ final class EditorController: ObservableObject {
     }
 
     // MARK: ink
+    /// PDF words on a page (nil while they load; the page refreshes when ready).
+    func pdfWords(_ i: Int) -> [TextWord]? {
+        guard i < nb.pages.count, let p = nb.pages[i].pdf else { return nil }
+        return PDFText.words(pkg: pkg, pdfPage: p)
+    }
     func commit(_ s: Stroke, page i: Int) {
         guard i < nb.pages.count else { return }
         let before = snap(i)
         var st = s
+        // highlighting a PDF snaps to the words underneath
+        if st.tool == "hl", st.shape != true, t.hlText != false, let w = pdfWords(i), let snapped = PDFText.snap(st, w) { st = snapped }
         if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
         if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
         nb.pages[i].strokes.append(st)
@@ -228,7 +238,12 @@ final class EditorController: ObservableObject {
             }
         }
         let objs = Set(nb.pages[i].images.filter { inside($0.x + $0.w / 2, $0.y + $0.h / 2) }.map(\.id))
-        if !selIDs.isEmpty || !objs.isEmpty { select(i, selIDs, objs) }
+        let tx = pdfWords(i)?.filter { inside(($0.x0 + $0.x1) / 2, ($0.y0 + $0.y1) / 2) } ?? []
+        if !selIDs.isEmpty || !objs.isEmpty { select(i, selIDs, objs); if !tx.isEmpty { sel?.tx = tx } }
+        else if !tx.isEmpty {
+            let b = [tx.map(\.x0).min()!, tx.map(\.y0).min()!, tx.map(\.x1).max()!, tx.map(\.y1).max()!]
+            sel = Selection(page: i, strokes: [], objects: [], box: b, tx: tx); canvas?.refresh(i)
+        }
     }
 
     func select(_ i: Int, _ ss: Set<String>, _ objs: Set<String>) {
@@ -236,6 +251,16 @@ final class EditorController: ObservableObject {
         let box = Geo.bounds(pg.strokes.filter { ss.contains($0.id) }, pg.images.filter { objs.contains($0.id) })
         sel = Selection(page: i, strokes: ss, objects: objs, box: box)
         canvas?.refresh(i)
+    }
+    func copySelText() {
+        guard let tx = sel?.tx, !tx.isEmpty else { return }
+        UIPasteboard.general.string = PDFText.text(tx); UIState.shared.say("Text copied")
+    }
+    func highlightSelText() {
+        guard let s = sel, let tx = s.tx, !tx.isEmpty else { return }
+        var base = Stroke(); base.tool = "hl"; base.color = t.hl.color
+        let st = PDFText.hlStroke(PDFText.lines(tx).map { [$0.words.first!.x0, $0.words.last!.x1, $0.y0, $0.y1] }, base: base)
+        clearSel(); commit(st, page: s.page); canvas?.refresh(s.page)
     }
     func clearSel() { if let s = sel { sel = nil; canvas?.refresh(s.page) } }
     var cp: Int { max(0, min(curPage, nb.pages.count - 1)) }
@@ -279,7 +304,7 @@ final class EditorController: ObservableObject {
 
     @discardableResult func copy(quiet: Bool = false) -> ClipData? {
         guard let s = sel else { return nil }
-        let c = ClipData(ss: selStrokes, ims: selObjects, image: selImage(ink: true, page: s.page))
+        let c = ClipData(ss: selStrokes, ims: selObjects, image: selImage(ink: true, page: s.page), src: pkg.appendingPathComponent("images", isDirectory: true))
         Self.clips.insert(c, at: 0)
         if Self.clips.count > 12 { Self.clips.removeLast() }
         UIPasteboard.general.image = c.image
@@ -308,6 +333,12 @@ final class EditorController: ObservableObject {
             var n = Geo.xf(s, f, sc: 1, scaleWidth: false); n.id = UID.make()
             if let g = n.geo?.gid, let ng = gids[g] { n.geo?.gid = ng }
             return n
+        }
+        // pictures from another notebook or a snippet: bring their files into this notebook
+        let mine = pkg.appendingPathComponent("images", isDirectory: true)
+        if let src = data.src, src.standardizedFileURL != mine.standardizedFileURL {
+            try? FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+            for o in data.ims { if let b = o.blob, !FileManager.default.fileExists(atPath: mine.appendingPathComponent(b).path) { try? FileManager.default.copyItem(at: src.appendingPathComponent(b), to: mine.appendingPathComponent(b)) } }
         }
         let ims = data.ims.map { o -> PageObject in var n = Geo.xf(o, f, sc: 1); n.id = UID.make(); return n }
         nb.pages[i].strokes += ss; nb.pages[i].images += ims

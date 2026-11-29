@@ -49,6 +49,7 @@ struct ModalHost: View {
         case .settings: SettingsDialog()
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
+        case .snippet(let e): SnippetDialog(existing: e)
         }
     }
 }
@@ -365,6 +366,46 @@ struct DeleteDialog: View {
             DialogTitle(s: "Delete “\(it?.name ?? "")”?")
             Text(n > 0 ? "This also deletes \(plural(n, "item")) inside it. It can't be undone." : "This can't be undone.").foregroundStyle(pal.mut)
             DialogActions(ok: "Delete", danger: true) { lib.delete(id); ui.modal = nil }
+        }
+    }
+}
+
+/// Name a snippet and pick (or type) its collection.
+struct SnippetDialog: View {
+    let existing: String?
+    @EnvironmentObject var ui: UIState
+    @ObservedObject var store = SnippetStore.shared
+    @Environment(\.pal) var pal
+    @State private var name = "Snippet"
+    @State private var coll = "General"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DialogTitle(s: existing == nil ? "Save snippet" : "Edit snippet")
+            Field(label: "Name") { TextBox(text: $name) }
+            Field(label: "Collection") {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !store.collections.isEmpty {
+                        FlowRow {
+                            ForEach(store.collections, id: \.self) { c in
+                                Button { coll = c } label: {
+                                    Text(c).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 34)
+                                        .foregroundStyle(coll == c ? .white : pal.ink).background(coll == c ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    TextBox(text: $coll)
+                }
+            }
+            DialogActions(ok: "Save", disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                let n = name.trimmingCharacters(in: .whitespaces), g = coll.trimmingCharacters(in: .whitespaces).isEmpty ? "General" : coll.trimmingCharacters(in: .whitespaces)
+                if let e = existing { store.rename(e, name: n, coll: g) } else if let c = ui.pendingClip { store.save(c, name: n, coll: g) }
+                ui.pendingClip = nil; ui.modal = nil; ui.say("Saved to \(g)")
+            }
+        }
+        .onAppear {
+            if let e = existing, let s = store.all.first(where: { $0.id == e }) { name = s.name; coll = s.coll }
+            else { coll = store.collections.first ?? "General" }
         }
     }
 }

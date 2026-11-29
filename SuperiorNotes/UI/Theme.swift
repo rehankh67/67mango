@@ -142,6 +142,8 @@ enum Icon {
         case "chev": return "chevron.down"
         case "check": return "checkmark"
         case "comment": return "text.bubble"
+        case "save": return "square.and.arrow.down"
+        case "text": return "textformat"
         // folder symbols
         case "book": return "book.closed"
         case "flask": return "flask"

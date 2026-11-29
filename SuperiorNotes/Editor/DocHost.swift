@@ -560,9 +560,16 @@ struct SelBar: View {
     @Environment(\.pal) var pal
     var body: some View {
         HStack(spacing: 2) {
+            if ed.sel?.tx?.isEmpty == false {
+                b("Copy text", "copy") { ed.copySelText() }
+                b("Highlight", "hl") { ed.highlightSelText() }
+                if ed.sel?.strokes.isEmpty == false || ed.sel?.objects.isEmpty == false { Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2) }
+            }
+            if ed.sel?.strokes.isEmpty == false || ed.sel?.objects.isEmpty == false {
             b("Copy", "copy") { ed.copy() }
             b("Cut", nil) { ed.cut() }
             b("Duplicate", "dup") { ed.dup() }
+            b("Snippet", "save") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
             b("Comment", "comment") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
             b("Ask Claude", "spark", color: Color(hex: "#c49bff")) { ed.askAboutSelection() }
             Menu {
@@ -571,6 +578,7 @@ struct SelBar: View {
                 Button("Copy image", systemImage: Icon.sf("copy")) { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
             } label: { lbl("Image", "share") }.buttonStyle(.plain)
             b("Add to index", "index") { ed.addSelToIndex() }
+            }
             Button { ed.delSel() } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(hex: "#ff6961")).frame(height: 36).padding(.horizontal, 10) }.buttonStyle(.plain)
             Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2)
             Button { set.t.wmode = set.t.wmode == "scale" ? "keep" : "scale" } label: {
@@ -667,25 +675,62 @@ struct IndexFly: View {
 
 struct ClipFly: View {
     @ObservedObject var ed: EditorController
+    @ObservedObject var store = SnippetStore.shared
+    @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
+    @State private var filter = "all"
     var body: some View {
+        let colls = store.collections
+        let f = colls.contains(filter) ? filter : "all"
+        let shown = store.all.filter { f == "all" || $0.coll == f }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Recent copies").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10)
-            if EditorController.clips.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+            h("Recent copies")
+            if EditorController.clips.isEmpty { none }
+            grid {
                 ForEach(Array(EditorController.clips.enumerated()), id: \.offset) { _, c in
-                    Button { ed.paste(c); ed.fly = nil } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Group { if let im = c.image { Image(uiImage: im).resizable().scaledToFit() } else { Color.white } }
-                                .frame(height: 54).frame(maxWidth: .infinity).background(Color.white, in: RoundedRectangle(cornerRadius: 7))
-                            Text(c.t.ago).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    tile(c.image, c.t.ago) { ed.paste(c); ed.fly = nil }
+                        .contextMenu { Button("Save as snippet…", systemImage: "square.and.arrow.down") { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
+                }
+            }
+            h("Saved snippets").padding(.top, 14)
+            if colls.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) { ForEach(["all"] + colls, id: \.self) { c in chip(c == "all" ? "All" : c, f == c) { filter = c } } }
+                }.padding(.bottom, 8)
+            }
+            if shown.isEmpty { none }
+            grid {
+                ForEach(shown) { s in
+                    tile(store.thumb(s), s.name) { ed.paste(store.clip(s)); ed.fly = nil }
+                        .contextMenu {
+                            Button("Rename or move…", systemImage: "pencil") { ui.modal = .snippet(existing: s.id) }
+                            Button("Delete", systemImage: "trash", role: .destructive) { store.delete(s.id) }
                         }
-                        .padding(6).background(pal.field, in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain)
                 }
             }
         }
         .id(ed.rev)
+    }
+    var none: some View { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 4) }
+    func h(_ s: String) -> some View { Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+    func grid<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6, content: c)
+    }
+    func chip(_ l: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 32)
+                .foregroundStyle(on ? .white : pal.ink).background(on ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
+        }.buttonStyle(.plain)
+    }
+    func tile(_ im: UIImage?, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            VStack(alignment: .leading, spacing: 4) {
+                Group { if let im { Image(uiImage: im).resizable().scaledToFit() } else { Color.white } }
+                    .frame(height: 54).frame(maxWidth: .infinity).background(Color.white, in: RoundedRectangle(cornerRadius: 7))
+                Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }
+            .padding(6).background(pal.field, in: RoundedRectangle(cornerRadius: 12)).contentShape(RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
     }
 }
 

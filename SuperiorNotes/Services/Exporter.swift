@@ -71,3 +71,61 @@ enum Exporter {
         try? pdf(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: u, options: .atomic)
     }
 }
+
+/// The whole library (or one folder) as a .zip of PDFs, keeping the folder structure.
+enum ZipExport {
+    static func safe(_ s: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let t = s.components(separatedBy: bad).joined(separator: "-").trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "Untitled" : String(t.prefix(80))
+    }
+    /// Builds the zip off the main thread and returns its file URL.
+    @MainActor static func share(root: String?) {
+        UIState.shared.say("Exporting…")
+        Task { @MainActor in
+            if let u = await make(root: root) { UIState.shared.share = ShareItems(items: [u]) } else { UIState.shared.say("Couldn’t export") }
+        }
+    }
+    @MainActor static func make(root: String?) async -> URL? {
+        let lib = Library.shared
+        let base = safe(root.flatMap { lib.items[$0]?.name } ?? "Superior Notes")
+        // snapshot the tree on the main actor
+        struct Job { var path: String; var url: URL; var link: String?; var isDoc: Bool }
+        var jobs: [Job] = [], dirs: [String] = []
+        func walk(_ pid: String?, _ pre: String) {
+            var used = Set<String>()
+            func uniq(_ n: String) -> String { var x = n, j = 2; while used.contains(x.lowercased()) { x = "\(n) \(j)"; j += 1 }; used.insert(x.lowercased()); return x }
+            for k in lib.sorted(lib.kids(pid), by: "name") {
+                switch k.type {
+                case .folder, .group: let p = pre + uniq(safe(k.name)) + "/"; dirs.append(p); walk(k.id, p)
+                case .notebook, .pdf: jobs.append(Job(path: pre + uniq(safe(k.name)) + ".pdf", url: k.url, link: nil, isDoc: true))
+                case .link: jobs.append(Job(path: pre + uniq(safe(k.name)) + ".url", url: k.url, link: k.link, isDoc: false))
+                }
+            }
+        }
+        walk(root, "")
+        return await Task.detached(priority: .userInitiated) { () -> URL? in
+            let fm = FileManager.default
+            let tmp = fm.temporaryDirectory.appendingPathComponent("zip-\(UUID().uuidString)", isDirectory: true)
+            let top = tmp.appendingPathComponent(base, isDirectory: true)
+            try? fm.createDirectory(at: top, withIntermediateDirectories: true)
+            for d in dirs { try? fm.createDirectory(at: top.appendingPathComponent(d, isDirectory: true), withIntermediateDirectories: true) }
+            for j in jobs {
+                let dest = top.appendingPathComponent(j.path)
+                if j.isDoc {
+                    let nb = NotebookFile.load(j.url)
+                    try? Exporter.pdf(nb, pkg: j.url, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: dest)
+                } else if let l = j.link {
+                    try? "[InternetShortcut]\r\nURL=\(l)\r\n".write(to: dest, atomically: true, encoding: .utf8)
+                }
+            }
+            // iOS zips a folder when it's read "for uploading"
+            var out: URL?, err: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: top, options: .forUploading, error: &err) { zipped in
+                let final = tmp.appendingPathComponent(base + ".zip")
+                try? fm.copyItem(at: zipped, to: final); out = final
+            }
+            return out
+        }.value
+    }
+}

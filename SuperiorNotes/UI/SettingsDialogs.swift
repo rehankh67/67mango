@@ -93,6 +93,7 @@ struct SettingsDialog: View {
                 Check(label: "Circle to select", on: $set.t.loopSel)
                 Check(label: "Scribble to erase", on: $set.t.scribble)
                 Check(label: "Hold to snap shapes", on: $set.t.holdShape)
+                Check(label: "Snap highlights to PDF text", on: Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 }))
                 H3(s: "Finger gestures")
                 VStack(spacing: 8) {
                     PickRow(label: "One finger on the page", options: [("scroll", "Scrolls"), ("draw", "Draws (scroll with two)")], value: $set.t.g.finger)
@@ -114,6 +115,7 @@ struct SettingsDialog: View {
                         .padding(.horizontal, 14).padding(.vertical, 12).background(pal.field, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(pal.line))
                 }
                 Field(label: "Model") { Seg(options: [("claude-haiku-5-5", "Haiku"), ("claude-sonnet-5-5", "Sonnet"), ("claude-opus-5-5", "Opus")], value: $set.t.claudeModel) }
+                Field(label: "Library") { Button { ui.modal = nil; ZipExport.share(root: nil) } label: { Label("Export everything (.zip)", systemImage: "doc.zipper") }.buttonStyle(PillButton(small: true)) }
                 HStack { Spacer(); Button("Done") { set.apiKey = key; ui.modal = nil }.buttonStyle(PillButton(primary: true)) }.padding(.top, 20)
             }
         }

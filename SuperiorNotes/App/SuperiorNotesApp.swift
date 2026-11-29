@@ -38,6 +38,7 @@ final class UIState: ObservableObject {
     @Published var modal: ModalKind?
     @Published var toast: String?
     @Published var share: ShareItems?
+    var pendingClip: ClipData?
     weak var editor: EditorController?
     private var toastTask: Task<Void, Never>?
 
@@ -60,8 +61,10 @@ enum ModalKind: Identifiable {
     case settings
     case notebookSettings(String)
     case export(String, page: Int?)
+    case snippet(existing: String?)        // save / rename a snippet (the copy to save is UIState.pendingClip)
     var id: String {
         switch self {
+        case .snippet(let e): return "sn\(e ?? "")"
         case .newNotebook(let p): return "nb\(p ?? "")"
         case .folder(let t, let p, let e): return "f\(t)\(p ?? "")\(e ?? "")"
         case .link(let p): return "l\(p ?? "")"

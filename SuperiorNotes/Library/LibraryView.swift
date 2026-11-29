@@ -51,6 +51,8 @@ struct LibraryView: View {
                 }
             }
             .frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
+            // search, sort and settings share one glass group so they blend like system controls
+            GlassEffectContainer(spacing: 10) { HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(pal.mut)
                 TextField("Search", text: $lib.query).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -62,13 +64,14 @@ struct LibraryView: View {
                 Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
             } label: {
                 HStack(spacing: 6) { Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
-                    .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12)
+                    .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12, interactive: true)
             }
             .buttonStyle(.plain)
             Button { ui.modal = .settings } label: {
                 Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true)
             }
             .buttonStyle(.plain)
+            } }
             Menu {
                 Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: folder) }
                 Button("New group", systemImage: Icon.sf("group")) { ui.modal = .folder(type: .group, parent: folder, edit: nil) }
@@ -229,6 +232,7 @@ struct ItemMenu: View {
         Button("Rename", systemImage: Icon.sf("rename")) { ui.modal = .rename(item.id) }
         if item.type == .folder || item.type == .group {
             Button("Customize…", systemImage: Icon.sf("palette")) { ui.modal = .folder(type: item.type, parent: item.parent, edit: item.id) }
+            Button("Export as .zip", systemImage: "doc.zipper") { ZipExport.share(root: item.id) }
         }
         if item.type == .notebook || item.type == .pdf {
             Button("Print or export…", systemImage: Icon.sf("share")) { ui.modal = .export(item.id, page: nil) }
