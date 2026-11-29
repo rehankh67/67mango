@@ -214,10 +214,10 @@ final class EditorController: ObservableObject {
                 if let c = eraseBoxes[st.id] { b = c } else { b = Geo.bb(st); eraseBoxes[st.id] = b }
                 if sx < b[0] - rr || sx > b[2] + rr || sy < b[1] - rr || sy > b[3] + rr { out.append(st); continue }
                 if !Geo.hits(st, sx, sy, rr) { out.append(st); continue }
-                changed = true; grow(Geo.bb(st))
+                changed = true; grow(b)
                 if !prec { continue }
-                let rr = (r + st.w * 0.3) * (r + st.w * 0.3)
-                out += Geo.splitBy(st) { ($0 - sx) * ($0 - sx) + ($1 - sy) * ($1 - sy) < rr }.outs
+                let r2 = (r + st.w * 0.3) * (r + st.w * 0.3)
+                out += Geo.splitBy(st) { ($0 - sx) * ($0 - sx) + ($1 - sy) * ($1 - sy) < r2 }.outs
             }
             strokes = out
         }
