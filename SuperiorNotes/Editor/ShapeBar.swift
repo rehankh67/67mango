@@ -82,6 +82,7 @@ struct AxisPanel: View {
                     Toggle("Angles", isOn: $angles).toggleStyle(.button).onChange(of: angles) { apply() }
                     Toggle("π", isOn: $pia).toggleStyle(.button).onChange(of: pia) { apply() }
                 }
+                .font(.system(size: 14, weight: .semibold))
             } else {
                 row([("xmin", "x from"), ("xmax", "x to"), ("xstep", "x tick every")])
                 row([("ymin", "y from"), ("ymax", "y to"), ("ystep", "y tick every")])
@@ -89,8 +90,8 @@ struct AxisPanel: View {
                     Toggle("Arrows", isOn: $arrows).toggleStyle(.button).onChange(of: arrows) { apply() }
                     Toggle("Numbers", isOn: $labels).toggleStyle(.button).onChange(of: labels) { apply() }
                 }
+                .font(.system(size: 14, weight: .semibold))
             }
-            .font(.system(size: 14, weight: .semibold))
         }
         .padding(14)
         .frame(width: 330)
