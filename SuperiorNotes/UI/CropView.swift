@@ -20,7 +20,7 @@ struct CropView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let fit = AVMakeRect(aspectRatio: img.size, inside: CGRect(origin: .zero, size: geo.size).insetBy(dx: 24, dy: 24))
+                let fit = AVMakeRect(aspectRatio: img.size, insideRect: CGRect(origin: .zero, size: geo.size).insetBy(dx: 24, dy: 24))
                 let cr = CGRect(x: fit.minX + r.minX * fit.width, y: fit.minY + r.minY * fit.height, width: r.width * fit.width, height: r.height * fit.height)
                 ZStack(alignment: .topLeading) {
                     Image(uiImage: img).resizable().frame(width: fit.width, height: fit.height).offset(x: fit.minX, y: fit.minY)
