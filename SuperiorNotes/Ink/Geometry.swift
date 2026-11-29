@@ -9,7 +9,7 @@ enum Geo {
         let P = s.pts
         var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
         while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }
-        let h = s.w / 2
+        let h = s.w / 2 + (s.kind == "axes" && s.geo?.labels == true ? 18 : 0)
         return [a - h, c - h, d + h, e + h]
     }
 
@@ -57,7 +57,7 @@ enum Geo {
         var state: Bool? = nil
         func flush() {
             if run.count >= 6 {
-                var n = s; n.id = UID.make(); n.pts = run; n.closed = false; n.kind = nil; n.geo = nil; n.tl = nil
+                var n = s; n.id = UID.make(); n.pts = run; n.closed = false; n.kind = nil; n.geo = nil; n.tl = nil; n.raw = nil; n.orig = nil
                 if state == true { ins.append(n) } else { outs.append(n) }
             }
             run = []
@@ -156,6 +156,8 @@ enum Geo {
         var i = 0
         while i < n.pts.count { let r = f(n.pts[i], n.pts[i + 1]); n.pts[i] = r.0; n.pts[i + 1] = r.1; i += 3 }
         if scaleWidth { n.w = s.w * sc }
+        if let k = s.kind, let g = s.geo { n.geo = Shapes.xf(k, g, f, sc) }
+        if var r = s.raw { var j = 0; while j < r.count { let q = f(r[j], r[j + 1]); r[j] = q.0; r[j + 1] = q.1; j += 3 }; n.raw = r }
         Graphite.forget(n.id)
         return n
     }

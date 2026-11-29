@@ -1,7 +1,14 @@
 import SwiftUI
 
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        UserDefaults.standard.string(forKey: "SNSnap") != nil ? .landscape : .all
+    }
+}
+
 @main
 struct SuperiorNotesApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var lib = Library.shared
     @StateObject private var set = Settings.shared
     @StateObject private var ui = UIState.shared

@@ -9,6 +9,7 @@ struct DocHost: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @StateObject private var ed: EditorController
+    @State private var axisOpen = false
 
     init(item: Item) {
         self.item = item
@@ -31,6 +32,8 @@ struct DocHost: View {
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
                 if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed, axisOpen: $axisOpen).modifier(SelPlace(rect: r, size: geo.size)) }
+                if axisOpen, ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed, open: $axisOpen).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(16) }
             }
         }
         .onAppear {

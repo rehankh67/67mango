@@ -16,6 +16,8 @@ struct UndoOp {
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
 }
 
+struct ShapeSel: Equatable { var page: Int; var id: String }
+
 struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var t = Date() }
 
 /// The notebook being edited: data, undo, tools and everything the rail and canvas share.
@@ -36,6 +38,8 @@ final class EditorController: ObservableObject {
     @Published var textEditing: (page: Int, obj: PageObject)?
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
     @Published var aiScope: AIScope?
+    @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
+    @Published var shpRect: CGRect?
     @Published var aiBusy = false
     @Published var aiError: String?
     var undoS: [UndoOp] = []
@@ -86,7 +90,7 @@ final class EditorController: ObservableObject {
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String) {
         undoS.append(UndoOp(pages: befores, label: label, t: Date()))
-        if undoS.count > 300 { undoS.removeFirst() }
+        if undoS.count > 150 { undoS.removeFirst() }
         redoS = []
         undoN = undoS.count; redoN = 0
         changed()
@@ -204,6 +208,7 @@ final class EditorController: ObservableObject {
         canvas?.refresh(i)
     }
     func clearSel() { if let s = sel { sel = nil; canvas?.refresh(s.page) } }
+    var cp: Int { max(0, min(curPage, nb.pages.count - 1)) }
 
     var selStrokes: [Stroke] { guard let s = sel else { return [] }; return nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) } }
     var selObjects: [PageObject] { guard let s = sel else { return [] }; return nb.pages[s.page].images.filter { s.objects.contains($0.id) } }
@@ -252,7 +257,7 @@ final class EditorController: ObservableObject {
     func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
     func paste(_ c: ClipData? = nil, atView: Bool = true) {
         guard let data = c ?? Self.clips.first else { return }
-        let i = sel?.page ?? curPage
+        let i = sel?.page ?? cp
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)
         var dx = 24.0, dy = 24.0
@@ -283,6 +288,81 @@ final class EditorController: ObservableObject {
             if ink { PageRenderer.drawBackground(page: pg, nb: nb, pdf: pdf, ctx: ctx, k: k) }
             ObjectDraw.draw(pg.images.filter { s.objects.contains($0.id) }, pkg: pkg, ctx: ctx)
             StrokeDraw.drawInk(pg.strokes.filter { s.strokes.contains($0.id) }, ctx: ctx, k: k)
+        }
+    }
+
+    // MARK: shapes
+    func shapeCtx(_ i: Int, _ P: [Double], free: Bool) -> Shapes.Ctx {
+        let b = Geo.ptsBox(P)
+        let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        let pg = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
+        let on = t.gridsnap && !free
+        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: ax, free: free)
+    }
+    func axesAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
+        nb.pages[i].strokes.last { s in
+            guard s.kind == "axes", let g = s.geo else { return false }
+            let b = Shapes.box("axes", g)
+            return x >= b[0] - 14 && x <= b[2] + 14 && y >= b[1] - 14 && y <= b[3] + 14
+        }
+    }
+    func gridFor(_ i: Int, _ s: Stroke) -> Shapes.Grid? {
+        guard t.gridsnap, s.geo?.free != true, let k = s.kind, let g = s.geo else { return nil }
+        let b = Shapes.box(k, g)
+        if k != "axes", let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), let ag = ax.geo { return Shapes.axisGrid(ag) }
+        return Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
+    }
+    var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
+
+    /// Finger tap (or right-click) on a stroke opens it for shape editing.
+    func tapStroke(_ i: Int, _ x: Double, _ y: Double) -> Bool {
+        let st = nb.pages[i].strokes
+        guard let hit = st.last(where: { Geo.hits($0, x, y, 14 + $0.w / 2) }) else { if shp != nil { closeShape() }; return false }
+        clearSel()
+        shp = ShapeSel(page: i, id: hit.id)
+        canvas?.refreshShape()
+        return true
+    }
+    func closeShape() { shp = nil; canvas?.refreshShape() }
+
+    /// Replaces a shape (live while dragging a handle; `commit` records undo).
+    var shapeBefore: (Int, [Stroke], [PageObject])?
+    func applyShape(_ nw: Stroke, commit: Bool, label: String = "Shape edited") {
+        guard let sh = shp else { return }
+        let i = sh.page
+        if shapeBefore == nil { shapeBefore = snap(i) }
+        nb.pages[i].strokes = nb.pages[i].strokes.map { $0.id == nw.id ? nw : $0 }
+        canvas?.refresh(i)
+        if commit, let b = shapeBefore { push(i, b, label); shapeBefore = nil }
+        canvas?.refreshShape()
+    }
+    func shapeAction(_ a: String) {
+        guard let s = shpStroke, let sh = shp else { return }
+        switch a {
+        case "x": closeShape()
+        case "del":
+            let before = snap(sh.page)
+            nb.pages[sh.page].strokes.removeAll { $0.id == s.id }
+            push(sh.page, before, "Deleted shape"); closeShape(); canvas?.refresh(sh.page)
+        case "lockg":
+            var g = s.geo ?? ShapeGeo(); g.free = !(g.free == true)
+            var n = s; n.geo = g
+            applyShape(n, commit: true, label: g.free == true ? "Unlocked from grid" : "Locked to grid")
+        case "lockr":
+            guard var g = s.geo, let k = s.kind else { return }
+            g.ratio = !(g.ratio == true)
+            if g.ratio == true {
+                if k == "ellipse" { let r = max(g.rx!, g.ry!); g.rx = r; g.ry = r }
+                else if k == "rect" { let sd = max(g.x1! - g.x0!, g.y1! - g.y0!); g.x1 = g.x0! + sd; g.y1 = g.y0! + sd }
+            }
+            applyShape(Shapes.withGeo(s, g), commit: true, label: g.ratio == true ? "Locked ratio" : "Unlocked ratio")
+        case "orig":
+            guard let o = s.orig, let raw = s.raw else { return }
+            var base = s; base.pts = raw; base.kind = nil
+            let ctx = shapeCtx(sh.page, raw, free: false)
+            if let r = Shapes.recognize(raw, force: true, ctx: ctx, xshapes: true), r.0 == o { applyShape(Shapes.make(base, r.0, r.1), commit: true, label: "Back to \(o)") }
+        default:
+            applyShape(Shapes.convert(s, to: a), commit: true, label: a == "free" ? "Back to freehand" : "Converted to \(a == "rect" ? "rectangle" : a)")
         }
     }
 
@@ -363,7 +443,7 @@ final class EditorController: ObservableObject {
     // MARK: objects
     func addImage(_ img: UIImage) {
         guard let name = NotebookFile.storeImage(pkg, img) else { return }
-        let i = curPage, H = nb.pages[i].height
+        let i = cp, H = nb.pages[i].height
         var w = min(Double(Ink.PW) * 0.6, Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
         if h > H * 0.6 { h = H * 0.6; w = h * Double(img.size.width / img.size.height) }
         let cy = canvas?.visibleCenter(page: i).y ?? H / 2

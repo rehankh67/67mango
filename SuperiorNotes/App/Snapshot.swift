@@ -43,6 +43,14 @@ enum Snapshot {
                             let ids = Set(ed.nb.pages[0].strokes.prefix(3).map(\.id))
                             ed.select(0, ids, [])
                         case "export": ui.modal = .export(sc.id, page: 0)
+                        case "stress": StressTest.run(ed)
+                        case "shape":
+                            var st = Stroke(); st.pts = [200, 500, 0.5, 200, 760, 0.5, 560, 760, 0.5]
+                            if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
+                                let sh = Shapes.make(st, r.0, r.1); ed.commit(sh, page: 0); ed.shp = ShapeSel(page: 0, id: sh.id); ed.canvas?.refreshShape()
+                            }
+                            var el = Stroke(); el.pts = (0...40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [620 + 80 * cos(a), 300 + 60 * sin(a), 0.5] }
+                            if let r = Shapes.recognize(el.pts, force: false, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) { ed.commit(Shapes.make(el, r.0, r.1), page: 0) }
                         default: Settings.shared.t.tool = "pen"
                         }
                     }

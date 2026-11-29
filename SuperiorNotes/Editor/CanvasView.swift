@@ -52,6 +52,8 @@ final class LiveLayer: UIView {
     var hover: (CGPoint, CGFloat, String)?
     var marks: [TutorMark] = []
     var notes: [AIDraw] = []
+    var handles: [CGPoint] = []          // shape handles, already offset, in page units
+    var handleColor = UIColor.white
 
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
@@ -91,6 +93,13 @@ final class LiveLayer: UIView {
             let hc = CGPoint(x: r.maxX + 10 / k, y: r.maxY + 10 / k), hr = 7.5 / k
             ctx.setFillColor(UIColor(hex: "#1c1c1f").cgColor); ctx.fillEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
             ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
+        }
+        for h in handles {
+            let r = 7.5 / k
+            let c = CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)
+            ctx.setFillColor(handleColor.cgColor); ctx.fillEllipse(in: c)
+            ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: c)
+            ctx.setStrokeColor(UIColor(white: 0, alpha: 0.55).cgColor); ctx.setLineWidth(1 / k); ctx.strokeEllipse(in: c.insetBy(dx: -2 / k, dy: -2 / k))
         }
         if let hv = hover {
             let (p, r, c) = hv
@@ -178,7 +187,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case erase(page: Int)
         case lasso(page: Int, poly: [Double])
         case move(base: Selection, strokes: [Stroke], objs: [PageObject], start: CGPoint, resize: Bool)
+        case handle(page: Int, base: Stroke, key: String, ux: Double, uy: Double)
     }
+    var anchor = CGPoint.zero
+    var snapped: String?
+    var holdT: DispatchWorkItem?
+    var forceT: DispatchWorkItem?
+    static let OFF: CGFloat = 18
     var cur: Cur?
     var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
 
@@ -236,6 +251,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: building and layout
     func rebuild() {
         guard let c = ctrl else { return }
+        if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
+        c.shp = nil
         pages.forEach { $0.removeFromSuperview() }
         pages = c.nb.pages.enumerated().map { i, p in
             PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil), pkg: c.pkg, pdf: c.pdf))
@@ -332,7 +349,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel(); refreshShape() }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { updateLiveScale() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
@@ -349,6 +366,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let p = isDragging && over > 0 ? over : 0
         if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
         refreshSel()
+        if c.shp != nil { refreshShape() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
@@ -426,8 +444,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         return nil
     }
 
+    func handleHit(_ t: UITouch) -> (Int, String, Double, Double)? {
+        guard let c = ctrl, let sh = c.shp, sh.page < pages.count, let s = c.shpStroke, let k = s.kind, let g = s.geo else { return nil }
+        let pv = pages[sh.page], kk = pv.bounds.width / Ink.PW, p = t.location(in: pv)
+        for h in Shapes.handles(k, g) {
+            let hx = CGFloat(h.1) * kk + CGFloat(h.3) * Self.OFF, hy = CGFloat(h.2) * kk + CGFloat(h.4) * Self.OFF
+            if hypot(p.x - hx, p.y - hy) < 24 { return (sh.page, h.0, h.3, h.4) }
+        }
+        return nil
+    }
+
     func accepts(_ t: UITouch) -> Bool {
-        if selHit(t) != nil { return true }
+        if selHit(t) != nil || handleHit(t) != nil { return true }
         if t.type == .pencil { return true }
         if t.type == .direct { return Settings.shared.t.g.finger == "draw" }
         return false
@@ -454,6 +482,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func inkBegan(_ t: UITouch, _ e: UIEvent) {
         guard let c = ctrl else { return }
         let pt = t.location(in: content)
+        snapped = nil
+        if let h = handleHit(t), let base = c.shpStroke {
+            cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3)
+            return
+        }
+        if c.shp != nil { c.closeShape() }
         if let sh = selHit(t), sh.0, let s = c.sel {
             let resize = sh.1
             cur = .move(base: s, strokes: c.selStrokes, objs: c.selObjects, start: t.location(in: pages[s.page]), resize: resize)
@@ -488,14 +522,53 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
             }
             cur = .ink(page: i, stroke: s)
+            anchor = p
             pages[i].live.stroke = s; pages[i].live.setNeedsDisplay()
+            armHold()
         }
+    }
+
+    // MARK: hold to snap a shape
+    func armHold() {
+        holdT?.cancel(); forceT?.cancel()
+        guard let c = ctrl, c.t.holdShape, c.t.tool != "pencil", snapped == nil else { return }
+        let h = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if !self.snapShape(force: false) {
+                let f = DispatchWorkItem { [weak self] in _ = self?.snapShape(force: true) }
+                self.forceT = f
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: f)
+            }
+        }
+        holdT = h
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.48, execute: h)
+    }
+
+    @discardableResult
+    func snapShape(force: Bool) -> Bool {
+        guard let c = ctrl, case .ink(let i, let s)? = cur, snapped == nil else { return true }
+        let ctx = c.shapeCtx(i, s.pts, free: false)
+        guard let r = Shapes.recognize(s.pts, force: force, ctx: ctx, xshapes: c.t.xshapes) else { return false }
+        let ns = Shapes.make(s, r.0, r.1)
+        snapped = r.0
+        cur = .ink(page: i, stroke: ns)
+        pages[i].live.stroke = ns; pages[i].live.predicted = []; pages[i].live.setNeedsDisplay()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        return true
     }
 
     func inkMoved(_ t: UITouch, _ e: UIEvent) {
         guard let c = ctrl, let cu = cur else { return }
         let all = e.coalescedTouches(for: t) ?? [t]
         switch cu {
+        case .ink(let i, var s) where snapped != nil:
+            if snapped == "line", let g = s.geo {
+                let pv = pages[i], k = pv.bounds.width / Ink.PW, lp = t.location(in: pv)
+                let gr = c.shapeCtx(i, s.raw ?? s.pts, free: false).gr
+                s = Shapes.withGeo(s, Shapes.fitLine((g.x0!, g.y0!), (Double(lp.x / k), Double(lp.y / k)), gr, free: false))
+                cur = .ink(page: i, stroke: s)
+                pv.live.stroke = s; pv.live.setNeedsDisplay()
+            }
         case .ink(let i, var s):
             let pv = pages[i]
             let k = pv.bounds.width / Ink.PW
@@ -515,6 +588,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 pred = [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
             cur = .ink(page: i, stroke: s)
+            if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 {
+                anchor = last; armHold()
+            }
             pv.live.stroke = s; pv.live.predicted = pred
             let w = CGFloat(max(s.w * 1.6, 30))
             if s.tool == "pencil" || s.tool == "hl" || !pred.isEmpty || dirty.isNull { pv.live.setNeedsDisplay() }
@@ -545,15 +621,35 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             } else {
                 c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: false)
             }
+        case .handle(let i, let base, let key, let ux, let uy):
+            let pv = pages[i], k = pv.bounds.width / Ink.PW, p = t.location(in: pv)
+            let x = Double((p.x - CGFloat(ux) * Self.OFF) / k), y = Double((p.y - CGFloat(uy) * Self.OFF) / k)
+            let cur = c.shpStroke ?? base
+            c.applyShape(Shapes.withGeo(cur, Shapes.moveHandle(cur, key, x, y, gr: c.gridFor(i, cur))), commit: false)
         }
     }
 
     func estimatedUpdate(_ touches: Set<UITouch>) {}
 
     func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
+        holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, let cu = cur else { return }
         cur = nil
+        let wasSnapped = snapped
+        snapped = nil
         switch cu {
+        case .handle:
+            if let s = c.shpStroke { c.applyShape(s, commit: true) }
+        case .ink(let i, let s) where wasSnapped != nil:
+            pages[i].live.stroke = nil; pages[i].live.predicted = []
+            if cancelled { pages[i].live.setNeedsDisplay(); return }
+            pages[i].live.committed.append(s)
+            c.commit(s, page: i)
+            if c.t.autoHandles { c.shp = ShapeSel(page: i, id: s.id); refreshShape() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                guard let self, i < self.pages.count else { return }
+                self.pages[i].live.committed.removeAll { $0.id == s.id }; self.pages[i].live.setNeedsDisplay()
+            }
         case .ink(let i, let s):
             let pv = pages[i]
             pv.live.predicted = []
@@ -615,7 +711,25 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if c.sel != nil { c.clearSel(); return }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
-        if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)) }
+        if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
+        _ = c.tapStroke(i, Double(p.x), Double(p.y))
+    }
+
+    /// Shape handles and the shape bar position.
+    func refreshShape() {
+        guard let c = ctrl else { return }
+        for p in pages where !p.live.handles.isEmpty { p.live.handles = []; p.live.setNeedsDisplay() }
+        guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { if c.shpRect != nil { c.shpRect = nil }; return }
+        let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
+        if let kind = s.kind, let g = s.geo {
+            pv.live.handles = Shapes.handles(kind, g).map { CGPoint(x: CGFloat($0.1) + CGFloat($0.3) * Self.OFF / k, y: CGFloat($0.2) + CGFloat($0.4) * Self.OFF / k) }
+            pv.live.handleColor = Hex.lum(s.color) < 0.5 ? .white : UIColor(hex: "#1c1c1f")
+        }
+        pv.live.setNeedsDisplay()
+        let b = Geo.bb(s)
+        let r = CGRect(x: CGFloat(b[0]) * k, y: CGFloat(b[1]) * k, width: CGFloat(b[2] - b[0]) * k, height: CGFloat(b[3] - b[1]) * k)
+        let vis = pv.convert(r, to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
+        if c.shpRect != vis { c.shpRect = vis }
     }
     var fingerLasso: (Int, [Double])?
     @objc func hold(_ g: UILongPressGestureRecognizer) {

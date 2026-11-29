@@ -1,0 +1,74 @@
+import UIKit
+
+/// CI-only: hammers the editor's ink, eraser, lasso, shapes, undo and page code with random input,
+/// renders every page, and reports. If anything crashes, the simulator screenshot shows it.
+@MainActor
+enum StressTest {
+    static func run(_ ed: EditorController) {
+        var rng = SystemRandomNumberGenerator()
+        func r(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b, using: &rng) }
+        func stroke(tool: String) -> Stroke {
+            var s = Stroke(); s.tool = tool
+            s.color = Ink.penColors.randomElement()!; s.w = r(0.6, 8)
+            if tool == "hl" { s.w = r(6, 40); s.cap = Bool.random() ? "flat" : "round" }
+            if tool == "pencil" { s.grade = Graphite.order.randomElement(); s.seed = Int.random(in: 1..<99999); s.tip = Bool.random() ? "sharp" : "blunt" }
+            if tool == "pen" && Int.random(in: 0..<4) == 0 { s.dash = Bool.random() ? "dash" : "dot" }
+            var x = r(40, 760), y = r(40, 1000)
+            let n = Int.random(in: 1..<160)
+            for _ in 0..<n { x = Geo.clamp(x + r(-14, 14), 0, 800); y = Geo.clamp(y + r(-14, 14), 0, 1035); s.pts += [x, y, r(0.05, 1)] }
+            if tool == "pencil" { s.tl = (0..<n).map { _ in r(0.3, 1.5) } }
+            return s
+        }
+        var ops = 0
+        let t0 = Date()
+        for round in 0..<1500 {
+            let i = Int.random(in: 0..<ed.nb.pages.count)
+            switch Int.random(in: 0..<20) {
+            case 0...8: ed.commit(stroke(tool: ["pen", "pen", "pencil", "hl"].randomElement()!), page: i)
+            case 9:
+                ed.set.t.er.mode = Bool.random() ? "stroke" : "precision"; ed.set.t.er.r = r(3, 60)
+                ed.eraseBegin(); for _ in 0..<20 { ed.eraseAt(i, r(0, 800), r(0, 1035)) }; ed.eraseEnd()
+            case 10:
+                ed.set.t.sel = Bool.random() ? "stroke" : "precision"
+                let cx = r(100, 700), cy = r(100, 900), rad = r(20, 300)
+                let poly = (0..<40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [cx + rad * cos(a), cy + rad * sin(a)] }
+                ed.finishLasso(poly, page: i)
+                if let s = ed.sel {
+                    let ss = ed.selStrokes, os = ed.selObjects
+                    ed.transformSel(dx: r(-50, 50), dy: r(-50, 50), scale: r(0.3, 2.5), from: s, baseStrokes: ss, baseObjs: os, done: true)
+                    switch Int.random(in: 0..<5) { case 0: ed.copy(quiet: true); ed.paste(); case 1: ed.dup(); case 2: ed.delSel(); case 3: ed.cut(); default: ed.clearSel() }
+                }
+            case 11: ed.undo()
+            case 12: ed.redo()
+            case 13:
+                let s = stroke(tool: "pen")
+                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: true) { ed.commit(Shapes.make(s, res.0, res.1), page: i) }
+            case 14:
+                var s = Stroke(); s.pts = [100, 100, 0.5, 100, 400, 0.5, 500, 400, 0.5]
+                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) { ed.commit(Shapes.make(s, res.0, res.1), page: i) }
+            case 15: if ed.nb.pages.count < 6 { ed.addPage(after: i) } else { ed.deletePage(i) }
+            case 16: if ed.nb.pages.count < 6 { ed.dupPage(i) }
+            case 17: _ = ed.scribbleErase(stroke(tool: "pen").pts, page: i)
+            case 18:
+                if let s = ed.nb.pages[i].strokes.last(where: { $0.kind != nil }) {
+                    ed.shp = ShapeSel(page: i, id: s.id)
+                    for a in ["ellipse", "rect", "line", "lockg", "lockr", "free", "orig", "tri"].shuffled().prefix(3) { ed.shapeAction(a) }
+                    if let cur = ed.shpStroke, let k = cur.kind, let g = cur.geo, let h = Shapes.handles(k, g).randomElement() {
+                        ed.applyShape(Shapes.withGeo(cur, Shapes.moveHandle(cur, h.0, r(0, 800), r(0, 1000), gr: ed.gridFor(i, cur))), commit: true)
+                    }
+                    ed.closeShape()
+                }
+            default: ed.addBookmark(page: i, y: r(0, 1000))
+            }
+            ops += 1
+            if round % 250 == 0 {
+                for p in ed.nb.pages { _ = PageRenderer.image(page: p, nb: ed.nb, pkg: ed.pkg, width: 400) }
+            }
+        }
+        _ = Exporter.pdf(ed.nb, pkg: ed.pkg, pages: Array(ed.nb.pages.indices), o: ExportOptions())
+        ed.flush()
+        ed.canvas?.rebuild()
+        let n = ed.nb.pages.reduce(0) { $0 + $1.strokes.count }
+        UIState.shared.say("Stress OK: \(ops) ops, \(n) strokes, \(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
+    }
+}

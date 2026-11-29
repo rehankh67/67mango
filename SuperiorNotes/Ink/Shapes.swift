@@ -1,7 +1,403 @@
 import UIKit
 
-/// Extra drawing for snapped shapes (graph axes labels, polar grids). Filled in by the shapes engine.
+/// Hold-to-snap shapes, ported from the prototype: recognise a held stroke as a line, ellipse,
+/// rectangle, sine wave, graph axes (an L) or polygon, snapped to the paper grid.
+enum Shapes {
+    struct Grid { var gx: Double; var gy: Double; var ox: Double; var oy: Double }
+    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool }
+
+    static func grid(_ paper: String) -> Grid? { Paper.grid(paper).map { Grid(gx: $0.gx, gy: $0.gy, ox: $0.ox, oy: $0.oy) } }
+
+    static func snapG(_ x: Double, _ y: Double, _ gr: Grid?) -> (Double, Double) {
+        guard let gr else { return (x, y) }
+        let sx = gr.ox + ((x - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((y - gr.oy) / gr.gy).rounded() * gr.gy
+        return (abs(sx - x) < gr.gx * 0.45 ? sx : x, abs(sy - y) < gr.gy * 0.45 ? sy : y)
+    }
+    static func snapAng(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> (Double, Double) {
+        let a = atan2(y1 - y0, x1 - x0) * 180 / .pi, L = hypot(x1 - x0, y1 - y0)
+        for t in [-180.0, -135, -90, -45, 0, 45, 90, 135, 180] where abs(a - t) < 6 { let r = t * .pi / 180; return (x0 + L * cos(r), y0 + L * sin(r)) }
+        return (x1, y1)
+    }
+    static func fitLine(_ a: (Double, Double), _ b: (Double, Double), _ gr: Grid?, free: Bool) -> ShapeGeo {
+        let e = free ? b : snapAng(a.0, a.1, b.0, b.1)
+        let s0 = free ? a : snapG(a.0, a.1, gr), s1 = free ? e : snapG(e.0, e.1, gr)
+        var g = ShapeGeo(); g.x0 = s0.0; g.y0 = s0.1; g.x1 = s1.0; g.y1 = s1.1; return g
+    }
+    static func rdp(_ pts: [(Double, Double)], _ eps: Double) -> [(Double, Double)] {
+        guard pts.count >= 3 else { return pts }
+        let a = pts[0], b = pts[pts.count - 1], dx = b.0 - a.0, dy = b.1 - a.1, L = max(hypot(dx, dy), 1e-9)
+        var md = 0.0, mi = 0
+        for i in 1..<(pts.count - 1) { let d = abs(dy * pts[i].0 - dx * pts[i].1 + b.0 * a.1 - b.1 * a.0) / L; if d > md { md = d; mi = i } }
+        if md > eps { let l = rdp(Array(pts[0...mi]), eps), r = rdp(Array(pts[mi...]), eps); return Array(l.dropLast()) + r }
+        return [a, b]
+    }
+
+    // MARK: axes maths
+    struct AxMap { let g: ShapeGeo
+        var sx: Double { (g.xe! - g.ox!) / ((g.xmax! - g.xmin!) == 0 ? 1 : (g.xmax! - g.xmin!)) }
+        var sy: Double { (g.ye! - g.oy!) / ((g.ymax! - g.ymin!) == 0 ? 1 : (g.ymax! - g.ymin!)) }
+        func X(_ v: Double) -> Double { g.ox! + (v - g.xmin!) * sx }
+        func Y(_ v: Double) -> Double { g.oy! + (v - g.ymin!) * sy }
+    }
+    static func tickVals(_ mn: Double, _ mx: Double, _ step: Double) -> [Double] {
+        guard step > 0 else { return [] }
+        let a = Int(ceil(mn / step - 1e-9)), b = Int(floor(mx / step + 1e-9))
+        guard b - a <= 400, b >= a else { return [] }
+        return (a...b).map { (Double($0) * step * 1e6).rounded() / 1e6 }
+    }
+    static func at0(_ g: ShapeGeo) -> (ya: Double, xa: Double) {
+        ((g.ymin! < 0 && g.ymax! > 0) ? 0 : g.ymin!, (g.xmin! < 0 && g.xmax! > 0) ? 0 : g.xmin!)
+    }
+    static func normAxes(_ g: inout ShapeGeo) {
+        if g.xmin == nil {
+            let t = 32.0
+            g.xmin = 0; g.ymin = 0; g.xmax = max(1, (abs(g.xe! - g.ox!) / t).rounded()); g.ymax = max(1, (abs(g.ye! - g.oy!) / t).rounded())
+            g.xstep = 1; g.ystep = 1; g.arrows = true; g.labels = true
+        }
+        if g.gid == nil { g.gid = UID.make() }
+    }
+
+    static func genAxes(_ g0: ShapeGeo, _ p: Double) -> [Double] {
+        var g = g0; normAxes(&g)
+        var o: [Double] = []
+        func M(_ x: Double, _ y: Double) { o += [x, y, -1] }
+        func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
+        let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
+        func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let bx = tx - 9 * dx, by = ty - 9 * dy; M(bx - 5 * dy, by + 5 * dx); Lt(tx, ty); Lt(bx + 5 * dy, by - 5 * dx) }
+        M(m.X(g.xmin!), yA); Lt(m.X(g.xmax!), yA); M(xA, m.Y(g.ymin!)); Lt(xA, m.Y(g.ymax!))
+        if g.arrows == true {
+            let sx: Double = m.sx >= 0 ? 1 : -1, sy: Double = m.sy < 0 ? -1 : 1
+            arrow(m.X(g.xmax!), yA, sx, 0); arrow(xA, m.Y(g.ymax!), 0, sy)
+            if g.xmin! < 0 { arrow(m.X(g.xmin!), yA, -sx, 0) }
+            if g.ymin! < 0 { arrow(xA, m.Y(g.ymin!), 0, -sy) }
+        }
+        for v in tickVals(g.xmin!, g.xmax!, g.xstep ?? 1) where abs(v - z.xa) > 1e-9 {
+            let x = m.X(v); if abs(x - m.X(g.xmax!)) < 10 && g.arrows == true { continue }; M(x, yA - 4); Lt(x, yA + 4)
+        }
+        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where abs(v - z.ya) > 1e-9 {
+            let y = m.Y(v); if abs(y - m.Y(g.ymax!)) < 10 && g.arrows == true { continue }; M(xA - 4, y); Lt(xA + 4, y)
+        }
+        return o
+    }
+
+    static func axisLabels(_ s: Stroke, ctx: CGContext) {
+        guard var g = s.geo, g.labels == true else { return }
+        normAxes(&g)
+        let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
+        func fmt(_ v: Double) -> String { let r = (v * 1000).rounded() / 1000; return r == r.rounded() ? String(Int(r)) : String(r) }
+        let font = UIFont.systemFont(ofSize: 11), col = UIColor(hex: s.color)
+        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
+        UIGraphicsPushContext(ctx)
+        let xs = tickVals(g.xmin!, g.xmax!, g.xstep ?? 1), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
+        let ex = max(1, Int(ceil(Double(xs.count) / 12))), ey = max(1, Int(ceil(Double(ys.count) / 12)))
+        for (j, v) in xs.enumerated() where j % ex == 0 && abs(v - z.xa) > 1e-9 {
+            let t = fmt(v) as NSString, sz = t.size(withAttributes: a)
+            t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: yA + (m.sy < 0 ? 7 : -18)), withAttributes: a)
+        }
+        for (j, v) in ys.enumerated() where j % ey == 0 && abs(v - z.ya) > 1e-9 {
+            let t = fmt(v) as NSString, sz = t.size(withAttributes: a)
+            t.draw(at: CGPoint(x: xA - 7 - sz.width, y: m.Y(v) - sz.height / 2), withAttributes: a)
+        }
+        if abs(z.xa) < 1e-9 && abs(z.ya) < 1e-9 {
+            let t = "0" as NSString, sz = t.size(withAttributes: a)
+            t.draw(at: CGPoint(x: xA - 5 - sz.width, y: yA + 5), withAttributes: a)
+        }
+        UIGraphicsPopContext()
+    }
+    static func axisGrid(_ g0: ShapeGeo) -> Grid {
+        var g = g0; normAxes(&g)
+        let m = AxMap(g: g)
+        return Grid(gx: abs(m.sx * (g.xstep ?? 1)), gy: abs(m.sy * (g.ystep ?? 1)), ox: g.ox!, oy: g.oy!)
+    }
+
+    // MARK: building shapes
+    static func box(_ k: String, _ g: ShapeGeo) -> [Double] {
+        switch k {
+        case "line": return [min(g.x0!, g.x1!), min(g.y0!, g.y1!), max(g.x0!, g.x1!), max(g.y0!, g.y1!)]
+        case "ellipse": return [g.cx! - g.rx!, g.cy! - g.ry!, g.cx! + g.rx!, g.cy! + g.ry!]
+        case "rect": return [g.x0!, g.y0!, g.x1!, g.y1!]
+        case "sine": return [min(g.x0!, g.x1!), g.c! - g.A!, max(g.x0!, g.x1!), g.c! + g.A!]
+        case "axes": return [min(g.ox!, g.xe!), min(g.oy!, g.ye!), max(g.ox!, g.xe!), max(g.oy!, g.ye!)]
+        default:
+            if let v = g.v, !v.isEmpty { return [v.map { $0[0] }.min()!, v.map { $0[1] }.min()!, v.map { $0[0] }.max()!, v.map { $0[1] }.max()!] }
+            return [0, 0, 0, 0]
+        }
+    }
+
+    static func gen(_ k: String, _ g: ShapeGeo, _ p: Double) -> [Double] {
+        var o: [Double] = []
+        func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
+        switch k {
+        case "line": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y1!)
+        case "ellipse": for i in 0...96 { let t = Double(i) / 96 * 2 * .pi; Lt(g.cx! + g.rx! * cos(t), g.cy! + g.ry! * sin(t)) }
+        case "rect": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y0!); Lt(g.x1!, g.y1!); Lt(g.x0!, g.y1!); Lt(g.x0!, g.y0!)
+        case "sine":
+            let n = max(12, Int(ceil(abs(g.x1! - g.x0!) / 2.5)))
+            for i in 0...n { let x = g.x0! + (g.x1! - g.x0!) * Double(i) / Double(n); Lt(x, g.c! + (g.dir ?? 1) * g.A! * sin(2 * .pi * (x - g.xz!) / g.lam!)) }
+        case "poly": for v in g.v ?? [] { Lt(v[0], v[1]) }; if g.closed == true, let f = g.v?.first { Lt(f[0], f[1]) }
+        case "axes": return genAxes(g, p)
+        default: break
+        }
+        return o
+    }
+
+    static func make(_ base: Stroke, _ k: String, _ g: ShapeGeo) -> Stroke {
+        var s = base
+        let p = StrokeDraw.avgP(base)
+        var gg = g
+        if k == "axes" { normAxes(&gg) }
+        s.kind = k; s.geo = gg; s.shape = true; s.closed = false; s.pts = gen(k, gg, p)
+        if s.raw == nil { s.raw = base.pts }
+        if s.orig == nil { s.orig = k }
+        s.dash = base.dash
+        Graphite.forget(s.id)
+        return s
+    }
+
+    static func withGeo(_ s: Stroke, _ g: ShapeGeo) -> Stroke {
+        var n = s; n.geo = g; n.pts = gen(s.kind ?? "", g, StrokeDraw.avgP(s)); return n
+    }
+
+    static func xf(_ k: String, _ g0: ShapeGeo, _ f: (Double, Double) -> (Double, Double), _ sc: Double) -> ShapeGeo {
+        var g = g0
+        switch k {
+        case "line": let a = f(g.x0!, g.y0!), b = f(g.x1!, g.y1!); g.x0 = a.0; g.y0 = a.1; g.x1 = b.0; g.y1 = b.1
+        case "rect": let a = f(g.x0!, g.y0!), b = f(g.x1!, g.y1!); g.x0 = min(a.0, b.0); g.y0 = min(a.1, b.1); g.x1 = max(a.0, b.0); g.y1 = max(a.1, b.1)
+        case "ellipse": let a = f(g.cx!, g.cy!); g.cx = a.0; g.cy = a.1; g.rx = g.rx! * sc; g.ry = g.ry! * sc
+        case "sine": let a = f(g.x0!, g.c!), b = f(g.x1!, g.c!), z = f(g.xz!, g.c!); g.x0 = a.0; g.x1 = b.0; g.xz = z.0; g.c = z.1; g.A = g.A! * sc; g.lam = g.lam! * sc
+        case "axes": let o = f(g.ox!, g.oy!), xe = f(g.xe!, g.oy!), ye = f(g.ox!, g.ye!); g.ox = o.0; g.oy = o.1; g.xe = xe.0; g.ye = ye.1
+        default: if let v = g.v { g.v = v.map { let r = f($0[0], $0[1]); return [r.0, r.1] } }
+        }
+        return g
+    }
+
+    // MARK: recognition (prototype `recognize`)
+    static func recognize(_ P: [Double], force: Bool, ctx: Ctx, xshapes: Bool) -> (String, ShapeGeo)? {
+        var pts: [(Double, Double)] = []
+        var i = 0
+        while i < P.count { if P[i + 2] >= 0 { pts.append((P[i], P[i + 1])) }; i += 3 }
+        let n = pts.count
+        guard n >= 4 else { return nil }
+        var L = 0.0
+        for j in 1..<n { L += hypot(pts[j].0 - pts[j - 1].0, pts[j].1 - pts[j - 1].1) }
+        guard L >= 20 else { return nil }
+        let a = pts[0], b = pts[n - 1], D = hypot(b.0 - a.0, b.1 - a.1), gr = ctx.gr
+        let xs = pts.map(\.0), ys = pts.map(\.1)
+        let mnx = xs.min()!, mxx = xs.max()!, mny = ys.min()!, mxy = ys.max()!
+        let bw = mxx - mnx, bh = mxy - mny, diag = max(hypot(bw, bh), 1), cx = mnx + bw / 2, cy = mny + bh / 2, rx = max(bw / 2, 1), ry = max(bh / 2, 1)
+        let closed = D < 0.3 * diag
+        struct C { var k: String; var e: Double; var ok: Bool; var fok: Bool; var g: ShapeGeo? = nil }
+        var cs: [C] = []
+        do {
+            var m = 0.0
+            let dx = b.0 - a.0, dy = b.1 - a.1, LL = D > 0 ? D : 1
+            for p in pts { m = max(m, abs(dy * p.0 - dx * p.1 + b.0 * a.1 - b.1 * a.0) / LL) }
+            let e = m / LL
+            cs.append(C(k: "line", e: e, ok: e < 0.07 && D / L > 0.85, fok: D > 12))
+        }
+        do {
+            var bins = [Int](repeating: 0, count: 16), s = 0.0
+            for (x, y) in pts {
+                let u = (x - cx) / rx, v = (y - cy) / ry
+                s += abs(hypot(u, v) - 1)
+                bins[Int((atan2(v, u) + .pi) / (2 * .pi) * 16) % 16] = 1
+            }
+            let cov = Double(bins.reduce(0, +)) / 16, e = s / Double(n)
+            cs.append(C(k: "ellipse", e: e, ok: e < 0.14 && cov >= 0.9 && (closed || cov == 1), fok: cov >= 0.6))
+        }
+        do {
+            let m = max(min(bw, bh), 1)
+            var sides = [0, 0, 0, 0], s = 0.0
+            for (x, y) in pts {
+                let d = [x - mnx, mxx - x, y - mny, mxy - y]
+                let j = d.firstIndex(of: d.min()!)!
+                sides[j] += 1; s += d[j]
+            }
+            var cm = 0.0
+            for q in [(mnx, mny), (mxx, mny), (mxx, mxy), (mnx, mxy)] {
+                var md = 1e9
+                for (x, y) in pts { md = min(md, hypot(x - q.0, y - q.1)) }
+                cm = max(cm, md / m)
+            }
+            let e = s / Double(n) / m, all = sides.allSatisfy { Double($0) > Double(n) * 0.06 }
+            cs.append(C(k: "rect", e: e * 1.5, ok: e < 0.08 && all && cm < 0.16 && closed, fok: all && cm < 0.32))
+        }
+        if !closed && bw > 1.4 * bh {
+            let sgn: Double = b.0 - a.0 >= 0 ? 1 : -1
+            var mono = 0
+            for j in 1..<n where (pts[j].0 - pts[j - 1].0) * sgn > 0 { mono += 1 }
+            if Double(mono) / Double(n - 1) > 0.85 {
+                let c = ys.reduce(0, +) / Double(n), sorted = ys.sorted()
+                let A = (sorted[Int(Double(n) * 0.92)] - sorted[Int(Double(n) * 0.08)]) / 2
+                var cr: [Double] = []
+                for j in 1..<n {
+                    let s0 = pts[j - 1].1 - c, s1 = pts[j].1 - c
+                    if s0 == 0 || (s0 > 0) != (s1 > 0) { let t = s0 / ((s0 - s1) == 0 ? 1 : (s0 - s1)); cr.append(pts[j - 1].0 + (pts[j].0 - pts[j - 1].0) * t) }
+                }
+                if cr.count >= 2 && A > 4 {
+                    let lam = 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1), xz = cr[0]
+                    let ia = pts.firstIndex { abs($0.0 - xz) > lam / 4 }
+                    let dir: Double = ia != nil && pts[ia!].1 > c ? 1 : -1
+                    var s = 0.0
+                    for (x, y) in pts { s += abs(y - (c + dir * A * sin(2 * .pi * (x - xz) / lam))) }
+                    let e = s / Double(n) / A
+                    var g = ShapeGeo(); g.x0 = a.0; g.x1 = b.0; g.c = gr != nil ? snapG(0, c, gr).1 : c; g.A = A; g.lam = lam; g.xz = xz; g.dir = dir
+                    cs.append(C(k: "sine", e: e * 0.3, ok: e < 0.35 && cr.count >= 3, fok: true, g: g))
+                }
+            }
+        }
+        if !closed && ctx.axes == nil {
+            let v = rdp(pts, diag * 0.08)
+            if v.count == 3 {
+                let p0 = v[0], p1 = v[1], p2 = v[2]
+                let a1 = atan2(p0.1 - p1.1, p0.0 - p1.0), a2 = atan2(p2.1 - p1.1, p2.0 - p1.0)
+                var ang = abs(a1 - a2) * 180 / .pi; if ang > 180 { ang = 360 - ang }
+                func axl(_ p: (Double, Double), _ q: (Double, Double)) -> Bool { let t = abs(atan2(q.1 - p.1, q.0 - p.0) * 180 / .pi).truncatingRemainder(dividingBy: 90); return t < 14 || t > 76 }
+                if ang > 72 && ang < 108 && axl(p0, p1) && axl(p1, p2) {
+                    let vert = abs(p0.0 - p1.0) < abs(p0.1 - p1.1) ? p0 : p2, hor = (vert == p0) ? p2 : p0, pg = ctx.paperGrid
+                    let o = snapG(p1.0, p1.1, pg), xe = snapG(hor.0, o.1, pg).0, ye = snapG(o.0, vert.1, pg).1
+                    let t = pg?.gx ?? 32
+                    var g = ShapeGeo(); g.ox = o.0; g.oy = o.1; g.xe = xe; g.ye = ye; g.xmin = 0; g.ymin = 0
+                    g.xmax = max(1, (abs(xe - o.0) / t).rounded()); g.ymax = max(1, (abs(ye - o.1) / t).rounded()); g.xstep = 1; g.ystep = 1
+                    g.arrows = true; g.labels = true; g.gid = UID.make()
+                    return ("axes", g)
+                }
+            }
+        }
+        if xshapes {
+            let v = rdp(pts, diag * 0.07)
+            var w = closed ? Array(v.dropLast()) : v
+            if closed {
+                for _ in 0..<2 where w.count > 3 {
+                    w = w.enumerated().filter { i, p in
+                        let q = w[(i - 1 + w.count) % w.count], r = w[(i + 1) % w.count]
+                        var ang = abs(atan2(q.1 - p.1, q.0 - p.0) - atan2(r.1 - p.1, r.0 - p.0)) * 180 / .pi; if ang > 180 { ang = 360 - ang }
+                        return ang < 155
+                    }.map(\.1)
+                }
+            }
+            if w.count >= 3 && w.count <= 6 {
+                var s = 0.0
+                for p in pts {
+                    var md = 1e9
+                    for i in 0..<(w.count - (closed ? 0 : 1)) {
+                        let q = w[i], r = w[(i + 1) % w.count], dx = r.0 - q.0, dy = r.1 - q.1, LL = max(dx * dx + dy * dy, 1e-9)
+                        let t = Geo.clamp(((p.0 - q.0) * dx + (p.1 - q.1) * dy) / LL, 0, 1)
+                        md = min(md, hypot(q.0 + t * dx - p.0, q.1 + t * dy - p.1))
+                    }
+                    s += md
+                }
+                let e = s / Double(n) / diag
+                var g = ShapeGeo(); g.v = w.map { let q = snapG($0.0, $0.1, gr); return [q.0, q.1] }; g.closed = closed
+                cs.append(C(k: "poly", e: e * 4, ok: e < 0.04, fok: true, g: g))
+            }
+        }
+        var pick = cs.filter(\.ok).sorted { $0.e < $1.e }.first
+        if pick == nil && force { pick = cs.filter(\.fok).sorted { $0.e < $1.e }.first }
+        guard let pk = pick else { return nil }
+        switch pk.k {
+        case "line": return ("line", fitLine(a, b, gr, free: false))
+        case "ellipse":
+            var r1 = rx, r2 = ry, ratio = false
+            if abs(rx - ry) / max(rx, ry) < 0.16 { r1 = (rx + ry) / 2; r2 = r1; ratio = true }
+            let c = snapG(cx, cy, gr)
+            var g = ShapeGeo(); g.cx = c.0; g.cy = c.1; g.rx = r1; g.ry = r2; g.ratio = ratio
+            return ("ellipse", g)
+        case "rect":
+            var p0 = snapG(mnx, mny, gr), p1 = snapG(mxx, mxy, gr), ratio = false
+            if abs(bw - bh) / max(bw, bh) < 0.14 { let sd = max(p1.0 - p0.0, p1.1 - p0.1); p1 = (p0.0 + sd, p0.1 + sd); ratio = true }
+            _ = p0
+            var g = ShapeGeo(); g.x0 = p0.0; g.y0 = p0.1; g.x1 = p1.0; g.y1 = p1.1; g.ratio = ratio
+            return ("rect", g)
+        default: return pk.g.map { (pk.k, $0) }
+        }
+    }
+
+    // MARK: handles (positions in page units, plus an outward direction so they sit off the shape)
+    static func handles(_ k: String, _ g: ShapeGeo) -> [(String, Double, Double, Double, Double)] {
+        func U(_ x: Double, _ y: Double) -> (Double, Double) { let L = max(hypot(x, y), 1e-9); return (x / L, y / L) }
+        switch k {
+        case "line": let a = U(g.x0! - g.x1!, g.y0! - g.y1!); return [("a", g.x0!, g.y0!, a.0, a.1), ("b", g.x1!, g.y1!, -a.0, -a.1)]
+        case "axes":
+            let m = AxMap(g: g), z = at0(g), xA = m.X(z.xa), yA = m.Y(z.ya)
+            let sx: Double = g.xe! >= g.ox! ? 1 : -1, sy: Double = g.ye! >= g.oy! ? 1 : -1, o = U(-sx, -sy)
+            var h = [("o", xA, yA, o.0, o.1), ("x", g.xe!, yA, sx, 0.0), ("y", xA, g.ye!, 0.0, sy)]
+            if g.xmin! < 0 { h.append(("xn", g.ox!, yA, -sx, 0)) }
+            if g.ymin! < 0 { h.append(("yn", xA, g.oy!, 0, -sy)) }
+            return h
+        case "poly":
+            let v = g.v ?? [], cx = v.map { $0[0] }.reduce(0, +) / Double(max(v.count, 1)), cy = v.map { $0[1] }.reduce(0, +) / Double(max(v.count, 1))
+            return v.enumerated().map { j, p in let u = U(p[0] - cx, p[1] - cy); return ("v\(j)", p[0], p[1], u.0, u.1) }
+        default:
+            let b = box(k, g), q = 0.7071
+            return [("tl", b[0], b[1], -q, -q), ("tr", b[2], b[1], q, -q), ("br", b[2], b[3], q, q), ("bl", b[0], b[3], -q, q)]
+        }
+    }
+
+    static func moveHandle(_ s: Stroke, _ h: String, _ x0: Double, _ y0: Double, gr: Grid?) -> ShapeGeo {
+        guard let k = s.kind, let g = s.geo else { return s.geo ?? ShapeGeo() }
+        let free = g.free == true
+        let (x, y) = free ? (x0, y0) : snapG(x0, y0, gr)
+        var n = g
+        switch k {
+        case "line":
+            let r = h == "a" ? fitLine((x, y), (g.x1!, g.y1!), free ? nil : gr, free: free) : fitLine((g.x0!, g.y0!), (x, y), free ? nil : gr, free: free)
+            n.x0 = r.x0; n.y0 = r.y0; n.x1 = r.x1; n.y1 = r.y1
+            return n
+        case "axes":
+            if h == "o" { let m = AxMap(g: g), z = at0(g), dx = x - m.X(z.xa), dy = y - m.Y(z.ya); n.ox! += dx; n.xe! += dx; n.oy! += dy; n.ye! += dy }
+            else if h == "x" { n.xe = x } else if h == "xn" { n.ox = x } else if h == "y" { n.ye = y } else { n.oy = y }
+            return n
+        case "poly":
+            if var v = g.v, let j = Int(h.dropFirst()), j < v.count { v[j] = [x, y]; n.v = v }
+            return n
+        default:
+            let b = box(k, g)
+            let opp: (Double, Double) = h == "tl" ? (b[2], b[3]) : h == "tr" ? (b[0], b[3]) : h == "br" ? (b[0], b[1]) : (b[2], b[1])
+            var nx0 = min(x, opp.0), nx1 = max(x, opp.0), ny0 = min(y, opp.1), ny1 = max(y, opp.1)
+            if g.ratio == true {
+                let sd = max(nx1 - nx0, ny1 - ny0)
+                if x < opp.0 { nx0 = nx1 - sd } else { nx1 = nx0 + sd }
+                if y < opp.1 { ny0 = ny1 - sd } else { ny1 = ny0 + sd }
+            }
+            if k == "rect" { n.x0 = nx0; n.y0 = ny0; n.x1 = nx1; n.y1 = ny1 }
+            else if k == "ellipse" { n.cx = (nx0 + nx1) / 2; n.cy = (ny0 + ny1) / 2; n.rx = max((nx1 - nx0) / 2, 2); n.ry = max((ny1 - ny0) / 2, 2) }
+            else if k == "sine" {
+                let ow = (g.x1! - g.x0!) == 0 ? 1 : (g.x1! - g.x0!)
+                let nw = (g.x1! >= g.x0! ? nx1 - nx0 : nx0 - nx1)
+                let sc = abs((nw == 0 ? 1 : nw) / ow), sx0 = g.x1! >= g.x0! ? nx0 : nx1
+                n.x0 = sx0; n.x1 = g.x1! >= g.x0! ? nx1 : nx0; n.c = (ny0 + ny1) / 2; n.A = max((ny1 - ny0) / 2, 2); n.lam = g.lam! * sc; n.xz = sx0 + (g.xz! - g.x0!) * sc
+            }
+            return n
+        }
+    }
+
+    static func convert(_ s: Stroke, to: String) -> Stroke {
+        let b = Geo.bb(s), h = s.w / 2
+        let x0 = b[0] + h, y0 = b[1] + h, x1 = b[2] - h, y1 = b[3] - h, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+        let free = s.geo?.free
+        if to == "free" {
+            var r = s; r.pts = s.raw ?? s.pts; r.kind = nil; r.geo = nil; r.shape = nil; r.closed = nil; r.raw = nil
+            return r
+        }
+        var g = ShapeGeo(), k = to
+        switch to {
+        case "ellipse": g.cx = cx; g.cy = cy; g.rx = max((x1 - x0) / 2, 2); g.ry = max((y1 - y0) / 2, 2); g.ratio = false
+        case "rect": g.x0 = x0; g.y0 = y0; g.x1 = x1; g.y1 = y1; g.ratio = false
+        case "line":
+            if s.kind == "line", let og = s.geo { g = og } else { let P = s.raw ?? s.pts; g.x0 = P[0]; g.y0 = P[1]; g.x1 = P[P.count - 3]; g.y1 = P[P.count - 2] }
+        case "tri": k = "poly"; g.v = [[cx, y0], [x1, y1], [x0, y1]]; g.closed = true
+        default: break
+        }
+        g.free = free
+        var base = s
+        if base.raw == nil { base.raw = s.pts }
+        return make(base, k, g)
+    }
+}
+
+/// Extra drawing for snapped shapes: graph axis numbers.
 enum ShapeDraw {
     static func underlay(_ s: Stroke, ctx: CGContext) {}
-    static func overlay(_ s: Stroke, ctx: CGContext) {}
+    static func overlay(_ s: Stroke, ctx: CGContext) { if s.kind == "axes" { Shapes.axisLabels(s, ctx: ctx) } }
 }

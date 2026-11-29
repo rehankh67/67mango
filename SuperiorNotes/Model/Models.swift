@@ -20,7 +20,9 @@ struct Stroke: Codable, Equatable {
     var shape: Bool? = nil
     var closed: Bool? = nil
     var kind: String? = nil             // line ellipse rect sine axes plot poly ...
-    var geo: [String: AnyCodable]? = nil
+    var geo: ShapeGeo? = nil
+    var raw: [Double]? = nil            // the freehand stroke a shape came from
+    var orig: String? = nil             // what it first snapped to
     var cm: String? = nil               // comment id for comment-highlights
 
     var count: Int { pts.count / 3 }
@@ -54,9 +56,23 @@ struct Stroke: Codable, Equatable {
         shape = try? c.decode(Bool.self, forKey: .shape)
         closed = try? c.decode(Bool.self, forKey: .closed)
         kind = try? c.decode(String.self, forKey: .kind)
-        geo = try? c.decode([String: AnyCodable].self, forKey: .geo)
+        geo = try? c.decode(ShapeGeo.self, forKey: .geo)
+        raw = try? c.decode([Double].self, forKey: .raw)
+        orig = try? c.decode(String.self, forKey: .orig)
         cm = try? c.decode(String.self, forKey: .cm)
     }
+}
+
+/// Geometry of a snapped shape (same field names as the prototype's JSON).
+struct ShapeGeo: Codable, Equatable {
+    var x0: Double?, y0: Double?, x1: Double?, y1: Double?        // line, rect, sine span
+    var cx: Double?, cy: Double?, rx: Double?, ry: Double?        // ellipse
+    var c: Double?, A: Double?, lam: Double?, xz: Double?, dir: Double?   // sine
+    var ox: Double?, oy: Double?, xe: Double?, ye: Double?        // axes: origin and ends (page units)
+    var xmin: Double?, xmax: Double?, ymin: Double?, ymax: Double?, xstep: Double?, ystep: Double?
+    var arrows: Bool?, labels: Bool?, gid: String?
+    var v: [[Double]]?, closed: Bool?                             // polygon
+    var ratio: Bool?, free: Bool?
 }
 
 /// Typed text, pictures and pasted images placed on a page.
