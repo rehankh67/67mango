@@ -199,24 +199,33 @@ final class LogicTests: XCTestCase {
         render()
         XCTAssertFalse(ed.nb.pages[0].strokes.isEmpty)
     }
+    /// Points every ~3 units along a path, like real Pencil input.
+    func dense(_ pts: [(Double, Double)]) -> [(Double, Double)] {
+        var out = [pts[0]]
+        for k in 1..<pts.count {
+            let a = pts[k - 1], b = pts[k], n = max(1, Int(hypot(b.0 - a.0, b.1 - a.1) / 3))
+            for j in 1...n { let f = Double(j) / Double(n); out.append((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)) }
+        }
+        return out
+    }
     func testScratchOutErasesWordsNotHandwriting() {
         // a "word": three short strokes
         let ed = editor()
         for k in 0..<3 { let x = 300.0 + Double(k) * 30; ed.commit(line([(x, 400), (x + 10, 430), (x + 20, 400)]), page: 0) }
         var sc: [(Double, Double)] = []
         for k in 0..<9 { sc.append((k % 2 == 0 ? 290 : 385, 405 + Double(k) * 2.5)) }
-        let S = line(sc).pts
+        let S = line(dense(sc)).pts
         XCTAssertTrue(Geo.isScribble(S, duration: 0.6), "quick back-and-forth is a scratch-out")
         XCTAssertTrue(ed.scribbleErase(S, page: 0))
         XCTAssertTrue(ed.nb.pages[0].strokes.isEmpty, "the word is gone")
         // diagonal scratch-out
         var dg: [(Double, Double)] = []
         for k in 0..<9 { let f = k % 2 == 0 ? 0.0 : 1.0; dg.append((300 + f * 80 + Double(k), 300 + f * 60 - Double(k))) }
-        XCTAssertTrue(Geo.isScribble(line(dg).pts, duration: 0.6))
+        XCTAssertTrue(Geo.isScribble(line(dense(dg)).pts, duration: 0.6))
         // handwriting that zig-zags: "www"
         var w: [(Double, Double)] = []
         for k in 0..<13 { w.append((100 + Double(k) * 12, k % 2 == 0 ? 500 : 530)) }
-        XCTAssertFalse(Geo.isScribble(line(w).pts, duration: 1.2), "a written w is not a scratch-out")
+        XCTAssertFalse(Geo.isScribble(line(dense(w)).pts, duration: 1.2), "a written w is not a scratch-out")
         // slow back-and-forth shading
         XCTAssertFalse(Geo.isScribble(S, duration: 8), "slow shading is not a scratch-out")
     }
