@@ -94,6 +94,8 @@ struct FolderView: View {
             } else if items.isEmpty {
                 ContentUnavailableView {
                     Label("Empty", systemImage: "square.and.pencil")
+                } description: {
+                    EmptyView()
                 } actions: {
                     Button("New notebook") { sheet = .notebook }.buttonStyle(.glassProminent)
                 }
@@ -117,7 +119,7 @@ struct FolderView: View {
         }
         .id(store.revision)
         .navigationTitle(title)
-        .searchable(text: $query, placement: .toolbar, prompt: "Search notes, handwriting, PDFs")
+        .searchable(text: $query, prompt: "Search notes, handwriting, PDFs")
         .task(id: query) {
             let q = query
             guard q.count >= 2 else { hits = []; return }

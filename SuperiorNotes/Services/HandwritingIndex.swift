@@ -29,7 +29,6 @@ enum HandwritingIndex {
             let w: CGFloat = 1600
             if let cg = doc.renderPage(f, width: w, inkOnly: true).cgImage { jobs.append((key, sig, cg, w / DocGeometry.width)) }
         }
-        guard !jobs.isEmpty || true else { return }
         for (key, sig, img, scale) in jobs {
             let lines = await Task.detached(priority: .utility) { recognize(img, scale: scale) }.value
             index[key] = PageOCR(signature: sig, lines: lines)
@@ -78,8 +77,9 @@ enum LibrarySearch {
                 }
             }
             if let td = try? Data(contentsOf: nb.appendingPathComponent("text.json")), let texts = try? JSONDecoder.sn.decode([String].self, from: td) {
-                for (i, t) in texts.enumerated() {
-                    guard let r = t.lowercased().range(of: needle) else { continue }
+                for (i, raw) in texts.enumerated() {
+                    let t = raw.lowercased()
+                    guard let r = t.range(of: needle) else { continue }
                     let lo = t.index(r.lowerBound, offsetBy: -min(50, t.distance(from: t.startIndex, to: r.lowerBound)))
                     let hi = t.index(r.upperBound, offsetBy: min(70, t.distance(from: r.upperBound, to: t.endIndex)))
                     let page = meta.pages.firstIndex { $0.pdfIndex == i } ?? i

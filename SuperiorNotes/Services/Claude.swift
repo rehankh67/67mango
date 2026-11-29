@@ -14,7 +14,8 @@ enum Claude {
         }
     }
 
-    static let modes: [(String, String)] = [("check", "Check my work"), ("hint", "Give me a hint"), ("explain", "Explain the idea"), ("solve", "Walk me through it")]
+    struct Mode: Identifiable { let id: String; let title: String }
+    static let modes: [Mode] = [Mode(id: "check", title: "Check my work"), Mode(id: "hint", title: "Give me a hint"), Mode(id: "explain", title: "Explain the idea"), Mode(id: "solve", title: "Walk me through it")]
 
     static let rules = """
     You are a patient, precise engineering tutor looking at a student's handwritten page in a notes app. Teach like a good TA: point at exactly where the work goes wrong, say why in plain words, and let the student fix it before handing over answers. Solve with the same method and equations the student is using. Do not invent problems; if the work is right, say so.

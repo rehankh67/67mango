@@ -110,7 +110,7 @@ final class EditorModel: ObservableObject {
         let frames = doc.frames
         guard pageIndex < frames.count else { return }
         let f = frames[pageIndex]
-        let shown = text.isEmpty ? (Claude.modes.first { $0.0 == mode }?.1 ?? "Check my work") : text
+        let shown = text.isEmpty ? (Claude.modes.first { $0.id == mode }?.title ?? "Check my work") : text
         let prompt = (mode.flatMap { Claude.modePrompts[$0] } ?? "") + (text.isEmpty ? "" : "\n\nStudent: \(text)")
         let history = doc.meta.tutorChat
         doc.meta.tutorChat.append(TutorMessage(role: "user", text: shown))

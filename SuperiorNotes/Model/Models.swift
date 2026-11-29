@@ -26,13 +26,13 @@ struct PageInfo: Codable, Hashable, Identifiable {
     }
 }
 
-struct PageFrame: Hashable {
+struct PageFrame {
     let index: Int
     let rect: CGRect
     let info: PageInfo
 }
 
-struct TutorMark: Codable, Identifiable, Hashable {
+struct TutorMark: Codable, Identifiable {
     var id: UUID = UUID()
     var number: Int
     var page: Int
@@ -53,7 +53,7 @@ struct TutorMessage: Codable, Identifiable, Hashable {
     var markIDs: [UUID] = []
 }
 
-struct NoteComment: Codable, Identifiable, Hashable {
+struct NoteComment: Codable, Identifiable {
     var id: UUID = UUID()
     var point: CGPoint
     var text: String = ""
@@ -86,7 +86,7 @@ struct NotebookMeta: Codable {
     }
 }
 
-struct FolderMeta: Codable, Equatable {
+struct FolderMeta: Codable, Hashable {
     var color: String = "blue"
     var symbol: String? = nil
     var isGroup: Bool = false
@@ -109,7 +109,7 @@ struct LinkItem: Codable {
     var note: String?
 }
 
-struct OCRLine: Codable, Hashable {
+struct OCRLine: Codable {
     var text: String
     var rect: CGRect
 }

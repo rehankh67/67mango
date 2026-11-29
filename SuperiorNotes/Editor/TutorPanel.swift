@@ -9,9 +9,9 @@ struct TutorPanel: View {
         VStack(spacing: 0) {
             GlassEffectContainer(spacing: 8) {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(Claude.modes, id: \.0) { m in
-                        Button { Task { await model.askClaude("", mode: m.0) } } label: {
-                            Label(m.1, systemImage: icon(m.0)).font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
+                    ForEach(Claude.modes) { m in
+                        Button { Task { await model.askClaude("", mode: m.id) } } label: {
+                            Label(m.title, systemImage: icon(m.id)).font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
                         .disabled(model.busy)

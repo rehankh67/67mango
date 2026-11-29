@@ -118,7 +118,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDel
     let toolPicker = PKToolPicker()
     weak var model: EditorModel?
     private var didInitialZoom = false
-    private var saveWork: DispatchWorkItem?
+    private var saveTask: Task<Void, Never>?
 
     init(model: EditorModel) {
         self.model = model
@@ -271,10 +271,12 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate, UIGestureRecognizerDel
         guard let model else { return }
         model.doc.drawing = canvasView.drawing
         model.dirty = true
-        saveWork?.cancel()
-        let w = DispatchWorkItem { [weak model] in model?.saveNow() }
-        saveWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
+        saveTask?.cancel()
+        saveTask = Task { @MainActor [weak model] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            model?.saveNow()
+        }
     }
 
     func setDrawing(_ d: PKDrawing) {
