@@ -114,17 +114,22 @@ enum StrokeDraw {
             ctx.fillEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2))
             if n == 2 { ctx.setLineWidth(pw(s, P[5])); ctx.move(to: CGPoint(x: P[0], y: P[1])); ctx.addLine(to: CGPoint(x: P[3], y: P[4])); ctx.strokePath() }
         } else {
+            // segments are grouped into runs of (nearly) the same pressure width: one draw call per run, not per segment
+            let step = max(CGFloat(s.w) * 0.09, 0.15)
+            func bucket(_ p: Double) -> CGFloat { max(0.1, (pw(s, p) / step).rounded() * step) }
             var px = P[0], py = P[1]
+            var w = bucket(P[5])
+            ctx.beginPath(); ctx.move(to: CGPoint(x: px, y: py))
             for i in 1..<(n - 1) {
+                let b = bucket(P[i * 3 + 2])
+                if b != w { ctx.setLineWidth(w); ctx.strokePath(); ctx.move(to: CGPoint(x: px, y: py)); w = b }
                 let mx = (P[i * 3] + P[i * 3 + 3]) / 2, my = (P[i * 3 + 1] + P[i * 3 + 4]) / 2
-                ctx.setLineWidth(pw(s, P[i * 3 + 2]))
-                ctx.move(to: CGPoint(x: px, y: py))
                 ctx.addQuadCurve(to: CGPoint(x: mx, y: my), control: CGPoint(x: P[i * 3], y: P[i * 3 + 1]))
-                ctx.strokePath()
                 px = mx; py = my
             }
             let L = (n - 1) * 3
-            ctx.setLineWidth(pw(s, P[L + 2])); ctx.move(to: CGPoint(x: px, y: py)); ctx.addLine(to: CGPoint(x: P[L], y: P[L + 1])); ctx.strokePath()
+            ctx.addLine(to: CGPoint(x: P[L], y: P[L + 1]))
+            ctx.setLineWidth(w); ctx.strokePath()
         }
         ctx.restoreGState()
     }
@@ -212,31 +217,21 @@ enum Graphite {
         let pAvg = pN > 0 ? pSum / pN : 0.5
         let base = s.w * (blunt ? 1.35 : 1) * (1 + tilt * 2.4)
 
-        // pressure-width outline, all in one path (filled once, so overlaps don't darken)
-        let path = CGMutablePath()
-        func wAt(_ k: Int) -> Double { let p = P[k * 3 + 2]; return base * (0.55 + 0.75 * (p >= 0 ? p : pAvg)) }
-        if n == 1 {
-            let r = wAt(0) / 2; path.addEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2))
-        } else {
-            for k in 0..<n {
-                let x = P[k * 3], y = P[k * 3 + 1], r = wAt(k) / 2
-                path.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-                if k + 1 < n, P[(k + 1) * 3 + 2] >= 0 {
-                    let x2 = P[(k + 1) * 3], y2 = P[(k + 1) * 3 + 1], r2 = wAt(k + 1) / 2
-                    let dx = x2 - x, dy = y2 - y, L = max(hypot(dx, dy), 1e-6), nx = -dy / L, ny = dx / L
-                    path.move(to: CGPoint(x: x + nx * r, y: y + ny * r))
-                    path.addLine(to: CGPoint(x: x2 + nx * r2, y: y2 + ny * r2))
-                    path.addLine(to: CGPoint(x: x2 - nx * r2, y: y2 - ny * r2))
-                    path.addLine(to: CGPoint(x: x - nx * r, y: y - ny * r))
-                    path.closeSubpath()
-                }
-            }
+        // one outline per stroke: the centre line stroked once (pressure sets darkness, as with real graphite)
+        let lw = CGFloat(base * (0.7 + 0.5 * pAvg))
+        let centre = CGMutablePath()
+        centre.move(to: CGPoint(x: P[0], y: P[1]))
+        if n == 1 { centre.addLine(to: CGPoint(x: P[0] + 0.01, y: P[1])) }
+        for k in 1..<max(n, 1) {
+            let pt = CGPoint(x: P[k * 3], y: P[k * 3 + 1])
+            if P[k * 3 + 2] < 0 { centre.move(to: pt) } else { centre.addLine(to: pt) }
         }
+        let path = centre.copy(strokingWithWidth: lw, lineCap: .round, lineJoin: .round, miterLimit: 4)
         let bounds = path.boundingBoxOfPath
         guard bounds.width.isFinite, bounds.height.isFinite, !bounds.isNull else { return }
         ctx.saveGState()
         ctx.addPath(path); ctx.clip(using: .winding)
-        ctx.setAlpha(min(1, G.a * CGFloat(0.6 + 0.55 * pAvg) * CGFloat(1 - tilt * 0.4) * 1.25))
+        ctx.setAlpha(min(1, G.a * CGFloat(0.45 + 0.8 * pAvg) * CGFloat(1 - tilt * 0.4) * 1.25))
         if let t = grain(G.c, dense: blunt || G.d > 0.75) {
             // tiles anchored at the page origin, so neighbouring strokes share one paper grain
             ctx.draw(t, in: CGRect(x: 0, y: 0, width: tile, height: tile), byTiling: true)

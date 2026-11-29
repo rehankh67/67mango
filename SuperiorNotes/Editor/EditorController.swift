@@ -190,7 +190,8 @@ final class EditorController: ObservableObject {
 
     var eraseBefores: [Int: (Int, [Stroke], [PageObject])] = [:]
     var eraseLast: (Int, Double, Double)?
-    func eraseBegin() { eraseBefores = [:]; eraseLast = nil }
+    private var eraseBoxes: [String: [Double]] = [:]   // stroke bounds for this erase gesture (checked before the exact test)
+    func eraseBegin() { eraseBefores = [:]; eraseLast = nil; eraseBoxes = [:] }
     /// Erases along the path from the last eraser position, so fast swipes don't skip strokes,
     /// and redraws everything that changed (a whole-stroke erase can remove ink far from the tip).
     func eraseAt(_ i: Int, _ x: Double, _ y: Double) {
@@ -208,7 +209,11 @@ final class EditorController: ObservableObject {
         for (sx, sy) in samples {
             var out: [Stroke] = []; out.reserveCapacity(strokes.count)
             for st in strokes {
-                if !Geo.hits(st, sx, sy, r + (prec ? st.w * 0.3 : st.w / 2)) { out.append(st); continue }
+                let rr = r + (prec ? st.w * 0.3 : st.w / 2)
+                let b: [Double]
+                if let c = eraseBoxes[st.id] { b = c } else { b = Geo.bb(st); eraseBoxes[st.id] = b }
+                if sx < b[0] - rr || sx > b[2] + rr || sy < b[1] - rr || sy > b[3] + rr { out.append(st); continue }
+                if !Geo.hits(st, sx, sy, rr) { out.append(st); continue }
                 changed = true; grow(Geo.bb(st))
                 if !prec { continue }
                 let rr = (r + st.w * 0.3) * (r + st.w * 0.3)
