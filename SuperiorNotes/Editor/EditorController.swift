@@ -1,0 +1,419 @@
+import SwiftUI
+import PDFKit
+
+/// A selection made with the lasso (or circle-then-tap, or after paste).
+struct Selection: Equatable {
+    var page: Int
+    var strokes: Set<String>
+    var objects: Set<String>
+    var box: [Double]
+}
+
+struct UndoOp {
+    var pages: [(Int, [Stroke], [PageObject])]
+    var label: String
+    var t: Date
+    var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
+}
+
+struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var t = Date() }
+
+/// The notebook being edited: data, undo, tools and everything the rail and canvas share.
+@MainActor
+final class EditorController: ObservableObject {
+    let pkg: URL
+    let itemID: String
+    @Published var nb: Notebook
+    let pdf: CGPDFDocument?
+    @Published var curPage = 0
+    @Published var zoom: CGFloat = 1
+    @Published var sel: Selection?
+    @Published var fly: String?            // tool | index | clip | hist | ai
+    @Published var rev = 0
+    @Published var undoN = 0
+    @Published var redoN = 0
+    @Published var pull: CGFloat = 0
+    @Published var textEditing: (page: Int, obj: PageObject)?
+    @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
+    @Published var aiScope: AIScope?
+    @Published var aiBusy = false
+    @Published var aiError: String?
+    var undoS: [UndoOp] = []
+    var redoS: [UndoOp] = []
+    weak var canvas: CanvasView?
+    var prevTool = "pen"
+    var lastAdd = Date.distantPast
+    private var saveTask: Task<Void, Never>?
+    static var clips: [ClipData] = []
+
+    init(item: Item) {
+        pkg = item.url
+        itemID = item.id
+        nb = NotebookFile.load(item.url)
+        pdf = NotebookFile.pdf(item.url)
+    }
+
+    var set: Settings { Settings.shared }
+    var t: ToolState { set.t }
+    var isPDF: Bool { nb.isPDF }
+
+    // MARK: saving
+    func changed() {
+        rev += 1
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+    func flush() {
+        saveTask?.cancel()
+        NotebookFile.save(nb, at: pkg)
+    }
+    /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
+    func close() {
+        flush()
+        let nb = self.nb, u = pkg, keep = t.keepPDF
+        Task.detached(priority: .utility) {
+            NotebookFile.writeThumb(nb, at: u)
+            if keep { Exporter.writeSibling(nb, pkg: u) }
+            await OCR.index(u)
+        }
+    }
+
+    // MARK: undo
+    func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
+    func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String) {
+        undoS.append(UndoOp(pages: befores, label: label, t: Date()))
+        if undoS.count > 300 { undoS.removeFirst() }
+        redoS = []
+        undoN = undoS.count; redoN = 0
+        changed()
+    }
+    func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
+    func pushStructural(_ before: [Page], _ label: String) {
+        undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before))
+        redoS = []; undoN = undoS.count; redoN = 0
+        changed()
+    }
+    private func restore(from: inout [UndoOp], to: inout [UndoOp]) {
+        guard let op = from.popLast() else { return }
+        if let st = op.structural {
+            to.append(UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages))
+            nb.pages = st
+            canvas?.rebuild()
+        } else {
+            var back: [(Int, [Stroke], [PageObject])] = []
+            for (i, s, m) in op.pages where i < nb.pages.count {
+                back.append(snap(i)); nb.pages[i].strokes = s; nb.pages[i].images = m
+            }
+            to.append(UndoOp(pages: back, label: op.label, t: op.t))
+            for (i, _, _) in op.pages { canvas?.refresh(i) }
+        }
+        sel = nil
+        undoN = undoS.count; redoN = redoS.count
+        changed()
+    }
+    func undo() { restore(from: &undoS, to: &redoS) }
+    func redo() { restore(from: &redoS, to: &undoS) }
+    func jumpHistory(_ idx: Int) {
+        // idx counts back from the newest undo step; 0 = latest state
+        while undoS.count > idx && !undoS.isEmpty { undo() }
+    }
+
+    // MARK: ink
+    func commit(_ s: Stroke, page i: Int) {
+        guard i < nb.pages.count else { return }
+        let before = snap(i)
+        var st = s
+        if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
+        if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
+        nb.pages[i].strokes.append(st)
+        push(i, before, st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen")
+        canvas?.refresh(i, rect: Geo.bb(st))
+    }
+
+    func scribbleErase(_ P: [Double], page i: Int) -> Bool {
+        let hit = Geo.scribbleHits(nb.pages[i].strokes, P)
+        guard !hit.isEmpty else { return false }
+        let before = snap(i)
+        nb.pages[i].strokes.removeAll { hit.contains($0.id) }
+        push(i, before, "Scribble erase")
+        canvas?.refresh(i)
+        return true
+    }
+
+    var eraseBefores: [Int: (Int, [Stroke], [PageObject])] = [:]
+    func eraseBegin() { eraseBefores = [:] }
+    func eraseAt(_ i: Int, _ x: Double, _ y: Double) {
+        let pg = nb.pages[i], r = t.er.r, prec = t.er.mode == "precision"
+        var out: [Stroke] = [], changed = false
+        for s in pg.strokes {
+            if !Geo.hits(s, x, y, r + (prec ? s.w * 0.3 : s.w / 2)) { out.append(s); continue }
+            changed = true
+            if !prec { continue }
+            let rr = (r + s.w * 0.3) * (r + s.w * 0.3)
+            out += Geo.splitBy(s) { ($0 - x) * ($0 - x) + ($1 - y) * ($1 - y) < rr }.outs
+        }
+        if changed {
+            if eraseBefores[i] == nil { eraseBefores[i] = snap(i) }
+            nb.pages[i].strokes = out
+            canvas?.refresh(i, rect: [x - r - 20, y - r - 20, x + r + 20, y + r + 20])
+        }
+    }
+    func eraseEnd() {
+        if !eraseBefores.isEmpty { push(Array(eraseBefores.values), "Erased") }
+        eraseBefores = [:]
+    }
+
+    // MARK: selection
+    func finishLasso(_ poly: [Double], page i: Int) {
+        guard poly.count >= 8 else { return }
+        let inside: (Double, Double) -> Bool = { Geo.pip(poly, $0, $1) }
+        var pg = nb.pages[i]
+        var selIDs = Set<String>()
+        if t.sel == "precision" {
+            let before = snap(i)
+            var out: [Stroke] = [], split = false
+            for s in pg.strokes {
+                var c = 0, j = 0
+                while j < s.pts.count { if inside(s.pts[j], s.pts[j + 1]) { c += 1 }; j += 3 }
+                let n = s.count
+                if c == 0 { out.append(s); continue }
+                if c == n { out.append(s); selIDs.insert(s.id); continue }
+                let r = Geo.splitBy(s, inside)
+                out += r.outs + r.ins; r.ins.forEach { selIDs.insert($0.id) }; split = true
+            }
+            if split { pg.strokes = out; nb.pages[i] = pg; push(i, before, "Cut for selection"); canvas?.refresh(i) }
+        } else {
+            for s in pg.strokes {
+                var c = 0, j = 0
+                while j < s.pts.count { if inside(s.pts[j], s.pts[j + 1]) { c += 1 }; j += 3 }
+                if Double(c) / Double(max(1, s.count)) >= 0.5 { selIDs.insert(s.id) }
+            }
+        }
+        let objs = Set(nb.pages[i].images.filter { inside($0.x + $0.w / 2, $0.y + $0.h / 2) }.map(\.id))
+        if !selIDs.isEmpty || !objs.isEmpty { select(i, selIDs, objs) }
+    }
+
+    func select(_ i: Int, _ ss: Set<String>, _ objs: Set<String>) {
+        let pg = nb.pages[i]
+        let box = Geo.bounds(pg.strokes.filter { ss.contains($0.id) }, pg.images.filter { objs.contains($0.id) })
+        sel = Selection(page: i, strokes: ss, objects: objs, box: box)
+        canvas?.refresh(i)
+    }
+    func clearSel() { if let s = sel { sel = nil; canvas?.refresh(s.page) } }
+
+    var selStrokes: [Stroke] { guard let s = sel else { return [] }; return nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) } }
+    var selObjects: [PageObject] { guard let s = sel else { return [] }; return nb.pages[s.page].images.filter { s.objects.contains($0.id) } }
+
+    /// Moves or resizes the selection. Called live while dragging; `done` records undo.
+    var moveBefore: (Int, [Stroke], [PageObject])?
+    func transformSel(dx: Double, dy: Double, scale: Double, from base: Selection, baseStrokes: [Stroke], baseObjs: [PageObject], done: Bool) {
+        let i = base.page
+        if moveBefore == nil { moveBefore = snap(i) }
+        let ox = base.box[0], oy = base.box[1]
+        let f: (Double, Double) -> (Double, Double) = { (ox + ($0 - ox) * scale + dx, oy + ($1 - oy) * scale + dy) }
+        let scaleW = t.wmode == "scale"
+        var pg = nb.pages[i]
+        let ms = Dictionary(uniqueKeysWithValues: baseStrokes.map { ($0.id, Geo.xf($0, f, sc: scale, scaleWidth: scaleW)) })
+        let mo = Dictionary(uniqueKeysWithValues: baseObjs.map { ($0.id, Geo.xf($0, f, sc: scale)) })
+        pg.strokes = pg.strokes.map { ms[$0.id] ?? $0 }
+        pg.images = pg.images.map { mo[$0.id] ?? $0 }
+        nb.pages[i] = pg
+        let b = base.box
+        sel?.box = [ox + dx, oy + dy, ox + (b[2] - ox) * scale + dx, oy + (b[3] - oy) * scale + dy]
+        canvas?.refresh(i)
+        if done, let mb = moveBefore { push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
+    }
+
+    func delSel() {
+        guard let s = sel else { return }
+        let before = snap(s.page)
+        nb.pages[s.page].strokes.removeAll { s.strokes.contains($0.id) }
+        nb.pages[s.page].images.removeAll { s.objects.contains($0.id) }
+        push(s.page, before, "Deleted")
+        sel = nil
+        canvas?.refresh(s.page)
+    }
+
+    @discardableResult func copy(quiet: Bool = false) -> ClipData? {
+        guard let s = sel else { return nil }
+        let c = ClipData(ss: selStrokes, ims: selObjects, image: selImage(ink: true, page: s.page))
+        Self.clips.insert(c, at: 0)
+        if Self.clips.count > 12 { Self.clips.removeLast() }
+        UIPasteboard.general.image = c.image
+        if !quiet { UIState.shared.say("Copied") }
+        rev += 1
+        return c
+    }
+    func cut() { copy(quiet: true); delSel(); UIState.shared.say("Cut") }
+    func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
+    func paste(_ c: ClipData? = nil, atView: Bool = true) {
+        guard let data = c ?? Self.clips.first else { return }
+        let i = sel?.page ?? curPage
+        let before = snap(i)
+        let b = Geo.bounds(data.ss, data.ims)
+        var dx = 24.0, dy = 24.0
+        if atView, let cv = canvas {
+            let ctr = cv.visibleCenter(page: i)
+            dx = Geo.clamp(ctr.x, 40, Double(Ink.PW) - 40) - (b[0] + b[2]) / 2
+            dy = Geo.clamp(ctr.y, 40, nb.pages[i].height - 40) - (b[1] + b[3]) / 2
+        }
+        let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
+        let ss = data.ss.map { s -> Stroke in var n = Geo.xf(s, f, sc: 1, scaleWidth: false); n.id = UID.make(); return n }
+        let ims = data.ims.map { o -> PageObject in var n = Geo.xf(o, f, sc: 1); n.id = UID.make(); return n }
+        nb.pages[i].strokes += ss; nb.pages[i].images += ims
+        push(i, before, "Pasted")
+        if t.tool != "lasso" { set.t.tool = "lasso" }
+        select(i, Set(ss.map(\.id)), Set(ims.map(\.id)))
+    }
+
+    func selImage(ink: Bool, page i: Int) -> UIImage? {
+        guard let s = sel else { return nil }
+        let pad = 12.0, b = s.box
+        let r = CGRect(x: b[0] - pad, y: b[1] - pad, width: b[2] - b[0] + pad * 2, height: b[3] - b[1] + pad * 2)
+        let k: CGFloat = 3
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = !ink ? false : true
+        let pg = nb.pages[i]
+        return UIGraphicsImageRenderer(size: CGSize(width: r.width * k, height: r.height * k), format: fmt).image { rc in
+            let ctx = rc.cgContext
+            ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -r.minX, y: -r.minY)
+            if ink { PageRenderer.drawBackground(page: pg, nb: nb, pdf: pdf, ctx: ctx, k: k) }
+            ObjectDraw.draw(pg.images.filter { s.objects.contains($0.id) }, pkg: pkg, ctx: ctx)
+            StrokeDraw.drawInk(pg.strokes.filter { s.strokes.contains($0.id) }, ctx: ctx, k: k)
+        }
+    }
+
+    // MARK: index (bookmarks + smart highlighter rules)
+    func smartRule(_ color: String) -> SmartRule? {
+        let rules = nb.smart ?? t.smart
+        guard nb.smart != nil || t.smartOn else { return nil }
+        return rules.first { $0.color.lowercased() == color.lowercased() && !$0.label.isEmpty }
+    }
+    func smartIndex(_ i: Int, _ s: Stroke, _ rule: SmartRule) {
+        let n = nb.index.filter { $0.kind == "smart" && $0.label.hasPrefix(rule.label) }.count + 1
+        let b = Geo.bb(s)
+        nb.index.append(IndexEntry(page: i, y: b[1], box: b, label: "\(rule.label) \(n)", kind: "smart", color: rule.color))
+    }
+    func addBookmark(page i: Int, y: Double, label: String? = nil) {
+        let n = nb.index.filter { $0.kind == "bookmark" }.count + 1
+        nb.index.append(IndexEntry(page: i, y: y, label: label ?? "Bookmark \(n)", kind: "bookmark"))
+        changed()
+        UIState.shared.say("Bookmarked")
+    }
+    func addSelToIndex() {
+        guard let s = sel else { return }
+        let n = nb.index.filter { $0.kind == "manual" }.count + 1
+        nb.index.append(IndexEntry(page: s.page, y: s.box[1], box: s.box, label: "Item \(n)", kind: "manual"))
+        changed(); UIState.shared.say("Added to index")
+    }
+
+    // MARK: pages
+    func addPage(after i: Int? = nil) {
+        let before = nb.pages
+        var p = Page()
+        let at = (i ?? (nb.pages.count - 1)) + 1
+        if let i, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
+        nb.pages.insert(p, at: min(at, nb.pages.count))
+        for k in nb.index.indices where nb.index[k].page >= at { nb.index[k].page += 1 }
+        pushStructural(before, "Added page")
+        lastAdd = Date()
+        canvas?.rebuild()
+        DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil) }
+        UIState.shared.say("Page \(at + 1) added")
+    }
+    func dupPage(_ i: Int) {
+        let before = nb.pages
+        var c = nb.pages[i]; c.id = UID.make()
+        c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
+        c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
+        nb.pages.insert(c, at: i + 1)
+        for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page += 1 }
+        pushStructural(before, "Duplicated page")
+        canvas?.rebuild()
+        DispatchQueue.main.async { self.canvas?.jump(page: i + 1, y: nil) }
+        UIState.shared.say("Page duplicated")
+    }
+    func deletePage(_ i: Int) {
+        guard nb.pages.count > 1, i < nb.pages.count else { return }
+        let before = nb.pages
+        nb.pages.remove(at: i)
+        nb.index.removeAll { $0.page == i }
+        for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page -= 1 }
+        pushStructural(before, "Deleted page")
+        sel = nil
+        canvas?.rebuild()
+        UIState.shared.say("Page \(i + 1) deleted")
+    }
+    func setPaper(_ p: String, page: Int?) {
+        if let page { nb.pages[page].paper = p == nb.paper ? nil : p }
+        else { nb.paper = p; for k in nb.pages.indices where nb.pages[k].pdf == nil { nb.pages[k].paper = nil } }
+        changed()
+        canvas?.rebuild()
+    }
+    func setCols() {
+        let keep = curPage
+        set.t.cols = t.cols == 2 ? 1 : 2
+        canvas?.rebuild()
+        DispatchQueue.main.async { self.canvas?.jump(page: keep, y: nil) }
+    }
+
+    // MARK: objects
+    func addImage(_ img: UIImage) {
+        guard let name = NotebookFile.storeImage(pkg, img) else { return }
+        let i = curPage, H = nb.pages[i].height
+        var w = min(Double(Ink.PW) * 0.6, Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
+        if h > H * 0.6 { h = H * 0.6; w = h * Double(img.size.width / img.size.height) }
+        let cy = canvas?.visibleCenter(page: i).y ?? H / 2
+        let o = PageObject(kind: "image", x: (Double(Ink.PW) - w) / 2, y: Geo.clamp(cy - h / 2, 10, H - h - 10), w: w, h: h, blob: name)
+        let before = snap(i)
+        nb.pages[i].images.append(o)
+        push(i, before, "Added image")
+        set.t.tool = "lasso"
+        select(i, [], [o.id])
+    }
+    func textAt(_ i: Int, _ x: Double, _ y: Double) -> PageObject? {
+        nb.pages[i].images.reversed().first { $0.kind == "text" && x >= $0.x - 4 && x <= $0.x + $0.w + 4 && y >= $0.y - 4 && y <= $0.y + $0.h + 4 }
+    }
+    func beginText(_ i: Int, x: Double, y: Double) {
+        if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
+        let size = t.text.size
+        let o = PageObject(kind: "text", x: x, y: y - size * 0.6, w: min(320, Double(Ink.PW) - x - 20), h: size * 1.3, text: "", size: size, color: t.text.color)
+        textEditing = (i, o)
+        canvas?.editText(i, o)
+    }
+    func endText(_ text: String) {
+        guard let te = textEditing else { return }
+        let i = te.page, o = te.obj
+        textEditing = nil
+        let before = snap(i)
+        let tr = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        let exists = nb.pages[i].images.contains { $0.id == o.id }
+        if tr.isEmpty {
+            if exists { nb.pages[i].images.removeAll { $0.id == o.id }; push(i, before, "Deleted text") }
+        } else {
+            var n = o; n.text = tr; n.h = ObjectDraw.textHeight(n)
+            if exists { nb.pages[i].images = nb.pages[i].images.map { $0.id == o.id ? n : $0 } } else { nb.pages[i].images.append(n) }
+            push(i, before, exists ? "Edited text" : "Added text")
+        }
+        canvas?.refresh(i)
+    }
+
+    // MARK: gestures (configurable in settings)
+    func runGest(_ a: String) {
+        func tool(_ x: String) { if t.tool != x { prevTool = t.tool; set.t.tool = x } }
+        switch a {
+        case "undo": if !undoS.isEmpty { undo(); UIState.shared.say("Undo") }
+        case "redo": if !redoS.isEmpty { redo(); UIState.shared.say("Redo") }
+        case "last": let p = prevTool; prevTool = t.tool; set.t.tool = p
+        case "eraser", "pen", "hl", "lasso": if t.tool == a && a != "pen" { tool(prevTool) } else { tool(a) }
+        case "zoom": canvas?.resetZoom()
+        case "two": setCols()
+        case "claude": fly = "ai"
+        case "clip", "index": fly = fly == a ? nil : a
+        default: break
+        }
+    }
+}

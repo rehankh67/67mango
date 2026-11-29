@@ -1,0 +1,716 @@
+import UIKit
+import SwiftUI
+
+/// Committed page content (paper, PDF, objects, ink), drawn in tiles so it stays sharp at any zoom.
+final class PageTiles: UIView {
+    struct Snap { var page: Page; var nb: Notebook; var hideObj: String? }
+    private let lock = NSLock()
+    private var _snap: Snap
+    var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; lock.unlock() } }
+    let pkg: URL
+    let pdf: CGPDFDocument?
+
+    final class Tiled: CATiledLayer { override class func fadeDuration() -> CFTimeInterval { 0 } }
+    override class var layerClass: AnyClass { Tiled.self }
+
+    init(snap: Snap, pkg: URL, pdf: CGPDFDocument?) {
+        _snap = snap; self.pkg = pkg; self.pdf = pdf
+        super.init(frame: .zero)
+        let tl = layer as! CATiledLayer
+        tl.levelsOfDetail = 5
+        tl.levelsOfDetailBias = 3
+        tl.tileSize = CGSize(width: 512, height: 512)
+        backgroundColor = .white
+        isOpaque = true
+        isUserInteractionEnabled = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        let s = snap
+        let k = bounds.width / Ink.PW
+        ctx.scaleBy(x: k, y: k)
+        let dev = abs(ctx.ctm.a)
+        let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
+        ctx.clip(to: clip)
+        PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
+        ObjectDraw.draw(s.page.images.filter { $0.id != s.hideObj }, pkg: pkg, ctx: ctx)
+        StrokeDraw.drawInk(s.page.strokes, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+    }
+}
+
+/// In-progress ink, the lasso, the eraser ring and the selection box, drawn above a page.
+final class LiveLayer: UIView {
+    var stroke: Stroke?
+    var predicted: [Double] = []
+    var committed: [Stroke] = []
+    var lasso: [Double] = []
+    var eraser: CGPoint?
+    var eraserR: CGFloat = 14
+    var selBox: [Double]?
+    var hover: (CGPoint, CGFloat, String)?
+    var marks: [TutorMark] = []
+    var notes: [AIDraw] = []
+
+    override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        let k = bounds.width / Ink.PW
+        ctx.scaleBy(x: k, y: k)
+        let dev = k * contentScaleFactor
+        if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
+        for s in committed { drawOne(s, ctx, dev) }
+        if var s = stroke {
+            if !predicted.isEmpty { s.pts += predicted }
+            drawOne(s, ctx, dev)
+        }
+        if lasso.count >= 4 {
+            let p = CGMutablePath(); p.move(to: CGPoint(x: lasso[0], y: lasso[1]))
+            var j = 2; while j < lasso.count { p.addLine(to: CGPoint(x: lasso[j], y: lasso[j + 1])); j += 2 }
+            p.closeSubpath()
+            ctx.addPath(p); ctx.setFillColor(UIColor(red: 10/255, green: 132/255, blue: 1, alpha: 0.08).cgColor); ctx.fillPath()
+            ctx.addPath(p); ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(1.5 / k); ctx.setLineDash(phase: 0, lengths: [6 / k, 5 / k]); ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+        if let e = eraser {
+            let r = CGRect(x: e.x - eraserR, y: e.y - eraserR, width: eraserR * 2, height: eraserR * 2)
+            ctx.setFillColor(UIColor(red: 120/255, green: 120/255, blue: 128/255, alpha: 0.18).cgColor); ctx.fillEllipse(in: r)
+            ctx.setStrokeColor(UIColor(red: 60/255, green: 60/255, blue: 67/255, alpha: 0.6).cgColor); ctx.setLineWidth(2.4 / k); ctx.strokeEllipse(in: r)
+        }
+        if let b = selBox {
+            let pad = 8 / k
+            let r = CGRect(x: b[0] - pad, y: b[1] - pad, width: b[2] - b[0] + pad * 2, height: b[3] - b[1] + pad * 2)
+            let path = UIBezierPath(roundedRect: r, cornerRadius: 6 / k)
+            ctx.setFillColor(UIColor(red: 10/255, green: 132/255, blue: 1, alpha: 0.06).cgColor); ctx.addPath(path.cgPath); ctx.fillPath()
+            ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(1.5 / k); ctx.setLineDash(phase: 0, lengths: [5 / k, 4 / k])
+            ctx.addPath(path.cgPath); ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+            // resize handle, offset out past the corner (prototype .hd)
+            let hc = CGPoint(x: r.maxX + 10 / k, y: r.maxY + 10 / k), hr = 7.5 / k
+            ctx.setFillColor(UIColor(hex: "#1c1c1f").cgColor); ctx.fillEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
+            ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
+        }
+        if let hv = hover {
+            let (p, r, c) = hv
+            ctx.setStrokeColor(UIColor(hex: c).withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1 / k)
+            ctx.strokeEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private func drawOne(_ s: Stroke, _ ctx: CGContext, _ dev: CGFloat) {
+        if s.tool == "hl" { ctx.saveGState(); ctx.setAlpha(StrokeDraw.HLA); StrokeDraw.draw(s, ctx: ctx, k: dev); ctx.restoreGState() }
+        else { StrokeDraw.draw(s, ctx: ctx, k: dev) }
+    }
+}
+
+final class PageView: UIView {
+    let index: Int
+    let tiles: PageTiles
+    let live = LiveLayer(frame: .zero)
+    let num = UILabel()
+    init(index: Int, tiles: PageTiles) {
+        self.index = index; self.tiles = tiles
+        super.init(frame: .zero)
+        addSubview(tiles); addSubview(live); addSubview(num)
+        layer.cornerRadius = 3
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
+        tiles.layer.cornerRadius = 3; tiles.clipsToBounds = true
+        num.font = .systemFont(ofSize: 11); num.textColor = UIColor(hex: "#8e9196"); num.text = "\(index + 1)"
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        tiles.frame = bounds; live.frame = bounds
+        num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
+    }
+}
+
+/// Recognises Apple Pencil (and finger, when finger drawing is on) for ink, lasso and eraser.
+final class InkGesture: UIGestureRecognizer {
+    weak var canvas: CanvasView?
+    var touch: UITouch?
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard touch == nil, let t = touches.first, touches.count == 1, let c = canvas, c.accepts(t) else {
+            for t in touches where t != touch { ignore(t, for: event) }
+            return
+        }
+        touch = t
+        state = .began
+        c.inkBegan(t, event)
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let t = touch, touches.contains(t) else { return }
+        state = .changed
+        canvas?.inkMoved(t, event)
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let t = touch, touches.contains(t) else { return }
+        canvas?.inkEnded(t, event, cancelled: false)
+        touch = nil
+        state = .ended
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let t = touch, touches.contains(t) else { return }
+        canvas?.inkEnded(t, event, cancelled: true)
+        touch = nil
+        state = .cancelled
+    }
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) { canvas?.estimatedUpdate(touches) }
+    override func reset() { touch = nil }
+}
+
+/// The scrolling, zooming page stack with all ink input.
+final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UITextViewDelegate {
+    weak var ctrl: EditorController?
+    let content = UIView()
+    var pages: [PageView] = []
+    let pullButton = UIButton(type: .system)
+    let ink = InkGesture()
+    private var baseW: CGFloat = 0
+    private var lastSize: CGSize = .zero
+    private var textView: UITextView?
+
+    enum Cur {
+        case ink(page: Int, stroke: Stroke)
+        case erase(page: Int)
+        case lasso(page: Int, poly: [Double])
+        case move(base: Selection, strokes: [Stroke], objs: [PageObject], start: CGPoint, resize: Bool)
+    }
+    var cur: Cur?
+    var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
+
+    init(ctrl: EditorController) {
+        self.ctrl = ctrl
+        super.init(frame: .zero)
+        delegate = self
+        backgroundColor = .clear
+        minimumZoomScale = 0.5; maximumZoomScale = 4
+        showsHorizontalScrollIndicator = false
+        alwaysBounceVertical = true
+        delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
+        addSubview(content)
+
+        pullButton.configuration = {
+            var c = UIButton.Configuration.plain()
+            c.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+            c.imagePadding = 8; c.title = "Pull up to add a page"
+            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+            return c
+        }()
+        pullButton.layer.cornerRadius = 20; pullButton.layer.borderWidth = 1
+        pullButton.addAction(UIAction { [weak self] _ in self?.ctrl?.addPage() }, for: .touchUpInside)
+        content.addSubview(pullButton)
+
+        ink.canvas = self
+        ink.delegate = self
+        ink.cancelsTouchesInView = true
+        ink.delaysTouchesBegan = false
+        content.addGestureRecognizer(ink)
+
+        let two = UITapGestureRecognizer(target: self, action: #selector(twoTap)); two.numberOfTouchesRequired = 2; two.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let three = UITapGestureRecognizer(target: self, action: #selector(threeTap)); three.numberOfTouchesRequired = 3; three.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let dtap = UITapGestureRecognizer(target: self, action: #selector(dTap)); dtap.numberOfTapsRequired = 2; dtap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let tap = UITapGestureRecognizer(target: self, action: #selector(oneTap(_:))); tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        tap.require(toFail: dtap)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.38; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        content.addGestureRecognizer(hover)
+
+        let pi = UIPencilInteraction(delegate: self)
+        addInteraction(pi)
+        applyTouchMode()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func applyTouchMode() {
+        let fingerDraws = Settings.shared.t.g.finger == "draw"
+        panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
+        panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+    }
+
+    // MARK: building and layout
+    func rebuild() {
+        guard let c = ctrl else { return }
+        pages.forEach { $0.removeFromSuperview() }
+        pages = c.nb.pages.enumerated().map { i, p in
+            PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil), pkg: c.pkg, pdf: c.pdf))
+        }
+        pages.forEach { content.insertSubview($0, belowSubview: pullButton) }
+        baseW = 0
+        layoutPages()
+        refreshSel()
+        refreshMarks()
+    }
+
+    func refreshMarks() {
+        guard let c = ctrl else { return }
+        let all = c.fly == "ai"
+        for (i, p) in pages.enumerated() {
+            p.live.marks = c.nb.marks.filter { $0.page == i && !$0.hidden && (all || $0.kept) }
+            p.live.notes = c.nb.draw.filter { $0.page == i && (all || $0.kept) }
+            p.live.setNeedsDisplay()
+        }
+    }
+
+    func refresh(_ i: Int, rect: [Double]? = nil) {
+        guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
+        let pv = pages[i]
+        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil)
+        if let r = rect {
+            let k = pv.bounds.width / Ink.PW
+            pv.tiles.setNeedsDisplay(CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6))
+        } else { pv.tiles.setNeedsDisplay() }
+        refreshSel()
+    }
+
+    var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
+        switch Settings.shared.t.railPos {
+        case "right": return (20, 96, 18, 20)
+        case "top": return (20, 20, 84, 20)
+        case "bottom": return (20, 20, 18, 84)
+        default: return (96, 20, 18, 20)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages() }
+        centerContent()
+    }
+
+    func layoutPages() {
+        guard let c = ctrl, bounds.width > 0 else { return }
+        let pad = railPad, cols = Settings.shared.t.cols == 2 ? 2 : 1, gap: CGFloat = 22
+        let avail = bounds.width - pad.l - pad.r
+        let W = floor(min((avail - gap * CGFloat(cols - 1)) / CGFloat(cols), cols == 1 ? 1000 : 760))
+        guard W > 80 else { return }
+        baseW = W
+        let rowW = CGFloat(cols) * W + CGFloat(cols - 1) * gap
+        let x0 = pad.l + max(0, (avail - rowW) / 2)
+        var y = pad.t, rowH: CGFloat = 0
+        for (i, pv) in pages.enumerated() {
+            let H = (W * CGFloat(c.nb.pages[i].height) / Ink.PW).rounded()
+            let col = i % cols
+            if col == 0 && i > 0 { y += rowH + gap; rowH = 0 }
+            pv.frame = CGRect(x: x0 + CGFloat(col) * (W + gap), y: y, width: W, height: H)
+            rowH = max(rowH, H)
+        }
+        y += rowH + 6
+        pullButton.sizeToFit()
+        pullButton.frame = CGRect(x: (bounds.width - pullButton.bounds.width) / 2, y: y, width: pullButton.bounds.width, height: 40)
+        y += 40 + 24 + pad.b
+        let z = zoomScale
+        content.transform = .identity
+        content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: y)
+        content.transform = CGAffineTransform(scaleX: z, y: z)
+        content.frame.origin = .zero
+        contentSize = CGSize(width: bounds.width * z, height: y * z)
+        stylePull()
+        updateLiveScale()
+        refreshSel()
+    }
+
+    func stylePull() {
+        let ready = (ctrl?.pull ?? 0) > 80
+        let acc = UIColor(hex: Settings.shared.dark ? "#0a84ff" : "#007aff")
+        pullButton.configuration?.title = ready ? "Release to add a page" : "Pull up to add a page"
+        pullButton.configuration?.baseForegroundColor = ready ? acc : UIColor(Settings.shared.pal.mut)
+        pullButton.layer.borderColor = ready ? acc.cgColor : UIColor.white.withAlphaComponent(Settings.shared.dark ? 0.13 : 0.85).cgColor
+        pullButton.backgroundColor = ready ? acc.withAlphaComponent(0.2) : .clear
+    }
+
+    func centerContent() {
+        let w = content.frame.width
+        let ox = max(0, (bounds.width - w) / 2)
+        if abs(contentInset.left - ox) > 0.5 { contentInset.left = ox; contentInset.right = ox }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel() }
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { updateLiveScale() }
+    func updateLiveScale() {
+        let s = (window?.screen.scale ?? 2) * zoomScale
+        for p in pages { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
+    }
+    func resetZoom() { setZoomScale(1, animated: true) }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard let c = ctrl else { return }
+        let cp = currentPage()
+        if cp != c.curPage { c.curPage = cp }
+        let maxY = max(0, contentSize.height - bounds.height)
+        let over = contentOffset.y - maxY
+        let p = isDragging && over > 0 ? over : 0
+        if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
+        refreshSel()
+    }
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard let c = ctrl else { return }
+        if c.pull > 80 && Date().timeIntervalSince(c.lastAdd) > 1.5 { c.pull = 0; stylePull(); c.addPage() }
+        c.pull = 0; stylePull()
+    }
+
+    func currentPage() -> Int {
+        let mid = CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2)
+        var best = 0, bd = CGFloat.greatestFiniteMagnitude
+        for (i, p) in pages.enumerated() {
+            let f = content.convert(p.frame, to: self)
+            let dy = mid.y < f.minY ? f.minY - mid.y : mid.y > f.maxY ? mid.y - f.maxY : 0
+            let dx = mid.x < f.minX ? f.minX - mid.x : mid.x > f.maxX ? mid.x - f.maxX : 0
+            if dy * 3 + dx < bd { bd = dy * 3 + dx; best = i }
+        }
+        return best
+    }
+
+    func jump(page i: Int, y: Double?) {
+        guard i < pages.count else { return }
+        let f = content.convert(pages[i].frame, to: self)
+        let k = f.width / Ink.PW
+        let target = f.minY + CGFloat(y ?? 0) * k - (y == nil ? 18 : 60)
+        let maxY = max(0, contentSize.height - bounds.height)
+        setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, max(0, target))), animated: true)
+    }
+
+    /// Centre of the visible area in a page's units.
+    func visibleCenter(page i: Int) -> (x: Double, y: Double) {
+        guard i < pages.count else { return (400, 500) }
+        let p = convert(CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2), to: pages[i])
+        let k = pages[i].bounds.width / Ink.PW
+        return (Double(p.x / k), Double(p.y / k))
+    }
+
+    // MARK: selection overlay
+    func refreshSel() {
+        guard let c = ctrl else { return }
+        for (i, p) in pages.enumerated() {
+            let want = c.sel?.page == i ? c.sel?.box : nil
+            if p.live.selBox != want { p.live.selBox = want; p.live.setNeedsDisplay() }
+        }
+        if let s = c.sel, s.page < pages.count {
+            let pv = pages[s.page], k = pv.bounds.width / Ink.PW, pad: CGFloat = 8
+            let r = CGRect(x: CGFloat(s.box[0]) * k - pad, y: CGFloat(s.box[1]) * k - pad, width: CGFloat(s.box[2] - s.box[0]) * k + pad * 2, height: CGFloat(s.box[3] - s.box[1]) * k + pad * 2)
+            let inSelf = pv.convert(r, to: self)
+            let vis = inSelf.offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
+            if c.selRect != vis { c.selRect = vis }
+        } else if c.selRect != nil { c.selRect = nil }
+    }
+
+    // MARK: input
+    func pageAt(_ pt: CGPoint) -> (Int, CGPoint)? {
+        for (i, p) in pages.enumerated() where p.frame.insetBy(dx: -11, dy: -11).contains(pt) {
+            let k = p.bounds.width / Ink.PW
+            return (i, CGPoint(x: (pt.x - p.frame.minX) / k, y: (pt.y - p.frame.minY) / k))
+        }
+        return nil
+    }
+    func pagePoint(_ i: Int, _ pt: CGPoint) -> CGPoint {
+        let p = pages[i], k = p.bounds.width / Ink.PW
+        return CGPoint(x: (pt.x - p.frame.minX) / k, y: (pt.y - p.frame.minY) / k)
+    }
+
+    func selHit(_ t: UITouch) -> (Bool, Bool)? {
+        guard let c = ctrl, let s = c.sel, s.page < pages.count else { return nil }
+        let pv = pages[s.page], k = pv.bounds.width / Ink.PW
+        let p = t.location(in: pv)
+        let x = p.x / k, y = p.y / k, pad = 14 / k
+        let b = s.box
+        let hx = CGFloat(b[2]) + (8 + 10) / k, hy = CGFloat(b[3]) + (8 + 10) / k
+        if hypot(x - hx, y - hy) < 22 / k { return (true, true) }
+        if x >= CGFloat(b[0]) - pad && x <= CGFloat(b[2]) + pad && y >= CGFloat(b[1]) - pad && y <= CGFloat(b[3]) + pad { return (true, false) }
+        return nil
+    }
+
+    func accepts(_ t: UITouch) -> Bool {
+        if selHit(t) != nil { return true }
+        if t.type == .pencil { return true }
+        if t.type == .direct { return Settings.shared.t.g.finger == "draw" }
+        return false
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if g === ink { return accepts(touch) }
+        return touch.type != .pencil
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
+        if g === ink || o === ink { return false }
+        return true
+    }
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === panGestureRecognizer, ink.touch != nil { return false }
+        return super.gestureRecognizerShouldBegin(g)
+    }
+
+    private func pressure(_ t: UITouch) -> Double {
+        guard t.type == .pencil, t.maximumPossibleForce > 0 else { return 0.5 }
+        return Geo.clamp(Double(t.force / t.maximumPossibleForce) * 1.35, 0.05, 1)
+    }
+
+    func inkBegan(_ t: UITouch, _ e: UIEvent) {
+        guard let c = ctrl else { return }
+        let pt = t.location(in: content)
+        if let sh = selHit(t), sh.0, let s = c.sel {
+            let resize = sh.1
+            cur = .move(base: s, strokes: c.selStrokes, objs: c.selObjects, start: t.location(in: pages[s.page]), resize: resize)
+            return
+        }
+        guard let hit = pageAt(pt) else { return }
+        let (i, p) = hit
+        UIState.shared.editor?.fly = nil
+        c.clearSel()
+        let tool = c.t.tool
+        switch tool {
+        case "text": c.beginText(i, x: Double(p.x), y: Double(p.y)); cur = nil
+        case "lasso": cur = .lasso(page: i, poly: [Double(p.x), Double(p.y)])
+        case "eraser":
+            c.eraseBegin(); cur = .erase(page: i)
+            pages[i].live.eraserR = CGFloat(c.t.er.r)
+            c.eraseAt(i, Double(p.x), Double(p.y)); pages[i].live.eraser = p; pages[i].live.setNeedsDisplay()
+        case "image": cur = nil
+        default:
+            var s = Stroke()
+            s.tool = tool
+            let pr = pressure(t)
+            s.pts = [Double(p.x), Double(p.y), pr]
+            switch tool {
+            case "pencil":
+                let g = Graphite.grades[c.t.pencil.grade] ?? Graphite.grades["HB"]!
+                s.color = g.c; s.grade = c.t.pencil.grade; s.w = c.t.pencil.w; s.tip = c.t.pencil.tip; s.seed = Int.random(in: 1..<Int(Int32.max))
+                if t.type == .pencil { s.tl = [Double(t.altitudeAngle)] }
+            case "hl":
+                s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
+            default:
+                s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
+            }
+            cur = .ink(page: i, stroke: s)
+            pages[i].live.stroke = s; pages[i].live.setNeedsDisplay()
+        }
+    }
+
+    func inkMoved(_ t: UITouch, _ e: UIEvent) {
+        guard let c = ctrl, let cu = cur else { return }
+        let all = e.coalescedTouches(for: t) ?? [t]
+        switch cu {
+        case .ink(let i, var s):
+            let pv = pages[i]
+            let k = pv.bounds.width / Ink.PW
+            var dirty = CGRect.null
+            for ct in all {
+                let lp = ct.location(in: pv)
+                let x = Double(lp.x / k), y = Double(lp.y / k)
+                let n = s.pts.count
+                if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < 0.6 { continue }
+                dirty = dirty.union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0)).union(CGRect(x: x, y: y, width: 0, height: 0))
+                s.pts += [x, y, pressure(ct)]
+                if s.tl != nil { s.tl!.append(ct.type == .pencil ? Double(ct.altitudeAngle) : s.tl!.last ?? 1.2) }
+            }
+            var pred: [Double] = []
+            if let pt = e.predictedTouches(for: t)?.last {
+                let lp = pt.location(in: pv)
+                pred = [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
+            }
+            cur = .ink(page: i, stroke: s)
+            pv.live.stroke = s; pv.live.predicted = pred
+            let w = CGFloat(max(s.w * 1.6, 30))
+            if s.tool == "pencil" || s.tool == "hl" || !pred.isEmpty || dirty.isNull { pv.live.setNeedsDisplay() }
+            else { pv.live.setNeedsDisplay(CGRect(x: dirty.minX * k - w, y: dirty.minY * k - w, width: dirty.width * k + w * 2, height: dirty.height * k + w * 2)) }
+        case .erase(let i):
+            for ct in all {
+                let pt = ct.location(in: content)
+                guard let hit = pageAt(pt) else { continue }
+                let (pi, p) = hit
+                if pi != i { pages[i].live.eraser = nil; pages[i].live.setNeedsDisplay(); cur = .erase(page: pi) }
+                c.eraseAt(pi, Double(p.x), Double(p.y))
+                pages[pi].live.eraserR = CGFloat(c.t.er.r)
+                pages[pi].live.eraser = p
+                pages[pi].live.setNeedsDisplay()
+            }
+        case .lasso(let i, var poly):
+            for ct in all { let p = pagePoint(i, ct.location(in: content)); poly += [Double(p.x), Double(p.y)] }
+            cur = .lasso(page: i, poly: poly)
+            pages[i].live.lasso = poly; pages[i].live.setNeedsDisplay()
+        case .move(let base, let ss, let os, let start, let resize):
+            let pv = pages[base.page], k = pv.bounds.width / Ink.PW
+            let p = t.location(in: pv)
+            let dx = Double((p.x - start.x) / k), dy = Double((p.y - start.y) / k)
+            if resize {
+                let w0 = base.box[2] - base.box[0], h0 = base.box[3] - base.box[1]
+                let sc = max(0.1, max((w0 + dx) / max(w0, 1), (h0 + dy) / max(h0, 1)))
+                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: false)
+            } else {
+                c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: false)
+            }
+        }
+    }
+
+    func estimatedUpdate(_ touches: Set<UITouch>) {}
+
+    func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
+        guard let c = ctrl, let cu = cur else { return }
+        cur = nil
+        switch cu {
+        case .ink(let i, let s):
+            let pv = pages[i]
+            pv.live.predicted = []
+            pv.live.stroke = nil
+            if cancelled { pv.live.setNeedsDisplay(); return }
+            // circle, then tap inside → select what was circled
+            if let lc = loopCand, c.t.loopSel, s.tool == "pen", lc.page == i, Date().timeIntervalSince(lc.t) < 2.5, s.count < 8 {
+                let b = Geo.ptsBox(s.pts)
+                if b[2] - b[0] < 10 && b[3] - b[1] < 10 && Geo.pip(lc.poly, s.pts[0], s.pts[1]) {
+                    loopCand = nil
+                    let before = c.snap(i)
+                    c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
+                    c.push(i, before, "Circle to select")
+                    c.refresh(i)
+                    c.finishLasso(lc.poly, page: i)
+                    pv.live.setNeedsDisplay()
+                    return
+                }
+            }
+            if c.t.scribble, s.tool == "pen", Geo.isScribble(s.pts), c.scribbleErase(s.pts, page: i) { loopCand = nil; pv.live.setNeedsDisplay(); return }
+            pv.live.committed.append(s)
+            c.commit(s, page: i)
+            loopCand = c.t.loopSel && s.tool == "pen" && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak pv] in
+                guard let pv else { return }
+                pv.live.committed.removeAll { $0.id == s.id }
+                pv.live.setNeedsDisplay()
+            }
+            pv.live.setNeedsDisplay()
+        case .erase(let i):
+            pages[i].live.eraser = nil; pages[i].live.setNeedsDisplay()
+            c.eraseEnd()
+        case .lasso(let i, let poly):
+            pages[i].live.lasso = []; pages[i].live.setNeedsDisplay()
+            if !cancelled { c.finishLasso(poly, page: i) }
+        case .move(let base, let ss, let os, let start, let resize):
+            let pv = pages[base.page], k = pv.bounds.width / Ink.PW
+            let p = t.location(in: pv)
+            let dx = Double((p.x - start.x) / k), dy = Double((p.y - start.y) / k)
+            if abs(dx) < 0.5 && abs(dy) < 0.5 && !resize { c.moveBefore = nil; return }
+            if resize {
+                let w0 = base.box[2] - base.box[0], h0 = base.box[3] - base.box[1]
+                let sc = max(0.1, max((w0 + dx) / max(w0, 1), (h0 + dy) / max(h0, 1)))
+                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: true)
+            } else {
+                c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: true)
+            }
+        }
+    }
+
+    // MARK: finger gestures
+    @objc func twoTap() { ctrl?.runGest(Settings.shared.t.g.tap2) }
+    @objc func threeTap() { ctrl?.runGest(Settings.shared.t.g.tap3) }
+    @objc func dTap() { let a = Settings.shared.t.g.dtap; if a != "none" { ctrl?.runGest(a) } }
+    @objc func oneTap(_ g: UITapGestureRecognizer) {
+        guard let c = ctrl else { return }
+        let pt = g.location(in: content)
+        UIState.shared.editor?.fly = nil
+        if c.sel != nil { c.clearSel(); return }
+        guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
+        let (i, p) = hit
+        if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)) }
+    }
+    var fingerLasso: (Int, [Double])?
+    @objc func hold(_ g: UILongPressGestureRecognizer) {
+        guard let c = ctrl, Settings.shared.t.g.hold == "lasso" else { return }
+        let pt = g.location(in: content)
+        switch g.state {
+        case .began:
+            guard let hit = pageAt(pt) else { return }
+            let (i, p) = hit
+            isScrollEnabled = false
+            c.clearSel()
+            fingerLasso = (i, [Double(p.x), Double(p.y)])
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .changed:
+            guard var fl = fingerLasso else { return }
+            let p = pagePoint(fl.0, pt); fl.1 += [Double(p.x), Double(p.y)]; fingerLasso = fl
+            pages[fl.0].live.lasso = fl.1; pages[fl.0].live.setNeedsDisplay()
+        default:
+            isScrollEnabled = true
+            if let fl = fingerLasso { pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay(); if g.state == .ended { c.finishLasso(fl.1, page: fl.0) } }
+            fingerLasso = nil
+        }
+    }
+    @objc func hovered(_ g: UIHoverGestureRecognizer) {
+        guard let c = ctrl else { return }
+        for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() }
+        guard g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
+        let (i, p) = hit
+        let tool = c.t.tool
+        let r: CGFloat, col: String
+        switch tool {
+        case "eraser": r = CGFloat(c.t.er.r); col = "#3c3c43"
+        case "hl": r = CGFloat(c.t.hl.w / 2); col = c.t.hl.color
+        case "pencil": r = CGFloat(max(1.5, c.t.pencil.w / 2)); col = "#55575c"
+        case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6)); col = c.t.pen.color
+        default: return
+        }
+        pages[i].live.hover = (p, r, col); pages[i].live.setNeedsDisplay()
+    }
+
+    // MARK: Apple Pencil double-tap / squeeze
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        guard let c = ctrl else { return }
+        switch UIPencilInteraction.preferredTapAction {
+        case .switchPrevious: c.runGest("last")
+        case .showColorPalette, .showInkAttributes: c.fly = c.fly == "tool" ? nil : "tool"
+        case .ignore: break
+        default: c.runGest("eraser")
+        }
+    }
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended, let c = ctrl else { return }
+        switch UIPencilInteraction.preferredSqueezeAction {
+        case .switchPrevious: c.runGest("last")
+        case .ignore: break
+        default: c.fly = c.fly == "tool" ? nil : "tool"
+        }
+    }
+
+    // MARK: typed text
+    func editText(_ i: Int, _ o: PageObject) {
+        textView?.resignFirstResponder()
+        let pv = pages[i], k = pv.bounds.width / Ink.PW
+        let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(60, o.w * k), height: max(o.h, (o.size ?? 18) * 1.4) * k))
+        tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.06)
+        tv.layer.borderColor = UIColor(hex: "#0a84ff").cgColor; tv.layer.borderWidth = 1; tv.layer.cornerRadius = 4
+        tv.textContainerInset = .zero; tv.textContainer.lineFragmentPadding = 0
+        tv.font = .systemFont(ofSize: CGFloat(o.size ?? 18) * k)
+        tv.textColor = UIColor(hex: o.color ?? "#1d1d1f")
+        tv.text = o.text
+        tv.isScrollEnabled = false
+        tv.delegate = self
+        pv.addSubview(tv)
+        textView = tv
+        refresh(i)
+        tv.becomeFirstResponder()
+    }
+    func textViewDidChange(_ tv: UITextView) {
+        let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
+        tv.frame.size.height = max(fit.height, tv.font?.lineHeight ?? 20)
+    }
+    func textViewDidEndEditing(_ tv: UITextView) {
+        let txt = tv.text ?? ""
+        tv.removeFromSuperview()
+        if textView === tv { textView = nil }
+        ctrl?.endText(txt)
+    }
+}
+
+struct CanvasHost: UIViewRepresentable {
+    let ctrl: EditorController
+    func makeUIView(context: Context) -> CanvasView {
+        let v = CanvasView(ctrl: ctrl)
+        ctrl.canvas = v
+        v.rebuild()
+        return v
+    }
+    func updateUIView(_ v: CanvasView, context: Context) { v.applyTouchMode() }
+}

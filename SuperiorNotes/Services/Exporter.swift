@@ -1,56 +1,73 @@
 import UIKit
-import PencilKit
+import PDFKit
+
+struct ExportOptions: Codable, Equatable {
+    var paper = true, orig = true, hl = true, ink = true, media = true, marks = true
+    var q = "hi"
+    static func load() -> ExportOptions { (UserDefaults.standard.data(forKey: "sn.exp").flatMap { try? JSONDecoder().decode(ExportOptions.self, from: $0) }) ?? ExportOptions() }
+    func save() { if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "sn.exp") } }
+}
 
 enum Exporter {
-    /// Builds a PDF. Original PDF pages stay vector; ink is rendered sharply on top.
-    @MainActor
-    static func pdf(_ doc: NotebookDocument, pages: [Int]? = nil, paper: Bool = true) -> Data {
-        let frames = doc.frames
-        let chosen = (pages ?? Array(frames.indices)).filter { $0 < frames.count }
-        let pw: CGFloat = 612
-        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pw, height: 792))
-        return r.pdfData { ctx in
-            for i in chosen {
-                let f = frames[i]
-                let s = pw / DocGeometry.width
-                let bounds = CGRect(x: 0, y: 0, width: pw, height: f.rect.height * s)
-                ctx.beginPage(withBounds: bounds, pageInfo: [:])
+    static func unnamed(_ n: String) -> Bool { n.trimmingCharacters(in: .whitespaces).range(of: #"^untitled( notebook| pdf)?( \d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    static func fsafe(_ n: String) -> String {
+        let s = n.replacingOccurrences(of: #"[\\/:*?"<>|\u0000-\u001f]+"#, with: "-", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? "Untitled" : String(s.prefix(120))
+    }
+    @MainActor static func exportName(_ it: Item, _ lib: Library) -> String {
+        let p = it.parent.flatMap { lib.items[$0] }
+        if unnamed(it.name) { return "\(p.map { $0.name + " " } ?? "")\(Date().formatted(.dateTime.month(.abbreviated).day()))" }
+        if let p, p.type == .group, it.name == "My work" { return p.name }
+        return it.name
+    }
+
+    /// Vector PDF: original PDF pages stay vector, ink is drawn as paths on top.
+    static func pdf(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions) -> Data {
+        let src = nb.isPDF ? NotebookFile.pdf(pkg) : nil
+        let scale: CGFloat = 612 / Ink.PW
+        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        let data = r.pdfData { ctx in
+            for i in pages where i < nb.pages.count {
+                let p = nb.pages[i]
+                let H = CGFloat(p.height)
+                ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 612, height: H * scale), pageInfo: [:])
                 let cg = ctx.cgContext
-                cg.saveGState()
-                cg.scaleBy(x: s, y: s)
-                cg.translateBy(x: 0, y: -f.rect.minY)
-                if paper || f.info.pdfIndex != nil { doc.drawPageBackground(f, ctx: cg) }
+                cg.saveGState(); cg.scaleBy(x: scale, y: scale)
+                if let pi = p.pdf, let src, let pp = src.page(at: pi + 1) {
+                    cg.setFillColor(UIColor.white.cgColor); cg.fill(CGRect(x: 0, y: 0, width: Ink.PW, height: H))
+                    if o.orig { PDFDraw.draw(pp, in: CGRect(x: 0, y: 0, width: Ink.PW, height: H), ctx: cg) }
+                } else if o.paper {
+                    Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2)
+                }
+                if o.media { ObjectDraw.draw(p.images, pkg: pkg, ctx: cg) }
+                let st = p.strokes.filter { ($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink) }
+                StrokeDraw.drawInk(st, ctx: cg, k: scale * 2)
                 cg.restoreGState()
-                var ink: UIImage?
-                UITraitCollection(userInterfaceStyle: .light).performAsCurrent { ink = doc.drawing.image(from: f.rect, scale: 4) }
-                ink?.draw(in: bounds)
             }
         }
+        guard o.marks, !nb.index.isEmpty, let doc = PDFDocument(data: data) else { return data }
+        let root = PDFOutline()
+        for e in nb.index.sorted(by: { ($0.page, $0.y) < ($1.page, $1.y) }) {
+            guard let j = pages.firstIndex(of: e.page), let pg = doc.page(at: j) else { continue }
+            let ol = PDFOutline(); ol.label = e.label
+            let h = pg.bounds(for: .mediaBox).height
+            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: h - CGFloat(e.y) * scale))
+            root.insertChild(ol, at: root.numberOfChildren)
+        }
+        doc.outlineRoot = root
+        return doc.dataRepresentation() ?? data
     }
 
-    @MainActor
-    static func writeTemp(_ doc: NotebookDocument, pages: [Int]? = nil) -> URL {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent(doc.title).appendingPathExtension("pdf")
-        try? pdf(doc, pages: pages).write(to: u, options: .atomic)
-        return u
-    }
-
-    /// Keeps "Name.pdf" next to the notebook in Files, so it's ready to upload anywhere.
-    @MainActor
-    static func writeSiblingCopy(_ doc: NotebookDocument) {
-        guard AppSettings.shared.keepPDFCopies else { return }
-        let u = doc.url.deletingPathExtension().appendingPathExtension("pdf")
-        try? pdf(doc).write(to: u, options: .atomic)
-    }
-
-    @MainActor
-    static func print(_ doc: NotebookDocument, pages: [Int]? = nil) {
+    @MainActor static func print(_ data: Data, name: String) {
         let pc = UIPrintInteractionController.shared
-        let info = UIPrintInfo(dictionary: nil)
-        info.jobName = doc.title
-        info.outputType = .general
-        pc.printInfo = info
-        pc.printingItem = pdf(doc, pages: pages)
+        let info = UIPrintInfo(dictionary: nil); info.jobName = name; info.outputType = .general
+        pc.printInfo = info; pc.printingItem = data
         pc.present(animated: true, completionHandler: nil)
+    }
+
+    /// Keeps "Name.pdf" next to the notebook in Files so it's ready to upload anywhere.
+    static func writeSibling(_ nb: Notebook, pkg: URL) {
+        let u = pkg.deletingPathExtension().appendingPathExtension("pdf")
+        try? pdf(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: u, options: .atomic)
     }
 }

@@ -1,0 +1,664 @@
+import SwiftUI
+import PhotosUI
+
+/// An open document tab: the canvas with the floating rail, options panel, page pill and selection bar.
+struct DocHost: View {
+    let item: Item
+    @EnvironmentObject var lib: Library
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @Environment(\.pal) var pal
+    @StateObject private var ed: EditorController
+
+    init(item: Item) {
+        self.item = item
+        _ed = StateObject(wrappedValue: EditorController(item: item))
+    }
+
+    var body: some View {
+        Group {
+            if item.type == .link { LinkView(item: item) }
+            else { editor }
+        }
+    }
+
+    var editor: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
+                rail(geo.size)
+                if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f)) }
+                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .trailing) }
+                pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
+                if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+            }
+        }
+        .onAppear {
+            ui.editor = ed
+            if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
+        }
+        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil } }
+        .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
+        .onChange(of: ed.fly) { ed.canvas?.refreshMarks() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.flush() }
+    }
+
+    var pill: some View {
+        Button { ed.canvas?.resetZoom() } label: {
+            Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")")
+                .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .glass(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder func rail(_ size: CGSize) -> some View {
+        let pos = set.t.railPos
+        switch pos {
+        case "right": Rail(ed: ed, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12)
+        case "top": Rail(ed: ed, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 10)
+        case "bottom": Rail(ed: ed, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 10)
+        default: Rail(ed: ed, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).padding(.leading, 12)
+        }
+    }
+}
+
+struct FlyPlace: ViewModifier {
+    let size: CGSize
+    let kind: String
+    @EnvironmentObject var set: Settings
+    func body(content: Content) -> some View {
+        let w: CGFloat = kind == "tool" ? 262 : 300
+        let c = content.frame(width: w).frame(maxHeight: size.height - 16, alignment: .top).fixedSize(horizontal: false, vertical: true)
+        switch set.t.railPos {
+        case "right": c.padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 82)
+        case "top": c.padding(.top, 78).frame(maxWidth: .infinity)
+        case "bottom": c.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 78)
+        default: c.padding(.top, 12).padding(.leading, 82)
+        }
+    }
+}
+
+struct SelPlace: ViewModifier {
+    let rect: CGRect
+    let size: CGSize
+    func body(content: Content) -> some View {
+        let top = rect.minY - 54
+        let y = top < 4 ? rect.maxY + 10 : top
+        content.fixedSize()
+            .alignmentGuide(.leading) { _ in -max(4, min(rect.minX, size.width - 520)) }
+            .alignmentGuide(.top) { _ in -y }
+    }
+}
+
+// MARK: - rail
+
+struct Rail: View {
+    @ObservedObject var ed: EditorController
+    let vertical: Bool
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @Environment(\.pal) var pal
+    @State private var picking = false
+    @State private var photo: PhotosPickerItem?
+
+    var t: ToolState { set.t }
+    var inkTool: Bool { ["pen", "hl", "pencil"].contains(t.tool) }
+
+    var body: some View {
+        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
+            stack {
+                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
+                    RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
+                        .accessibilityLabel(l)
+                }
+                if inkTool {
+                    collapseToggle
+                    if t.railColl["pre"] != true { presets }
+                } else { sep }
+                if t.tool != "image" {
+                    RailButton(on: false) { optionsGlyph } action: { ed.fly = ed.fly == "tool" ? nil : "tool" }
+                }
+                sep
+                RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
+                    .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
+                    .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }
+                moreMenu
+            }
+            .padding(vertical ? .vertical : .horizontal, 8)
+        }
+        .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
+        .glassRect(24)
+        .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
+        .onChange(of: photo) {
+            guard let p = photo else { return }
+            Task { if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) { ed.addImage(img) }; photo = nil }
+        }
+    }
+
+    func toolTap(_ k: String) {
+        if k == "image" { picking = true; return }
+        if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
+        ed.prevTool = t.tool
+        set.t.tool = k
+        if k != "lasso" { ed.clearSel() }
+        ed.fly = nil
+    }
+
+    var sep: some View {
+        Rectangle().fill(pal.line).frame(width: vertical ? 28 : 1, height: vertical ? 1 : 28).padding(vertical ? .vertical : .horizontal, 5)
+    }
+
+    var collapseToggle: some View {
+        let shut = t.railColl["pre"] == true
+        return Button { set.t.railColl["pre"] = !shut } label: {
+            let l = Rectangle().fill(pal.line).frame(width: vertical ? 12 : 1, height: vertical ? 1 : 12)
+            let ch = Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(vertical ? (shut ? -90 : 0) : (shut ? 0 : -90)))
+            Group {
+                if vertical { HStack(spacing: 4) { l; ch; l } } else { VStack(spacing: 4) { l; ch; l } }
+            }
+            .foregroundStyle(pal.mut)
+            .frame(width: vertical ? 46 : 18, height: vertical ? 18 : 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder var presets: some View {
+        switch t.tool {
+        case "pencil":
+            ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
+                PencilPreset(p: p, on: p.grade == t.pencil.grade && abs(p.w - t.pencil.w) < 0.05 && p.tip == t.pencil.tip) { set.t.pencil = p }
+            }
+        case "hl":
+            ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
+                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true,
+                          on: p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true)) { set.t.hl = p }
+            }
+        default:
+            ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
+                InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false,
+                          on: p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash) { set.t.pen = p }
+            }
+        }
+    }
+
+    @ViewBuilder var optionsGlyph: some View {
+        if t.tool == "lasso" || t.tool == "eraser" || t.tool == "text" { Ic(name: "sliders", size: 21) }
+        else {
+            let hl = t.tool == "hl"
+            let w = t.tool == "hl" ? t.hl.w : t.tool == "pencil" ? t.pencil.w : t.pen.w
+            let col = t.tool == "hl" ? t.hl.color : t.tool == "pencil" ? (Graphite.grades[t.pencil.grade]?.c ?? "#55575c") : t.pen.color
+            let d = CGFloat(Geo.clamp((w * (hl ? 0.55 : 1.6)).rounded(), 8, 26))
+            RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).fill(Color(hex: col)).frame(width: d, height: d)
+                .overlay(RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).stroke(Color.white.opacity(0.5), lineWidth: 1.5).padding(-0.75))
+        }
+    }
+
+    var moreMenu: some View {
+        let i = ed.curPage
+        let pg = i < ed.nb.pages.count ? ed.nb.pages[i] : Page()
+        return Menu {
+            Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
+            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
+            Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
+            Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
+            Divider()
+            Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
+                Button("Add page after \(i + 1)", systemImage: "plus") { ed.addPage(after: i) }
+                Button("Duplicate page \(i + 1)", systemImage: Icon.sf("dup")) { ed.dupPage(i) }
+                if pg.pdf == nil {
+                    Menu("Paper for page \(i + 1)", systemImage: Icon.sf("paper")) {
+                        ForEach(Ink.papers, id: \.0) { p in Button(p.1) { ed.setPaper(p.0, page: i) } }
+                    }
+                }
+                Divider()
+                Button("Delete page \(i + 1)", systemImage: "trash", role: .destructive) { ed.deletePage(i) }.disabled(ed.nb.pages.count < 2)
+            }
+            Button("Bookmark this spot", systemImage: Icon.sf("bookmark")) {
+                let c = ed.canvas?.visibleCenter(page: i)
+                ed.addBookmark(page: i, y: max(0, (c?.y ?? 0) - 200))
+            }
+            Button("Print page \(i + 1)", systemImage: Icon.sf("print")) {
+                ed.flush(); Exporter.print(Exporter.pdf(ed.nb, pkg: ed.pkg, pages: [i], o: ExportOptions.load()), name: ed.itemID)
+            }
+            Button("Print or export…", systemImage: Icon.sf("share")) { ed.flush(); ui.modal = .export(ed.itemID, page: i) }
+            Divider()
+            Button("Notebook settings", systemImage: "gearshape") { ui.modal = .notebookSettings(ed.itemID) }
+        } label: {
+            Ic(name: "more", size: 21).foregroundStyle(pal.ink).frame(width: 46, height: 42).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct RailButton<L: View>: View {
+    let on: Bool
+    @ViewBuilder let label: L
+    let action: () -> Void
+    @Environment(\.pal) var pal
+    var body: some View {
+        Button(action: action) {
+            label.foregroundStyle(on ? pal.acc : pal.ink)
+                .frame(width: 46, height: 42)
+                .background(on ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The prototype's preset button: a coloured disc with a bar showing width and line style.
+struct InkPreset: View {
+    let color: String, w: Double, hl: Bool, dash: String, flat: Bool, cm: Bool, on: Bool
+    let action: () -> Void
+    @Environment(\.pal) var pal
+    var body: some View {
+        let dark = Hex.lum(color) < 0.55
+        let bc = dark ? Color.white : Color(hex: "#1d1d1f")
+        let h = CGFloat(Geo.clamp(hl ? w * 0.16 : w * 0.75, 1.5, 8))
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: flat ? 8 : 14, style: .continuous).fill(Color(hex: color)).frame(width: 28, height: 28)
+                    .overlay(RoundedRectangle(cornerRadius: flat ? 8 : 14, style: .continuous).stroke(Color.white.opacity(0.3), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: (flat ? 8 : 14) + 4, style: .continuous).stroke(on ? pal.acc : .clear, lineWidth: 2).padding(-4))
+                if !hl && dash != "solid" {
+                    HStack(spacing: dash == "dash" ? 3 : 3) { ForEach(0..<(dash == "dash" ? 2 : 3), id: \.self) { _ in Rectangle().fill(bc).frame(width: dash == "dash" ? 4 : 2, height: h) } }.frame(width: 16)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(bc).frame(width: 16, height: h)
+                }
+                if cm {
+                    RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 10, height: 9).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(hex: "#1d1d1f"), lineWidth: 1.5)).offset(x: 13, y: -13)
+                }
+            }
+            .frame(width: 44, height: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct PencilPreset: View {
+    let p: PencilCfg
+    let on: Bool
+    let action: () -> Void
+    @Environment(\.pal) var pal
+    var body: some View {
+        let G = Graphite.grades[p.grade] ?? Graphite.grades["HB"]!
+        Button(action: action) {
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    Circle().fill(Color(hex: "#fffdf6")).frame(width: 28, height: 28)
+                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 1))
+                        .overlay(Circle().stroke(on ? pal.acc : .clear, lineWidth: 2).padding(-4))
+                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: G.c)).opacity(Double(G.a)).frame(width: 16, height: CGFloat(Geo.clamp(p.w * 1.3, 1.5, 7)))
+                }
+                .frame(width: 44, height: 38)
+                Text(p.grade).font(.system(size: 9, weight: .heavy)).foregroundStyle(pal.mut).offset(x: -2, y: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - options panel ("fly")
+
+struct FlyPanel: View {
+    @ObservedObject var ed: EditorController
+    let kind: String
+    @EnvironmentObject var set: Settings
+    @Environment(\.pal) var pal
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                switch kind {
+                case "index": IndexFly(ed: ed)
+                case "clip": ClipFly(ed: ed)
+                case "hist": HistFly(ed: ed)
+                default: toolFly
+                }
+            }
+            .padding(14)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .glassRect(20)
+    }
+
+    func h4(_ s: String, first: Bool = false) -> some View {
+        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10).padding(.top, first ? 0 : 14)
+    }
+
+    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double) -> some View {
+        VStack(spacing: 6) {
+            HStack { Text(label).font(.system(size: 14, weight: .semibold)); Spacer(); Text(step < 1 ? String(format: "%.1f", v.wrappedValue) : "\(Int(v.wrappedValue))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut) }
+            Slider(value: v, in: r, step: step).tint(pal.acc)
+        }
+        .padding(.bottom, 12)
+    }
+
+    func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
+            ForEach(cols, id: \.self) { c in
+                Button { pick(c) } label: { Swatch(hex: c, on: c.lowercased() == sel.lowercased(), size: 20).frame(width: 29, height: 30) }.buttonStyle(.plain)
+            }
+            if add {
+                ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
+                    let hex = UIColor(c).hexString
+                    if set.t.tool == "hl" { if !set.t.chl.contains(hex) { set.t.chl.append(hex) }; set.t.hl.color = hex }
+                    else { if !set.t.cpen.contains(hex) { set.t.cpen.append(hex) }; set.t.pen.color = hex }
+                }), supportsOpacity: false).labelsHidden().frame(width: 29, height: 30)
+            }
+        }
+        .padding(.horizontal, -6).padding(.bottom, 10)
+    }
+
+    @ViewBuilder var toolFly: some View {
+        let t = set.t
+        switch t.tool {
+        case "pencil":
+            h4("Graphite", first: true)
+            HStack(spacing: 2) {
+                ForEach(Graphite.order, id: \.self) { g in
+                    Button { set.t.pencil.grade = g } label: {
+                        Text(g).font(.system(size: 13, weight: .bold)).frame(maxWidth: .infinity).frame(height: 34)
+                            .background(t.pencil.grade == g ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(.plain)
+                }
+            }
+            .padding(2).background(pal.field, in: RoundedRectangle(cornerRadius: 11)).padding(.bottom, 12)
+            slider("Thickness", $set.t.pencil.w, 0.6...6, 0.1)
+            Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
+            presetsEditor
+        case "pen", "hl":
+            let hl = t.tool == "hl"
+            h4("Colour", first: true)
+            colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
+            if hl {
+                slider("Thickness", $set.t.hl.w, 6...48, 1)
+                Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
+                Button { set.t.hl.cm = set.t.hl.cm == true ? nil : true } label: {
+                    Label("Opens a comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 11).frame(height: 30)
+                        .foregroundStyle(t.hl.cm == true ? .white : pal.ink)
+                        .background(t.hl.cm == true ? pal.acc : pal.field, in: Capsule())
+                }.buttonStyle(.plain).padding(.bottom, 12)
+            } else {
+                slider("Thickness", $set.t.pen.w, 0.6...16, 0.2)
+                HStack(spacing: 2) {
+                    ForEach(["solid", "dash", "dot"], id: \.self) { d in
+                        Button { set.t.pen.dash = d } label: {
+                            DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
+                                .background(t.pen.dash == d ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 9))
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(2).background(pal.field, in: RoundedRectangle(cornerRadius: 11)).padding(.bottom, 12)
+            }
+            presetsEditor
+        case "text":
+            h4("Colour", first: true)
+            colorGrid(Ink.penColors + t.cpen, t.text.color, add: false) { set.t.text.color = $0 }
+            slider("Size", $set.t.text.size, 10...48, 1)
+        case "eraser":
+            h4("Eraser", first: true)
+            Seg(options: [("stroke", "Whole stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
+            slider("Size", $set.t.er.r, 3...60, 1)
+        case "lasso":
+            h4("Select", first: true)
+            Seg(options: [("stroke", "Whole strokes"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
+            h4("When resizing")
+            Seg(options: [("keep", "Keep line width"), ("scale", "Scale line width")], value: $set.t.wmode).padding(.bottom, 12)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder var presetsEditor: some View {
+        let t = set.t
+        h4("Presets")
+        FlowRow {
+            switch t.tool {
+            case "pencil":
+                ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        PencilPreset(p: p, on: p == t.pencil) { set.t.pencil = p }
+                        removeX { set.t.presets.pencil.remove(at: i) }
+                    }
+                }
+            case "hl":
+                ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl) { set.t.hl = p }
+                        removeX { set.t.presets.hl.remove(at: i) }
+                    }
+                }
+            default:
+                ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: p == t.pen) { set.t.pen = p }
+                        removeX { set.t.presets.pen.remove(at: i) }
+                    }
+                }
+            }
+        }
+        .padding(.bottom, 10)
+        let exists = t.tool == "pencil" ? t.presets.pencil.contains(t.pencil) : t.tool == "hl" ? t.presets.hl.contains(t.hl) : t.presets.pen.contains(t.pen)
+        Button {
+            switch t.tool {
+            case "pencil": set.t.presets.pencil.append(t.pencil); if set.t.presets.pencil.count > 8 { set.t.presets.pencil.removeFirst() }
+            case "hl": set.t.presets.hl.append(t.hl); if set.t.presets.hl.count > 8 { set.t.presets.hl.removeFirst() }
+            default: set.t.presets.pen.append(t.pen); if set.t.presets.pen.count > 8 { set.t.presets.pen.removeFirst() }
+            }
+            UIState.shared.say("Preset saved")
+        } label: { Label("Save current as preset", systemImage: "plus") }
+        .buttonStyle(PillButton(small: true))
+        .disabled(exists).opacity(exists ? 0.45 : 1)
+    }
+
+    func removeX(_ a: @escaping () -> Void) -> some View {
+        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+    }
+}
+
+struct DashSample: View {
+    let dash: String
+    var body: some View {
+        Canvas { ctx, size in
+            var p = Path(); p.move(to: CGPoint(x: 4, y: size.height / 2)); p.addLine(to: CGPoint(x: size.width - 4, y: size.height / 2))
+            let d: [CGFloat] = dash == "dash" ? [8, 6] : dash == "dot" ? [0.1, 7] : []
+            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: d))
+        }
+    }
+}
+
+/// Wrapping row for preset lists.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 4
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 300
+        var x: CGFloat = 0, y: CGFloat = 0, rh: CGFloat = 0
+        for s in subviews { let z = s.sizeThatFits(.unspecified); if x + z.width > w && x > 0 { x = 0; y += rh + spacing; rh = 0 }; x += z.width + spacing; rh = max(rh, z.height) }
+        return CGSize(width: w, height: y + rh)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = b.minX, y = b.minY, rh: CGFloat = 0
+        for s in subviews { let z = s.sizeThatFits(.unspecified); if x + z.width > b.maxX && x > b.minX { x = b.minX; y += rh + spacing; rh = 0 }; s.place(at: CGPoint(x: x, y: y), proposal: .unspecified); x += z.width + spacing; rh = max(rh, z.height) }
+    }
+}
+
+// MARK: - selection bar
+
+struct SelBar: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @Environment(\.pal) var pal
+    var body: some View {
+        HStack(spacing: 2) {
+            b("Copy", "copy") { ed.copy() }
+            b("Cut", nil) { ed.cut() }
+            b("Duplicate", "dup") { ed.dup() }
+            b("Ask Claude", "spark", color: Color(hex: "#c49bff")) { ed.askAboutSelection() }
+            Menu {
+                Button("Share or save image", systemImage: Icon.sf("share")) { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
+                Button("Share ink only", systemImage: Icon.sf("share")) { if let s = ed.sel, let im = ed.selImage(ink: false, page: s.page) { ui.share = ShareItems(items: [im]) } }
+                Button("Copy image", systemImage: Icon.sf("copy")) { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
+            } label: { lbl("Image", "share") }.buttonStyle(.plain)
+            b("Add to index", "index") { ed.addSelToIndex() }
+            Button { ed.delSel() } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(hex: "#ff6961")).frame(height: 36).padding(.horizontal, 10) }.buttonStyle(.plain)
+            Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2)
+            Button { set.t.wmode = set.t.wmode == "scale" ? "keep" : "scale" } label: {
+                Text(set.t.wmode == "scale" ? "Scale width" : "Keep width").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(set.t.wmode == "scale" ? .white : pal.ink)
+                    .padding(.horizontal, 10).frame(height: 36)
+                    .background(set.t.wmode == "scale" ? pal.acc : .clear, in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain)
+        }
+        .padding(4)
+        .glassRect(14)
+    }
+    func lbl(_ s: String, _ icon: String?, color: Color? = nil) -> some View {
+        HStack(spacing: 5) {
+            if let icon { Ic(name: icon, size: 15) }
+            Text(s).font(.system(size: 13, weight: .semibold))
+        }
+        .foregroundStyle(color ?? pal.ink)
+        .padding(.horizontal, 10).frame(height: 36).contentShape(Rectangle())
+    }
+    func b(_ s: String, _ icon: String?, color: Color? = nil, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) { lbl(s, icon, color: color) }.buttonStyle(.plain)
+    }
+}
+
+// MARK: - index, clipboard, history
+
+struct IndexFly: View {
+    @ObservedObject var ed: EditorController
+    @Environment(\.pal) var pal
+    @State private var filter = "all"
+    var body: some View {
+        let kinds = ["all"] + Array(Set(ed.nb.index.map { $0.kind == "smart" ? ($0.label.components(separatedBy: " ").dropLast().joined(separator: " ")) : $0.kind })).sorted()
+        let list = ed.nb.index.filter { e in filter == "all" || (e.kind == "smart" ? e.label.hasPrefix(filter) : e.kind == filter) }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Index").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10)
+            if kinds.count > 2 {
+                FlowRow {
+                    ForEach(kinds, id: \.self) { k in
+                        Button { filter = k } label: {
+                            Text(k == "all" ? "All" : k == "bookmark" ? "Bookmarks" : k == "manual" ? "Added" : k).font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 11).frame(height: 30).foregroundStyle(filter == k ? .white : pal.ink)
+                                .background(filter == k ? pal.acc : pal.field, in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 10)
+            }
+            if list.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+            ForEach(list) { e in
+                HStack(spacing: 2) {
+                    Button { ed.canvas?.jump(page: e.page, y: e.y); ed.fly = nil } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                if let c = e.color { RoundedRectangle(cornerRadius: 3).fill(Color(hex: c)).frame(width: 10, height: 10) }
+                                Text(e.label).font(.system(size: 14, weight: .semibold))
+                            }
+                            Text("Page \(e.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button { ed.nb.index.removeAll { $0.id == e.id }; ed.changed() } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                }
+            }
+            Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 4)], spacing: 4) {
+                ForEach(0..<ed.nb.pages.count, id: \.self) { j in
+                    Button { ed.canvas?.jump(page: j, y: nil) } label: {
+                        Text("\(j + 1)").font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(maxWidth: .infinity).frame(height: 38)
+                            .foregroundStyle(j == ed.curPage ? .white : pal.ink)
+                            .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+struct ClipFly: View {
+    @ObservedObject var ed: EditorController
+    @Environment(\.pal) var pal
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Recent copies").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10)
+            if EditorController.clips.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(Array(EditorController.clips.enumerated()), id: \.offset) { _, c in
+                    Button { ed.paste(c); ed.fly = nil } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Group { if let im = c.image { Image(uiImage: im).resizable().scaledToFit() } else { Color.white } }
+                                .frame(height: 54).frame(maxWidth: .infinity).background(Color.white, in: RoundedRectangle(cornerRadius: 7))
+                            Text(c.t.ago).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        }
+                        .padding(6).background(pal.field, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .id(ed.rev)
+    }
+}
+
+struct HistFly: View {
+    @ObservedObject var ed: EditorController
+    @Environment(\.pal) var pal
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("History").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 8)
+            if ed.undoS.isEmpty && ed.redoS.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            ForEach(Array(ed.redoS.enumerated()), id: \.offset) { j, op in
+                row(op, cur: false, fut: true).onTapGesture { for _ in 0..<(ed.redoS.count - j) { ed.redo() } }
+            }
+            ForEach(Array(ed.undoS.enumerated().reversed()), id: \.offset) { j, op in
+                row(op, cur: j == ed.undoS.count - 1, fut: false).onTapGesture { while ed.undoS.count > j + 1 { ed.undo() } }
+            }
+        }
+        .id(ed.undoN * 1000 + ed.redoN)
+    }
+    func row(_ op: UndoOp, cur: Bool, fut: Bool) -> some View {
+        let big = op.pages.contains { (i, s, _) in i < ed.nb.pages.count && abs(s.count - ed.nb.pages[i].strokes.count) >= 10 }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(op.label).font(.system(size: 14, weight: .semibold)).foregroundStyle(big ? Color(hex: "#ff9f0a") : pal.ink)
+            Text(op.t.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(pal.mut)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(cur ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(alignment: .leading) { Rectangle().fill(cur ? pal.acc : .clear).frame(width: 3) }
+        .opacity(fut ? 0.45 : 1)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A saved link in a group: opens the page, shows the note.
+struct LinkView: View {
+    let item: Item
+    @Environment(\.pal) var pal
+    var body: some View {
+        VStack(spacing: 18) {
+            LinkArt()
+            Text(item.name).font(.system(size: 22, weight: .bold))
+            if let n = item.note { Text(n).foregroundStyle(pal.mut).multilineTextAlignment(.center).frame(maxWidth: 480) }
+            if let s = item.link, let u = URL(string: s) {
+                Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.buttonStyle(PillButton(primary: true))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

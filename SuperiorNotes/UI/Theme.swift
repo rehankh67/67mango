@@ -1,0 +1,187 @@
+import SwiftUI
+import UIKit
+
+/// Colours and sizes taken from the prototype's CSS (:root tokens).
+struct Palette {
+    let dark: Bool
+    var ink: Color { dark ? Color(hex: "#f5f5f7") : Color(hex: "#1d1d1f") }
+    var mut: Color { dark ? Color(red: 235/255, green: 235/255, blue: 245/255, opacity: 0.58) : Color(red: 60/255, green: 60/255, blue: 67/255, opacity: 0.62) }
+    var line: Color { dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08) }
+    var glass2: Color { dark ? Color(red: 88/255, green: 88/255, blue: 98/255, opacity: 0.42) : Color.white.opacity(0.9) }
+    var acc: Color { dark ? Color(hex: "#0a84ff") : Color(hex: "#007aff") }
+    var accS: Color { dark ? Color(hex: "#0a84ff").opacity(0.2) : Color(hex: "#007aff").opacity(0.14) }
+    var danger: Color { dark ? Color(hex: "#ff453a") : Color(hex: "#ff3b30") }
+    var desk: Color { dark ? Color(hex: "#131316") : Color(hex: "#dfe1e6") }
+    var field: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05) }
+    var wallBase: Color { dark ? Color(hex: "#0a0a0d") : Color(hex: "#eceef3") }
+    var wallA: Color { dark ? Color(hex: "#1b2846") : Color(hex: "#d6e4ff") }
+    var wallB: Color { dark ? Color(hex: "#2a1c3c") : Color(hex: "#f3dcf2") }
+}
+
+private struct PaletteKey: EnvironmentKey { static let defaultValue = Palette(dark: true) }
+extension EnvironmentValues {
+    var pal: Palette { get { self[PaletteKey.self] } set { self[PaletteKey.self] = newValue } }
+}
+
+extension Color {
+    init(hex: String) {
+        let (r, g, b) = Hex.rgb(hex)
+        self.init(red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
+    }
+}
+
+extension UIColor {
+    convenience init(hex: String, alpha: CGFloat = 1) {
+        let (r, g, b) = Hex.rgb(hex)
+        self.init(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: alpha)
+    }
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02x%02x%02x", Int(round(max(0, min(1, r)) * 255)), Int(round(max(0, min(1, g)) * 255)), Int(round(max(0, min(1, b)) * 255)))
+    }
+}
+
+enum Hex {
+    static func rgb(_ h: String) -> (Int, Int, Int) {
+        var s = h.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
+        let n = Int(s, radix: 16) ?? 0
+        return ((n >> 16) & 255, (n >> 8) & 255, n & 255)
+    }
+    /// shade() from the prototype: a>0 mixes toward white, a<0 toward black.
+    static func shade(_ h: String, _ a: Double) -> String {
+        let (r, g, b) = rgb(h)
+        let t: Double = a < 0 ? 0 : 255, p = abs(a)
+        func m(_ c: Int) -> Int { Int((Double(c) + (t - Double(c)) * p).rounded()) }
+        return String(format: "#%02x%02x%02x", m(r), m(g), m(b))
+    }
+    static func lum(_ h: String) -> Double {
+        let (r, g, b) = rgb(h)
+        return (0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)) / 255
+    }
+}
+
+/// The desk behind everything: near-black with two soft colour glows (the prototype's --wall).
+struct DeskBackground: View {
+    @Environment(\.pal) private var pal
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            ZStack {
+                pal.wallBase
+                RadialGradient(colors: [pal.wallA, pal.wallA.opacity(0)], center: UnitPoint(x: 0.08, y: -0.12), startRadius: 0, endRadius: max(w, h) * 0.62)
+                    .scaleEffect(x: 1, y: 640.0 / 1100.0, anchor: UnitPoint(x: 0.08, y: -0.12))
+                RadialGradient(colors: [pal.wallB, pal.wallB.opacity(0)], center: UnitPoint(x: 1.08, y: 0.06), startRadius: 0, endRadius: max(w, h) * 0.52)
+                    .scaleEffect(x: 1, y: 620.0 / 900.0, anchor: UnitPoint(x: 1.08, y: 0.06))
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Liquid Glass surface used for every floating bar, field and panel.
+struct GlassBG<S: Shape>: ViewModifier {
+    let shape: S
+    var interactive = false
+    func body(content: Content) -> some View {
+        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+    }
+}
+extension View {
+    func glass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View { modifier(GlassBG(shape: shape, interactive: interactive)) }
+    func glassRect(_ r: CGFloat, interactive: Bool = false) -> some View { modifier(GlassBG(shape: RoundedRectangle(cornerRadius: r, style: .continuous), interactive: interactive)) }
+}
+
+/// Icons. SF Symbols that match the prototype's line icons.
+enum Icon {
+    static func sf(_ name: String) -> String {
+        switch name {
+        case "library": return "square.grid.2x2"
+        case "folder": return "folder"
+        case "group": return "paperclip"
+        case "notebook": return "doc.text"
+        case "pdf": return "doc.richtext"
+        case "link": return "link"
+        case "search": return "magnifyingglass"
+        case "gear": return "gearshape"
+        case "plus": return "plus"
+        case "close": return "xmark"
+        case "more": return "ellipsis"
+        case "pen": return "pencil"
+        case "pencil": return "pencil.tip"
+        case "hl": return "highlighter"
+        case "eraser": return "eraser"
+        case "lasso": return "lasso"
+        case "image": return "photo"
+        case "sliders": return "slider.horizontal.3"
+        case "undo": return "arrow.uturn.backward"
+        case "redo": return "arrow.uturn.forward"
+        case "spark": return "sparkles"
+        case "trash": return "trash"
+        case "copy": return "doc.on.doc"
+        case "paste": return "doc.on.clipboard"
+        case "share": return "square.and.arrow.up"
+        case "print": return "printer"
+        case "export": return "arrow.down.doc"
+        case "rename": return "pencil.line"
+        case "move": return "folder.badge.plus"
+        case "dup": return "plus.square.on.square"
+        case "paper": return "doc.plaintext"
+        case "bookmark": return "bookmark"
+        case "index": return "list.bullet.indent"
+        case "history": return "clock.arrow.circlepath"
+        case "clip": return "list.clipboard"
+        case "cols": return "rectangle.split.2x1"
+        case "palette": return "paintpalette"
+        case "chev": return "chevron.down"
+        case "check": return "checkmark"
+        case "comment": return "text.bubble"
+        // folder symbols
+        case "book": return "book.closed"
+        case "flask": return "flask"
+        case "bolt": return "bolt"
+        case "atom": return "atom"
+        case "fx": return "function"
+        case "sigma": return "sum"
+        case "ruler": return "ruler"
+        case "code": return "chevron.left.forwardslash.chevron.right"
+        case "calc": return "plus.forwardslash.minus"
+        case "globe": return "globe.americas"
+        case "plane": return "airplane"
+        case "star": return "star"
+        case "heart": return "heart"
+        case "music": return "music.note"
+        default: return name
+        }
+    }
+}
+
+/// Small icon used across the app. The text tool uses a plain "T" like the prototype.
+struct Ic: View {
+    let name: String
+    var size: CGFloat = 21
+    var weight: Font.Weight = .regular
+    var body: some View {
+        if name == "text" {
+            Text("T").font(.system(size: size * 1.05, weight: .light)).frame(width: size + 2, height: size + 2)
+        } else {
+            Image(systemName: Icon.sf(name)).font(.system(size: size * 0.86, weight: weight)).frame(width: size + 2, height: size + 2)
+        }
+    }
+}
+
+enum Folder {
+    static let colors: [(String, String)] = [("blue", "#3d8eef"), ("red", "#ff5a4f"), ("orange", "#ff9f0a"), ("yellow", "#f5c400"), ("green", "#30c85e"), ("teal", "#36c3dd"), ("indigo", "#5e5ce6"), ("purple", "#bf5af2"), ("pink", "#ff6ba8"), ("gray", "#8e8e93")]
+    static func hex(_ key: String?) -> String { colors.first { $0.0 == key }?.1 ?? "#3d8eef" }
+    static let symbols = ["none", "book", "flask", "gear", "bolt", "atom", "fx", "sigma", "ruler", "code", "calc", "globe", "plane", "star", "heart", "music"]
+}
+
+enum Ink {
+    static let PW: CGFloat = 800
+    static let PH: CGFloat = 1035
+    static let penColors = ["#e5322d", "#f2801f", "#f2c12e", "#3cb54a", "#2bb3c6", "#2f7ff0", "#9b5de5", "#e8508f", "#8c1d18", "#94481a", "#8a6a0c", "#1c6b33", "#155e6b", "#1d3f8f", "#5a2d91", "#8c2457", "#ffffff", "#d9d9d6", "#a3a3a0", "#5c5c5a", "#1d1d1f", "#9cc8ff", "#ffc2e0", "#fff3a8", "#bfe8c4", "#a6d4ff", "#d9c2ff", "#ffb8a8", "#ffd8a8", "#b8f0ee", "#e6f0a3", "#cfd4ff"]
+    static let hlColors = ["#ffe14d", "#ffb84d", "#ff8fb8", "#c9a3ff", "#7fd4ff", "#86e3a1", "#ff9e8f", "#f5f08a", "#ffd0e6", "#cde7ff", "#d8f5c2", "#ffe3c2"]
+    static let papers: [(String, String)] = [("eng", "Engineering"), ("grid", "Grid"), ("lined", "Lined"), ("dots", "Dots"), ("blank", "Blank")]
+}

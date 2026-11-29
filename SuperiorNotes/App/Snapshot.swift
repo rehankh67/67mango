@@ -1,0 +1,83 @@
+import SwiftUI
+
+/// Used only by the GitHub build: `-SNSnap <screen>` opens a screen so the simulator can screenshot it.
+@MainActor
+enum Snapshot {
+    static func startIfNeeded() {
+        guard let s = UserDefaults.standard.string(forKey: "SNSnap") else { return }
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        }
+        if let th = UserDefaults.standard.string(forKey: "SNTheme") { Settings.shared.t.theme = th }
+        let lib = Library.shared, ui = UIState.shared
+        lib.scan()
+        func find(_ name: String) -> Item? { lib.items.values.first { $0.name == name } }
+        if let sc = find("Scratch") { seedInk(sc) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            switch s {
+            case "folder": if let f = find("Physics 1") { lib.go(.library(f.id)) }
+            case "newmenu", "library": lib.go(.library(nil))
+            case "settings": ui.modal = .settings
+            case "newnb": ui.modal = .newNotebook(parent: nil)
+            case "customize": if let f = find("Physics 1") { ui.modal = .folder(type: .folder, parent: nil, edit: f.id) }
+            case "group": if let g = find("Lab 4 — Projectile motion") { lib.openGroup(g.id) }
+            case "search": lib.query = "lab"
+            default:
+                if let sc = find("Scratch") {
+                    lib.openDoc(sc.id)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        guard let ed = ui.editor else { return }
+                        switch s {
+                        case "pen": ed.fly = "tool"
+                        case "hl": Settings.shared.t.tool = "hl"; ed.fly = "tool"
+                        case "pencil": Settings.shared.t.tool = "pencil"; ed.fly = "tool"
+                        case "index": ed.fly = "index"
+                        case "tutor": ed.fly = "ai"
+                        case "select":
+                            Settings.shared.t.tool = "lasso"
+                            let ids = Set(ed.nb.pages[0].strokes.prefix(3).map(\.id))
+                            ed.select(0, ids, [])
+                        case "export": ui.modal = .export(sc.id, page: 0)
+                        default: Settings.shared.t.tool = "pen"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A little handwriting-like ink so editor screenshots aren't blank.
+    static func seedInk(_ it: Item) {
+        var nb = NotebookFile.load(it.url)
+        guard nb.pages[0].strokes.isEmpty else { return }
+        func stroke(_ pts: [(Double, Double)], tool: String = "pen", color: String = "#1d1d1f", w: Double = 2.2) -> Stroke {
+            var s = Stroke(); s.tool = tool; s.color = color; s.w = w
+            s.pts = pts.enumerated().flatMap { [$0.element.0, $0.element.1, 0.45 + 0.25 * sin(Double($0.offset) / 4)] }
+            if tool == "pencil" { s.grade = "HB"; s.seed = 42 }
+            return s
+        }
+        var ss: [Stroke] = []
+        // a "word" of loops on several lines
+        for line in 0..<5 {
+            let y0 = 130.0 + Double(line) * 56
+            var x = 120.0
+            for word in 0..<(4 + line % 3) {
+                var pts: [(Double, Double)] = []
+                let len = 6 + (word * 3 + line) % 7
+                for k in 0...(len * 8) {
+                    let t = Double(k) / 8
+                    pts.append((x + t * 9, y0 + 10 * sin(t * 2.6) - 6 * cos(t * 1.3 + Double(word))))
+                }
+                ss.append(stroke(pts, color: line == 2 ? "#0a60ff" : "#1d1d1f"))
+                x += Double(len) * 9 + 26
+            }
+        }
+        // axes and a curve
+        ss.append(stroke([(140, 460), (140, 720), (520, 720)], w: 2.6))
+        ss.append(stroke((0...60).map { (150 + Double($0) * 6, 700 - 220 * sin(Double($0) / 60 * .pi)) }, color: "#e0352b", w: 3))
+        ss.append(stroke((0...40).map { (580 + Double($0) * 4, 520 + 8 * sin(Double($0) / 3)) }, tool: "pencil", color: "#55575c", w: 1.6))
+        ss.append(stroke([(118, 186), (420, 186)], tool: "hl", color: "#ffd60a", w: 22))
+        nb.pages[0].strokes = ss
+        NotebookFile.save(nb, at: it.url)
+    }
+}

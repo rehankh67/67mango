@@ -1,0 +1,104 @@
+import SwiftUI
+import Security
+
+struct PenCfg: Codable, Equatable, Hashable { var color = "#1d1d1f"; var w = 2.2; var dash = "solid" }
+struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil }
+struct PencilCfg: Codable, Equatable, Hashable { var grade = "HB"; var w = 1.6; var tip = "sharp" }
+struct EraserCfg: Codable, Equatable { var mode = "stroke"; var r = 14.0 }
+struct TextCfg: Codable, Equatable { var size = 18.0; var color = "#1d1d1f" }
+struct Presets: Codable, Equatable {
+    var pen: [PenCfg] = [PenCfg(color: "#1d1d1f", w: 2.2), PenCfg(color: "#1d1d1f", w: 4.2), PenCfg(color: "#0a60ff", w: 3), PenCfg(color: "#e0352b", w: 3), PenCfg(color: "#1d1d1f", w: 2.6, dash: "dash")]
+    var hl: [HLCfg] = [HLCfg(color: "#ffd60a", w: 22), HLCfg(color: "#5ee07a", w: 22), HLCfg(color: "#ff7fc4", w: 22), HLCfg(color: "#ffd60a", w: 30, cap: "flat"), HLCfg(color: "#c9a3ff", w: 22, cap: "round", cm: true)]
+    var pencil: [PencilCfg] = [PencilCfg(grade: "2H", w: 1.2), PencilCfg(grade: "HB", w: 1.6), PencilCfg(grade: "2B", w: 2.2), PencilCfg(grade: "6B", w: 3, tip: "blunt")]
+}
+struct Gestures: Codable, Equatable {
+    var tap = "edit", dtap = "none", hold = "lasso", tap2 = "undo", tap3 = "redo", finger = "scroll"
+}
+
+/// Everything adjustable, mirroring the prototype's `T` object. Saved as one JSON blob.
+struct ToolState: Codable, Equatable {
+    var tool = "pen"
+    var pen = PenCfg()
+    var hl = HLCfg()
+    var pencil = PencilCfg()
+    var er = EraserCfg()
+    var sel = "stroke"                 // lasso: stroke | precise
+    var wmode = "keep"                 // resize: keep line width | scale
+    var cpen: [String] = []            // custom pen colours
+    var chl: [String] = []             // custom highlighter colours
+    var presets = Presets()
+    var theme = "dark"
+    var xshapes = false
+    var gridsnap = true
+    var autoHandles = true
+    var eqAuto = true
+    var cols = 1
+    var tabsPos = "top"
+    var railPos = "left"
+    var smartOn = true
+    var smart: [SmartRule] = [SmartRule(color: "#ff7fc4", label: "Problem"), SmartRule(color: "#ffd60a", label: "Answer")]
+    var text = TextCfg()
+    var railColl: [String: Bool] = [:]
+    var showComments = true
+    var loopSel = true
+    var scribble = true
+    var holdShape = true
+    var g = Gestures()
+    var localOcr = true
+    var autoName = false
+    var sort = "recent"
+    var lastPaper = "eng"
+    var keepPDF = true
+    var claudeModel = "claude-sonnet-5-5"
+
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let z = ToolState()
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decode(T.self, forKey: k)) ?? def }
+        tool = v(.tool, z.tool); pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
+        sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
+        theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos)
+        smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
+        showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
+        g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
+        keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
+    }
+}
+
+@MainActor
+final class Settings: ObservableObject {
+    static let shared = Settings()
+    @Published var t: ToolState { didSet { if t != oldValue { save() } } }
+    private let key = "sn.tools.v1"
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode(ToolState.self, from: d) { t = s } else { t = ToolState() }
+    }
+    private func save() { if let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: key) } }
+
+    var dark: Bool { t.theme != "light" }
+    var pal: Palette { Palette(dark: dark) }
+
+    var apiKey: String {
+        get { Keychain.read("claude-api-key") ?? "" }
+        set { objectWillChange.send(); if newValue.isEmpty { Keychain.delete("claude-api-key") } else { Keychain.write("claude-api-key", newValue) } }
+    }
+}
+
+enum Keychain {
+    private static func q(_ k: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "SuperiorNotes", kSecAttrAccount as String: k] }
+    static func read(_ k: String) -> String? {
+        var query = q(k); query[kSecReturnData as String] = true; query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+    static func write(_ k: String, _ v: String) {
+        delete(k)
+        var query = q(k); query[kSecValueData as String] = Data(v.utf8); query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(query as CFDictionary, nil)
+    }
+    static func delete(_ k: String) { SecItemDelete(q(k) as CFDictionary) }
+}

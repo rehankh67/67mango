@@ -1,0 +1,301 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum ItemType: String, Codable { case folder, group, notebook, pdf, link }
+
+/// Something in the library. Folders and groups are real folders in Files;
+/// notebooks and PDFs are `.snote` packages; links are small `.snlink` files.
+struct Item: Identifiable, Hashable {
+    let id: String                  // path relative to Documents
+    var type: ItemType
+    var name: String
+    var parent: String?             // id of the containing folder/group, nil at the top
+    var url: URL
+    var created: Date
+    var modified: Date
+    var color: String? = nil
+    var symbol: String? = nil
+    var paper: String? = nil
+    var link: String? = nil
+    var note: String? = nil
+    var pages: Int = 1
+
+    var isDoc: Bool { type == .notebook || type == .pdf || type == .link }
+}
+
+struct FolderMeta: Codable {
+    var type: String = "folder"
+    var color: String? = nil
+    var symbol: String? = nil
+    var paper: String? = nil
+    var created: Date? = nil
+}
+struct LinkMeta: Codable { var url: String; var note: String?; var created: Date? }
+struct DocMeta: Codable { var pages: Int; var isPDF: Bool; var created: Date? }
+
+@MainActor
+final class Library: ObservableObject {
+    static let shared = Library()
+    let root: URL
+    @Published private(set) var items: [String: Item] = [:]
+    @Published var tabs: [String] { didSet { UserDefaults.standard.set(tabs, forKey: "sn.tabs") } }
+    @Published var collapsed: Set<String> { didSet { UserDefaults.standard.set(Array(collapsed), forKey: "sn.coll") } }
+    @Published var view: ViewState = .library(nil)
+    @Published var query = ""
+    @Published var rev = 0
+    var lastFolder: String? = nil
+    private let fm = FileManager.default
+    static let metaName = ".folder.json"
+
+    enum ViewState: Equatable { case library(String?), doc(String) }
+
+    init() {
+        root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        tabs = UserDefaults.standard.stringArray(forKey: "sn.tabs") ?? []
+        collapsed = Set(UserDefaults.standard.stringArray(forKey: "sn.coll") ?? [])
+        seedIfNeeded()
+        scan()
+    }
+
+    // MARK: scanning
+    func scan() {
+        var out: [String: Item] = [:]
+        walk(root, parent: nil, into: &out)
+        items = out
+        tabs = tabs.filter { out[$0] != nil }
+        if case .doc(let id) = view, out[id] == nil { view = .library(nil) }
+        if case .library(let f) = view, let f, out[f] == nil { view = .library(nil) }
+        rev += 1
+    }
+
+    private func rel(_ u: URL) -> String {
+        let r = root.standardizedFileURL.path, p = u.standardizedFileURL.path
+        return p.hasPrefix(r) ? String(p.dropFirst(r.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/")) : p
+    }
+
+    private func walk(_ dir: URL, parent: String?, into out: inout [String: Item]) {
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey], options: [.skipsHiddenFiles]) else { return }
+        for u in urls {
+            let rv = try? u.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey])
+            let mod = rv?.contentModificationDate ?? Date.distantPast
+            let cre = rv?.creationDate ?? mod
+            let id = rel(u)
+            if u.pathExtension == "snote" {
+                let m = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
+                let dmod = (try? fm.attributesOfItem(atPath: u.appendingPathComponent("notebook.json").path))?[.modificationDate] as? Date ?? mod
+                out[id] = Item(id: id, type: (m?.isPDF ?? false) ? .pdf : .notebook, name: u.deletingPathExtension().lastPathComponent, parent: parent, url: u, created: m?.created ?? cre, modified: dmod, pages: m?.pages ?? 1)
+            } else if u.pathExtension == "snlink" {
+                let m = (try? Data(contentsOf: u)).flatMap { try? JSONDecoder.sn.decode(LinkMeta.self, from: $0) }
+                out[id] = Item(id: id, type: .link, name: u.deletingPathExtension().lastPathComponent, parent: parent, url: u, created: m?.created ?? cre, modified: mod, link: m?.url, note: m?.note)
+            } else if rv?.isDirectory == true {
+                let m = folderMeta(u)
+                var latest = mod
+                walk(u, parent: id, into: &out)
+                for it in out.values where it.parent == id { latest = max(latest, it.modified) }
+                out[id] = Item(id: id, type: m.type == "group" ? .group : .folder, name: u.lastPathComponent, parent: parent, url: u, created: m.created ?? cre, modified: latest, color: m.color, symbol: m.symbol, paper: m.paper)
+            }
+        }
+    }
+
+    func folderMeta(_ dir: URL) -> FolderMeta {
+        (try? Data(contentsOf: dir.appendingPathComponent(Self.metaName))).flatMap { try? JSONDecoder.sn.decode(FolderMeta.self, from: $0) } ?? FolderMeta()
+    }
+
+    // MARK: queries
+    func kids(_ pid: String?) -> [Item] { items.values.filter { $0.parent == pid } }
+    func path(_ id: String?) -> [Item] {
+        var out: [Item] = []; var cur = id.flatMap { items[$0] }
+        while let c = cur { out.insert(c, at: 0); cur = c.parent.flatMap { items[$0] } }
+        return out
+    }
+    func sorted(_ a: [Item], by sort: String) -> [Item] {
+        func r(_ t: ItemType) -> Int { t == .folder ? 0 : t == .group ? 1 : 2 }
+        return a.sorted { x, y in
+            if r(x.type) != r(y.type) { return r(x.type) < r(y.type) }
+            return sort == "name" ? x.name.localizedStandardCompare(y.name) == .orderedAscending : x.modified > y.modified
+        }
+    }
+    func groupColor(_ g: Item?) -> String {
+        guard let g else { return Folder.hex(nil) }
+        if let c = g.color { return Folder.hex(c) }
+        if let p = g.parent.flatMap({ items[$0] }), p.type == .folder { return Folder.hex(p.color) }
+        return Folder.hex(nil)
+    }
+    func folderPaper(_ pid: String?) -> String? {
+        var cur = pid.flatMap { items[$0] }; var n = 0
+        while let c = cur, n < 40 { if c.type != .notebook, let p = c.paper { return p }; cur = c.parent.flatMap { items[$0] }; n += 1 }
+        return nil
+    }
+    func dir(for pid: String?) -> URL { pid.flatMap { items[$0]?.url } ?? root }
+    var allDocs: [Item] { items.values.filter { $0.type == .notebook || $0.type == .pdf } }
+
+    // MARK: creating
+    func unique(_ name: String, ext: String?, in dir: URL) -> URL {
+        let clean = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespaces)
+        let base = clean.isEmpty ? "Untitled" : clean
+        func mk(_ n: String) -> URL { ext.map { dir.appendingPathComponent(n).appendingPathExtension($0) } ?? dir.appendingPathComponent(n) }
+        var u = mk(base); var i = 2
+        while fm.fileExists(atPath: u.path) { u = mk("\(base) \(i)"); i += 1 }
+        return u
+    }
+
+    @discardableResult
+    func newFolder(_ name: String, in pid: String?, meta: FolderMeta) -> String {
+        let u = unique(name, ext: nil, in: dir(for: pid))
+        try? fm.createDirectory(at: u, withIntermediateDirectories: true)
+        var m = meta; m.created = Date()
+        try? JSONEncoder.sn.encode(m).write(to: u.appendingPathComponent(Self.metaName))
+        scan(); return rel(u)
+    }
+    func setMeta(_ id: String, _ m: FolderMeta) {
+        guard let it = items[id] else { return }
+        var mm = m; mm.created = it.created
+        try? JSONEncoder.sn.encode(mm).write(to: it.url.appendingPathComponent(Self.metaName), options: .atomic)
+        scan()
+    }
+
+    @discardableResult
+    func newNotebook(_ name: String, in pid: String?, paper: String?) -> String? {
+        let u = unique(name, ext: "snote", in: dir(for: pid))
+        var nb = Notebook()
+        nb.paper = paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
+    }
+
+    @discardableResult
+    func importPDF(_ src: URL, in pid: String?) -> String? {
+        let access = src.startAccessingSecurityScopedResource()
+        defer { if access { src.stopAccessingSecurityScopedResource() } }
+        let u = unique(src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
+        do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) } catch { return nil }
+    }
+
+    @discardableResult
+    func newLink(_ name: String, url: String, note: String?, in pid: String?) -> String {
+        let u = unique(name, ext: "snlink", in: dir(for: pid))
+        try? JSONEncoder.sn.encode(LinkMeta(url: url, note: note, created: Date())).write(to: u)
+        scan(); return rel(u)
+    }
+
+    // MARK: editing
+    @discardableResult
+    func rename(_ id: String, to name: String) -> String? {
+        guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let ext: String? = it.type == .notebook || it.type == .pdf ? "snote" : it.type == .link ? "snlink" : nil
+        let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
+        do {
+            try fm.moveItem(at: it.url, to: dest)
+            let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
+            if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+            if ext == "snote" { var nb = NotebookFile.load(dest); nb.named = true; NotebookFile.save(nb, at: dest) }
+            let nid = rel(dest)
+            remap(id, to: nid)
+            scan(); return nid
+        } catch { return nil }
+    }
+    func move(_ id: String, to pid: String?) {
+        guard let it = items[id] else { return }
+        let target = dir(for: pid)
+        if target.standardizedFileURL == it.url.deletingLastPathComponent().standardizedFileURL { return }
+        if target.path.hasPrefix(it.url.path + "/") { return }
+        let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
+        let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
+        try? fm.moveItem(at: it.url, to: dest)
+        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
+        if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        remap(id, to: rel(dest)); scan()
+    }
+    func delete(_ id: String) {
+        guard let it = items[id] else { return }
+        try? fm.removeItem(at: it.url)
+        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
+        if it.url.pathExtension == "snote" { try? fm.removeItem(at: side) }
+        tabs.removeAll { $0 == id || $0.hasPrefix(id + "/") }
+        scan()
+    }
+    func duplicate(_ id: String) {
+        guard let it = items[id] else { return }
+        let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
+        let base = (ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent) + " copy"
+        try? fm.copyItem(at: it.url, to: unique(base, ext: ext, in: it.url.deletingLastPathComponent()))
+        scan()
+    }
+    private func remap(_ old: String, to new: String) {
+        tabs = tabs.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 }
+        if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
+        if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }
+    }
+
+    // MARK: navigation + tabs (same rules as the prototype)
+    func go(_ v: ViewState) {
+        if case .library(let f) = view { lastFolder = f }
+        if case .doc(let old) = view, v != view, let it = items[old] { DocEvents.left(it) }
+        view = v; query = ""
+    }
+    func addTab(_ id: String) {
+        guard !tabs.contains(id) else { return }
+        let p = items[id]?.parent.flatMap { items[$0] }
+        if let p, p.type == .group, let idx = tabs.lastIndex(where: { items[$0]?.parent == p.id }) { tabs.insert(id, at: idx + 1) } else { tabs.append(id) }
+    }
+    func openDoc(_ id: String) { addTab(id); go(.doc(id)) }
+    func openGroup(_ gid: String) {
+        var ks = kids(gid).filter { $0.isDoc }
+        if ks.isEmpty, let nid = newNotebook("My work", in: gid, paper: nil) { ks = kids(gid).filter { $0.isDoc }; _ = nid }
+        let order = ks.filter { $0.type == .notebook }.sorted { $0.created < $1.created } + ks.filter { $0.type != .notebook }.sorted { $0.created < $1.created }
+        order.forEach { addTab($0.id) }
+        collapsed.remove(gid)
+        if let nb = ks.filter({ $0.type == .notebook }).sorted(by: { $0.modified > $1.modified }).first ?? order.first { go(.doc(nb.id)) }
+    }
+    func openAny(_ id: String) {
+        guard let it = items[id] else { return }
+        switch it.type {
+        case .folder: go(.library(id))
+        case .group: openGroup(id)
+        case .link: if let s = it.link, let u = URL(string: s) { addTab(id); UIApplication.shared.open(u) }
+        default: openDoc(id)
+        }
+    }
+    func closeTab(_ id: String) {
+        guard let i = tabs.firstIndex(of: id) else { return }
+        tabs.remove(at: i)
+        if case .doc(let cur) = view, cur == id {
+            if tabs.isEmpty { go(.library(lastFolder)) } else { go(.doc(tabs[min(i, tabs.count - 1)])) }
+        }
+    }
+
+    // MARK: first launch, same sample items as the prototype
+    private func seedIfNeeded() {
+        let flag = "sn.seeded.v2"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        let existing = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+        guard existing.filter({ !$0.hasPrefix(".") }).isEmpty else { return }
+        scan()
+        let f = newFolder("Physics 1", in: nil, meta: FolderMeta(type: "folder", color: "orange", symbol: "atom"))
+        let g = newFolder("Lab 4 — Projectile motion", in: f, meta: FolderMeta(type: "group"))
+        newNotebook("Lab write-up", in: g, paper: "eng")
+        newLink("Lab 4 assignment page", url: "https://en.wikipedia.org/wiki/Projectile_motion", note: "Background reading for the intro section.", in: g)
+        newNotebook("Lecture notes", in: f, paper: "lined")
+        newFolder("Calculus", in: nil, meta: FolderMeta(type: "folder", color: "green", symbol: "fx"))
+        newNotebook("Scratch", in: nil, paper: "eng")
+    }
+}
+
+/// Hooks for when a document is left (indexing, auto-naming, PDF copy).
+@MainActor
+enum DocEvents {
+    static var onLeave: ((Item) -> Void)?
+    static func left(_ it: Item) { onLeave?(it) }
+}
+
+extension Date {
+    var ago: String {
+        let d = Date().timeIntervalSince(self)
+        if d < 60 { return "just now" }
+        if d < 3600 { return "\(Int(d / 60))m ago" }
+        if d < 86400 { return "\(Int(d / 3600))h ago" }
+        if d < 604800 { return "\(Int(d / 86400))d ago" }
+        return formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+func plural(_ n: Int, _ w: String) -> String { "\(n) \(w)\(n == 1 ? "" : "s")" }

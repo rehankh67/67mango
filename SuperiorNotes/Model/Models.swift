@@ -1,140 +1,237 @@
 import Foundation
 import CoreGraphics
 
-/// Page geometry, in "document units" (96 per inch, US Letter width).
-enum DocGeometry {
-    static let width: CGFloat = 816
-    static let letterHeight: CGFloat = 1056
-    static let gap: CGFloat = 36
-}
+// MARK: - Ink data (same layout as the prototype's JSON)
 
-struct PageInfo: Codable, Hashable, Identifiable {
-    var id: UUID = UUID()
-    var paper: PaperKind? = nil
-    var pdfIndex: Int? = nil
-    var height: CGFloat = DocGeometry.letterHeight
+/// One stroke. `pts` is a flat list of x, y, pressure triples in page units (800 wide).
+/// A pressure < 0 means "move to" (pen lifted) for shapes.
+struct Stroke: Codable, Equatable {
+    var id: String = UID.make()
+    var tool: String = "pen"            // pen | pencil | hl
+    var color: String = "#1d1d1f"
+    var w: Double = 2.2
+    var dash: String? = nil             // solid | dash | dot
+    var cap: String? = nil              // round | flat (highlighter)
+    var grade: String? = nil            // pencil: 2H HB 2B 4B 6B 8B
+    var tip: String? = nil              // pencil: sharp | blunt
+    var seed: Int? = nil
+    var pts: [Double] = []
+    var tl: [Double]? = nil             // pencil altitude per point
+    var shape: Bool? = nil
+    var closed: Bool? = nil
+    var kind: String? = nil             // line ellipse rect sine axes plot poly ...
+    var geo: [String: AnyCodable]? = nil
+    var cm: String? = nil               // comment id for comment-highlights
 
-    init(paper: PaperKind? = nil, pdfIndex: Int? = nil, height: CGFloat = DocGeometry.letterHeight) {
-        self.paper = paper; self.pdfIndex = pdfIndex; self.height = height
+    var count: Int { pts.count / 3 }
+    func x(_ i: Int) -> Double { pts[i * 3] }
+    func y(_ i: Int) -> Double { pts[i * 3 + 1] }
+    func p(_ i: Int) -> Double { pts[i * 3 + 2] }
+
+    var bounds: CGRect {
+        guard !pts.isEmpty else { return .null }
+        var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+        var i = 0
+        while i < pts.count { let x = pts[i], y = pts[i + 1]; if x < x0 { x0 = x }; if x > x1 { x1 = x }; if y < y0 { y0 = y }; if y > y1 { y1 = y }; i += 3 }
+        let pad = w / 2 + 2
+        return CGRect(x: x0 - pad, y: y0 - pad, width: x1 - x0 + pad * 2, height: y1 - y0 + pad * 2)
     }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        paper = try c.decodeIfPresent(PaperKind.self, forKey: .paper)
-        pdfIndex = try c.decodeIfPresent(Int.self, forKey: .pdfIndex)
-        height = try c.decodeIfPresent(CGFloat.self, forKey: .height) ?? DocGeometry.letterHeight
+
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UID.make()
+        tool = (try? c.decode(String.self, forKey: .tool)) ?? "pen"
+        color = (try? c.decode(String.self, forKey: .color)) ?? "#1d1d1f"
+        w = (try? c.decode(Double.self, forKey: .w)) ?? 2.2
+        dash = try? c.decode(String.self, forKey: .dash)
+        cap = try? c.decode(String.self, forKey: .cap)
+        grade = try? c.decode(String.self, forKey: .grade)
+        tip = try? c.decode(String.self, forKey: .tip)
+        seed = try? c.decode(Int.self, forKey: .seed)
+        pts = (try? c.decode([Double].self, forKey: .pts)) ?? []
+        tl = try? c.decode([Double].self, forKey: .tl)
+        shape = try? c.decode(Bool.self, forKey: .shape)
+        closed = try? c.decode(Bool.self, forKey: .closed)
+        kind = try? c.decode(String.self, forKey: .kind)
+        geo = try? c.decode([String: AnyCodable].self, forKey: .geo)
+        cm = try? c.decode(String.self, forKey: .cm)
     }
 }
 
-struct PageFrame {
-    let index: Int
-    let rect: CGRect
-    let info: PageInfo
+/// Typed text, pictures and pasted images placed on a page.
+struct PageObject: Codable, Equatable {
+    var id: String = UID.make()
+    var kind: String = "image"          // image | text
+    var x: Double = 0, y: Double = 0, w: Double = 200, h: Double = 150
+    var blob: String? = nil             // file name inside the notebook package
+    var text: String? = nil
+    var size: Double? = nil
+    var color: String? = nil
 }
 
-struct TutorMark: Codable, Identifiable {
-    var id: UUID = UUID()
-    var number: Int
+struct Page: Codable, Equatable {
+    var id: String = UID.make()
+    var strokes: [Stroke] = []
+    var images: [PageObject] = []
+    var paper: String? = nil
+    var pdf: Int? = nil                 // page index in source.pdf, for PDFs
+    var h: Double? = nil                // page height in page units (PDF pages vary)
+
+    var height: Double { h ?? Double(Ink.PH) }
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UID.make()
+        strokes = (try? c.decode([Stroke].self, forKey: .strokes)) ?? []
+        images = (try? c.decode([PageObject].self, forKey: .images)) ?? []
+        paper = try? c.decode(String.self, forKey: .paper)
+        pdf = try? c.decode(Int.self, forKey: .pdf)
+        h = try? c.decode(Double.self, forKey: .h)
+    }
+}
+
+struct IndexEntry: Codable, Equatable, Identifiable {
+    var id: String = UID.make()
     var page: Int
-    var rect: CGRect
-    var kind: String
-    var shape: String
+    var y: Double
+    var box: [Double]? = nil
+    var label: String
+    var kind: String = "bookmark"       // bookmark | smart | manual
+    var color: String? = nil
+}
+
+struct Comment: Codable, Equatable, Identifiable {
+    var id: String = UID.make()
+    var page: Int
+    var y: Double
+    var color: String = "#c9a3ff"
+    var text: String = ""
+    var ink: [Stroke] = []
+    var created: Date = Date()
+}
+
+struct TutorMark: Codable, Equatable, Identifiable {
+    var id: String = UID.make()
+    var n: Int
+    var page: Int
+    var box: [Double]                   // x0 y0 x1 y1 in page units
+    var kind: String                    // error | warn | good | note
+    var shape: String                   // circle | box
     var title: String
     var explain: String
     var hint: String
     var fix: String
-    var done: Bool = false
+    var kept: Bool = false
+    var hidden: Bool = false
+    var msg: String? = nil
 }
 
-struct TutorMessage: Codable, Identifiable, Hashable {
-    var id: UUID = UUID()
+/// Claude's margin notes and sketches ("draw" items), in page units.
+struct AIDraw: Codable, Equatable, Identifiable {
+    var id: String = UID.make()
+    var page: Int
+    var t: String                       // text | arrow | line | rect | circle | poly
+    var p: [Double]
+    var w: Double? = nil
+    var s: String? = nil
+    var c: String? = nil
+    var dash: Bool? = nil
+    var closed: Bool? = nil
+    var size: String? = nil
+    var kept: Bool = false
+    var msg: String? = nil              // which reply made it
+}
+
+struct SheetBlock: Codable, Equatable {
+    var type: String
+    var text: String? = nil
+    var eq: String? = nil
+    var why: String? = nil
+    var tex: String? = nil
+}
+
+struct TutorMsg: Codable, Equatable, Identifiable {
+    var id: String = UID.make()
     var role: String
     var text: String
-    var markIDs: [UUID] = []
+    var marks: [String] = []
+    var sheet: [SheetBlock]? = nil
+    var sheetTitle: String? = nil
+    var scope: String? = nil
 }
 
-struct NoteComment: Codable, Identifiable {
-    var id: UUID = UUID()
-    var point: CGPoint
-    var text: String = ""
-    var ink: Data? = nil
-    var color: String = "purple"
-    var created: Date = Date()
-}
+struct Notebook: Codable {
+    var paper: String = "eng"
+    var pages: [Page] = [Page()]
+    var index: [IndexEntry] = []
+    var comments: [Comment] = []
+    var marks: [TutorMark] = []
+    var chat: [TutorMsg] = []
+    var draw: [AIDraw] = []
+    var isPDF: Bool = false
+    var smart: [SmartRule]? = nil       // notebook override of highlighter index rules
+    var named: Bool = false             // user or Claude gave it a real name
 
-struct NotebookMeta: Codable {
-    var id: UUID = UUID()
-    var paper: PaperKind = .engineering
-    var pages: [PageInfo] = [PageInfo()]
-    var created: Date = Date()
-    var modified: Date = Date()
-    var tutorMarks: [TutorMark] = []
-    var tutorChat: [TutorMessage] = []
-    var comments: [NoteComment] = []
-
-    init(paper: PaperKind, pages: [PageInfo]) { self.paper = paper; self.pages = pages }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        paper = try c.decodeIfPresent(PaperKind.self, forKey: .paper) ?? .engineering
-        pages = try c.decodeIfPresent([PageInfo].self, forKey: .pages) ?? [PageInfo()]
-        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
-        modified = try c.decodeIfPresent(Date.self, forKey: .modified) ?? Date()
-        tutorMarks = try c.decodeIfPresent([TutorMark].self, forKey: .tutorMarks) ?? []
-        tutorChat = try c.decodeIfPresent([TutorMessage].self, forKey: .tutorChat) ?? []
-        comments = try c.decodeIfPresent([NoteComment].self, forKey: .comments) ?? []
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        paper = (try? c.decode(String.self, forKey: .paper)) ?? "eng"
+        pages = (try? c.decode([Page].self, forKey: .pages)) ?? [Page()]
+        if pages.isEmpty { pages = [Page()] }
+        index = (try? c.decode([IndexEntry].self, forKey: .index)) ?? []
+        comments = (try? c.decode([Comment].self, forKey: .comments)) ?? []
+        marks = (try? c.decode([TutorMark].self, forKey: .marks)) ?? []
+        chat = (try? c.decode([TutorMsg].self, forKey: .chat)) ?? []
+        draw = (try? c.decode([AIDraw].self, forKey: .draw)) ?? []
+        isPDF = (try? c.decode(Bool.self, forKey: .isPDF)) ?? false
+        smart = try? c.decode([SmartRule].self, forKey: .smart)
+        named = (try? c.decode(Bool.self, forKey: .named)) ?? false
     }
 }
 
-struct FolderMeta: Codable, Hashable {
-    var color: String = "blue"
-    var symbol: String? = nil
-    var isGroup: Bool = false
-    var paper: PaperKind? = nil
+struct SmartRule: Codable, Equatable, Hashable {
+    var color: String
+    var label: String
+}
 
-    init(color: String = "blue", symbol: String? = nil, isGroup: Bool = false, paper: PaperKind? = nil) {
-        self.color = color; self.symbol = symbol; self.isGroup = isGroup; self.paper = paper
-    }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "blue"
-        symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
-        isGroup = try c.decodeIfPresent(Bool.self, forKey: .isGroup) ?? false
-        paper = try c.decodeIfPresent(PaperKind.self, forKey: .paper)
+enum UID {
+    static func make() -> String {
+        let a = "abcdefghijklmnopqrstuvwxyz0123456789"
+        return String((0..<12).map { _ in a.randomElement()! })
     }
 }
 
-struct LinkItem: Codable {
-    var url: String
-    var note: String?
-}
-
-struct OCRLine: Codable {
-    var text: String
-    var rect: CGRect
-}
-
-struct PageOCR: Codable {
-    var signature: String
-    var lines: [OCRLine]
-}
-
-enum ItemKind: Hashable {
-    case folder, group, notebook, link, loosePDF
-}
-
-struct LibraryItem: Identifiable, Hashable {
-    let url: URL
-    var kind: ItemKind
-    var name: String
-    var modified: Date
-    var folderMeta: FolderMeta?
-    var childCount: Int = 0
-    var id: URL { url }
+/// Lets shape geometry (numbers, bools, strings, nested arrays) round-trip through JSON.
+struct AnyCodable: Codable, Equatable {
+    let value: Any
+    init(_ v: Any) { value = v }
+    init(from d: Decoder) throws {
+        let c = try d.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { value = b }
+        else if let n = try? c.decode(Double.self) { value = n }
+        else if let s = try? c.decode(String.self) { value = s }
+        else if let a = try? c.decode([AnyCodable].self) { value = a.map { $0.value } }
+        else if let o = try? c.decode([String: AnyCodable].self) { value = o.mapValues { $0.value } }
+        else { value = NSNull() }
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.singleValueContainer()
+        switch value {
+        case let b as Bool: try c.encode(b)
+        case let n as Double: try c.encode(n)
+        case let n as Int: try c.encode(n)
+        case let s as String: try c.encode(s)
+        case let a as [Any]: try c.encode(a.map { AnyCodable($0) })
+        case let o as [String: Any]: try c.encode(o.mapValues { AnyCodable($0) })
+        default: try c.encodeNil()
+        }
+    }
+    static func == (a: AnyCodable, b: AnyCodable) -> Bool { String(describing: a.value) == String(describing: b.value) }
 }
 
 extension JSONEncoder {
-    static var sn: JSONEncoder { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601; return e }
+    static var sn: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
 }
 extension JSONDecoder {
     static var sn: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }

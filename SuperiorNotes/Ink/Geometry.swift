@@ -1,0 +1,168 @@
+import Foundation
+import CoreGraphics
+
+/// Hit testing and stroke surgery, ported from the prototype (hits, resample, splitBy, pip, isLoop, isScribble).
+enum Geo {
+    static func clamp(_ v: Double, _ a: Double, _ b: Double) -> Double { max(a, min(b, v)) }
+
+    static func bb(_ s: Stroke) -> [Double] {
+        let P = s.pts
+        var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
+        while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }
+        let h = s.w / 2
+        return [a - h, c - h, d + h, e + h]
+    }
+
+    static func ptsBox(_ P: [Double]) -> [Double] {
+        var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
+        while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }
+        return [a, c, d, e]
+    }
+
+    static func hits(_ s: Stroke, _ x: Double, _ y: Double, _ r: Double) -> Bool {
+        let b = bb(s)
+        if x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r { return false }
+        let P = s.pts, n = P.count / 3, r2 = r * r
+        func seg(_ i: Int, _ j: Int) -> Bool {
+            let ax = P[i * 3], ay = P[i * 3 + 1], dx = P[j * 3] - ax, dy = P[j * 3 + 1] - ay, L = dx * dx + dy * dy
+            var t = L > 0 ? ((x - ax) * dx + (y - ay) * dy) / L : 0
+            t = clamp(t, 0, 1)
+            let qx = ax + t * dx - x, qy = ay + t * dy - y
+            return qx * qx + qy * qy < r2
+        }
+        if n == 1 { return (P[0] - x) * (P[0] - x) + (P[1] - y) * (P[1] - y) < r2 }
+        for i in 0..<(n - 1) where P[(i + 1) * 3 + 2] >= 0 { if seg(i, i + 1) { return true } }
+        return s.closed == true ? seg(n - 1, 0) : false
+    }
+
+    static func resample(_ P: [Double], _ step: Double) -> [Double] {
+        guard P.count >= 3 else { return P }
+        var out = [P[0], P[1], P[2]], i = 3
+        while i < P.count {
+            if P[i + 2] < 0 { out += [P[i], P[i + 1], P[i + 2]]; i += 3; continue }
+            let x0 = P[i - 3], y0 = P[i - 2], x1 = P[i], y1 = P[i + 1], p0 = P[i - 1] < 0 ? P[i + 2] : P[i - 1]
+            let n = max(1, Int(ceil(hypot(x1 - x0, y1 - y0) / step)))
+            for j in 1...n { let t = Double(j) / Double(n); out += [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, p0 + (P[i + 2] - p0) * t] }
+            i += 3
+        }
+        return out
+    }
+
+    /// Splits a stroke into the runs inside and outside a region (precision eraser and lasso).
+    static func splitBy(_ s: Stroke, _ inside: (Double, Double) -> Bool) -> (ins: [Stroke], outs: [Stroke]) {
+        var P = s.pts
+        if s.closed == true { P += P.prefix(3) }
+        P = resample(P, 1.5)
+        var ins: [Stroke] = [], outs: [Stroke] = [], run: [Double] = []
+        var state: Bool? = nil
+        func flush() {
+            if run.count >= 6 {
+                var n = s; n.id = UID.make(); n.pts = run; n.closed = false; n.kind = nil; n.geo = nil; n.tl = nil
+                if state == true { ins.append(n) } else { outs.append(n) }
+            }
+            run = []
+        }
+        var j = 0
+        while j < P.count {
+            let v = inside(P[j], P[j + 1])
+            if state != nil && v != state { flush() }
+            state = v
+            run += [P[j], P[j + 1], run.isEmpty ? max(P[j + 2], 0) : P[j + 2]]
+            j += 3
+        }
+        flush()
+        return (ins, outs)
+    }
+
+    static func pip(_ poly: [Double], _ x: Double, _ y: Double) -> Bool {
+        var ins = false, i = 0, j = poly.count - 2
+        while i < poly.count {
+            let xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1]
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi { ins.toggle() }
+            j = i; i += 2
+        }
+        return ins
+    }
+
+    static func isLoop(_ P: [Double]) -> Bool {
+        let n = P.count / 3
+        if n < 12 { return false }
+        let b = ptsBox(P), w = b[2] - b[0], h = b[3] - b[1]
+        if w < 30 || h < 20 { return false }
+        var L = 0.0, j = 3
+        while j < P.count { L += hypot(P[j] - P[j - 3], P[j + 1] - P[j - 2]); j += 3 }
+        let gap = hypot(P[0] - P[P.count - 3], P[1] - P[P.count - 2])
+        return gap < max(18, 0.12 * L) && L < 3.6 * (w + h)
+    }
+
+    static func isScribble(_ P: [Double]) -> Bool {
+        let n = P.count / 3
+        if n < 14 { return false }
+        let b = ptsBox(P), w = b[2] - b[0], h = b[3] - b[1], big = max(w, h)
+        if big < 14 || big > 420 { return false }
+        let ax = w >= h ? 0 : 1
+        var L = 0.0, rev = 0, dir = 0.0, acc = 0.0, j = 3
+        while j < P.count {
+            L += hypot(P[j] - P[j - 3], P[j + 1] - P[j - 2])
+            acc += P[j + ax] - P[j - 3 + ax]
+            if abs(acc) > 4 { let sg: Double = acc > 0 ? 1 : -1; if dir != 0 && sg != dir { rev += 1 }; dir = sg; acc = 0 }
+            j += 3
+        }
+        return rev >= 5 && L > 3 * big
+    }
+
+    static func scribbleHits(_ strokes: [Stroke], _ P: [Double]) -> Set<String> {
+        let sb = ptsBox(P), pad = 8.0
+        func d2(_ px: Double, _ py: Double) -> Double {
+            var m = 1e9, j = 0
+            while j + 5 < P.count {
+                let ax = P[j], ay = P[j + 1], bx = P[j + 3], by = P[j + 4], vx = bx - ax, vy = by - ay
+                let L = max(vx * vx + vy * vy, 1e-9), t = clamp(((px - ax) * vx + (py - ay) * vy) / L, 0, 1)
+                let dx = ax + vx * t - px, dy = ay + vy * t - py
+                m = min(m, dx * dx + dy * dy); j += 3
+            }
+            return m
+        }
+        var out = Set<String>()
+        for s in strokes {
+            let b = bb(s)
+            if b[2] < sb[0] - pad || b[0] > sb[2] + pad || b[3] < sb[1] - pad || b[1] > sb[3] + pad { continue }
+            let Q = s.pts
+            var near = false, inB = 0, n = 0, j = 0
+            while j < Q.count {
+                if Q[j + 2] >= 0 {
+                    n += 1
+                    let x = Q[j], y = Q[j + 1]
+                    if x >= sb[0] - pad && x <= sb[2] + pad && y >= sb[1] - pad && y <= sb[3] + pad { inB += 1 }
+                    if !near && d2(x, y) < max(36, s.w * s.w * 4) { near = true }
+                }
+                j += 3
+            }
+            if near && n > 0 && Double(inB) / Double(n) >= 0.6 { out.insert(s.id) }
+        }
+        return out
+    }
+
+    static func bounds(_ ss: [Stroke], _ ims: [PageObject]) -> [Double] {
+        var b = [1e9, 1e9, -1e9, -1e9]
+        for s in ss { let q = bb(s); b = [min(b[0], q[0]), min(b[1], q[1]), max(b[2], q[2]), max(b[3], q[3])] }
+        for m in ims { b = [min(b[0], m.x), min(b[1], m.y), max(b[2], m.x + m.w), max(b[3], m.y + m.h)] }
+        return b
+    }
+
+    /// Moves/scales strokes and objects. `scaleWidth` follows the "Scale line width" setting.
+    static func xf(_ s: Stroke, _ f: (Double, Double) -> (Double, Double), sc: Double, scaleWidth: Bool) -> Stroke {
+        var n = s
+        var i = 0
+        while i < n.pts.count { let r = f(n.pts[i], n.pts[i + 1]); n.pts[i] = r.0; n.pts[i + 1] = r.1; i += 3 }
+        if scaleWidth { n.w = s.w * sc }
+        Graphite.forget(n.id)
+        return n
+    }
+    static func xf(_ o: PageObject, _ f: (Double, Double) -> (Double, Double), sc: Double) -> PageObject {
+        var n = o
+        let r = f(o.x, o.y); n.x = r.0; n.y = r.1; n.w = o.w * sc; n.h = o.h * sc
+        if let s = o.size { n.size = s * sc }
+        return n
+    }
+}
