@@ -121,6 +121,8 @@ struct Comment: Codable, Equatable, Identifiable {
     var id: String = UID.make()
     var page: Int
     var y: Double
+    var box: [Double]? = nil
+    var sid: String? = nil              // the comment highlighter stroke it belongs to
     var color: String = "#c9a3ff"
     var text: String = ""
     var ink: [Stroke] = []

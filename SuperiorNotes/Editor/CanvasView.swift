@@ -331,6 +331,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         stylePull()
         updateLiveScale()
         refreshSel()
+        refreshPins()
     }
 
     func stylePull() {
@@ -349,7 +350,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel(); refreshShape() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); ctrl?.zoom = zoomScale; refreshSel(); refreshShape(); refreshPins() }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { updateLiveScale() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
@@ -367,6 +368,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
         refreshSel()
         if c.shp != nil { refreshShape() }
+        if !c.nb.comments.isEmpty { refreshPins() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
@@ -713,6 +715,23 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let (i, p) = hit
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
         _ = c.tapStroke(i, Double(p.x), Double(p.y))
+    }
+
+    /// Comment markers in each page's right margin, in the editor's coordinates.
+    func refreshPins() {
+        guard let c = ctrl else { return }
+        guard Settings.shared.t.showComments else { if !c.cmPins.isEmpty { c.cmPins = [] }; return }
+        var out: [CmPin] = []
+        for (i, pv) in pages.enumerated() {
+            let k = pv.bounds.width / Ink.PW
+            var lastY: CGFloat = -99
+            for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
+                let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30); lastY = y
+                let p = pv.convert(CGPoint(x: pv.bounds.width - 6 - 15, y: y + 14), to: self)
+                out.append(CmPin(id: cm.id, pt: CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y), color: cm.color, ink: !cm.ink.isEmpty))
+            }
+        }
+        if out != c.cmPins { c.cmPins = out }
     }
 
     /// Shape handles and the shape bar position.

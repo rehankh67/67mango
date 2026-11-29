@@ -40,7 +40,7 @@ enum Shapes {
         func Y(_ v: Double) -> Double { g.oy! + (v - g.ymin!) * sy }
     }
     static func tickVals(_ mn: Double, _ mx: Double, _ step: Double) -> [Double] {
-        guard step > 0 else { return [] }
+        guard step > 0, mn.isFinite, mx.isFinite, step.isFinite, abs(mn / step) < 1e7, abs(mx / step) < 1e7 else { return [] }
         let a = Int(ceil(mn / step - 1e-9)), b = Int(floor(mx / step + 1e-9))
         guard b - a <= 400, b >= a else { return [] }
         return (a...b).map { (Double($0) * step * 1e6).rounded() / 1e6 }
@@ -129,10 +129,12 @@ enum Shapes {
         func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
         switch k {
         case "line": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y1!)
-        case "ellipse": for i in 0...96 { let t = Double(i) / 96 * 2 * .pi; Lt(g.cx! + g.rx! * cos(t), g.cy! + g.ry! * sin(t)) }
+        case "ellipse": guard (g.rx ?? 0).isFinite, (g.ry ?? 0).isFinite else { break }; for i in 0...96 { let t = Double(i) / 96 * 2 * .pi; Lt(g.cx! + g.rx! * cos(t), g.cy! + g.ry! * sin(t)) }
         case "rect": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y0!); Lt(g.x1!, g.y1!); Lt(g.x0!, g.y1!); Lt(g.x0!, g.y0!)
         case "sine":
-            let n = max(12, Int(ceil(abs(g.x1! - g.x0!) / 2.5)))
+            guard let lam = g.lam, lam > 1, lam.isFinite, let A = g.A, A.isFinite, (g.x1! - g.x0!).isFinite else { Lt(g.x0 ?? 0, g.c ?? 0); Lt(g.x1 ?? 0, g.c ?? 0); break }
+            _ = A
+            let n = min(4000, max(12, Int(ceil(abs(g.x1! - g.x0!) / 2.5))))
             for i in 0...n { let x = g.x0! + (g.x1! - g.x0!) * Double(i) / Double(n); Lt(x, g.c! + (g.dir ?? 1) * g.A! * sin(2 * .pi * (x - g.xz!) / g.lam!)) }
         case "poly": for v in g.v ?? [] { Lt(v[0], v[1]) }; if g.closed == true, let f = g.v?.first { Lt(f[0], f[1]) }
         case "axes": return genAxes(g, p)
@@ -234,7 +236,7 @@ enum Shapes {
                     let s0 = pts[j - 1].1 - c, s1 = pts[j].1 - c
                     if s0 == 0 || (s0 > 0) != (s1 > 0) { let t = s0 / ((s0 - s1) == 0 ? 1 : (s0 - s1)); cr.append(pts[j - 1].0 + (pts[j].0 - pts[j - 1].0) * t) }
                 }
-                if cr.count >= 2 && A > 4 {
+                if cr.count >= 2 && A > 4 && 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1) > 4 {
                     let lam = 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1), xz = cr[0]
                     let ia = pts.firstIndex { abs($0.0 - xz) > lam / 4 }
                     let dir: Double = ia != nil && pts[ia!].1 > c ? 1 : -1

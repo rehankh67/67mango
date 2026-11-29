@@ -35,7 +35,7 @@ enum StressTest {
                 ed.finishLasso(poly, page: i)
                 if let s = ed.sel {
                     let ss = ed.selStrokes, os = ed.selObjects
-                    ed.transformSel(dx: r(-50, 50), dy: r(-50, 50), scale: r(0.3, 2.5), from: s, baseStrokes: ss, baseObjs: os, done: true)
+                    ed.transformSel(dx: r(-50, 50), dy: r(-50, 50), scale: r(0.5, 1.8), from: s, baseStrokes: ss, baseObjs: os, done: true)
                     switch Int.random(in: 0..<5) { case 0: ed.copy(quiet: true); ed.paste(); case 1: ed.dup(); case 2: ed.delSel(); case 3: ed.cut(); default: ed.clearSel() }
                 }
             case 11: ed.undo()

@@ -151,7 +151,8 @@ enum Graphite {
     private static var cache: [String: Built] = [:]
     private static let lock = NSLock()
 
-    static func h2(_ x: Double, _ y: Double) -> Double {
+    static func h2(_ x0: Double, _ y0: Double) -> Double {
+        let x = x0.isFinite ? max(-1e9, min(1e9, x0)) : 0, y = y0.isFinite ? max(-1e9, min(1e9, y0)) : 0
         let xi = UInt32(bitPattern: Int32(truncatingIfNeeded: Int(x.rounded(.towardZero))))
         let yi = UInt32(bitPattern: Int32(truncatingIfNeeded: Int(y.rounded(.towardZero))))
         var n = (xi &* 374761393) &+ (yi &* 668265263)
@@ -180,7 +181,8 @@ enum Graphite {
             b.tsum += tilt; b.tn += 1
             let r = s.w * (blunt ? 0.75 : 0.5) * (0.7 + 0.5 * p) * (1 + tilt * 2.6)
             let dens = G.d * (0.5 + 0.5 * p) * (1 - tilt * 0.4)
-            let cnt = Int(ceil(r * 3.4)) + 2, nx = -ty, ny = tx
+            guard r.isFinite, x.isFinite, y.isFinite else { return }
+            let cnt = min(400, Int(ceil(min(r, 1000) * 3.4)) + 2), nx = -ty, ny = tx
             for _ in 0..<cnt {
                 let u = (rand(b) + rand(b) - 1) * r, v = (rand(b) - 0.5) * step * 1.6
                 let px = x + nx * u + tx * v, py = y + ny * u + ty * v, edge = 1 - abs(u) / (r + 1e-6)
@@ -202,7 +204,7 @@ enum Graphite {
             if P[j * 3 - 1] < 0 { continue }
             b.core.addLine(to: CGPoint(x: bx, y: by))
             let dx = bx - ax, dy = by - ay, L = hypot(dx, dy)
-            if L < 1e-6 { continue }
+            if L < 1e-6 || !L.isFinite || L > 3000 { continue }
             let tx = dx / L, ty = dy / L
             var d = b.carry
             while d < L {

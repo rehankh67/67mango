@@ -31,6 +31,12 @@ struct DocHost: View {
                 if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f)) }
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
+                ForEach(ed.cmPins) { p in CommentPin(pin: p) { ed.cmOpen = p.id } }
+                if let id = ed.cmOpen, let p = ed.cmPins.first(where: { $0.id == id }) {
+                    CommentPop(ed: ed, id: id).id(id).fixedSize()
+                        .alignmentGuide(.leading) { _ in -max(10, min(p.pt.x - 320, geo.size.width - 310)) }
+                        .alignmentGuide(.top) { _ in -max(10, min(p.pt.y - 20, geo.size.height - 330)) }
+                }
                 if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
                 if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed, axisOpen: $axisOpen).modifier(SelPlace(rect: r, size: geo.size)) }
                 if axisOpen, ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed, open: $axisOpen).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(16) }
@@ -512,6 +518,7 @@ struct SelBar: View {
             b("Copy", "copy") { ed.copy() }
             b("Cut", nil) { ed.cut() }
             b("Duplicate", "dup") { ed.dup() }
+            b("Comment", "comment") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
             b("Ask Claude", "spark", color: Color(hex: "#c49bff")) { ed.askAboutSelection() }
             Menu {
                 Button("Share or save image", systemImage: Icon.sf("share")) { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
@@ -581,6 +588,22 @@ struct IndexFly: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     Button { ed.nb.index.removeAll { $0.id == e.id }; ed.changed() } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                }
+            }
+            if !ed.nb.comments.isEmpty {
+                Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 6)
+                ForEach(ed.nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) }) { c in
+                    Button { ed.fly = nil; ed.canvas?.jump(page: c.page, y: c.y - 80); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 3).fill(Color(hex: c.color)).frame(width: 10, height: 10)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.text.isEmpty ? (c.ink.isEmpty ? "Empty comment" : "Handwritten comment") : c.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                                Text("Page \(c.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
             }
             Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)

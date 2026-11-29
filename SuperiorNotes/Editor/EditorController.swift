@@ -17,6 +17,7 @@ struct UndoOp {
 }
 
 struct ShapeSel: Equatable { var page: Int; var id: String }
+struct CmPin: Equatable, Identifiable { var id: String; var pt: CGPoint; var color: String; var ink: Bool }
 
 struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var t = Date() }
 
@@ -38,6 +39,8 @@ final class EditorController: ObservableObject {
     @Published var textEditing: (page: Int, obj: PageObject)?
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
     @Published var aiScope: AIScope?
+    @Published var cmOpen: String?         // comment popover
+    @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
     @Published var aiBusy = false
@@ -136,6 +139,7 @@ final class EditorController: ObservableObject {
         nb.pages[i].strokes.append(st)
         push(i, before, st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen")
         canvas?.refresh(i, rect: Geo.bb(st))
+        if st.tool == "hl", st.cm != nil { cmNew(i, Geo.bb(st), st.color, sid: st.id) }
     }
 
     func scribbleErase(_ P: [Double], page i: Int) -> Bool {
@@ -218,6 +222,10 @@ final class EditorController: ObservableObject {
     func transformSel(dx: Double, dy: Double, scale: Double, from base: Selection, baseStrokes: [Stroke], baseObjs: [PageObject], done: Bool) {
         let i = base.page
         if moveBefore == nil { moveBefore = snap(i) }
+        // keep the result on a sensible scale (no runaway sizes from extreme drags)
+        let bw = max(base.box[2] - base.box[0], 1), bh = max(base.box[3] - base.box[1], 1)
+        let scale = Geo.clamp(scale, max(0.02, 4 / max(bw, bh)), min(20, 4000 / max(bw, bh)))
+        let dx = Geo.clamp(dx, -3000, 3000), dy = Geo.clamp(dy, -3000, 3000)
         let ox = base.box[0], oy = base.box[1]
         let f: (Double, Double) -> (Double, Double) = { (ox + ($0 - ox) * scale + dx, oy + ($1 - oy) * scale + dy) }
         let scaleW = t.wmode == "scale"
@@ -278,8 +286,9 @@ final class EditorController: ObservableObject {
     func selImage(ink: Bool, page i: Int) -> UIImage? {
         guard let s = sel else { return nil }
         let pad = 12.0, b = s.box
+        guard b.allSatisfy({ $0.isFinite }), b[2] > b[0], b[3] > b[1] else { return nil }
         let r = CGRect(x: b[0] - pad, y: b[1] - pad, width: b[2] - b[0] + pad * 2, height: b[3] - b[1] + pad * 2)
-        let k: CGFloat = 3
+        let k: CGFloat = min(3, 2400 / max(r.width, r.height))
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = !ink ? false : true
         let pg = nb.pages[i]
         return UIGraphicsImageRenderer(size: CGSize(width: r.width * k, height: r.height * k), format: fmt).image { rc in
@@ -289,6 +298,37 @@ final class EditorController: ObservableObject {
             ObjectDraw.draw(pg.images.filter { s.objects.contains($0.id) }, pkg: pkg, ctx: ctx)
             StrokeDraw.drawInk(pg.strokes.filter { s.strokes.contains($0.id) }, ctx: ctx, k: k)
         }
+    }
+
+    // MARK: comments
+    @discardableResult
+    func cmNew(_ i: Int, _ box: [Double], _ color: String, sid: String?) -> Comment {
+        let c = Comment(page: i, y: box[1], box: box.map { $0.rounded() }, sid: sid, color: color)
+        nb.comments.append(c)
+        changed()
+        canvas?.refreshPins()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.cmOpen = c.id }
+        return c
+    }
+    func cmUpdate(_ c: Comment) {
+        if let k = nb.comments.firstIndex(where: { $0.id == c.id }) { nb.comments[k] = c; changed(); canvas?.refreshPins() }
+    }
+    func cmDelete(_ id: String) {
+        guard let c = nb.comments.first(where: { $0.id == id }) else { return }
+        nb.comments.removeAll { $0.id == id }
+        if let sid = c.sid, c.page < nb.pages.count {
+            let before = snap(c.page)
+            nb.pages[c.page].strokes.removeAll { $0.id == sid }
+            push(c.page, before, "Deleted comment")
+            canvas?.refresh(c.page)
+        } else { changed() }
+        cmOpen = nil
+        canvas?.refreshPins()
+    }
+    func cmClose(_ id: String) {
+        if let c = nb.comments.first(where: { $0.id == id }), c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, c.ink.isEmpty, c.sid == nil { nb.comments.removeAll { $0.id == id }; canvas?.refreshPins() }
+        cmOpen = nil
+        changed()
     }
 
     // MARK: shapes
