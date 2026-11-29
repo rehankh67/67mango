@@ -45,7 +45,7 @@ final class OverlayView: UIView {
     var marks: [TutorMark] = [] { didSet { setNeedsDisplay() } }
     var comments: [NoteComment] = [] { didSet { setNeedsDisplay() } }
     var selected: UUID? { didSet { setNeedsDisplay() } }
-    var zoom: CGFloat = 1 { didSet { if abs(oldValue - zoom) > 0.01 { contentScaleFactor = min(3, UIScreen.main.scale * zoom); setNeedsDisplay() } } }
+    var zoom: CGFloat = 1 { didSet { if abs(oldValue - zoom) > 0.01 { contentScaleFactor = min(3, traitCollection.displayScale * zoom); setNeedsDisplay() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
