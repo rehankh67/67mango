@@ -44,6 +44,7 @@ final class PageTiles: UIView {
 final class LiveLayer: UIView {
     var stroke: Stroke?
     var predicted: [Double] = []
+    var lastPred: CGRect = .null          // where the previous predicted bit was drawn (page units)
     var committed: [Stroke] = []
     var lasso: [Double] = []
     var eraser: CGPoint?
@@ -556,7 +557,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         guard let hit = pageAt(pt) else { return }
         let (i, p) = hit
-        UIState.shared.editor?.fly = nil
+        UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
         c.clearSel()
         let tool = c.t.tool
         switch tool {
@@ -584,7 +585,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             cur = .ink(page: i, stroke: s)
             anchor = p
-            pages[i].live.stroke = s; pages[i].live.setNeedsDisplay()
+            pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
             armHold()
         }
     }
@@ -660,9 +661,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 anchor = last; armHold()
             }
             pv.live.stroke = s; pv.live.predicted = pred
-            let w = CGFloat(max(s.w * 1.6, 30))
-            if s.tool == "pencil" || s.tool == "hl" || !pred.isEmpty || dirty.isNull { pv.live.setNeedsDisplay() }
-            else { pv.live.setNeedsDisplay(CGRect(x: dirty.minX * k - w, y: dirty.minY * k - w, width: dirty.width * k + w * 2, height: dirty.height * k + w * 2)) }
+            // redraw only around the new ink (plus where the predicted tail was and now is) — not the whole page
+            var r = dirty
+            if pred.count >= 2, let n = s.pts.count >= 3 ? s.pts.count : nil {
+                r = r.union(CGRect(x: pred[0], y: pred[1], width: 0, height: 0)).union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0))
+            }
+            let newPred = pred.count >= 2 ? CGRect(x: pred[0], y: pred[1], width: 0, height: 0).union(CGRect(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2], width: 0, height: 0)) : .null
+            r = r.union(pv.live.lastPred); pv.live.lastPred = newPred
+            let w = CGFloat(max(s.w * (s.tool == "pencil" ? 4.5 : 1.6), s.tool == "hl" ? s.w + 10 : 24))
+            if r.isNull { pv.live.setNeedsDisplay() }
+            else { pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2)) }
         case .erase(let i):
             for ct in all {
                 let pt = ct.location(in: content)
@@ -776,7 +784,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @objc func oneTap(_ g: UITapGestureRecognizer) {
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
-        UIState.shared.editor?.fly = nil
+        UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
         if c.cmOpen != nil { c.cmOpen = nil; return }   // the popover saves itself as it closes
         if c.sel != nil { c.clearSel(); return }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }

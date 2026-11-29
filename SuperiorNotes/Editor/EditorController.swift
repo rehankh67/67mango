@@ -80,18 +80,26 @@ final class EditorController: ObservableObject {
         rev += 1
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            self?.flush()
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self else { return }
+            self.saveInBackground()
         }
+    }
+    /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
+    private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
+    private func saveInBackground() {
+        guard !gone else { return }
+        let snapshot = nb, u = pkg
+        Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
     /// Set when the notebook was renamed, moved or deleted from the library: this editor must never write again
     /// (saving would recreate the old folder — a ghost copy, or a deleted notebook coming back).
     var gone = false
     func flush() {
         saveTask?.cancel()
-        guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
-        NotebookFile.save(nb, at: pkg)
+        guard !gone else { return }
+        let snapshot = nb, u = pkg
+        Self.saveQ.sync { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {

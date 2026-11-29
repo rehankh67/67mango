@@ -41,6 +41,7 @@ final class Library: ObservableObject {
     @Published var tabs: [String] { didSet { UserDefaults.standard.set(tabs, forKey: "sn.tabs") } }
     @Published var collapsed: Set<String> { didSet { UserDefaults.standard.set(Array(collapsed), forKey: "sn.coll") } }
     @Published var view: ViewState = .library(nil)
+    @Published var split: String?          // notebook shown on the right half
     @Published var query = ""
     @Published var rev = 0
     var lastFolder: String? = nil
@@ -182,12 +183,16 @@ final class Library: ObservableObject {
     // MARK: editing
     @discardableResult
     /// Saves an open editor inside `id` and stops it writing to the old location.
-    private func openEditor(_ id: String) -> EditorController? {
-        guard let ed = UIState.shared.editor, ed.itemID == id || ed.itemID.hasPrefix(id + "/") else { return nil }
-        return ed
+    private func openEditors(_ id: String) -> [EditorController] {
+        UIState.shared.editors.allObjects.filter { $0.itemID == id || $0.itemID.hasPrefix(id + "/") }
     }
-    private func release(_ id: String) { openEditor(id)?.flush() }
-    private func retire(_ id: String) { openEditor(id)?.gone = true }
+    private func release(_ id: String) { openEditors(id).forEach { $0.flush() } }
+    private func retire(_ id: String) { openEditors(id).forEach { $0.gone = true } }
+    /// Shows a notebook on the right half of the screen.
+    func openSplit(_ id: String) {
+        addTab(id); split = id
+        if case .library = view { go(.doc(tabs.first { $0 != id } ?? id)) }
+    }
     func rename(_ id: String, to name: String) -> String? {
         guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         release(id)
@@ -228,6 +233,7 @@ final class Library: ObservableObject {
         // don't stay inside something that no longer exists
         func inside(_ x: String?) -> Bool { guard let x else { return false }; return x == id || x.hasPrefix(id + "/") }
         if inside(lastFolder) { lastFolder = it.parent }
+        if inside(split) { split = nil }
         switch view {
         case .doc(let d) where inside(d): view = tabs.last.map { .doc($0) } ?? .library(it.parent)
         case .library(let f) where inside(f): view = .library(it.parent)
@@ -247,12 +253,15 @@ final class Library: ObservableObject {
         if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
         if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }
         if let f = lastFolder, f == old || f.hasPrefix(old + "/") { lastFolder = new + f.dropFirst(old.count) }
+        if let f = split, f == old || f.hasPrefix(old + "/") { split = new + f.dropFirst(old.count) }
         collapsed = Set(collapsed.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 })
     }
 
     // MARK: navigation + tabs (same rules as the prototype)
     func go(_ v: ViewState) {
         if case .library(let f) = view { lastFolder = f }
+        // opening the notebook that's on the right moves it to the left
+        if case .doc(let d) = v, d == split { split = nil }
         if case .doc(let old) = view, v != view, let it = items[old] { DocEvents.left(it) }
         view = v; query = ""
     }
@@ -282,6 +291,7 @@ final class Library: ObservableObject {
     func closeTab(_ id: String) {
         guard let i = tabs.firstIndex(of: id) else { return }
         tabs.remove(at: i)
+        if split == id { split = nil }
         if case .doc(let cur) = view, cur == id {
             if tabs.isEmpty { go(.library(lastFolder)) } else { go(.doc(tabs[min(i, tabs.count - 1)])) }
         }

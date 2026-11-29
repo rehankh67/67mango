@@ -169,7 +169,7 @@ jobs:
           UDID=$(xcrun simctl create robot "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           set -o pipefail
-          xcodebuild test -project SuperiorNotes.xcodeproj -scheme SuperiorNotes -destination "id=$UDID" \
+          xcodebuild test -project SuperiorNotes.xcodeproj -scheme SuperiorNotes -destination "id=$UDID" -only-testing:SuperiorNotesUITests \
             -parallel-testing-enabled NO -resultBundlePath robot.xcresult 2>&1 | tee robot.log | grep -E "error:|Test Case|crash|failed|passed|TEST (SUCCEEDED|FAILED)" || true
       - name: Collect results
         if: always()
@@ -189,3 +189,30 @@ jobs:
             results.json
             summary.txt
             robot.log
+
+  logic:
+    # rules + speed budgets, every push (seconds of testing, no tapping)
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Run logic tests
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPad Pro 13')]; print(d[-1]['identifier'])")
+          UDID=$(xcrun simctl create logic "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          set -o pipefail
+          xcodebuild test -project SuperiorNotes.xcodeproj -scheme SuperiorNotes -destination "id=$UDID" -only-testing:SuperiorNotesLogicTests \
+            -parallel-testing-enabled NO 2>&1 | tee logic.log | grep -E "error:|Test Case .*(passed|failed)|XCTAssert|TEST (SUCCEEDED|FAILED)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logic
+          path: logic.log

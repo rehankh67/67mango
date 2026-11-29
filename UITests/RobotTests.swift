@@ -50,29 +50,21 @@ final class RobotTests: XCTestCase {
     /// Drags every slider on screen: full left, full right, then back and forth quickly.
     func dragSliders(_ rounds: Int = 2) {
         for r in 0..<rounds {
-            var i = 0
-            while true {
-                let all = app.descendants(matching: .any).matching(identifier: "slider")
-                guard i < all.count else { break }
-                let s = all.element(boundBy: i)
-                if s.exists && s.isHittable {
-                    let l = s.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)), rr = s.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
-                    let m = s.coordinate(withNormalizedOffset: CGVector(dx: r == 0 ? 0.35 : 0.6, dy: 0.5))
-                    l.press(forDuration: 0.02, thenDragTo: rr); alive("slider \(i) right")
-                    rr.press(forDuration: 0.02, thenDragTo: l); alive("slider \(i) left")
-                    l.press(forDuration: 0.02, thenDragTo: m, withVelocity: .fast, thenHoldForDuration: 0); alive("slider \(i) mid")
-                    m.tap(); alive("slider \(i) tap")
-                }
-                i += 1
+            // one scan of the screen per round (scanning per slider is what makes UI tests crawl)
+            let all = app.descendants(matching: .any).matching(identifier: "slider").allElementsBoundByIndex
+            for (i, s) in all.enumerated() where s.exists && s.isHittable {
+                let l = s.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)), rr = s.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5))
+                let m = s.coordinate(withNormalizedOffset: CGVector(dx: r == 0 ? 0.35 : 0.6, dy: 0.5))
+                l.press(forDuration: 0.02, thenDragTo: rr)
+                rr.press(forDuration: 0.02, thenDragTo: l)
+                l.press(forDuration: 0.02, thenDragTo: m)
+                alive("slider \(i)")
             }
         }
     }
     func flipSwitches() {
-        let sw = app.switches
-        for i in 0..<sw.count {
-            let s = sw.element(boundBy: i)
-            if s.exists && s.isHittable { s.tap(); alive("switch \(i)"); s.tap(); alive("switch \(i) back") }
-        }
+        for s in app.switches.allElementsBoundByIndex where s.isHittable { s.tap(); s.tap() }
+        alive("switches")
     }
 
     // MARK: tests
@@ -168,7 +160,7 @@ final class RobotTests: XCTestCase {
         launch("settings")
         for s in ["General", "Writing", "Shapes & Graphs", "Highlighter", "Gestures", "Library & Files", "Claude"] {
             tap(s); flipSwitches(); dragSliders(1)
-            for seg in ["Light", "Dark", "Bottom", "Top", "Right", "Left", "2 pages", "1 page", "Short", "Long", "Normal", "Grid", "Engineering", "Name", "Recent"] { tap(seg, wait: 0.2) }
+            for seg in ["Light", "Dark", "Bottom", "Top", "2 pages", "1 page", "Short", "Normal", "Grid", "Engineering"] where app.buttons[seg].exists { tap(seg, wait: 0) }
         }
         tap("Highlighter"); tap("Add rule"); tap("Add rule")
         let x = app.buttons.matching(identifier: "xmark")

@@ -143,109 +143,108 @@ enum StrokeDraw {
 }
 
 /// The graphite pencil: a faint core line plus seeded grain streaks, with tilt shading.
+/// Graphite pencil. One pressure-width outline per stroke, filled with a paper-grain texture that is fixed to the page
+/// (so the grain lines up across strokes like real paper tooth). One fill per stroke: as fast as the pen.
 enum Graphite {
     struct Grade { let c: String; let a: CGFloat; let d: Double }
     static let grades: [String: Grade] = ["2H": Grade(c: "#77797f", a: 0.5, d: 0.5), "HB": Grade(c: "#55575c", a: 0.62, d: 0.62), "2B": Grade(c: "#3b3c40", a: 0.74, d: 0.72), "4B": Grade(c: "#2a2b2e", a: 0.82, d: 0.8), "6B": Grade(c: "#1b1b1d", a: 0.9, d: 0.88), "8B": Grade(c: "#111112", a: 0.95, d: 0.94)]
     static let order = ["2H", "HB", "2B", "4B", "6B", "8B"]
+    static let tile: CGFloat = 40          // grain tile size in page units
 
-    final class Built { var n = 0; let core = CGMutablePath(); let grain = CGMutablePath(); var rnd: UInt32; var carry = 0.0; var tsum = 0.0; var tn = 0.0; init(_ seed: UInt32) { rnd = seed } }
-    private static var cache: [String: Built] = [:]
     private static let lock = NSLock()
+    private static var tiles: [String: CGImage] = [:]
 
-    static func h2(_ x0: Double, _ y0: Double) -> Double {
-        let x = x0.isFinite ? max(-1e9, min(1e9, x0)) : 0, y = y0.isFinite ? max(-1e9, min(1e9, y0)) : 0
-        let xi = UInt32(bitPattern: Int32(truncatingIfNeeded: Int(x.rounded(.towardZero))))
-        let yi = UInt32(bitPattern: Int32(truncatingIfNeeded: Int(y.rounded(.towardZero))))
-        var n = (xi &* 374761393) &+ (yi &* 668265263)
+    static func forget(_ id: String) {}   // nothing cached per stroke any more
+
+    static func hash(_ x: Int, _ y: Int, _ k: UInt32) -> Double {
+        var n = UInt32(truncatingIfNeeded: x) &* 374761393 &+ UInt32(truncatingIfNeeded: y) &* 668265263 &+ k &* 2246822519
         n = (n ^ (n >> 13)) &* 1274126177
         return Double(n ^ (n >> 16)) / 4294967295
     }
-    static func rand(_ b: Built) -> Double {
-        b.rnd = b.rnd &+ 0x6D2B79F5
-        let a = b.rnd
-        var t = (a ^ (a >> 15)) &* (1 | a)
-        t = (t &+ ((t ^ (t >> 7)) &* (61 | t))) ^ t
-        return Double(t ^ (t >> 14)) / 4294967296
-    }
-
-    /// Paths for drawing, copied under the lock: tiles draw on several threads at once, and the shared
-    /// paths may be growing on another thread while a tile draws.
-    static func snapshot(_ s: Stroke) -> (core: CGPath, grain: CGPath, tilt: Double) {
-        lock.lock(); defer { lock.unlock() }
-        let b = buildLocked(s)
-        return (b.core.copy() ?? CGMutablePath(), b.grain.copy() ?? CGMutablePath(), b.tn > 0 ? b.tsum / b.tn : 0)
-    }
-    static func build(_ s: Stroke) -> Built { lock.lock(); defer { lock.unlock() }; return buildLocked(s) }
-    private static func buildLocked(_ s: Stroke) -> Built {
-        let P = s.pts, n = P.count / 3
-        var c = cache[s.id]
-        if c == nil || c!.n > n {
-            if cache.count > 600 { for k in Array(cache.keys.prefix(300)) { cache[k] = nil } }   // keep memory bounded
-            c = Built(UInt32(truncatingIfNeeded: s.seed ?? 7)); cache[s.id] = c
+    /// A seamless grain tile in the graphite colour: speckles of pigment with gaps where the paper tooth shows.
+    static func grain(_ hex: String, dense: Bool) -> CGImage? {
+        let key = hex + (dense ? "d" : "s")
+        lock.lock(); if let t = tiles[key] { lock.unlock(); return t }; lock.unlock()
+        let N = 96
+        var px = [UInt8](repeating: 0, count: N * N * 4)
+        let col = UIColor(hex: hex)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        col.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func wrapped(_ x: Int, _ y: Int, _ cell: Int, _ k: UInt32) -> Double {
+            // smooth value noise on a grid that wraps at the tile edge (seamless)
+            let cells = N / cell
+            let gx = Double(x) / Double(cell), gy = Double(y) / Double(cell)
+            let x0 = Int(gx.rounded(.down)), y0 = Int(gy.rounded(.down)), fx = gx - Double(x0), fy = gy - Double(y0)
+            func h(_ i: Int, _ j: Int) -> Double { hash((i % cells + cells) % cells, (j % cells + cells) % cells, k) }
+            let sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy)
+            let top = h(x0, y0) * (1 - sx) + h(x0 + 1, y0) * sx, bot = h(x0, y0 + 1) * (1 - sx) + h(x0 + 1, y0 + 1) * sx
+            return top * (1 - sy) + bot * sy
         }
-        let b = c!
-        if n == 0 || b.n >= n { return b }
-        let G = grades[s.grade ?? "HB"] ?? grades["HB"]!
-        let blunt = s.tip == "blunt", step = max(0.22, s.w * 0.16), gk = blunt ? 1.5 : 2.1, tl = s.tl
-        func emit(_ x: Double, _ y: Double, _ tx: Double, _ ty: Double, _ p: Double, _ alt: Double?) {
-            let tilt = alt == nil ? 0 : max(0, min(1, 1 - alt! / (Double.pi / 2)))
-            b.tsum += tilt; b.tn += 1
-            let r = s.w * (blunt ? 0.75 : 0.5) * (0.7 + 0.5 * p) * (1 + tilt * 2.6)
-            let dens = G.d * (0.5 + 0.5 * p) * (1 - tilt * 0.4)
-            guard r.isFinite, x.isFinite, y.isFinite else { return }
-            let cnt = min(400, Int(ceil(min(r, 1000) * 3.4)) + 2), nx = -ty, ny = tx
-            for _ in 0..<cnt {
-                let u = (rand(b) + rand(b) - 1) * r, v = (rand(b) - 0.5) * step * 1.6
-                let px = x + nx * u + tx * v, py = y + ny * u + ty * v, edge = 1 - abs(u) / (r + 1e-6)
-                if h2(px * gk, py * gk) < dens * (0.5 + 0.5 * edge) && rand(b) < 0.92 {
-                    let L = (blunt ? 0.9 : 0.7) + rand(b) * 0.9, ja = (rand(b) - 0.5) * 0.5
-                    let cx = tx * cos(ja) - ty * sin(ja), cy = tx * sin(ja) + ty * cos(ja)
-                    b.grain.move(to: CGPoint(x: px - cx * L / 2, y: py - cy * L / 2))
-                    b.grain.addLine(to: CGPoint(x: px + cx * L / 2, y: py + cy * L / 2))
-                }
+        for y in 0..<N {
+            for x in 0..<N {
+                let tooth = wrapped(x, y, 12, 7) * 0.55 + wrapped(x, y, 4, 11) * 0.45   // paper tooth
+                let speck = hash(x, y, 3)                                              // fine graphite speckle
+                var v = (dense ? 0.18 : 0.05) + tooth * 0.9 + (speck - 0.5) * 0.45
+                v = min(1, max(0, (v - 0.32) * 1.7))
+                let al = UInt8(min(255, max(0, v * 255)))
+                let o = (y * N + x) * 4
+                // premultiplied RGBA
+                px[o] = UInt8(Double(r) * Double(al)); px[o + 1] = UInt8(Double(g) * Double(al)); px[o + 2] = UInt8(Double(b) * Double(al)); px[o + 3] = al
             }
         }
-        if b.n == 0 {
-            b.core.move(to: CGPoint(x: P[0], y: P[1]))
-            if n == 1 { emit(P[0], P[1], 1, 0, P[2], tl?.first); b.n = 1; return b }
-        }
-        for j in max(1, b.n)..<n {
-            let ax = P[j * 3 - 3], ay = P[j * 3 - 2], bx = P[j * 3], by = P[j * 3 + 1]
-            if P[j * 3 + 2] < 0 { b.core.move(to: CGPoint(x: bx, y: by)); continue }
-            if P[j * 3 - 1] < 0 { continue }
-            b.core.addLine(to: CGPoint(x: bx, y: by))
-            let dx = bx - ax, dy = by - ay, L = hypot(dx, dy)
-            if L < 1e-6 || !L.isFinite || L > 3000 { continue }
-            let tx = dx / L, ty = dy / L
-            var d = b.carry
-            while d < L {
-                let f = d / L, p = P[j * 3 - 1] + (P[j * 3 + 2] - P[j * 3 - 1]) * f
-                var alt: Double? = nil
-                if let tl, tl.count > j { let a0 = tl[j - 1], a1 = tl[j]; alt = a0 + (a1 - a0) * f }
-                emit(ax + dx * f, ay + dy * f, tx, ty, p, alt)
-                d += step
-            }
-            b.carry = d - L
-        }
-        b.n = n
-        return b
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: &px, width: N, height: N, bitsPerComponent: 8, bytesPerRow: N * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let img = c.makeImage() else { return nil }
+        lock.lock(); tiles[key] = img; lock.unlock()
+        return img
     }
 
     static func draw(_ s: Stroke, ctx: CGContext) {
+        let P = s.pts, n = P.count / 3
+        guard n > 0 else { return }
         let G = grades[s.grade ?? "HB"] ?? grades["HB"]!
-        let c = snapshot(s), tilt = c.tilt, blunt = s.tip == "blunt"
-        let col = UIColor(hex: s.color.isEmpty ? G.c : s.color).cgColor
+        let blunt = s.tip == "blunt"
+        // tilt: Pencil altitude (π/2 upright → 0 flat). Tilted = wider and lighter, like shading with the side of the lead.
+        let alt = (s.tl?.isEmpty == false) ? s.tl!.reduce(0, +) / Double(s.tl!.count) : .pi / 2
+        let tilt = max(0, min(1, 1 - alt / (.pi / 2) * 1.15))
+        var pSum = 0.0, pN = 0.0
+        var j = 2; while j < P.count { if P[j] >= 0 { pSum += P[j]; pN += 1 }; j += 3 }
+        let pAvg = pN > 0 ? pSum / pN : 0.5
+        let base = s.w * (blunt ? 1.35 : 1) * (1 + tilt * 2.4)
+
+        // pressure-width outline, all in one path (filled once, so overlaps don't darken)
+        let path = CGMutablePath()
+        func wAt(_ k: Int) -> Double { let p = P[k * 3 + 2]; return base * (0.55 + 0.75 * (p >= 0 ? p : pAvg)) }
+        if n == 1 {
+            let r = wAt(0) / 2; path.addEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2))
+        } else {
+            for k in 0..<n {
+                let x = P[k * 3], y = P[k * 3 + 1], r = wAt(k) / 2
+                path.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                if k + 1 < n, P[(k + 1) * 3 + 2] >= 0 {
+                    let x2 = P[(k + 1) * 3], y2 = P[(k + 1) * 3 + 1], r2 = wAt(k + 1) / 2
+                    let dx = x2 - x, dy = y2 - y, L = max(hypot(dx, dy), 1e-6), nx = -dy / L, ny = dx / L
+                    path.move(to: CGPoint(x: x + nx * r, y: y + ny * r))
+                    path.addLine(to: CGPoint(x: x2 + nx * r2, y: y2 + ny * r2))
+                    path.addLine(to: CGPoint(x: x2 - nx * r2, y: y2 - ny * r2))
+                    path.addLine(to: CGPoint(x: x - nx * r, y: y - ny * r))
+                    path.closeSubpath()
+                }
+            }
+        }
+        let bounds = path.boundingBoxOfPath
+        guard bounds.width.isFinite, bounds.height.isFinite, !bounds.isNull else { return }
         ctx.saveGState()
-        ctx.setStrokeColor(col); ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        ctx.setAlpha(G.a * CGFloat(0.3 - tilt * 0.18))
-        ctx.setLineWidth(CGFloat(s.w * (blunt ? 0.85 : 0.6) * (1 + tilt * 1.8)))
-        ctx.addPath(c.core); ctx.strokePath()
-        ctx.setAlpha(G.a)
-        ctx.setLineWidth(blunt ? 0.62 : 0.46)
-        ctx.addPath(c.grain); ctx.strokePath()
+        ctx.addPath(path); ctx.clip(using: .winding)
+        ctx.setAlpha(min(1, G.a * CGFloat(0.6 + 0.55 * pAvg) * CGFloat(1 - tilt * 0.4) * 1.25))
+        if let t = grain(G.c, dense: blunt || G.d > 0.75) {
+            // tiles anchored at the page origin, so neighbouring strokes share one paper grain
+            ctx.draw(t, in: CGRect(x: 0, y: 0, width: tile, height: tile), byTiling: true)
+        } else {
+            ctx.setFillColor(UIColor(hex: G.c).cgColor); ctx.fill(bounds)
+        }
         ctx.restoreGState()
     }
-    static func forget(_ id: String) { lock.lock(); cache[id] = nil; lock.unlock() }
 }
 
 /// Typed text and images on a page.

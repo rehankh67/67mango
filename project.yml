@@ -78,14 +78,29 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.rehankh67.superiornotes.robot
         GENERATE_INFOPLIST_FILE: "YES"
         TEST_TARGET_NAME: SuperiorNotes
+  SuperiorNotesLogicTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LogicTests
+    dependencies:
+      - target: SuperiorNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rehankh67.superiornotes.logic
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperiorNotes.app/SuperiorNotes"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   SuperiorNotes:
     build:
       targets:
         SuperiorNotes: all
         SuperiorNotesUITests: [test]
+        SuperiorNotesLogicTests: [test]
     test:
       config: Debug
       targets:
+        - SuperiorNotesLogicTests
         - SuperiorNotesUITests
 

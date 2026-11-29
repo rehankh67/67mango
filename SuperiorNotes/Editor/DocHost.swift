@@ -48,7 +48,7 @@ struct DocHost: View {
             .coordinateSpace(.named("doc"))
         }
         .onAppear {
-            ui.editor = ed
+            ui.editor = ed; ui.editors.add(ed)
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
         }
         .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; UIApplication.shared.isIdleTimerDisabled = false }

@@ -39,7 +39,8 @@ final class UIState: ObservableObject {
     @Published var toast: String?
     @Published var share: ShareItems?
     var pendingClip: ClipData?
-    weak var editor: EditorController?
+    weak var editor: EditorController?                 // the one being used (last touched)
+    let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
 
     func say(_ s: String) {
@@ -113,7 +114,18 @@ struct RootView: View {
         switch lib.view {
         case .library(let f): LibraryView(folder: f)
         case .doc(let id):
-            if let it = lib.items[id] { DocHost(item: it).id(id) } else { LibraryView(folder: nil) }
+            if let it = lib.items[id] {
+                ZStack(alignment: .trailing) {
+                    HStack(spacing: 0) {
+                        DocHost(item: it).id(id)
+                        if let s = lib.split, lib.items[s] != nil {
+                            Rectangle().fill(Color.black.opacity(0.5)).frame(width: 2)
+                            SplitPane(left: id, right: s)
+                        }
+                    }
+                    PeekLayer()
+                }
+            } else { LibraryView(folder: nil) }
         }
     }
 }

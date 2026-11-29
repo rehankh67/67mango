@@ -22,7 +22,7 @@ struct TabBar: View {
                     HStack(spacing: 4) {
                         ForEach(clusters(), id: \.key) { c in
                             if let g = c.group { GroupCluster(group: g, members: c.items, active: active) }
-                            else if let it = c.items.first { DocTab(item: it, on: it.id == active) }
+                            else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split) }
                         }
                     }
                     .padding(.horizontal, 2)
@@ -77,6 +77,8 @@ struct DocTab: View {
         .background(on ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .id(item.id)
         .contextMenu {
+            if lib.split == item.id { Button("Close right side", systemImage: "rectangle.righthalf.inset.filled") { lib.split = nil } }
+            else { Button("Open on the right", systemImage: "rectangle.split.2x1") { lib.openSplit(item.id) } }
             Button("Close tab", systemImage: "xmark") { lib.closeTab(item.id) }
         }
     }
@@ -112,7 +114,7 @@ struct GroupCluster: View {
             }
             .buttonStyle(.plain)
             .contextMenu { groupMenu }
-            ForEach(shown) { DocTab(item: $0, on: $0.id == active) }
+            ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split) }
             if !col {
                 Menu { groupMenu } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(gc.mix(with: .white, by: 0.28)).frame(width: 30, height: 30)
