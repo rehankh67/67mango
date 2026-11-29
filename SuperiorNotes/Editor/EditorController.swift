@@ -43,6 +43,7 @@ final class EditorController: ObservableObject {
     @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
+    @Published var eqOpen = false          // axis settings / equation panel
     @Published var aiBusy = false
     @Published var aiError: String?
     var undoS: [UndoOp] = []
@@ -104,10 +105,11 @@ final class EditorController: ObservableObject {
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
     }
-    private func restore(from: inout [UndoOp], to: inout [UndoOp]) {
-        guard let op = from.popLast() else { return }
+    private func restore(redo: Bool) {
+        guard let op = redo ? redoS.popLast() : undoS.popLast() else { return }
+        var inv: UndoOp
         if let st = op.structural {
-            to.append(UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages))
+            inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages)
             nb.pages = st
             canvas?.rebuild()
         } else {
@@ -115,15 +117,16 @@ final class EditorController: ObservableObject {
             for (i, s, m) in op.pages where i < nb.pages.count {
                 back.append(snap(i)); nb.pages[i].strokes = s; nb.pages[i].images = m
             }
-            to.append(UndoOp(pages: back, label: op.label, t: op.t))
-            for (i, _, _) in op.pages { canvas?.refresh(i) }
+            inv = UndoOp(pages: back, label: op.label, t: op.t)
+            for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
+        if redo { undoS.append(inv) } else { redoS.append(inv) }
         sel = nil
         undoN = undoS.count; redoN = redoS.count
         changed()
     }
-    func undo() { restore(from: &undoS, to: &redoS) }
-    func redo() { restore(from: &redoS, to: &undoS) }
+    func undo() { restore(redo: false) }
+    func redo() { restore(redo: true) }
     func jumpHistory(_ idx: Int) {
         // idx counts back from the newest undo step; 0 = latest state
         while undoS.count > idx && !undoS.isEmpty { undo() }
@@ -352,6 +355,16 @@ final class EditorController: ObservableObject {
         if k != "axes", let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), let ag = ax.geo { return Shapes.axisGrid(ag) }
         return Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
     }
+    func axesByID(_ i: Int, _ gid: String?) -> Stroke? { guard let gid else { return nil }; return nb.pages[i].strokes.first { $0.kind == "axes" && $0.geo?.gid == gid } }
+    /// Builds a plotted-curve stroke on its axes.
+    func plotStroke(_ base: Stroke, _ g: ShapeGeo, _ i: Int) -> Stroke {
+        var s = base; s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false
+        if let A = axesByID(i, g.gid)?.geo { s.pts = Plots.gen(g, A, StrokeDraw.avgP(base)) }
+        if s.raw == nil { s.raw = base.pts }
+        if s.orig == nil { s.orig = "plot" }
+        return s
+    }
+    func shapeFrom(_ base: Stroke, _ k: String, _ g: ShapeGeo, page i: Int) -> Stroke { k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g) }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
     /// Finger tap (or right-click) on a stroke opens it for shape editing.
@@ -363,7 +376,33 @@ final class EditorController: ObservableObject {
         canvas?.refreshShape()
         return true
     }
-    func closeShape() { shp = nil; canvas?.refreshShape() }
+    func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
+
+    /// Handle positions for any shape, including curve ends (which need their axes).
+    func handles(_ s: Stroke, page i: Int) -> [(String, Double, Double, Double, Double)] {
+        guard let k = s.kind, let g = s.geo else { return [] }
+        if k == "plot" {
+            guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A), f = Plots.fn(g)
+            func cy(_ v: Double) -> Double { m.Y(Geo.clamp(v.isFinite ? v : A.ymin!, A.ymin!, A.ymax!)) }
+            let d: Double = m.sx >= 0 ? 1 : -1
+            return [("p0", m.X(g.x0 ?? A.xmin!), cy(f(g.x0 ?? A.xmin!)), -d, 0), ("p1", m.X(g.x1 ?? A.xmax!), cy(f(g.x1 ?? A.xmax!)), d, 0)]
+        }
+        return Shapes.handles(k, g)
+    }
+    func moved(_ s: Stroke, _ key: String, _ x: Double, _ y: Double, page i: Int) -> Stroke {
+        if s.kind == "plot", var g = s.geo, let A0 = axesByID(i, g.gid)?.geo {
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A), st = A.xstep ?? 1
+            var X = A.xmin! + (x - A.ox!) / m.sx
+            if g.free != true && t.gridsnap && abs(X - (X / st).rounded() * st) < st * 0.35 { X = (X / st).rounded() * st }
+            X = Geo.clamp(X, A.xmin!, A.xmax!)
+            if key == "p0" { g.x0 = X } else { g.x1 = X }
+            return plotStroke(s, g, i)
+        }
+        return Shapes.withGeo(s, Shapes.moveHandle(s, key, x, y, gr: gridFor(i, s)))
+    }
 
     /// Replaces a shape (live while dragging a handle; `commit` records undo).
     var shapeBefore: (Int, [Stroke], [PageObject])?
@@ -371,7 +410,12 @@ final class EditorController: ObservableObject {
         guard let sh = shp else { return }
         let i = sh.page
         if shapeBefore == nil { shapeBefore = snap(i) }
-        nb.pages[i].strokes = nb.pages[i].strokes.map { $0.id == nw.id ? nw : $0 }
+        nb.pages[i].strokes = nb.pages[i].strokes.map { s in
+            if s.id == nw.id { return nw }
+            // curves follow their axes when the axes change
+            if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, let g = s.geo, let A = nw.geo { var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); return p }
+            return s
+        }
         canvas?.refresh(i)
         if commit, let b = shapeBefore { push(i, b, label); shapeBefore = nil }
         canvas?.refreshShape()
@@ -400,7 +444,7 @@ final class EditorController: ObservableObject {
             guard let o = s.orig, let raw = s.raw else { return }
             var base = s; base.pts = raw; base.kind = nil
             let ctx = shapeCtx(sh.page, raw, free: false)
-            if let r = Shapes.recognize(raw, force: true, ctx: ctx, xshapes: true), r.0 == o { applyShape(Shapes.make(base, r.0, r.1), commit: true, label: "Back to \(o)") }
+            if let r = Shapes.recognize(raw, force: true, ctx: ctx, xshapes: true), r.0 == o { applyShape(shapeFrom(base, r.0, r.1, page: sh.page), commit: true, label: "Back to \(o)") }
         default:
             applyShape(Shapes.convert(s, to: a), commit: true, label: a == "free" ? "Back to freehand" : "Converted to \(a == "rect" ? "rectangle" : a)")
         }

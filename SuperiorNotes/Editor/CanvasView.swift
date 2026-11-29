@@ -447,9 +447,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func handleHit(_ t: UITouch) -> (Int, String, Double, Double)? {
-        guard let c = ctrl, let sh = c.shp, sh.page < pages.count, let s = c.shpStroke, let k = s.kind, let g = s.geo else { return nil }
+        guard let c = ctrl, let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { return nil }
         let pv = pages[sh.page], kk = pv.bounds.width / Ink.PW, p = t.location(in: pv)
-        for h in Shapes.handles(k, g) {
+        for h in c.handles(s, page: sh.page) {
             let hx = CGFloat(h.1) * kk + CGFloat(h.3) * Self.OFF, hy = CGFloat(h.2) * kk + CGFloat(h.4) * Self.OFF
             if hypot(p.x - hx, p.y - hy) < 24 { return (sh.page, h.0, h.3, h.4) }
         }
@@ -551,7 +551,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl, case .ink(let i, let s)? = cur, snapped == nil else { return true }
         let ctx = c.shapeCtx(i, s.pts, free: false)
         guard let r = Shapes.recognize(s.pts, force: force, ctx: ctx, xshapes: c.t.xshapes) else { return false }
-        let ns = Shapes.make(s, r.0, r.1)
+        let ns = c.shapeFrom(s, r.0, r.1, page: i)
         snapped = r.0
         cur = .ink(page: i, stroke: ns)
         pages[i].live.stroke = ns; pages[i].live.predicted = []; pages[i].live.setNeedsDisplay()
@@ -627,7 +627,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let pv = pages[i], k = pv.bounds.width / Ink.PW, p = t.location(in: pv)
             let x = Double((p.x - CGFloat(ux) * Self.OFF) / k), y = Double((p.y - CGFloat(uy) * Self.OFF) / k)
             let cur = c.shpStroke ?? base
-            c.applyShape(Shapes.withGeo(cur, Shapes.moveHandle(cur, key, x, y, gr: c.gridFor(i, cur))), commit: false)
+            c.applyShape(c.moved(cur, key, x, y, page: i), commit: false)
         }
     }
 
@@ -647,7 +647,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if cancelled { pages[i].live.setNeedsDisplay(); return }
             pages[i].live.committed.append(s)
             c.commit(s, page: i)
-            if c.t.autoHandles { c.shp = ShapeSel(page: i, id: s.id); refreshShape() }
+            if c.t.autoHandles { c.shp = ShapeSel(page: i, id: s.id); refreshShape(); if c.t.eqAuto && (s.kind == "axes" || s.kind == "plot") { c.eqOpen = true } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
                 guard let self, i < self.pages.count else { return }
                 self.pages[i].live.committed.removeAll { $0.id == s.id }; self.pages[i].live.setNeedsDisplay()
@@ -740,8 +740,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for p in pages where !p.live.handles.isEmpty { p.live.handles = []; p.live.setNeedsDisplay() }
         guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { if c.shpRect != nil { c.shpRect = nil }; return }
         let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
-        if let kind = s.kind, let g = s.geo {
-            pv.live.handles = Shapes.handles(kind, g).map { CGPoint(x: CGFloat($0.1) + CGFloat($0.3) * Self.OFF / k, y: CGFloat($0.2) + CGFloat($0.4) * Self.OFF / k) }
+        if s.kind != nil {
+            pv.live.handles = c.handles(s, page: sh.page).map { CGPoint(x: CGFloat($0.1) + CGFloat($0.3) * Self.OFF / k, y: CGFloat($0.2) + CGFloat($0.4) * Self.OFF / k) }
             pv.live.handleColor = Hex.lum(s.color) < 0.5 ? .white : UIColor(hex: "#1c1c1f")
         }
         pv.live.setNeedsDisplay()

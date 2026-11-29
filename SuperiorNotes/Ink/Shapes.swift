@@ -187,7 +187,12 @@ enum Shapes {
         let xs = pts.map(\.0), ys = pts.map(\.1)
         let mnx = xs.min()!, mxx = xs.max()!, mny = ys.min()!, mxy = ys.max()!
         let bw = mxx - mnx, bh = mxy - mny, diag = max(hypot(bw, bh), 1), cx = mnx + bw / 2, cy = mny + bh / 2, rx = max(bw / 2, 1), ry = max(bh / 2, 1)
-        let closed = D < 0.3 * diag
+        let closed = D < 0.3 * diag, straight = D / L > 0.92
+        // inside a graph, open strokes that read left to right become plotted functions
+        if let ax = ctx.axes?.geo, !closed, !(straight && abs(b.0 - a.0) < 0.2 * abs(b.1 - a.1)),
+           let g = Plots.fit(pts, axes: ax, force: force, straight: straight, gridsnap: !ctx.free && ctx.gr != nil) {
+            return ("plot", g)
+        }
         struct C { var k: String; var e: Double; var ok: Bool; var fok: Bool; var g: ShapeGeo? = nil }
         var cs: [C] = []
         do {
@@ -320,6 +325,7 @@ enum Shapes {
         func U(_ x: Double, _ y: Double) -> (Double, Double) { let L = max(hypot(x, y), 1e-9); return (x / L, y / L) }
         switch k {
         case "line": let a = U(g.x0! - g.x1!, g.y0! - g.y1!); return [("a", g.x0!, g.y0!, a.0, a.1), ("b", g.x1!, g.y1!, -a.0, -a.1)]
+        case "plot": return []
         case "axes":
             let m = AxMap(g: g), z = at0(g), xA = m.X(z.xa), yA = m.Y(z.ya)
             let sx: Double = g.xe! >= g.ox! ? 1 : -1, sy: Double = g.ye! >= g.oy! ? 1 : -1, o = U(-sx, -sy)

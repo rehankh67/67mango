@@ -73,6 +73,7 @@ struct ShapeGeo: Codable, Equatable {
     var arrows: Bool?, labels: Bool?, gid: String?
     var v: [[Double]]?, closed: Bool?                             // polygon
     var ratio: Bool?, free: Bool?
+    var tpl: String?, a: Double?, b: Double?, d: Double?, expr: String?   // plotted curve y = f(x)
 }
 
 /// Typed text, pictures and pasted images placed on a page.

@@ -88,7 +88,7 @@ struct GlassBG<S: Shape>: ViewModifier {
     @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
         // Tinted like the prototype's --glass so it reads the same over the desk and over white paper.
-        let tint = pal.dark ? Color(red: 38/255, green: 38/255, blue: 44/255).opacity(0.62) : Color.white.opacity(0.64)
+        let tint = pal.dark ? Color(red: 38/255, green: 38/255, blue: 44/255).opacity(0.34) : Color.white.opacity(0.4)
         let g: Glass = interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
         content.glassEffect(g, in: shape)
     }

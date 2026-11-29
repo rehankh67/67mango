@@ -5,7 +5,6 @@ struct ShapeBar: View {
     @ObservedObject var ed: EditorController
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
-    @Binding var axisOpen: Bool
 
     var body: some View {
         let s = ed.shpStroke
@@ -19,8 +18,8 @@ struct ShapeBar: View {
             if let o = s?.orig, o != kind, !["ellipse", "rect", "line"].contains(o) {
                 b(["axes": "Axes", "sine": "Sine wave", "poly": "Polygon"][o] ?? "Original") { ed.shapeAction("orig") }
             }
-            if kind == "axes" { b("Axis settings", on: axisOpen) { axisOpen.toggle() } }
-            if kind != nil {
+            if kind == "axes" || kind == "plot" { b(kind == "axes" ? "Axis settings" : "Equation", on: ed.eqOpen) { ed.eqOpen.toggle() } }
+            if kind != nil && kind != "plot" {
                 sep
                 b(g?.free == true ? "Grid" : "Grid", icon: g?.free == true ? "lock.open" : "lock") { ed.shapeAction("lockg") }
                 if kind == "ellipse" || kind == "rect" { b("Ratio", icon: g?.ratio == true ? "lock" : "lock.open") { ed.shapeAction("lockr") } }
@@ -28,7 +27,7 @@ struct ShapeBar: View {
             if s?.raw != nil { sep; b("Freehand") { ed.shapeAction("free") } }
             sep
             Button { ed.shapeAction("del") } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(hex: "#ff6961")).frame(width: 36, height: 36) }.buttonStyle(.plain)
-            Button { axisOpen = false; ed.shapeAction("x") } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 36, height: 36) }.buttonStyle(.plain)
+            Button { ed.shapeAction("x") } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 36, height: 36) }.buttonStyle(.plain)
         }
         .padding(4)
         .glassRect(14)
@@ -53,7 +52,6 @@ struct ShapeBar: View {
 struct AxisPanel: View {
     @ObservedObject var ed: EditorController
     @Environment(\.pal) var pal
-    @Binding var open: Bool
     @State private var f: [String: String] = [:]
     @State private var arrows = true
     @State private var labels = true
@@ -64,7 +62,7 @@ struct AxisPanel: View {
             HStack {
                 Text("Graph axes").font(.system(size: 15, weight: .bold))
                 Spacer()
-                Button { open = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                Button { ed.eqOpen = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
             }
             FlowRow {
                 ForEach([("1", "1 quadrant"), ("top", "Top half"), ("right", "Right half"), ("4", "4 quadrants")], id: \.0) { v, l in
@@ -141,5 +139,98 @@ struct AxisPanel: View {
         if g.ymax! <= 0 { g.ymax = abs(o.ymin ?? 1) }
         ed.applyShape(Shapes.withGeo(s, grown(o, g)), commit: true, label: "Axes: quadrants")
         load()
+    }
+}
+
+/// A plotted curve's equation: templates, y = …, sliders and x range (prototype curve panel).
+struct CurvePanel: View {
+    @ObservedObject var ed: EditorController
+    @Environment(\.pal) var pal
+    @State private var expr = ""
+    @State private var bad = false
+
+    var axes: ShapeGeo? {
+        guard let s = ed.shpStroke, let sh = ed.shp, var A = ed.axesByID(sh.page, s.geo?.gid)?.geo else { return nil }
+        Shapes.normAxes(&A); return A
+    }
+
+    var body: some View {
+        let g = ed.shpStroke?.geo ?? ShapeGeo()
+        let A = axes ?? ShapeGeo(xmin: 0, xmax: 10, ymin: 0, ymax: 10)
+        let R = (A.ymax ?? 10) - (A.ymin ?? 0), Wd = (A.xmax ?? 10) - (A.xmin ?? 0)
+        let params: [String: [(String, String, Double, Double)]] = [
+            "lin": [("a", "Slope", -10, 10), ("b", "Intercept", A.ymin! - R, A.ymax! + R)],
+            "quad": [("a", "x² term", -5, 5), ("b", "x term", -10, 10), ("c", "Constant", A.ymin! - R, A.ymax! + R)],
+            "sin": [("a", "Amplitude", -R, R), ("b", "Frequency", 0, 40 * .pi / Wd), ("c", "Phase", -.pi, .pi), ("d", "Shift up", A.ymin! - R, A.ymax! + R)],
+            "exp": [("a", "Scale", -R, R), ("b", "Rate", -5, 5), ("c", "Shift up", A.ymin! - R, A.ymax! + R)]]
+        let ps = params[g.tpl == "cos" ? "sin" : (g.tpl ?? "")] ?? []
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Curve").font(.system(size: 15, weight: .bold))
+                Spacer()
+                Button { ed.eqOpen = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+            }
+            FlowRow {
+                ForEach([("lin", "Line"), ("quad", "x²"), ("sin", "sin"), ("cos", "cos"), ("exp", "eˣ"), ("custom", "Custom")], id: \.0) { v, l in
+                    Button { template(v, A) } label: {
+                        Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 11).frame(height: 30)
+                            .foregroundStyle(g.tpl == v ? .white : pal.ink).background(g.tpl == v ? pal.acc : pal.field, in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 8) {
+                Text("y =").font(.system(size: 15, weight: .semibold, design: .serif))
+                TextField("", text: $expr).font(.system(size: 15, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(.horizontal, 10).padding(.vertical, 7).background(pal.field, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(bad ? pal.danger : .clear))
+                    .onSubmit(applyExpr)
+            }
+            ForEach(ps, id: \.0) { k, l, mn, mx in
+                let v = value(g, k)
+                VStack(spacing: 2) {
+                    HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(String(format: "%.2f", v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
+                    Slider(value: Binding(get: { v }, set: { set(k, $0, commit: false) }), in: min(mn, v)...max(mx, v), onEditingChanged: { if !$0 { set(k, value(ed.shpStroke?.geo ?? g, k), commit: true) } })
+                }
+            }
+            HStack(spacing: 8) {
+                Button("Full width") { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) }.buttonStyle(PillButton(small: true))
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+        .glassRect(20)
+        .onAppear { expr = Plots.text(g) }
+        .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
+    }
+
+    func value(_ g: ShapeGeo, _ k: String) -> Double { k == "a" ? g.a ?? 0 : k == "b" ? g.b ?? 0 : k == "c" ? g.c ?? 0 : g.d ?? 0 }
+    func set(_ k: String, _ v: Double, commit: Bool) {
+        guard var g = ed.shpStroke?.geo else { return }
+        switch k { case "a": g.a = v; case "b": g.b = v; case "c": g.c = v; default: g.d = v }
+        push(g, commit: commit)
+        expr = Plots.text(g)
+    }
+    func push(_ g: ShapeGeo, commit: Bool) {
+        guard let s = ed.shpStroke, let sh = ed.shp else { return }
+        ed.applyShape(ed.plotStroke(s, g, sh.page), commit: commit, label: "Curve edited")
+    }
+    func applyExpr() {
+        guard Plots.parse(expr) != nil, var g = ed.shpStroke?.geo else { bad = true; return }
+        bad = false; g.tpl = "custom"; g.expr = expr; push(g, commit: true)
+    }
+    func template(_ t: String, _ A: ShapeGeo) {
+        guard var g = ed.shpStroke?.geo else { return }
+        let R = A.ymax! - A.ymin!, Wd = A.xmax! - A.xmin!, mid = (A.ymax! + A.ymin!) / 2
+        func r2(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+        g.tpl = t
+        switch t {
+        case "lin": g.a = r2(R / Wd); g.b = r2(A.ymin!)
+        case "quad": g.a = r2(R / (Wd * Wd) * 2); g.b = 0; g.c = r2(A.ymin!)
+        case "sin", "cos": g.a = r2(R / 4); g.b = r2(4 * .pi / Wd); g.c = 0; g.d = r2(mid)
+        case "exp": g.a = 1; g.b = r2(log(max(R, 1.1)) / Wd); g.c = r2(A.ymin!)
+        default: g.expr = Plots.text(ed.shpStroke?.geo ?? g).isEmpty ? "x" : Plots.text(ed.shpStroke!.geo!)
+        }
+        push(g, commit: true)
+        expr = Plots.text(g)
     }
 }

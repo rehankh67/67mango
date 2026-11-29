@@ -42,19 +42,21 @@ enum StressTest {
             case 12: ed.redo()
             case 13:
                 let s = stroke(tool: "pen")
-                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: true) { ed.commit(Shapes.make(s, res.0, res.1), page: i) }
+                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: true) { ed.commit(ed.shapeFrom(s, res.0, res.1, page: i), page: i) }
             case 14:
-                var s = Stroke(); s.pts = [100, 100, 0.5, 100, 400, 0.5, 500, 400, 0.5]
-                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) { ed.commit(Shapes.make(s, res.0, res.1), page: i) }
+                var s = Stroke(); s.pts = [100, 100, 0.5, 100, 250, 0.5, 100, 400, 0.5, 300, 400, 0.5, 500, 400, 0.5]
+                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) { ed.commit(ed.shapeFrom(s, res.0, res.1, page: i), page: i) }
+                var cv = Stroke(); cv.pts = (0...30).flatMap { k -> [Double] in let x = 120 + Double(k) * 12; return [x, 380 - 0.002 * (x - 120) * (x - 120) - r(0, 3), 0.5] }
+                if let res = Shapes.recognize(cv.pts, force: Bool.random(), ctx: ed.shapeCtx(i, cv.pts, free: false), xshapes: false) { ed.commit(ed.shapeFrom(cv, res.0, res.1, page: i), page: i) }
             case 15: if ed.nb.pages.count < 6 { ed.addPage(after: i) } else { ed.deletePage(i) }
             case 16: if ed.nb.pages.count < 6 { ed.dupPage(i) }
             case 17: _ = ed.scribbleErase(stroke(tool: "pen").pts, page: i)
             case 18:
-                if let s = ed.nb.pages[i].strokes.last(where: { $0.kind != nil }) {
+                if let s = ed.nb.pages[i].strokes.filter({ $0.kind != nil }).randomElement() {
                     ed.shp = ShapeSel(page: i, id: s.id)
                     for a in ["ellipse", "rect", "line", "lockg", "lockr", "free", "orig", "tri"].shuffled().prefix(3) { ed.shapeAction(a) }
-                    if let cur = ed.shpStroke, let k = cur.kind, let g = cur.geo, let h = Shapes.handles(k, g).randomElement() {
-                        ed.applyShape(Shapes.withGeo(cur, Shapes.moveHandle(cur, h.0, r(0, 800), r(0, 1000), gr: ed.gridFor(i, cur))), commit: true)
+                    if let cur = ed.shpStroke, let h = ed.handles(cur, page: i).randomElement() {
+                        ed.applyShape(ed.moved(cur, h.0, r(0, 800), r(0, 1000), page: i), commit: true)
                     }
                     ed.closeShape()
                 }

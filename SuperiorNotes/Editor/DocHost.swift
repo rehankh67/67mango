@@ -9,7 +9,6 @@ struct DocHost: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @StateObject private var ed: EditorController
-    @State private var axisOpen = false
 
     init(item: Item) {
         self.item = item
@@ -38,8 +37,14 @@ struct DocHost: View {
                         .alignmentGuide(.top) { _ in -max(10, min(p.pt.y - 20, geo.size.height - 330)) }
                 }
                 if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
-                if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed, axisOpen: $axisOpen).modifier(SelPlace(rect: r, size: geo.size)) }
-                if axisOpen, ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed, open: $axisOpen).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(16) }
+                if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                if ed.eqOpen, ed.shp != nil {
+                    Group {
+                        if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
+                        else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(16)
+                }
             }
         }
         .onAppear {
