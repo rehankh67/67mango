@@ -27,7 +27,13 @@ final class LogicTests: XCTestCase {
         var s = Stroke(); s.tool = tool; s.w = w; s.pts = pts.flatMap { [$0.0, $0.1, 0.5] }; return s
     }
     func scribble(_ cx: Double, _ cy: Double, n: Int = 400) -> Stroke {
-        line((0..<n).map { k in (cx + 150 * sin(Double(k) * 0.37), cy + 80 * sin(Double(k) * 0.11)) })
+        var p: [(Double, Double)] = []
+        for k in 0..<n {
+            let a: Double = Double(k) * 0.37, b: Double = Double(k) * 0.11
+            let x: Double = cx + 150.0 * sin(a), y: Double = cy + 80.0 * sin(b)
+            p.append((x, y))
+        }
+        return line(p)
     }
     func ms(_ f: () -> Void) -> Double { let t = CFAbsoluteTimeGetCurrent(); f(); return (CFAbsoluteTimeGetCurrent() - t) * 1000 }
 
@@ -48,7 +54,9 @@ final class LogicTests: XCTestCase {
     }
     func testPrecisionEraserSplits() {
         let ed = editor()
-        ed.commit(line(stride(from: 100.0, through: 700, by: 5).map { ($0, 400) }), page: 0)
+        var hp: [(Double, Double)] = []
+        for x in stride(from: 100.0, through: 700.0, by: 5.0) { hp.append((x, 400.0)) }
+        ed.commit(line(hp), page: 0)
         Settings.shared.t.er.mode = "precision"; Settings.shared.t.er.r = 10
         ed.eraseBegin(); ed.eraseAt(0, 400, 400); ed.eraseEnd()
         XCTAssertEqual(ed.nb.pages[0].strokes.count, 2)
@@ -104,7 +112,9 @@ final class LogicTests: XCTestCase {
         guard let ax = Shapes.recognize(L.pts, force: true, ctx: ed.shapeCtx(0, L.pts, free: false), xshapes: false) else { return XCTFail("no axes") }
         XCTAssertEqual(ax.0, "axes")
         ed.commit(ed.shapeFrom(L, ax.0, ax.1, page: 0), page: 0)
-        let cv = line((0...30).map { k in let x = 215 + Double(k) * 8; return (x, 745 - 0.004 * (x - 215) * (x - 215)) })
+        var cp: [(Double, Double)] = []
+        for k in 0...30 { let x: Double = 215.0 + Double(k) * 8.0; let d: Double = x - 215.0; cp.append((x, 745.0 - 0.004 * d * d)) }
+        let cv = line(cp)
         guard let r = Shapes.recognize(cv.pts, force: true, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: false) else { return XCTFail("no curve") }
         XCTAssertEqual(r.0, "plot"); XCTAssertEqual(r.1.tpl, "quad")
     }
@@ -113,7 +123,9 @@ final class LogicTests: XCTestCase {
         let L = line([(200, 500), (200, 630), (200, 760), (380, 760), (560, 760)])
         let ax0 = Shapes.recognize(L.pts, force: true, ctx: ed.shapeCtx(0, L.pts, free: false), xshapes: false)!
         let axes = ed.shapeFrom(L, ax0.0, ax0.1, page: 0); ed.commit(axes, page: 0)
-        let cv = line((0...30).map { k in let x = 215 + Double(k) * 8; return (x, 700 - Double(k)) })
+        var cp: [(Double, Double)] = []
+        for k in 0...30 { cp.append((215.0 + Double(k) * 8.0, 700.0 - Double(k))) }
+        let cv = line(cp)
         let r = Shapes.recognize(cv.pts, force: true, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: false)!
         let plot = ed.shapeFrom(cv, r.0, r.1, page: 0); ed.commit(plot, page: 0)
         let before = ed.nb.pages[0].strokes.first { $0.kind == "plot" }!.pts
@@ -178,10 +190,16 @@ final class LogicTests: XCTestCase {
     // MARK: speed budgets (simulator on a Mac is faster than an iPad, so these are deliberately tight)
     func heavyEditor() -> EditorController {
         editor(pages: 2) { nb in
-            for k in 0..<1500 { var s = Stroke(); let y = Double(k % 50) * 18 + 40, x = Double(k / 50) * 25 + 20
-                s.pts = (0..<40).flatMap { j in [x + Double(j) * 0.6, y + 4 * sin(Double(j) / 3), 0.5] }
-                s.tool = k % 7 == 0 ? "pencil" : k % 11 == 0 ? "hl" : "pen"; s.w = s.tool == "hl" ? 20 : 2
-                nb.pages[0].strokes.append(s) }
+            for k in 0..<1500 {
+                var s = Stroke()
+                let y: Double = Double(k % 50) * 18.0 + 40.0, x: Double = Double(k / 50) * 25.0 + 20.0
+                var pts: [Double] = []
+                for j in 0..<40 { let jj = Double(j); pts.append(x + jj * 0.6); pts.append(y + 4.0 * sin(jj / 3.0)); pts.append(0.5) }
+                s.pts = pts
+                s.tool = k % 7 == 0 ? "pencil" : (k % 11 == 0 ? "hl" : "pen")
+                s.w = s.tool == "hl" ? 20 : 2
+                nb.pages[0].strokes.append(s)
+            }
         }
     }
     func testEraserIsCheap() {
@@ -206,7 +224,9 @@ final class LogicTests: XCTestCase {
     func testPencilStrokeIsCheap() {
         let ctx = CGContext(data: nil, width: 800, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         var s = Stroke(); s.tool = "pencil"; s.grade = "HB"; s.w = 2
-        s.pts = (0..<300).flatMap { j in [100 + Double(j) * 2, 400 + 60 * sin(Double(j) / 9), 0.3 + Double(j % 10) / 20] }
+        var pts: [Double] = []
+        for j in 0..<300 { let jj = Double(j); pts.append(100.0 + jj * 2.0); pts.append(400.0 + 60.0 * sin(jj / 9.0)); pts.append(0.3 + Double(j % 10) / 20.0) }
+        s.pts = pts
         StrokeDraw.draw(s, ctx: ctx, k: 1)   // warm up (grain tile)
         let t = ms { for _ in 0..<50 { StrokeDraw.draw(s, ctx: ctx, k: 1) } }
         XCTAssertLessThan(t / 50, 2, "300-point pencil stroke: \(t / 50) ms")
