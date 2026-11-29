@@ -97,52 +97,101 @@ enum Geo {
         return gap < max(18, 0.12 * L) && L < 3.6 * (w + h)
     }
 
-    static func isScribble(_ P: [Double]) -> Bool {
+    /// A scratch-out: a quick back-and-forth in any direction (its own main axis, not just left-right),
+    /// with legs that overlap each other — not handwriting that happens to zig-zag (w, m, z) or slow shading.
+    static func isScribble(_ P: [Double], duration: Double = 0.5) -> Bool {
         let n = P.count / 3
-        if n < 14 { return false }
-        let b = ptsBox(P), w = b[2] - b[0], h = b[3] - b[1], big = max(w, h)
-        if big < 14 || big > 420 { return false }
-        let ax = w >= h ? 0 : 1
-        var L = 0.0, rev = 0, dir = 0.0, acc = 0.0, j = 3
-        while j < P.count {
-            L += hypot(P[j] - P[j - 3], P[j + 1] - P[j - 2])
-            acc += P[j + ax] - P[j - 3 + ax]
-            if abs(acc) > 4 { let sg: Double = acc > 0 ? 1 : -1; if dir != 0 && sg != dir { rev += 1 }; dir = sg; acc = 0 }
-            j += 3
+        if n < 12 { return false }
+        let b = ptsBox(P), big = max(b[2] - b[0], b[3] - b[1])
+        if big < 12 || big > 520 { return false }
+        // main direction of the scribble (principal axis)
+        var mx = 0.0, my = 0.0
+        for k in 0..<n { mx += P[k * 3]; my += P[k * 3 + 1] }
+        mx /= Double(n); my /= Double(n)
+        var sxx = 0.0, syy = 0.0, sxy = 0.0
+        for k in 0..<n { let dx = P[k * 3] - mx, dy = P[k * 3 + 1] - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy }
+        let th = 0.5 * atan2(2 * sxy, sxx - syy), ux = cos(th), uy = sin(th)
+        // position along that axis; count turns and leg lengths
+        let proj = (0..<n).map { (P[$0 * 3] - mx) * ux + (P[$0 * 3 + 1] - my) * uy }
+        let span = (proj.max() ?? 0) - (proj.min() ?? 0)
+        guard span > 8 else { return false }
+        var legs: [Double] = [], dir = 0.0, start = proj[0], ext = proj[0], L = 0.0
+        for k in 1..<n {
+            L += hypot(P[k * 3] - P[k * 3 - 3], P[k * 3 + 1] - P[k * 3 - 2])
+            let v = proj[k]
+            if dir >= 0 && v > ext { ext = v; if dir == 0 && v - start > span * 0.15 { dir = 1 } }
+            else if dir <= 0 && v < ext { ext = v; if dir == 0 && start - v > span * 0.15 { dir = -1 } }
+            // turned back by a fair part of the span: a new leg
+            if dir != 0 && abs(v - ext) > span * 0.25 && (v - ext) * dir < 0 {
+                legs.append(abs(ext - start)); start = ext; ext = v; dir = -dir
+            }
         }
-        return rev >= 5 && L > 3 * big
+        legs.append(abs(ext - start))
+        let long = legs.filter { $0 > span * 0.45 }.count          // legs that cross most of the scribble
+        let perSec = Double(legs.count) / max(duration, 0.05)
+        return legs.count >= 5 && long >= 4 && L > 3.2 * span && perSec > 2.2
     }
 
+    /// Ink a scratch-out covers: anything with most of itself inside the scribble's outline and touched by it.
     static func scribbleHits(_ strokes: [Stroke], _ P: [Double]) -> Set<String> {
-        let sb = ptsBox(P), pad = 8.0
-        func d2(_ px: Double, _ py: Double) -> Double {
-            var m = 1e9, j = 0
+        let n = P.count / 3
+        guard n >= 3 else { return [] }
+        let hull = convexHull((0..<n).map { (P[$0 * 3], P[$0 * 3 + 1]) })
+        let sb = ptsBox(P), pad = 10.0
+        func inside(_ x: Double, _ y: Double) -> Bool {
+            // in the hull, or within pad of its edge
+            var c = false, j = hull.count - 1
+            for i in 0..<hull.count {
+                let (xi, yi) = hull[i], (xj, yj) = hull[j]
+                if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / ((yj - yi) == 0 ? 1e-9 : (yj - yi)) + xi { c.toggle() }
+                j = i
+            }
+            if c { return true }
+            for i in 0..<hull.count {
+                let a = hull[i], b = hull[(i + 1) % hull.count], vx = b.0 - a.0, vy = b.1 - a.1
+                let L = max(vx * vx + vy * vy, 1e-9), t = clamp(((x - a.0) * vx + (y - a.1) * vy) / L, 0, 1)
+                if hypot(a.0 + vx * t - x, a.1 + vy * t - y) < pad { return true }
+            }
+            return false
+        }
+        func near(_ px: Double, _ py: Double, _ r2: Double) -> Bool {
+            var j = 0
             while j + 5 < P.count {
-                let ax = P[j], ay = P[j + 1], bx = P[j + 3], by = P[j + 4], vx = bx - ax, vy = by - ay
+                let ax = P[j], ay = P[j + 1], vx = P[j + 3] - ax, vy = P[j + 4] - ay
                 let L = max(vx * vx + vy * vy, 1e-9), t = clamp(((px - ax) * vx + (py - ay) * vy) / L, 0, 1)
                 let dx = ax + vx * t - px, dy = ay + vy * t - py
-                m = min(m, dx * dx + dy * dy); j += 3
+                if dx * dx + dy * dy < r2 { return true }
+                j += 3
             }
-            return m
+            return false
         }
         var out = Set<String>()
         for s in strokes {
             let b = bb(s)
             if b[2] < sb[0] - pad || b[0] > sb[2] + pad || b[3] < sb[1] - pad || b[1] > sb[3] + pad { continue }
             let Q = s.pts
-            var near = false, inB = 0, n = 0, j = 0
-            while j < Q.count {
+            var touched = false, inB = 0, m = 0, j = 0
+            while j + 2 < Q.count {
                 if Q[j + 2] >= 0 {
-                    n += 1
-                    let x = Q[j], y = Q[j + 1]
-                    if x >= sb[0] - pad && x <= sb[2] + pad && y >= sb[1] - pad && y <= sb[3] + pad { inB += 1 }
-                    if !near && d2(x, y) < max(36, s.w * s.w * 4) { near = true }
+                    m += 1
+                    if inside(Q[j], Q[j + 1]) { inB += 1 }
+                    if !touched && near(Q[j], Q[j + 1], max(64, s.w * s.w * 4)) { touched = true }
                 }
                 j += 3
             }
-            if near && n > 0 && Double(inB) / Double(n) >= 0.6 { out.insert(s.id) }
+            if touched && m > 0 && Double(inB) / Double(m) >= 0.5 { out.insert(s.id) }
         }
         return out
+    }
+
+    static func convexHull(_ pts: [(Double, Double)]) -> [(Double, Double)] {
+        let p = pts.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+        guard p.count > 2 else { return p }
+        func cross(_ o: (Double, Double), _ a: (Double, Double), _ b: (Double, Double)) -> Double { (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0) }
+        var lo: [(Double, Double)] = [], hi: [(Double, Double)] = []
+        for q in p { while lo.count >= 2 && cross(lo[lo.count - 2], lo[lo.count - 1], q) <= 0 { lo.removeLast() }; lo.append(q) }
+        for q in p.reversed() { while hi.count >= 2 && cross(hi[hi.count - 2], hi[hi.count - 1], q) <= 0 { hi.removeLast() }; hi.append(q) }
+        return Array(lo.dropLast() + hi.dropLast())
     }
 
     static func bounds(_ ss: [Stroke], _ ims: [PageObject]) -> [Double] {

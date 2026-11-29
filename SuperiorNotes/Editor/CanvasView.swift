@@ -658,11 +658,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             cur = .ink(page: i, stroke: s)
             anchor = p
             pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
-            armHold()
+            armHold(); strokeStart = Date()
         }
     }
 
     // MARK: hold to snap a shape
+    private var strokeStart = Date()
     func armHold() {
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, c.t.tool != "pencil", snapped == nil else { return }
@@ -819,7 +820,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     return
                 }
             }
-            if c.t.scribble, s.tool == "pen", Geo.isScribble(s.pts), c.scribbleErase(s.pts, page: i) { loopCand = nil; pv.live.setNeedsDisplay(); return }
+            if c.t.scribble, s.tool == "pen", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
+                if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                loopCand = nil; pv.live.setNeedsDisplay(); return
+            }
             var s = s
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
