@@ -566,7 +566,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     let before = c.snap(i)
                     c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
                     c.push(i, before, "Circle to select")
-                    c.refresh(i)
+                    refresh(i)
                     c.finishLasso(lc.poly, page: i)
                     pv.live.setNeedsDisplay()
                     return

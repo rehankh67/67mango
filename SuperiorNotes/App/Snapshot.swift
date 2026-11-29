@@ -74,8 +74,12 @@ enum Snapshot {
         }
         // axes and a curve
         ss.append(stroke([(140, 460), (140, 720), (520, 720)], w: 2.6))
-        ss.append(stroke((0...60).map { (150 + Double($0) * 6, 700 - 220 * sin(Double($0) / 60 * .pi)) }, color: "#e0352b", w: 3))
-        ss.append(stroke((0...40).map { (580 + Double($0) * 4, 520 + 8 * sin(Double($0) / 3)) }, tool: "pencil", color: "#55575c", w: 1.6))
+        var curve: [(Double, Double)] = []
+        for k in 0...60 { let x = Double(k); curve.append((150 + x * 6, 700 - 220 * sin(x / 60 * Double.pi))) }
+        ss.append(stroke(curve, color: "#e0352b", w: 3))
+        var pen: [(Double, Double)] = []
+        for k in 0...40 { let x = Double(k); pen.append((580 + x * 4, 520 + 8 * sin(x / 3))) }
+        ss.append(stroke(pen, tool: "pencil", color: "#55575c", w: 1.6))
         ss.append(stroke([(118, 186), (420, 186)], tool: "hl", color: "#ffd60a", w: 22))
         nb.pages[0].strokes = ss
         NotebookFile.save(nb, at: it.url)
