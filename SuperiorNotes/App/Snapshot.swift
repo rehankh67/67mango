@@ -58,7 +58,7 @@ enum Snapshot {
                             if let r = Shapes.recognize(el.pts, force: false, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) { ed.commit(Shapes.make(el, r.0, r.1), page: 0) }
                         case "polar":
                             ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
-                            var st = Stroke(); st.pts = [230, 480, 0.5, 230, 620, 0.5, 230, 780, 0.5, 400, 780, 0.5, 560, 780, 0.5]
+                            var st = Stroke(); st.pts = [400, 520, 0.5, 400, 610, 0.5, 400, 700, 0.5, 480, 700, 0.5, 560, 700, 0.5]
                             if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
                                 let ax = ed.makePolar(ed.shapeFrom(st, r.0, r.1, page: 0), page: 0); ed.commit(ax, page: 0)
                                 if ax.kind == "axes", var A = ax.geo {
