@@ -157,7 +157,11 @@ enum Shapes {
     }
 
     static func withGeo(_ s: Stroke, _ g: ShapeGeo) -> Stroke {
-        var n = s; n.geo = g; n.pts = gen(s.kind ?? "", g, StrokeDraw.avgP(s)); return n
+        var n = s; n.geo = g
+        if s.kind == "plot" { return n }   // curves are re-plotted from their axes by the editor
+        let p = gen(s.kind ?? "", g, StrokeDraw.avgP(s))
+        if !p.isEmpty { n.pts = p }
+        return n
     }
 
     static func xf(_ k: String, _ g0: ShapeGeo, _ f: (Double, Double) -> (Double, Double), _ sc: Double) -> ShapeGeo {

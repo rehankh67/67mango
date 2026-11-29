@@ -93,6 +93,7 @@ enum Plots {
 
     static func gen(_ g: ShapeGeo, _ A0: ShapeGeo, _ p: Double) -> [Double] {
         var A = A0; Shapes.normAxes(&A)
+        guard A.xmax! > A.xmin!, A.ymax! > A.ymin! else { return [A.ox ?? 0, A.oy ?? 0, p] }
         let m = Shapes.AxMap(g: A), f = fn(g), R = A.ymax! - A.ymin!, lo = A.ymin! - R * 0.02, hi = A.ymax! + R * 0.02, N = 260
         var o: [Double] = [], pen = false
         let x0 = max(min(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmin!), x1 = min(max(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmax!)
@@ -183,7 +184,11 @@ enum Plots {
         if let e = fitExp(X, Y) { cs.append((e, 1.1)) }
         if let s = fitSin(X, Y) { cs.append((s, 1.15)) }
         let scored = cs.map { ($0.0, rmse($0.0, X, Y, R) * $0.1) }.sorted { $0.1 < $1.1 }
-        guard let pick = straight ? scored.first(where: { $0.0.tpl == "lin" }) : scored.first, pick.1 < 0.09 || force else { return nil }
+        // a nearly straight stroke stays a line unless a curve fits it far better
+        let lin0 = scored.first { $0.0.tpl == "lin" }!, best = scored[0]
+        let pk = straight && !(best.1 < lin0.1 * 0.4 && lin0.1 > 0.02) ? lin0 : best
+        guard pk.1 < 0.09 || force else { return nil }
+        let pick = pk
         var g = pick.0
         let st = A.xstep ?? 1
         var x0 = X.first!, x1 = X.last!

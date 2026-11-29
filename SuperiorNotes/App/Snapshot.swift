@@ -50,7 +50,7 @@ enum Snapshot {
                                 let sh = ed.shapeFrom(st, r.0, r.1, page: 0); ed.commit(sh, page: 0)
                             }
                             var cv = Stroke(); cv.color = "#e0352b"; cv.w = 2.6
-                            cv.pts = (0...30).flatMap { k -> [Double] in let x = 210 + Double(k) * 11; return [x, 750 - 0.0024 * (x - 210) * (x - 210), 0.5] }
+                            cv.pts = (0...30).flatMap { k -> [Double] in let x = 215 + Double(k) * 8; return [x, 745 - 0.004 * (x - 215) * (x - 215), 0.5] }
                             if let r = Shapes.recognize(cv.pts, force: true, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: false) {
                                 let sh = ed.shapeFrom(cv, r.0, r.1, page: 0); ed.commit(sh, page: 0); ed.shp = ShapeSel(page: 0, id: sh.id); ed.eqOpen = true; ed.canvas?.refreshShape()
                             }

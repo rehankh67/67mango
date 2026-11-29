@@ -241,7 +241,7 @@ final class EditorController: ObservableObject {
         let b = base.box
         sel?.box = [ox + dx, oy + dy, ox + (b[2] - ox) * scale + dx, oy + (b[3] - oy) * scale + dy]
         canvas?.refresh(i)
-        if done, let mb = moveBefore { push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
+        if done, let mb = moveBefore { syncPlots(i); canvas?.refresh(i); push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
     }
 
     func delSel() {
@@ -278,9 +278,17 @@ final class EditorController: ObservableObject {
             dy = Geo.clamp(ctr.y, 40, nb.pages[i].height - 40) - (b[1] + b[3]) / 2
         }
         let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
-        let ss = data.ss.map { s -> Stroke in var n = Geo.xf(s, f, sc: 1, scaleWidth: false); n.id = UID.make(); return n }
+        // pasted axes get a new identity, and pasted curves follow their pasted axes
+        var gids: [String: String] = [:]
+        for s in data.ss where s.kind == "axes" { if let g = s.geo?.gid { gids[g] = UID.make() } }
+        let ss = data.ss.map { s -> Stroke in
+            var n = Geo.xf(s, f, sc: 1, scaleWidth: false); n.id = UID.make()
+            if let g = n.geo?.gid, let ng = gids[g] { n.geo?.gid = ng }
+            return n
+        }
         let ims = data.ims.map { o -> PageObject in var n = Geo.xf(o, f, sc: 1); n.id = UID.make(); return n }
         nb.pages[i].strokes += ss; nb.pages[i].images += ims
+        syncPlots(i)
         push(i, before, "Pasted")
         if t.tool != "lasso" { set.t.tool = "lasso" }
         select(i, Set(ss.map(\.id)), Set(ims.map(\.id)))
@@ -363,6 +371,14 @@ final class EditorController: ObservableObject {
         if s.raw == nil { s.raw = base.pts }
         if s.orig == nil { s.orig = "plot" }
         return s
+    }
+    /// Re-plots every curve on a page from its axes (after moves, pastes, axis edits).
+    func syncPlots(_ i: Int) {
+        guard i < nb.pages.count, nb.pages[i].strokes.contains(where: { $0.kind == "plot" }) else { return }
+        nb.pages[i].strokes = nb.pages[i].strokes.map { s in
+            guard s.kind == "plot", let g = s.geo, let A = axesByID(i, g.gid)?.geo else { return s }
+            var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); return p
+        }
     }
     func shapeFrom(_ base: Stroke, _ k: String, _ g: ShapeGeo, page i: Int) -> Stroke { k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g) }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }

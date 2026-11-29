@@ -4,7 +4,26 @@ import UIKit
 /// renders every page, and reports. If anything crashes, the simulator screenshot shows it.
 @MainActor
 enum StressTest {
+    static var ops = 0
+    static var t0 = Date()
+    static let total = 3000
+    static func log(_ m: String) {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("stress.txt")
+        let line = "\(String(format: "%.1f", Date().timeIntervalSince(t0)))s \(m)\n"
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close() }
+        else { try? line.write(to: u, atomically: true, encoding: .utf8) }
+    }
+    /// Runs in small chunks on the main queue so the tiled canvas keeps redrawing on its background threads in between.
     static func run(_ ed: EditorController) {
+        t0 = Date(); ops = 0; log("start")
+        chunk(ed)
+    }
+    static func chunk(_ ed: EditorController) {
+        for _ in 0..<20 { one(ed, round: ops); ops += 1 }
+        if ops % 250 == 0 { log("ops \(ops) pages \(ed.nb.pages.count) strokes \(ed.nb.pages.reduce(0) { $0 + $1.strokes.count }) undo \(ed.undoN)") }
+        if ops < total { DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { chunk(ed) } } else { finish(ed) }
+    }
+    static func one(_ ed: EditorController, round: Int) {
         var rng = SystemRandomNumberGenerator()
         func r(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b, using: &rng) }
         func stroke(tool: String) -> Stroke {
@@ -19,11 +38,10 @@ enum StressTest {
             if tool == "pencil" { s.tl = (0..<n).map { _ in r(0.3, 1.5) } }
             return s
         }
-        var ops = 0
-        let t0 = Date()
-        for round in 0..<1500 {
+        do {
             let i = Int.random(in: 0..<ed.nb.pages.count)
-            switch Int.random(in: 0..<20) {
+            if Int.random(in: 0..<6) == 0 { ed.canvas?.refresh(i) }
+            switch Int.random(in: 0..<22) {
             case 0...8: ed.commit(stroke(tool: ["pen", "pen", "pencil", "hl"].randomElement()!), page: i)
             case 9:
                 ed.set.t.er.mode = Bool.random() ? "stroke" : "precision"; ed.set.t.er.r = r(3, 60)
@@ -60,17 +78,37 @@ enum StressTest {
                     }
                     ed.closeShape()
                 }
+            case 19:
+                // equation panel: templates, slider values (incl. extreme), custom expressions, x range
+                if let s = ed.nb.pages[i].strokes.filter({ $0.kind == "plot" }).randomElement(), var g = s.geo {
+                    ed.shp = ShapeSel(page: i, id: s.id)
+                    g.tpl = ["lin", "quad", "sin", "cos", "exp", "custom"].randomElement()!
+                    g.a = r(-50, 50); g.b = [r(-10, 10), 0, 1e9, -1e9].randomElement()!; g.c = r(-100, 100); g.d = r(-20, 20)
+                    g.expr = ["x^2", "sin(x)/x", "1/x", "ln(x)", "sqrt(x-3)", "2x+", "((", "e^x", "tan(x)", "x^x^x", "", "3(x+1)(x-2)"].randomElement()!
+                    if Bool.random() { g.x0 = r(-100, 100); g.x1 = r(-100, 100) }
+                    ed.applyShape(ed.plotStroke(s, g, i), commit: Bool.random(), label: "Curve edited")
+                    ed.closeShape()
+                }
+            case 20:
+                // move axes so their curves follow
+                if let s = ed.nb.pages[i].strokes.filter({ $0.kind == "axes" }).randomElement() {
+                    ed.shp = ShapeSel(page: i, id: s.id)
+                    if let h = ed.handles(s, page: i).randomElement() { ed.applyShape(ed.moved(s, h.0, r(0, 800), r(0, 1000), page: i), commit: true) }
+                    ed.closeShape()
+                }
             default: ed.addBookmark(page: i, y: r(0, 1000))
             }
-            ops += 1
             if round % 250 == 0 {
                 for p in ed.nb.pages { _ = PageRenderer.image(page: p, nb: ed.nb, pkg: ed.pkg, width: 400) }
             }
         }
+    }
+    static func finish(_ ed: EditorController) {
         _ = Exporter.pdf(ed.nb, pkg: ed.pkg, pages: Array(ed.nb.pages.indices), o: ExportOptions())
         ed.flush()
         ed.canvas?.rebuild()
         let n = ed.nb.pages.reduce(0) { $0 + $1.strokes.count }
+        log("OK \(ops) ops \(n) strokes")
         UIState.shared.say("Stress OK: \(ops) ops, \(n) strokes, \(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
     }
 }
