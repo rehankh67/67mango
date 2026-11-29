@@ -68,6 +68,7 @@ struct ToolState: Codable, Equatable {
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
+        lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -77,6 +78,8 @@ struct ToolState: Codable, Equatable {
     var haptics = true
     var holdTime = "normal"   // hold-to-snap: fast / normal / slow
     var hand = "right"        // writing hand: panels open on the other side
+    var lockFree: [String: Bool] = [:]    // per shape type: off the grid
+    var lockRatio: [String: Bool] = [:]   // per shape type: keep proportions
 }
 
 @MainActor

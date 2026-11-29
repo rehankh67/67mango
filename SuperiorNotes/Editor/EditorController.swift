@@ -273,6 +273,22 @@ final class EditorController: ObservableObject {
         sel = Selection(page: i, strokes: ss, objects: objs, box: box)
         canvas?.refresh(i)
     }
+    /// The one picture selected (for Crop).
+    var selPicture: PageObject? {
+        guard let s = sel, s.strokes.isEmpty, s.objects.count == 1, s.page < nb.pages.count else { return nil }
+        return nb.pages[s.page].images.first { s.objects.contains($0.id) && $0.blob != nil }
+    }
+    /// Swaps a picture for a new (cropped) one, keeping its width and position.
+    func replacePicture(_ id: String, with img: UIImage) {
+        guard let s = sel, img.size.width > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
+        let before = snap(s.page)
+        nb.pages[s.page].images = nb.pages[s.page].images.map { o in
+            guard o.id == id else { return o }
+            var n = o; n.blob = name; n.h = o.w * Double(img.size.height / img.size.width); return n
+        }
+        push(s.page, before, "Cropped")
+        select(s.page, [], [id]); canvas?.refresh(s.page)
+    }
     /// Recolours and/or rescales the line width of the selected strokes (one undo step).
     func restyleSel(color: String?, scale: Double?) {
         guard let s = sel, s.page < nb.pages.count, !s.strokes.isEmpty else { return }
@@ -323,7 +339,8 @@ final class EditorController: ObservableObject {
         nb.pages[i] = pg
         let b = base.box
         sel?.box = [ox + dx, oy + dy, ox + (b[2] - ox) * scale + dx, oy + (b[3] - oy) * scale + dy]
-        canvas?.refresh(i)
+        // while dragging, the selection draws on the live layer (smooth); the page redraws once on release
+        if done { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.refreshSel() }
         if done, let mb = moveBefore { syncPlots(i); canvas?.refresh(i); push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
     }
 
@@ -481,7 +498,13 @@ final class EditorController: ObservableObject {
         g.xstep = g.xstep ?? 1; g.ystep = g.xstep; g.tstep = g.tstep ?? 30; g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
         return Shapes.withGeo(s, g)
     }
-    func shapeFrom(_ base: Stroke, _ k: String, _ g: ShapeGeo, page i: Int) -> Stroke { k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g) }
+    func shapeFrom(_ base: Stroke, _ k: String, _ g0: ShapeGeo, page i: Int) -> Stroke {
+        // new shapes start with the grid / ratio choice last made for that kind of shape
+        var g = g0
+        if let f = t.lockFree[k] { g.free = f }
+        if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r }
+        return k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g)
+    }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
     /// Finger tap (or right-click) on a stroke opens it for shape editing.
@@ -494,6 +517,17 @@ final class EditorController: ObservableObject {
         return true
     }
     func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
+    /// Selects the stroke, picture or text box under a point (finger hold). Returns false on empty paper.
+    func selectAt(_ i: Int, _ x: Double, _ y: Double) -> Bool {
+        guard i < nb.pages.count else { return false }
+        if let o = nb.pages[i].images.last(where: { x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) {
+            closeShape(); select(i, [], [o.id]); return true
+        }
+        guard let st = nb.pages[i].strokes.last(where: { Geo.hits($0, x, y, 16 + $0.w / 2) }) else { return false }
+        closeShape()
+        select(i, [st.id], [])
+        return true
+    }
 
     /// Handle positions for any shape, including curve ends (which need their axes).
     func handles(_ s: Stroke, page i: Int) -> [(String, Double, Double, Double, Double)] {
@@ -518,6 +552,14 @@ final class EditorController: ObservableObject {
         return Shapes.handles(k, g)
     }
     func moved(_ s: Stroke, _ key: String, _ x: Double, _ y: Double, page i: Int) -> Stroke {
+        // the middle handle (or a finger on the shape) moves the whole shape; the handle follows the finger
+        if key == "m", let c = handles(s, page: i).first(where: { $0.0 == "m" }) {
+            var dx = x - c.1, dy = y - c.2
+            if s.geo?.free != true, let gr = gridFor(i, s) { let p = Shapes.snapG(x, y, gr); dx = p.0 - c.1; dy = p.1 - c.2 }
+            var n = Geo.xf(s, { ($0 + dx, $1 + dy) }, sc: 1, scaleWidth: false)
+            if n.kind == "plot", let g = n.geo { n = plotStroke(n, g, i) }
+            return n
+        }
         if s.kind == "plot", var g = s.geo, g.polar == true, let A0 = axesByID(i, g.gid)?.geo {
             var A = A0; Shapes.normAxes(&A)
             let m = Shapes.AxMap(g: A)
@@ -546,16 +588,17 @@ final class EditorController: ObservableObject {
     var shapeBefore: (Int, [Stroke], [PageObject])?
     func applyShape(_ nw: Stroke, commit: Bool, label: String = "Shape edited") {
         guard let sh = shp, sh.page < nb.pages.count, nw.pts.count >= 3, nw.pts.allSatisfy({ $0.isFinite }) else { return }
-        objectWillChange.send()
+        if commit || eqOpen { objectWillChange.send() }   // panels show live values; plain drags don't need SwiftUI at all
         let i = sh.page
         if shapeBefore == nil { shapeBefore = snap(i) }
+        var touched: [Stroke] = []
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in
-            if s.id == nw.id { return nw }
+            if s.id == nw.id { touched.append(nw); return nw }
             // curves follow their axes when the axes change
-            if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, let g = s.geo, let A = nw.geo { var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); return p }
+            if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, let g = s.geo, let A = nw.geo { var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); touched.append(p); return p }
             return s
         }
-        canvas?.refresh(i)
+        if commit { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, touched) }
         if commit, let b = shapeBefore { push(i, b, label); shapeBefore = nil }
         canvas?.refreshShape()
     }
@@ -569,11 +612,13 @@ final class EditorController: ObservableObject {
             push(sh.page, before, "Deleted shape"); closeShape(); canvas?.refresh(sh.page)
         case "lockg":
             var g = s.geo ?? ShapeGeo(); g.free = !(g.free == true)
+            if let k = s.kind { Settings.shared.t.lockFree[k] = g.free }
             var n = s; n.geo = g
             applyShape(n, commit: true, label: g.free == true ? "Unlocked from grid" : "Locked to grid")
         case "lockr":
             guard var g = s.geo, let k = s.kind else { return }
             g.ratio = !(g.ratio == true)
+            Settings.shared.t.lockRatio[k] = g.ratio
             if g.ratio == true {
                 if k == "ellipse" { let r = max(g.rx!, g.ry!); g.rx = r; g.ry = r }
                 else if k == "rect" { let sd = max(g.x1! - g.x0!, g.y1! - g.y0!); g.x1 = g.x0! + sd; g.y1 = g.y0! + sd }

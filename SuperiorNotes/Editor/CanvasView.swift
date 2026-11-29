@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Committed page content (paper, PDF, objects, ink), drawn in tiles so it stays sharp at any zoom.
 final class PageTiles: UIView {
-    struct Snap { var page: Page; var nb: Notebook; var hideObj: String? }
+    struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = [] }
     private let lock = NSLock()
     private var _snap: Snap
     var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; lock.unlock() } }
@@ -35,8 +35,8 @@ final class PageTiles: UIView {
         let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
         ctx.clip(to: clip)
         PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
-        ObjectDraw.draw(s.page.images.filter { $0.id != s.hideObj }, pkg: pkg, ctx: ctx)
-        StrokeDraw.drawInk(s.page.strokes, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+        ObjectDraw.draw(s.page.images.filter { $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
+        StrokeDraw.drawInk(s.hideStrokes.isEmpty ? s.page.strokes : s.page.strokes.filter { !s.hideStrokes.contains($0.id) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
     }
 }
 
@@ -46,6 +46,8 @@ final class LiveLayer: UIView {
     var predicted: [Double] = []
     var lastPred: CGRect = .null          // where the previous predicted bit was drawn (page units)
     var committed: [Stroke] = []
+    var objs: [PageObject] = []           // pictures / text being moved (drawn here until the tiles catch up)
+    var pkg: URL?
     var lasso: [Double] = []
     var eraser: CGPoint?
     var eraserR: CGFloat = 14
@@ -53,7 +55,8 @@ final class LiveLayer: UIView {
     var hover: (CGPoint, CGFloat, String)?
     var marks: [TutorMark] = []
     var notes: [AIDraw] = []
-    var handles: [CGPoint] = []          // shape handles, already offset, in page units
+    var handles: [CGPoint] = []          // shape handles on the shape, in page units
+    var moveHandle: CGPoint?             // the move handle in the middle
     var handleColor = UIColor.white
 
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
@@ -65,6 +68,7 @@ final class LiveLayer: UIView {
         ctx.scaleBy(x: k, y: k)
         let dev = k * contentScaleFactor
         if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
+        if let pkg, !objs.isEmpty { ObjectDraw.draw(objs, pkg: pkg, ctx: ctx) }
         for s in committed { drawOne(s, ctx, dev) }
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
@@ -95,12 +99,31 @@ final class LiveLayer: UIView {
             ctx.setFillColor(UIColor(hex: "#1c1c1f").cgColor); ctx.fillEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
             ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
         }
+        // handles: white dots with a blue centre, sitting right on the shape
         for h in handles {
-            let r = 7.5 / k
+            let r = 7 / k
             let c = CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)
-            ctx.setFillColor(handleColor.cgColor); ctx.fillEllipse(in: c)
-            ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: c)
-            ctx.setStrokeColor(UIColor(white: 0, alpha: 0.55).cgColor); ctx.setLineWidth(1 / k); ctx.strokeEllipse(in: c.insetBy(dx: -2 / k, dy: -2 / k))
+            ctx.setShadow(offset: CGSize(width: 0, height: 1 / k), blur: 3 / k, color: UIColor(white: 0, alpha: 0.35).cgColor)
+            ctx.setFillColor(UIColor.white.cgColor); ctx.fillEllipse(in: c)
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.setFillColor(UIColor.systemBlue.cgColor); ctx.fillEllipse(in: c.insetBy(dx: r * 0.42, dy: r * 0.42))
+        }
+        if let m = moveHandle {
+            let r = 13 / k
+            let c = CGRect(x: m.x - r, y: m.y - r, width: r * 2, height: r * 2)
+            ctx.setShadow(offset: CGSize(width: 0, height: 1 / k), blur: 4 / k, color: UIColor(white: 0, alpha: 0.35).cgColor)
+            ctx.setFillColor(UIColor.white.withAlphaComponent(0.92).cgColor); ctx.fillEllipse(in: c)
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            // four-way arrows
+            ctx.setStrokeColor(UIColor.systemBlue.cgColor); ctx.setLineWidth(1.8 / k); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            let a = 7.5 / k, hd = 2.6 / k
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let tip = CGPoint(x: m.x + dx * a, y: m.y + dy * a)
+                ctx.move(to: m); ctx.addLine(to: tip)
+                ctx.move(to: CGPoint(x: tip.x - dx * hd - dy * hd, y: tip.y - dy * hd - dx * hd)); ctx.addLine(to: tip)
+                ctx.addLine(to: CGPoint(x: tip.x - dx * hd + dy * hd, y: tip.y - dy * hd + dx * hd))
+            }
+            ctx.strokePath()
         }
         if let hv = hover {
             let (p, r, c) = hv
@@ -239,7 +262,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var snapped: String?
     var holdT: DispatchWorkItem?
     var forceT: DispatchWorkItem?
-    static let OFF: CGFloat = 18
+    static let OFF: CGFloat = 0     // handles sit right on the shape
     var cur: Cur?
     var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
 
@@ -326,10 +349,41 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
 
-    func refresh(_ i: Int, rect: [Double]? = nil) {
+    /// While a shape is being dragged it draws on the live layer (instant, one piece); the tiles hide it until release.
+    /// Redrawing the tiled page on every move is what showed as bands.
+    func showLiveShape(_ i: Int, _ ss: [Stroke], objs: [PageObject] = []) {
+        guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
+        let pv = pages[i], ids = Set(ss.map(\.id)), oids = Set(objs.map(\.id))
+        if pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids {
+            let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
+            pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids)
+            // the tiles only need redrawing where the hidden things were
+            let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
+            let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
+            if !bs.isEmpty || !bo.isEmpty { let b = Geo.bounds(bs, bo); refresh(i, rect: [b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30], keepHidden: true) }
+        }
+        pv.live.committed = ss
+        pv.live.objs = objs; pv.live.pkg = c.pkg
+        pv.live.setNeedsDisplay()
+    }
+    func endLiveShape(_ i: Int) {
+        guard i < pages.count else { return }
+        let pv = pages[i]
+        let had = pv.tiles.snap.hideStrokes, hadO = pv.tiles.snap.hideObjs
+        refresh(i)
+        guard !had.isEmpty || !hadO.isEmpty else { return }
+        // keep the live copy a moment so there's no flash while the tiles catch up
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self, i < self.pages.count else { return }
+            let l = self.pages[i].live
+            l.committed.removeAll { had.contains($0.id) }; l.objs.removeAll { hadO.contains($0.id) }; l.setNeedsDisplay()
+        }
+    }
+    func refresh(_ i: Int, rect: [Double]? = nil, keepHidden: Bool = false) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
         let pv = pages[i]
-        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil)
+        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
+                              hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : [], hideObjs: keepHidden ? pv.tiles.snap.hideObjs : [])
         if let r = rect {
             let k = pv.bounds.width / Ink.PW
             pv.tiles.setNeedsDisplay(CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6))
@@ -504,12 +558,21 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pv = pages[sh.page], kk = pv.bounds.width / Ink.PW, p = t.location(in: pv)
         // nearest handle within ~30pt on screen, whatever the zoom
         var best: (Int, String, Double, Double)?, bd = max(26, 32 / zoomScale)
+        var mid: (Double, Double)?
         for h in c.handles(s, page: sh.page) {
-            let hx = CGFloat(h.1) * kk + CGFloat(h.3) * Self.OFF, hy = CGFloat(h.2) * kk + CGFloat(h.4) * Self.OFF
-            let d = hypot(p.x - hx, p.y - hy)
-            if d < bd { bd = d; best = (sh.page, h.0, h.3, h.4) }
+            if h.0 == "m" { mid = (h.1, h.2) }
+            let hx = CGFloat(h.1) * kk, hy = CGFloat(h.2) * kk
+            let d = hypot(p.x - hx, p.y - hy) * (h.0 == "m" ? 1.15 : 1)   // corners and edges win ties with the move handle
+            if d < bd { bd = d; best = (sh.page, h.0, 0, 0) }
         }
-        return best
+        if let b = best, b.1 == "m", let m = mid { return (b.0, "m", m.0 - Double(p.x / kk), m.1 - Double(p.y / kk)) }
+        if best != nil { return best }
+        // anywhere on the shape: move it, keeping the shape where it was under the finger
+        let bb = Geo.bb(s), x = Double(p.x / kk), y = Double(p.y / kk), pad = Double(14 / zoomScale / kk)
+        if let m = mid, x > bb[0] - pad, x < bb[2] + pad, y > bb[1] - pad, y < bb[3] + pad, s.kind != "axes", s.kind != "plot" {
+            return (sh.page, "m", m.0 - x, m.1 - y)
+        }
+        return nil
     }
 
     func accepts(_ t: UITouch) -> Bool {
@@ -699,7 +762,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
         case .handle(let i, let base, let key, let ux, let uy):
             let pv = pages[i], k = pv.bounds.width / Ink.PW, p = t.location(in: pv)
-            let x = Double((p.x - CGFloat(ux) * Self.OFF) / k), y = Double((p.y - CGFloat(uy) * Self.OFF) / k)
+            // for the move handle, (ux, uy) is the finger's offset from the shape's middle
+            let x = Double(p.x / k) + (key == "m" ? ux : 0), y = Double(p.y / k) + (key == "m" ? uy : 0)
             let cur = c.shpStroke ?? base
             c.applyShape(c.moved(cur, key, x, y, page: i), commit: false)
         }
@@ -821,11 +885,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// Shape handles and the shape bar position.
     func refreshShape() {
         guard let c = ctrl else { return }
-        for p in pages where !p.live.handles.isEmpty { p.live.handles = []; p.live.setNeedsDisplay() }
+        for p in pages where !p.live.handles.isEmpty || p.live.moveHandle != nil { p.live.handles = []; p.live.moveHandle = nil; p.live.setNeedsDisplay() }
         guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { if c.shpRect != nil { c.shpRect = nil }; return }
         let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
         if s.kind != nil {
-            pv.live.handles = c.handles(s, page: sh.page).map { CGPoint(x: CGFloat($0.1) + CGFloat($0.3) * Self.OFF / k, y: CGFloat($0.2) + CGFloat($0.4) * Self.OFF / k) }
+            let hs = c.handles(s, page: sh.page)
+            pv.live.handles = hs.filter { $0.0 != "m" }.map { CGPoint(x: $0.1, y: $0.2) }
+            pv.live.moveHandle = hs.first { $0.0 == "m" }.map { CGPoint(x: $0.1, y: $0.2) }
             pv.live.handleColor = Hex.lum(s.color) < 0.5 ? .white : UIColor(hex: "#1c1c1f")
         }
         pv.live.setNeedsDisplay()
@@ -842,6 +908,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case .began:
             guard let hit = pageAt(pt) else { return }
             let (i, p) = hit
+            // holding on something selects it (with Style, Copy, … in the bar); holding on empty paper starts a lasso
+            if c.selectAt(i, Double(p.x), Double(p.y)) {
+                if c.t.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                fingerLasso = nil
+                return
+            }
             isScrollEnabled = false
             c.clearSel()
             fingerLasso = (i, [Double(p.x), Double(p.y)])

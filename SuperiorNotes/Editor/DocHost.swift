@@ -42,7 +42,8 @@ struct DocHost: View {
                         if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
                         else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
                     }
-                    .modifier(NearPlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size))
+                    .modifier(SidePlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size,
+                                        leftSide: set.t.hand != "left", railLeft: set.t.railPos == "left", railRight: set.t.railPos == "right"))
                 }
             }
             .coordinateSpace(.named("doc"))
@@ -110,6 +111,20 @@ struct FlyPlace: ViewModifier {
                 default: return -cl(a.minY - 8, 12, size.height - d.height - 12)
                 }
             }
+    }
+}
+
+/// Puts a graph panel on the side away from the writing hand, level with the shape, kept on screen.
+struct SidePlace: ViewModifier {
+    let rect: CGRect
+    let size: CGSize
+    let leftSide: Bool
+    let railLeft: Bool, railRight: Bool
+    func body(content: Content) -> some View {
+        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
+        return content.fixedSize()
+            .alignmentGuide(.leading) { d in leftSide ? -(railLeft ? 84 : 16) : -(size.width - d.width - (railRight ? 84 : 16)) }
+            .alignmentGuide(.top) { d in -cl(rect.midY - d.height / 2, 12, size.height - d.height - 12) }
     }
 }
 
@@ -189,7 +204,12 @@ struct Rail: View {
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .onChange(of: photo) {
             guard let p = photo else { return }
-            Task { if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) { ed.addImage(img) }; photo = nil }
+            Task {
+                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) {
+                    ui.crop = CropJob(image: img) { ed.addImage($0) }   // crop first, then place
+                }
+                photo = nil
+            }
         }
     }
 
@@ -640,6 +660,9 @@ struct SelBar: View {
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
+                if let o = ed.selPicture, let full = NotebookFile.image(ed.pkg, o.blob ?? "") {
+                    Button("Crop", systemImage: "crop") { ui.crop = CropJob(image: full) { ed.replacePicture(o.id, with: $0) } }
+                }
                 Divider()
                 Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
             }

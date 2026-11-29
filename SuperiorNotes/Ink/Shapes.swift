@@ -391,7 +391,7 @@ enum Shapes {
     static func handles(_ k: String, _ g: ShapeGeo) -> [(String, Double, Double, Double, Double)] {
         func U(_ x: Double, _ y: Double) -> (Double, Double) { let L = max(hypot(x, y), 1e-9); return (x / L, y / L) }
         switch k {
-        case "line": let a = U(g.x0! - g.x1!, g.y0! - g.y1!); return [("a", g.x0!, g.y0!, a.0, a.1), ("b", g.x1!, g.y1!, -a.0, -a.1)]
+        case "line": return [("a", g.x0!, g.y0!, 0, 0), ("b", g.x1!, g.y1!, 0, 0), ("m", (g.x0! + g.x1!) / 2, (g.y0! + g.y1!) / 2, 0, 0)]
         case "plot": return []
         case "axes" where g.polar == true:
             let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0)
@@ -405,10 +405,12 @@ enum Shapes {
             return h
         case "poly":
             let v = g.v ?? [], cx = v.map { $0[0] }.reduce(0, +) / Double(max(v.count, 1)), cy = v.map { $0[1] }.reduce(0, +) / Double(max(v.count, 1))
-            return v.enumerated().map { j, p in let u = U(p[0] - cx, p[1] - cy); return ("v\(j)", p[0], p[1], u.0, u.1) }
+            return v.enumerated().map { j, p in let u = U(p[0] - cx, p[1] - cy); return ("v\(j)", p[0], p[1], u.0, u.1) } + [("m", cx, cy, 0, 0)]
         default:
-            let b = box(k, g), q = 0.7071
-            return [("tl", b[0], b[1], -q, -q), ("tr", b[2], b[1], q, -q), ("br", b[2], b[3], q, q), ("bl", b[0], b[3], -q, q)]
+            // on the shape's box: four corners, four edge midpoints (resize one direction), and the move handle in the middle
+            let b = box(k, g), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2
+            return [("tl", b[0], b[1], 0, 0), ("t", mx, b[1], 0, 0), ("tr", b[2], b[1], 0, 0), ("r", b[2], my, 0, 0),
+                    ("br", b[2], b[3], 0, 0), ("b", mx, b[3], 0, 0), ("bl", b[0], b[3], 0, 0), ("l", b[0], my, 0, 0), ("m", mx, my, 0, 0)]
         }
     }
 
@@ -435,12 +437,28 @@ enum Shapes {
             return n
         default:
             let b = box(k, g)
-            let opp: (Double, Double) = h == "tl" ? (b[2], b[3]) : h == "tr" ? (b[0], b[3]) : h == "br" ? (b[0], b[1]) : (b[2], b[1])
-            var nx0 = min(x, opp.0), nx1 = max(x, opp.0), ny0 = min(y, opp.1), ny1 = max(y, opp.1)
-            if g.ratio == true {
-                let sd = max(nx1 - nx0, ny1 - ny0)
-                if x < opp.0 { nx0 = nx1 - sd } else { nx1 = nx0 + sd }
-                if y < opp.1 { ny0 = ny1 - sd } else { ny1 = ny0 + sd }
+            var nx0 = b[0], nx1 = b[2], ny0 = b[1], ny1 = b[3]
+            if ["t", "b", "l", "r"].contains(h) {
+                // edge handles: one direction only (with the ratio lock, the other follows around the centre)
+                switch h {
+                case "t": ny0 = min(y, b[3] - 2)
+                case "b": ny1 = max(y, b[1] + 2)
+                case "l": nx0 = min(x, b[2] - 2)
+                default: nx1 = max(x, b[0] + 2)
+                }
+                if g.ratio == true {
+                    let cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2
+                    if h == "t" || h == "b" { let s = (ny1 - ny0) / max(b[3] - b[1], 1); let w = (b[2] - b[0]) * s / 2; nx0 = cx - w; nx1 = cx + w }
+                    else { let s = (nx1 - nx0) / max(b[2] - b[0], 1); let hh = (b[3] - b[1]) * s / 2; ny0 = cy - hh; ny1 = cy + hh }
+                }
+            } else {
+                let opp: (Double, Double) = h == "tl" ? (b[2], b[3]) : h == "tr" ? (b[0], b[3]) : h == "br" ? (b[0], b[1]) : (b[2], b[1])
+                nx0 = min(x, opp.0); nx1 = max(x, opp.0); ny0 = min(y, opp.1); ny1 = max(y, opp.1)
+                if g.ratio == true {
+                    let sd = max(nx1 - nx0, ny1 - ny0)
+                    if x < opp.0 { nx0 = nx1 - sd } else { nx1 = nx0 + sd }
+                    if y < opp.1 { ny0 = ny1 - sd } else { ny1 = ny0 + sd }
+                }
             }
             if k == "rect" { n.x0 = nx0; n.y0 = ny0; n.x1 = nx1; n.y1 = ny1 }
             else if k == "ellipse" { n.cx = (nx0 + nx1) / 2; n.cy = (ny0 + ny1) / 2; n.rx = max((nx1 - nx0) / 2, 2); n.ry = max((ny1 - ny0) / 2, 2) }

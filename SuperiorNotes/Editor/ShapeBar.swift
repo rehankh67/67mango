@@ -6,49 +6,92 @@ struct ShapeBar: View {
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
 
+    /// A short glass row of icons; shape changes live in a system menu.
     var body: some View {
-        let s = ed.shpStroke
-        let kind = s?.kind
-        let g = s?.geo
-        HStack(spacing: 2) {
-            if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) {
-                ForEach([("ellipse", "Ellipse"), ("rect", "Rectangle"), ("line", "Line")].filter { $0.0 != kind }, id: \.0) { v, l in b(l) { ed.shapeAction(v) } }
-                if set.t.xshapes && kind != "poly" { b("Triangle") { ed.shapeAction("tri") } }
+        let s = ed.shpStroke, kind = s?.kind, g = s?.geo
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) || s?.raw != nil {
+                        Menu {
+                            if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) {
+                                ForEach([("ellipse", "Ellipse", "circle"), ("rect", "Rectangle", "rectangle"), ("line", "Line", "line.diagonal")].filter { $0.0 != kind }, id: \.0) { v, l, ic in
+                                    Button(l, systemImage: ic) { ed.shapeAction(v) }
+                                }
+                                if set.t.xshapes && kind != "poly" { Button("Triangle", systemImage: "triangle") { ed.shapeAction("tri") } }
+                            }
+                            if let o = s?.orig, o != kind, !["ellipse", "rect", "line"].contains(o) {
+                                Button(["axes": "Axes", "sine": "Sine wave", "poly": "Polygon"][o] ?? "Original", systemImage: "arrow.uturn.backward") { ed.shapeAction("orig") }
+                            }
+                            if s?.raw != nil { Divider(); Button("Back to freehand", systemImage: "scribble") { ed.shapeAction("free") } }
+                        } label: { icon("square.on.circle") }
+                        .accessibilityLabel("Change shape")
+                    }
+                    if kind == "axes" || kind == "plot" {
+                        Button { ed.eqOpen.toggle() } label: { icon("function", on: ed.eqOpen) }.buttonStyle(.plain).accessibilityLabel("Graph settings")
+                    }
+                    if kind != nil && kind != "plot" {
+                        Button { ed.shapeAction("lockg") } label: { icon(g?.free == true ? "grid.circle" : "grid.circle.fill", on: g?.free != true) }
+                            .buttonStyle(.plain).accessibilityLabel(g?.free == true ? "Snap to grid: off" : "Snap to grid: on")
+                        if kind == "ellipse" || kind == "rect" {
+                            Button { ed.shapeAction("lockr") } label: { icon("aspectratio", on: g?.ratio == true) }.buttonStyle(.plain).accessibilityLabel("Keep proportions")
+                        }
+                    }
+                    Button { ed.shapeAction("x") } label: { icon("checkmark") }.buttonStyle(.plain).accessibilityLabel("Done")
+                }
+                .padding(.horizontal, 4)
+                .glassEffect(.regular, in: Capsule())
+
+                Button(role: .destructive) { ed.shapeAction("del") } label: {
+                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle).tint(.red).accessibilityLabel("Delete shape")
             }
-            if let o = s?.orig, o != kind, !["ellipse", "rect", "line"].contains(o) {
-                b(["axes": "Axes", "sine": "Sine wave", "poly": "Polygon"][o] ?? "Original") { ed.shapeAction("orig") }
-            }
-            if kind == "axes" || kind == "plot" { b(kind == "axes" ? "Axis settings" : "Equation", on: ed.eqOpen) { ed.eqOpen.toggle() } }
-            if kind != nil && kind != "plot" {
-                sep
-                b(g?.free == true ? "Grid" : "Grid", icon: g?.free == true ? "lock.open" : "lock") { ed.shapeAction("lockg") }
-                if kind == "ellipse" || kind == "rect" { b("Ratio", icon: g?.ratio == true ? "lock" : "lock.open") { ed.shapeAction("lockr") } }
-            }
-            if s?.raw != nil { sep; b("Freehand") { ed.shapeAction("free") } }
-            sep
-            Button { ed.shapeAction("del") } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(hex: "#ff6961")).frame(width: 36, height: 36) }.buttonStyle(.plain)
-            Button { ed.shapeAction("x") } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 36, height: 36) }.buttonStyle(.plain)
         }
-        .padding(4)
-        .glassRect(14)
     }
-    var sep: some View { Rectangle().fill(pal.line).frame(width: 1, height: 22).padding(.horizontal, 2) }
-    func b(_ s: String, icon: String? = nil, on: Bool = false, _ a: @escaping () -> Void) -> some View {
-        Button(action: a) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
-                Text(s).font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(on ? .white : pal.ink)
-            .padding(.horizontal, 10).frame(height: 36)
-            .background(on ? pal.acc : .clear, in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    func icon(_ sf: String, on: Bool = false) -> some View {
+        Image(systemName: sf).font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(on ? Color.accentColor : pal.ink)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
-/// Graph axis settings, all by drag: quadrants, ranges, tick spacing, arrows, numbers, polar.
+/// Rows shared by the graph panels: label, control, value.
+struct MathRow<C: View>: View {
+    let label: String
+    var value: String = ""
+    @ViewBuilder let control: C
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label).font(.subheadline).frame(width: 82, alignment: .leading)
+            control
+            if !value.isEmpty { Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 50, alignment: .trailing) }
+        }
+        .frame(minHeight: 36)
+    }
+}
+
+/// Panel frame for the graph panels: title, close, content.
+struct MathPanel<C: View>: View {
+    let title: String
+    let close: () -> Void
+    @ViewBuilder let content: C
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
+                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close")
+            }
+            content
+        }
+        .padding(16)
+        .frame(width: 340)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+}
+
 struct AxisPanel: View {
     @ObservedObject var ed: EditorController
     @Environment(\.pal) var pal
@@ -61,68 +104,54 @@ struct AxisPanel: View {
     var body: some View {
         let g = geo ?? ShapeGeo()
         let polar = g.polar == true
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Graph axes").font(.system(size: 15, weight: .bold))
-                Spacer()
-                Button { ed.eqOpen = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 36, height: 36).contentShape(Rectangle()) }.buttonStyle(.plain)
+        let q = polar ? "polar" : (g.xmin ?? 0) < 0 && (g.ymin ?? 0) < 0 ? "4" : (g.xmin ?? 0) < 0 ? "top" : (g.ymin ?? 0) < 0 ? "right" : "1"
+        MathPanel(title: polar ? "Polar graph" : "Graph", close: { ed.eqOpen = false }) {
+            Picker("Layout", selection: Binding(get: { q }, set: { quad($0) })) {
+                Image(systemName: "square.split.bottomrightquarter").tag("1")
+                Image(systemName: "rectangle.split.2x1").tag("top")
+                Image(systemName: "rectangle.split.1x2").tag("right")
+                Image(systemName: "square.grid.2x2").tag("4")
+                Image(systemName: "circle.circle").tag("polar")
             }
-            FlowRow {
-                ForEach([("1", "1 quadrant"), ("top", "Top half"), ("right", "Right half"), ("4", "4 quadrants"), ("polar", "Polar")], id: \.0) { v, l in
-                    let q = polar ? "polar" : (g.xmin ?? 0) < 0 && (g.ymin ?? 0) < 0 ? "4" : (g.xmin ?? 0) < 0 ? "top" : (g.ymin ?? 0) < 0 ? "right" : "1"
-                    Button { quad(v) } label: {
-                        Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 34)
-                            .foregroundStyle(q == v ? .white : pal.ink).background(q == v ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Quadrants")
             if polar {
-                slider("Radius", abs(g.xmax ?? 5), rng(1, max(50, abs(g.xmax ?? 5)))) { v, c in edit(c) { $0.polarR(v.rounded()) } }
-                stepSlider("Ring spacing", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v; $0.ystep = v } }
-                stepSlider("Angle spacing", g.tstep ?? 30, Self.angleSteps, unit: "°") { v, c in edit(c) { $0.tstep = v } }
-                HStack(spacing: 8) {
-                    toggle("Numbers", g.labels == true) { edit(true) { $0.labels = !($0.labels == true) } }
-                    toggle("Angles", g.angles != false) { edit(true) { $0.angles = !($0.angles != false) } }
-                    toggle("π", g.pia == true) { edit(true) { $0.pia = !($0.pia == true) } }
+                MathRow(label: "Radius", value: fmt(abs(g.xmax ?? 5))) {
+                    SafeSlider(value: abs(g.xmax ?? 5), lo: 1, hi: max(50, abs(g.xmax ?? 5)), step: 1, live: { v in if base == nil { base = geo }; edit(false) { $0.polarR(v) } }, done: { v in edit(true) { $0.polarR(v) }; base = nil })
                 }
+                stepRow("Rings", g.xstep ?? 1, Self.steps) { v in edit(true) { $0.xstep = v; $0.ystep = v } }
+                stepRow("Angles", g.tstep ?? 30, Self.angleSteps, unit: "°") { v in edit(true) { $0.tstep = v } }
+                Toggle("Numbers", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } }))
+                Toggle("Angle labels", isOn: Binding(get: { g.angles != false }, set: { v in edit(true) { $0.angles = v } }))
+                Toggle("Angles in π", isOn: Binding(get: { g.pia == true }, set: { v in edit(true) { $0.pia = v } }))
             } else {
-                slider("x max", g.xmax ?? 10, rng(1, max(50, g.xmax ?? 10))) { v, c in edit(c) { $0.setX(v.rounded()) } }
-                slider("y max", g.ymax ?? 10, rng(1, max(50, g.ymax ?? 10))) { v, c in edit(c) { $0.setY(v.rounded()) } }
-                stepSlider("x spacing", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v } }
-                stepSlider("y spacing", g.ystep ?? 1, Self.steps) { v, c in edit(c) { $0.ystep = v } }
-                HStack(spacing: 8) {
-                    toggle("Arrows", g.arrows == true) { edit(true) { $0.arrows = !($0.arrows == true) } }
-                    toggle("Numbers", g.labels == true) { edit(true) { $0.labels = !($0.labels == true) } }
+                MathRow(label: "x max", value: fmt(g.xmax ?? 10)) {
+                    SafeSlider(value: g.xmax ?? 10, lo: 1, hi: max(50, g.xmax ?? 10), step: 1, live: { v in if base == nil { base = geo }; edit(false) { $0.setX(v) } }, done: { v in edit(true) { $0.setX(v) }; base = nil })
                 }
+                MathRow(label: "y max", value: fmt(g.ymax ?? 10)) {
+                    SafeSlider(value: g.ymax ?? 10, lo: 1, hi: max(50, g.ymax ?? 10), step: 1, live: { v in if base == nil { base = geo }; edit(false) { $0.setY(v) } }, done: { v in edit(true) { $0.setY(v) }; base = nil })
+                }
+                stepRow("x ticks", g.xstep ?? 1, Self.steps) { v in edit(true) { $0.xstep = v } }
+                stepRow("y ticks", g.ystep ?? 1, Self.steps) { v in edit(true) { $0.ystep = v } }
+                Toggle("Arrows", isOn: Binding(get: { g.arrows == true }, set: { v in edit(true) { $0.arrows = v } }))
+                Toggle("Numbers", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } }))
             }
         }
-        .padding(14)
-        .frame(width: 320)
-        .glassRect(20)
     }
 
-    func toggle(_ l: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            Text(l).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 14).frame(height: 36)
-                .foregroundStyle(on ? .white : pal.ink).background(on ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
-        }.buttonStyle(.plain)
+    /// A stepper through sensible values (0.1, 0.25, 0.5, 1, 2, 5 …).
+    func stepRow(_ l: String, _ v: Double, _ list: [Double], unit: String = "", _ set: @escaping (Double) -> Void) -> some View {
+        let i = list.enumerated().min { abs($0.1 - v) < abs($1.1 - v) }?.0 ?? 0
+        return MathRow(label: l) {
+            Spacer()
+            Stepper {
+                Text(fmt(list[i]) + unit).font(.subheadline.monospacedDigit())
+            } onIncrement: { if i + 1 < list.count { set(list[i + 1]) } } onDecrement: { if i > 0 { set(list[i - 1]) } }
+            .fixedSize()
+        }
     }
 
-    func slider(_ l: String, _ v: Double, _ r: ClosedRange<Double>, _ set: @escaping (Double, Bool) -> Void) -> some View {
-        VStack(spacing: 2) {
-            HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(fmt(v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-            SafeSlider(value: v, lo: r.lowerBound, hi: r.upperBound, live: { if base == nil { base = geo }; set($0, false) }, done: { set($0, true); base = nil })
-        }
-    }
-    func stepSlider(_ l: String, _ v: Double, _ list: [Double], unit: String = "", _ set: @escaping (Double, Bool) -> Void) -> some View {
-        let idx = Double(list.enumerated().min { abs($0.1 - v) < abs($1.1 - v) }?.0 ?? 0)
-        return VStack(spacing: 2) {
-            HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(fmt(v) + unit).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-            SafeSlider(value: idx, lo: 0, hi: Double(list.count - 1), step: 1,
-                       live: { if base == nil { base = geo }; set(list[max(0, min(list.count - 1, Int($0.rounded())))], false) },
-                       done: { set(list[max(0, min(list.count - 1, Int($0.rounded())))], true); base = nil })
-        }
-    }
+
     func fmt(_ v: Double) -> String { guard v.isFinite else { return "–" }; return v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%g", v) }
     func rng(_ a: Double, _ b: Double) -> ClosedRange<Double> { let c = SafeSlider.clean(a, b, a); return c.0...c.1 }
 
@@ -187,47 +216,40 @@ struct CurvePanel: View {
         let RR = abs(axes?.xmax ?? 5)
         let P: [String: [(String, String, Double, Double)]] = ["pcirc": [("a", "Radius", 0, RR)], "rose": [("a", "Size", 0, RR), ("b", "Petals", 1, 12)],
                                                               "card": [("a", "Size", 0, RR / 2)], "spiral": [("a", "Growth", 0, RR / .pi)]]
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Polar curve").font(.system(size: 15, weight: .bold))
-                Spacer()
-                Button { ed.eqOpen = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 36, height: 36).contentShape(Rectangle()) }.buttonStyle(.plain)
+        return MathPanel(title: "Polar curve", close: { ed.eqOpen = false }) {
+            Picker("Curve", selection: Binding(get: { g.tpl ?? "pcirc" }, set: { polarTemplate($0, RR) })) {
+                Text("Circle").tag("pcirc"); Text("Rose").tag("rose"); Text("Cardioid").tag("card"); Text("Spiral").tag("spiral"); Text("Custom").tag("custom")
             }
-            FlowRow {
-                ForEach([("pcirc", "Circle"), ("rose", "Rose"), ("card", "Cardioid"), ("spiral", "Spiral"), ("custom", "Custom")], id: \.0) { v, l in
-                    Button { polarTemplate(v, RR) } label: {
-                        Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 34)
-                            .foregroundStyle(g.tpl == v ? .white : pal.ink).background(g.tpl == v ? pal.acc : pal.field, in: Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }
-            HStack(spacing: 8) {
-                Text("r =").font(.system(size: 15, weight: .semibold, design: .serif))
-                if g.tpl == "custom" {
-                    TextField("", text: $expr).font(.system(size: 15, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .padding(.horizontal, 10).padding(.vertical, 7).background(pal.field, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(bad ? pal.danger : .clear))
-                        .onSubmit(applyExpr)
-                } else {
-                    Text(Plots.text(g)).font(.system(size: 15, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6)
-                }
-            }
+            .pickerStyle(.segmented)
+            equation("r =", g)
             ForEach(P[g.tpl ?? ""] ?? [], id: \.0) { k, l, mn, mx in
                 let v = value(g, k)
-                VStack(spacing: 2) {
-                    HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(String(format: k == "b" ? "%.0f" : "%.2f", v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
+                MathRow(label: l, value: String(format: k == "b" ? "%.0f" : "%.2f", v)) {
                     SafeSlider(value: v, lo: min(mn, v), hi: max(mx, v, mn + 0.01), step: k == "b" ? 1 : nil,
                                live: { set(k, k == "b" ? $0.rounded() : $0, commit: false) }, done: { set(k, k == "b" ? $0.rounded() : $0, commit: true) })
                 }
             }
-            Button("Full turn") { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) }.buttonStyle(.glass).controlSize(.small)
+            Button("Full turn") { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) }.buttonStyle(.glass)
         }
-        .padding(14)
-        .frame(width: 340)
-        .glassRect(20)
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
+    }
+
+    /// The equation: shown big; editable only for Custom.
+    @ViewBuilder func equation(_ lead: String, _ g: ShapeGeo) -> some View {
+        HStack(spacing: 8) {
+            Text(lead).font(.system(.title3, design: .serif).italic())
+            if g.tpl == "custom" {
+                TextField("x^2 + 1", text: $expr).font(.system(.title3, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.asciiCapable).textFieldStyle(.roundedBorder)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(bad ? Color.red : .clear))
+                    .onSubmit(applyExpr)
+            } else {
+                Text(Plots.text(g)).font(.system(.title3, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
     }
 
     func polarTemplate(_ t: String, _ RR: Double) {
@@ -255,46 +277,20 @@ struct CurvePanel: View {
             "sin": [("a", "Amplitude", -R, R), ("b", "Frequency", 0, 40 * .pi / Wd), ("c", "Phase", -.pi, .pi), ("d", "Shift", A.ymin! - R, A.ymax! + R)],
             "exp": [("a", "Scale", -R, R), ("b", "Rate", -5, 5), ("c", "Shift", A.ymin! - R, A.ymax! + R)]]
         let ps = params[g.tpl == "cos" ? "sin" : (g.tpl ?? "")] ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Curve").font(.system(size: 15, weight: .bold))
-                Spacer()
-                Button { ed.eqOpen = false } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 36, height: 36).contentShape(Rectangle()) }.buttonStyle(.plain)
+        return MathPanel(title: "Curve", close: { ed.eqOpen = false }) {
+            Picker("Curve", selection: Binding(get: { g.tpl ?? "lin" }, set: { template($0, A) })) {
+                Text("Line").tag("lin"); Text("x²").tag("quad"); Text("sin").tag("sin"); Text("cos").tag("cos"); Text("eˣ").tag("exp"); Text("Custom").tag("custom")
             }
-            FlowRow {
-                ForEach([("lin", "Line"), ("quad", "x²"), ("sin", "sin"), ("cos", "cos"), ("exp", "eˣ"), ("custom", "Custom")], id: \.0) { v, l in
-                    Button { template(v, A) } label: {
-                        Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 34)
-                            .foregroundStyle(g.tpl == v ? .white : pal.ink).background(g.tpl == v ? pal.acc : pal.field, in: Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }
-            HStack(spacing: 8) {
-                Text("y =").font(.system(size: 15, weight: .semibold, design: .serif))
-                if g.tpl == "custom" {
-                    TextField("", text: $expr).font(.system(size: 15, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .padding(.horizontal, 10).padding(.vertical, 7).background(pal.field, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(bad ? pal.danger : .clear))
-                        .onSubmit(applyExpr)
-                } else {
-                    Text(Plots.text(g)).font(.system(size: 15, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.6)
-                }
-            }
+            .pickerStyle(.segmented)
+            equation("y =", g)
             ForEach(ps, id: \.0) { k, l, mn, mx in
                 let v = value(g, k)
-                VStack(spacing: 2) {
-                    HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(String(format: "%.2f", v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
+                MathRow(label: l, value: String(format: "%.2f", v)) {
                     SafeSlider(value: v, lo: min(mn, v), hi: max(mx, v), live: { set(k, $0, commit: false) }, done: { set(k, $0, commit: true) })
                 }
             }
-            HStack(spacing: 8) {
-                Button("Full width") { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) }.buttonStyle(.glass).controlSize(.small)
-            }
+            Button("Full width") { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) }.buttonStyle(.glass)
         }
-        .padding(14)
-        .frame(width: 340)
-        .glassRect(20)
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
     }

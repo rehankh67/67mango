@@ -39,6 +39,7 @@ final class UIState: ObservableObject {
     @Published var toast: String?
     @Published var share: ShareItems?
     var pendingClip: ClipData?
+    @Published var crop: CropJob?
     weak var editor: EditorController?                 // the one being used (last touched)
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
@@ -109,6 +110,7 @@ struct RootView: View {
         .animation(.snappy(duration: 0.2), value: ui.toast)
         .foregroundStyle(pal.ink)
         .sheet(item: $ui.share) { ActivityView(items: $0.items).ignoresSafeArea() }
+        .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
         .onOpenURL { url in
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
             else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: nil) { lib.openDoc(id) }
