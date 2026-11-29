@@ -90,6 +90,18 @@ jobs:
             --title "Superior Notes 1.0.${{ github.run_number }}" \
             --notes "Built from ${{ github.sha }}" --latest
 
+      - name: Keep only the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          keep="build-${{ github.run_number }}"
+          for t in $(gh api "repos/${{ github.repository }}/releases" --paginate -q '.[].tag_name'); do
+            [ "$t" = "$keep" ] || gh release delete "$t" -R "${{ github.repository }}" --yes --cleanup-tag || true
+          done
+          for t in $(gh api "repos/${{ github.repository }}/tags" --paginate -q '.[].name' | grep '^build-'); do
+            [ "$t" = "$keep" ] || gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$t" || true
+          done
+
       - name: Keep the build log
         if: always()
         uses: actions/upload-artifact@v4
