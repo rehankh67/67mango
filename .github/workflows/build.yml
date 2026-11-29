@@ -63,7 +63,7 @@ jobs:
               "developerName": "rehankh67", "subtitle": "Handwritten notes with Claude",
               "localizedDescription": "Handwritten notes, PDFs and a Claude tutor for iPad.",
               "iconURL": f"https://raw.githubusercontent.com/{repo}/main/SuperiorNotes/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
-              "tintColor": "#3D8EEF",
+              "tintColor": "#1E7A5E",
               "versions": [{
                 "version": f"1.0.{n}", "buildVersion": n,
                 "date": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
