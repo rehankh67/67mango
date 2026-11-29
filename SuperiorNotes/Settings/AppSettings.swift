@@ -17,6 +17,7 @@ final class AppSettings: ObservableObject {
     @Published var showTutorMarks: Bool { didSet { d.set(showTutorMarks, forKey: "showTutorMarks") } }
 
     init() {
+        let d = UserDefaults.standard
         func b(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) == nil ? def : d.bool(forKey: k) }
         appearance = d.string(forKey: "appearance") ?? "dark"
         fingerDraws = b("fingerDraws", false)
