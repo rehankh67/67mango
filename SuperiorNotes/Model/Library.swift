@@ -180,12 +180,21 @@ final class Library: ObservableObject {
 
     // MARK: editing
     @discardableResult
+    /// Saves an open editor inside `id` and stops it writing to the old location.
+    private func openEditor(_ id: String) -> EditorController? {
+        guard let ed = UIState.shared.editor, ed.itemID == id || ed.itemID.hasPrefix(id + "/") else { return nil }
+        return ed
+    }
+    private func release(_ id: String) { openEditor(id)?.flush() }
+    private func retire(_ id: String) { openEditor(id)?.gone = true }
     func rename(_ id: String, to name: String) -> String? {
         guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        release(id)
         let ext: String? = it.type == .notebook || it.type == .pdf ? "snote" : it.type == .link ? "snlink" : nil
         let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
         do {
             try fm.moveItem(at: it.url, to: dest)
+            retire(id)
             let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
             if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
             if ext == "snote" { var nb = NotebookFile.load(dest); nb.named = true; NotebookFile.save(nb, at: dest) }
@@ -199,15 +208,18 @@ final class Library: ObservableObject {
         let target = dir(for: pid)
         if target.standardizedFileURL == it.url.deletingLastPathComponent().standardizedFileURL { return }
         if target.path.hasPrefix(it.url.path + "/") { return }
+        release(id)
         let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
         let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
-        try? fm.moveItem(at: it.url, to: dest)
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }
+        retire(id)
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
         remap(id, to: rel(dest)); scan()
     }
     func delete(_ id: String) {
         guard let it = items[id] else { return }
+        retire(id)
         try? fm.removeItem(at: it.url)
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         if it.url.pathExtension == "snote" { try? fm.removeItem(at: side) }

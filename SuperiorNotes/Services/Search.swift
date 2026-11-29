@@ -64,7 +64,7 @@ enum Search {
             func add(_ page: Int?, _ y: Double?, _ kind: String, _ s: String) {
                 out.append(SearchHit(doc: it.id, name: it.name, type: it.type.rawValue, page: page, y: y, kind: kind, snippet: snip(s, n), where: w))
             }
-            let pid = Dictionary(uniqueKeysWithValues: nb.pages.enumerated().map { ($1.id, $0) })
+            let pid = Dictionary(nb.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             for (k, p) in OCR.load(u) { for l in p.lines where l.text.lowercased().contains(n) { add(pid[k], l.box[1], "Handwriting", l.text) } }
             if let d = try? Data(contentsOf: u.appendingPathComponent("text.json")), let texts = try? JSONDecoder().decode([String].self, from: d) {
                 for (i, t) in texts.enumerated() where t.lowercased().contains(n) { add(nb.pages.firstIndex { $0.pdf == i } ?? i, nil, "PDF text", t) }

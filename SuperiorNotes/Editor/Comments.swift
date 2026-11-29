@@ -37,12 +37,12 @@ struct CommentPop: View {
                     Text("Comment").font(.system(size: 14, weight: .bold))
                     Text("\(cm.created.formatted(.dateTime.month(.abbreviated).day())) · p. \(cm.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
                     Spacer()
-                    Button { ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
-                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                    Button { c = nil; ed.cmDelete(id) } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle()) }.buttonStyle(.plain)
                 }
                 Seg(options: [("type", "Type"), ("write", "Write")], value: $mode)
                 if mode == "type" {
-                    TextEditor(text: Binding(get: { c?.text ?? "" }, set: { c?.text = $0; save() }))
+                    TextEditor(text: Binding(get: { c?.text ?? "" }, set: { c?.text = $0 }))   // saved when the popover closes
                         .font(.system(size: 14)).scrollContentBackground(.hidden).frame(height: 96)
                         .padding(6).background(pal.line, in: RoundedRectangle(cornerRadius: 12))
                 } else {
@@ -73,6 +73,11 @@ struct CommentPop: View {
             c = ed.nb.comments.first { $0.id == id }
             if let cm = c, !cm.ink.isEmpty, cm.text.isEmpty { mode = "write" }
         }
+        .onDisappear { save() }
+        .onChange(of: mode) { save() }
     }
-    func save() { if let cm = c { ed.cmUpdate(cm) } }
+    func save() {
+        guard let cm = c, let old = ed.nb.comments.first(where: { $0.id == cm.id }), old != cm else { return }
+        ed.cmUpdate(cm)
+    }
 }

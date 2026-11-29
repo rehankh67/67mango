@@ -23,6 +23,7 @@ enum Geo {
         let b = bb(s)
         if x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r { return false }
         let P = s.pts, n = P.count / 3, r2 = r * r
+        guard n > 0 else { return false }
         func seg(_ i: Int, _ j: Int) -> Bool {
             let ax = P[i * 3], ay = P[i * 3 + 1], dx = P[j * 3] - ax, dy = P[j * 3 + 1] - ay, L = dx * dx + dy * dy
             var t = L > 0 ? ((x - ax) * dx + (y - ay) * dy) / L : 0
@@ -57,7 +58,7 @@ enum Geo {
         var state: Bool? = nil
         func flush() {
             if run.count >= 6 {
-                var n = s; n.id = UID.make(); n.pts = run; n.closed = false; n.kind = nil; n.geo = nil; n.tl = nil; n.raw = nil; n.orig = nil
+                var n = s; n.id = UID.make(); n.pts = run; n.closed = false; n.kind = nil; n.geo = nil; n.tl = nil; n.raw = nil; n.orig = nil; n.cm = nil
                 if state == true { ins.append(n) } else { outs.append(n) }
             }
             run = []
@@ -75,6 +76,7 @@ enum Geo {
     }
 
     static func pip(_ poly: [Double], _ x: Double, _ y: Double) -> Bool {
+        guard poly.count >= 6 else { return false }
         var ins = false, i = 0, j = poly.count - 2
         while i < poly.count {
             let xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1]

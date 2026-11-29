@@ -64,6 +64,7 @@ struct ToolState: Codable, Equatable {
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
+        hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
 }
@@ -76,6 +77,14 @@ final class Settings: ObservableObject {
 
     init() {
         if let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode(ToolState.self, from: d) { t = s } else { t = ToolState() }
+        // write any pending change before the app is suspended
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveNow() }
+        }
+    }
+    func saveNow() {
+        saveWork?.cancel(); saveWork = nil
+        if let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: key) }
     }
     private var saveWork: DispatchWorkItem?
     private func save() {

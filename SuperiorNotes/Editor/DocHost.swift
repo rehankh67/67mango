@@ -395,11 +395,7 @@ struct FlyPanel: View {
     }
 
     func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double) -> some View {
-        VStack(spacing: 6) {
-            HStack { Text(label).font(.system(size: 14, weight: .semibold)); Spacer(); Text(step < 1 ? String(format: "%.1f", v.wrappedValue) : "\(Int(v.wrappedValue))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut) }
-            SafeSlider(value: v.wrappedValue, lo: r.lowerBound, hi: r.upperBound, step: step, done: { v.wrappedValue = $0 }).tint(pal.acc)
-        }
-        .padding(.bottom, 12)
+        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step).padding(.bottom, 12)
     }
 
     func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {
@@ -409,9 +405,14 @@ struct FlyPanel: View {
             }
             if add {
                 ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
-                    let hex = UIColor(c).hexString
-                    if set.t.tool == "hl" { if !set.t.chl.contains(hex) { set.t.chl.append(hex) }; set.t.hl.color = hex }
-                    else { if !set.t.cpen.contains(hex) { set.t.cpen.append(hex) }; set.t.pen.color = hex }
+                    // the wheel reports every colour it passes through: keep one custom swatch per pick, not dozens
+                    let hex = UIColor(c).hexString, hl = set.t.tool == "hl"
+                    var list = hl ? set.t.chl : set.t.cpen
+                    if let last = CustomColor.last, last.hl == hl, Date().timeIntervalSince(last.t) < 2, let k = list.firstIndex(of: last.hex) { list[k] = hex }
+                    else if !list.contains(hex) { list.append(hex) }
+                    if list.count > 24 { list.removeFirst(list.count - 24) }
+                    CustomColor.last = (hex, hl, Date())
+                    if hl { set.t.chl = list; set.t.hl.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
                 }), supportsOpacity: false).labelsHidden().frame(width: 29, height: 30)
             }
         }
@@ -487,21 +488,21 @@ struct FlyPanel: View {
                 ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
                         PencilPreset(p: p, on: p == t.pencil) { set.t.pencil = p }
-                        removeX { set.t.presets.pencil.remove(at: i) }
+                        removeX { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }
                     }
                 }
             case "hl":
                 ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
                         InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl) { set.t.hl = p }
-                        removeX { set.t.presets.hl.remove(at: i) }
+                        removeX { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }
                     }
                 }
             default:
                 ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
                         InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: p == t.pen) { set.t.pen = p }
-                        removeX { set.t.presets.pen.remove(at: i) }
+                        removeX { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }
                     }
                 }
             }
@@ -779,5 +780,26 @@ struct LinkView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+enum CustomColor { static var last: (hex: String, hl: Bool, t: Date)? }
+
+/// A tool-size slider: the thumb and number move smoothly; the setting is written once on release.
+struct ToolSlider: View {
+    let label: String
+    @Binding var value: Double
+    let lo: Double, hi: Double, step: Double
+    @Environment(\.pal) var pal
+    @State private var live: Double?
+    var body: some View {
+        let v = live ?? value
+        VStack(spacing: 6) {
+            HStack {
+                Text(label).font(.system(size: 14, weight: .semibold)); Spacer()
+                Text(step < 1 ? String(format: "%.1f", v) : "\(Int(v.isFinite ? v : 0))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
+            }
+            SafeSlider(value: value, lo: lo, hi: hi, step: step, live: { live = $0 }, done: { value = $0; live = nil }).tint(pal.acc)
+        }
     }
 }

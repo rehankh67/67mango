@@ -15,6 +15,7 @@ struct UndoOp {
     var label: String
     var t: Date
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
+    var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
 }
 
 struct ShapeSel: Equatable { var page: Int; var id: String }
@@ -42,7 +43,7 @@ final class EditorController: ObservableObject {
     @Published var textEditing: (page: Int, obj: PageObject)?
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
     @Published var aiScope: AIScope?
-    @Published var cmOpen: String?         // comment popover
+    @Published var cmOpen: String? { didSet { if cmOpen != oldValue { canvas?.refreshPins() } } }   // comment popover
     @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
@@ -84,13 +85,18 @@ final class EditorController: ObservableObject {
             self?.flush()
         }
     }
+    /// Set when the notebook was renamed, moved or deleted from the library: this editor must never write again
+    /// (saving would recreate the old folder — a ghost copy, or a deleted notebook coming back).
+    var gone = false
     func flush() {
         saveTask?.cancel()
+        guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
         NotebookFile.save(nb, at: pkg)
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
         flush()
+        guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
         let nb = self.nb, u = pkg, keep = t.keepPDF
         Task.detached(priority: .utility) {
             NotebookFile.writeThumb(nb, at: u)
@@ -109,8 +115,8 @@ final class EditorController: ObservableObject {
         changed()
     }
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
-    func pushStructural(_ before: [Page], _ label: String) {
-        undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before))
+    func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil) {
+        undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta))
         if undoS.count > 150 { undoS.removeFirst() }
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
@@ -119,8 +125,10 @@ final class EditorController: ObservableObject {
         guard let op = redo ? redoS.popLast() : undoS.popLast() else { return }
         var inv: UndoOp
         if let st = op.structural {
-            inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages)
+            inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
             nb.pages = st
+            if let m = op.meta { nb.index = m.0; nb.comments = m.1 }
+            shp = nil; cmOpen = nil; canvas?.refreshPins()
             canvas?.rebuild()
         } else {
             var back: [(Int, [Stroke], [PageObject])] = []
@@ -281,8 +289,8 @@ final class EditorController: ObservableObject {
         let f: (Double, Double) -> (Double, Double) = { (ox + ($0 - ox) * scale + dx, oy + ($1 - oy) * scale + dy) }
         let scaleW = t.wmode == "scale"
         var pg = nb.pages[i]
-        let ms = Dictionary(uniqueKeysWithValues: baseStrokes.map { ($0.id, Geo.xf($0, f, sc: scale, scaleWidth: scaleW)) })
-        let mo = Dictionary(uniqueKeysWithValues: baseObjs.map { ($0.id, Geo.xf($0, f, sc: scale)) })
+        let ms = Dictionary(baseStrokes.map { ($0.id, Geo.xf($0, f, sc: scale, scaleWidth: scaleW)) }, uniquingKeysWith: { a, _ in a })
+        let mo = Dictionary(baseObjs.map { ($0.id, Geo.xf($0, f, sc: scale)) }, uniquingKeysWith: { a, _ in a })
         pg.strokes = pg.strokes.map { ms[$0.id] ?? $0 }
         pg.images = pg.images.map { mo[$0.id] ?? $0 }
         nb.pages[i] = pg
@@ -294,6 +302,7 @@ final class EditorController: ObservableObject {
 
     func delSel() {
         guard let s = sel else { return }
+        guard !(s.strokes.isEmpty && s.objects.isEmpty) else { clearSel(); return }
         let before = snap(s.page)
         nb.pages[s.page].strokes.removeAll { s.strokes.contains($0.id) }
         nb.pages[s.page].images.removeAll { s.objects.contains($0.id) }
@@ -315,8 +324,9 @@ final class EditorController: ObservableObject {
     func cut() { copy(quiet: true); delSel(); UIState.shared.say("Cut") }
     func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
     func paste(_ c: ClipData? = nil, atView: Bool = true) {
-        guard let data = c ?? Self.clips.first else { return }
-        let i = sel?.page ?? cp
+        guard let data = c ?? Self.clips.first, !(data.ss.isEmpty && data.ims.isEmpty) else { return }
+        let i = min(sel?.page ?? cp, nb.pages.count - 1)
+        guard i >= 0 else { return }
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)
         var dx = 24.0, dy = 24.0
@@ -582,38 +592,48 @@ final class EditorController: ObservableObject {
         var p = Page()
         let at = (i ?? (nb.pages.count - 1)) + 1
         if let i, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
+        let meta = (nb.index, nb.comments)
         nb.pages.insert(p, at: min(at, nb.pages.count))
         for k in nb.index.indices where nb.index[k].page >= at { nb.index[k].page += 1 }
-        pushStructural(before, "Added page")
+        for k in nb.comments.indices where nb.comments[k].page >= at { nb.comments[k].page += 1 }
+        pushStructural(before, "Added page", meta: meta)
+        canvas?.refreshPins()
         lastAdd = Date()
         canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil) }
         UIState.shared.say("Page \(at + 1) added")
     }
     func dupPage(_ i: Int) {
-        let before = nb.pages
+        guard i < nb.pages.count else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments)
         var c = nb.pages[i]; c.id = UID.make()
         c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
         c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
         nb.pages.insert(c, at: i + 1)
         for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page += 1 }
-        pushStructural(before, "Duplicated page")
+        for k in nb.comments.indices where nb.comments[k].page > i { nb.comments[k].page += 1 }
+        pushStructural(before, "Duplicated page", meta: meta)
+        canvas?.refreshPins()
         canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: i + 1, y: nil) }
         UIState.shared.say("Page duplicated")
     }
     func deletePage(_ i: Int) {
         guard nb.pages.count > 1, i < nb.pages.count else { return }
-        let before = nb.pages
+        let before = nb.pages, meta = (nb.index, nb.comments)
         nb.pages.remove(at: i)
         nb.index.removeAll { $0.page == i }
         for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page -= 1 }
-        pushStructural(before, "Deleted page")
-        sel = nil
+        nb.comments.removeAll { $0.page == i }
+        for k in nb.comments.indices where nb.comments[k].page > i { nb.comments[k].page -= 1 }
+        pushStructural(before, "Deleted page", meta: meta)
+        sel = nil; shp = nil; cmOpen = nil
+        canvas?.refreshPins()
         canvas?.rebuild()
         UIState.shared.say("Page \(i + 1) deleted")
     }
     func setPaper(_ p: String, page: Int?) {
+        if let page, page >= nb.pages.count { return }
         if let page { nb.pages[page].paper = p == nb.paper ? nil : p }
         else { nb.paper = p; for k in nb.pages.indices where nb.pages[k].pdf == nil { nb.pages[k].paper = nil } }
         changed()
@@ -628,7 +648,7 @@ final class EditorController: ObservableObject {
 
     // MARK: objects
     func addImage(_ img: UIImage) {
-        guard let name = NotebookFile.storeImage(pkg, img) else { return }
+        guard img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
         let i = cp, H = nb.pages[i].height
         var w = min(Double(Ink.PW) * 0.6, Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
         if h > H * 0.6 { h = H * 0.6; w = h * Double(img.size.width / img.size.height) }
@@ -644,6 +664,9 @@ final class EditorController: ObservableObject {
         nb.pages[i].images.reversed().first { $0.kind == "text" && x >= $0.x - 4 && x <= $0.x + $0.w + 4 && y >= $0.y - 4 && y <= $0.y + $0.h + 4 }
     }
     func beginText(_ i: Int, x: Double, y: Double) {
+        // save whatever is being typed first, so it isn't written into the new box
+        canvas?.endTextEditing()
+        guard i < nb.pages.count else { return }
         if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
         let size = t.text.size
         let o = PageObject(kind: "text", x: x, y: y - size * 0.6, w: min(320, Double(Ink.PW) - x - 20), h: size * 1.3, text: "", size: size, color: t.text.color)
@@ -654,6 +677,7 @@ final class EditorController: ObservableObject {
         guard let te = textEditing else { return }
         let i = te.page, o = te.obj
         textEditing = nil
+        guard i < nb.pages.count else { return }
         let before = snap(i)
         let tr = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
         let exists = nb.pages[i].images.contains { $0.id == o.id }

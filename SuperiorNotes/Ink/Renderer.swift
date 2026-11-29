@@ -167,13 +167,23 @@ enum Graphite {
         return Double(t ^ (t >> 14)) / 4294967296
     }
 
-    static func build(_ s: Stroke) -> Built {
+    /// Paths for drawing, copied under the lock: tiles draw on several threads at once, and the shared
+    /// paths may be growing on another thread while a tile draws.
+    static func snapshot(_ s: Stroke) -> (core: CGPath, grain: CGPath, tilt: Double) {
         lock.lock(); defer { lock.unlock() }
+        let b = buildLocked(s)
+        return (b.core.copy() ?? CGMutablePath(), b.grain.copy() ?? CGMutablePath(), b.tn > 0 ? b.tsum / b.tn : 0)
+    }
+    static func build(_ s: Stroke) -> Built { lock.lock(); defer { lock.unlock() }; return buildLocked(s) }
+    private static func buildLocked(_ s: Stroke) -> Built {
         let P = s.pts, n = P.count / 3
         var c = cache[s.id]
-        if c == nil || c!.n > n { c = Built(UInt32(truncatingIfNeeded: s.seed ?? 7)); cache[s.id] = c }
+        if c == nil || c!.n > n {
+            if cache.count > 600 { for k in Array(cache.keys.prefix(300)) { cache[k] = nil } }   // keep memory bounded
+            c = Built(UInt32(truncatingIfNeeded: s.seed ?? 7)); cache[s.id] = c
+        }
         let b = c!
-        if b.n >= n { return b }
+        if n == 0 || b.n >= n { return b }
         let G = grades[s.grade ?? "HB"] ?? grades["HB"]!
         let blunt = s.tip == "blunt", step = max(0.22, s.w * 0.16), gk = blunt ? 1.5 : 2.1, tl = s.tl
         func emit(_ x: Double, _ y: Double, _ tx: Double, _ ty: Double, _ p: Double, _ alt: Double?) {
@@ -222,7 +232,7 @@ enum Graphite {
 
     static func draw(_ s: Stroke, ctx: CGContext) {
         let G = grades[s.grade ?? "HB"] ?? grades["HB"]!
-        let c = build(s), tilt = c.tn > 0 ? c.tsum / c.tn : 0, blunt = s.tip == "blunt"
+        let c = snapshot(s), tilt = c.tilt, blunt = s.tip == "blunt"
         let col = UIColor(hex: s.color.isEmpty ? G.c : s.color).cgColor
         ctx.saveGState()
         ctx.setStrokeColor(col); ctx.setLineCap(.round); ctx.setLineJoin(.round)

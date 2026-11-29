@@ -294,8 +294,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     // MARK: building and layout
+    /// Finishes typing (saves the text) before anything else changes.
+    func endTextEditing() { textView?.resignFirstResponder() }
     func rebuild() {
         guard let c = ctrl else { return }
+        // anything in progress refers to page numbers that are about to change
+        endTextEditing()
+        holdT?.cancel(); forceT?.cancel()
+        cur = nil; fingerLasso = nil; loopCand = nil; snapped = nil
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
         c.shp = nil
         pages.forEach { $0.removeFromSuperview() }
@@ -480,7 +486,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func selHit(_ t: UITouch) -> (Bool, Bool)? {
-        guard let c = ctrl, let s = c.sel, s.page < pages.count else { return nil }
+        guard let c = ctrl, let s = c.sel, s.page < pages.count, !(s.strokes.isEmpty && s.objects.isEmpty) else { return nil }
         let pv = pages[s.page], k = pv.bounds.width / Ink.PW
         let p = t.location(in: pv)
         let x = p.x / k, y = p.y / k, pad = 14 / k
@@ -513,6 +519,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if touch.view is PinButton { return false }
+        // touches inside the text being typed belong to the text view
+        var v = touch.view; while let x = v { if x is UITextView { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
         return touch.type != .pencil
     }
@@ -608,8 +616,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         return true
     }
 
+    func pageOK(_ cu: Cur) -> Bool {
+        switch cu {
+        case .ink(let i, _), .erase(let i), .lasso(let i, _), .handle(let i, _, _, _, _): return i < pages.count
+        case .move(let b, _, _, _, _): return b.page < pages.count
+        }
+    }
     func inkMoved(_ t: UITouch, _ e: UIEvent) {
-        guard let c = ctrl, let cu = cur else { return }
+        guard let c = ctrl, let cu = cur, pageOK(cu) else { return }
         let all = e.coalescedTouches(for: t) ?? [t]
         switch cu {
         case .ink(let i, var s) where snapped != nil:
@@ -686,6 +700,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, let cu = cur else { return }
         cur = nil
+        guard pageOK(cu) else { snapped = nil; return }
         let wasSnapped = snapped
         snapped = nil
         switch cu {
@@ -759,6 +774,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
         UIState.shared.editor?.fly = nil
+        if c.cmOpen != nil { c.cmOpen = nil; return }   // the popover saves itself as it closes
         if c.sel != nil { c.clearSel(); return }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
@@ -820,12 +836,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             fingerLasso = (i, [Double(p.x), Double(p.y)])
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .changed:
-            guard var fl = fingerLasso else { return }
+            guard var fl = fingerLasso, fl.0 < pages.count else { return }
             let p = pagePoint(fl.0, pt); fl.1 += [Double(p.x), Double(p.y)]; fingerLasso = fl
             pages[fl.0].live.lasso = fl.1; pages[fl.0].live.setNeedsDisplay()
         default:
             isScrollEnabled = true
-            if let fl = fingerLasso { pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay(); if g.state == .ended { c.finishLasso(fl.1, page: fl.0) } }
+            if let fl = fingerLasso, fl.0 < pages.count { pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay(); if g.state == .ended { c.finishLasso(fl.1, page: fl.0) } }
             fingerLasso = nil
         }
     }
@@ -868,7 +884,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     // MARK: typed text
     func editText(_ i: Int, _ o: PageObject) {
-        textView?.resignFirstResponder()
+        guard i < pages.count else { return }
         let pv = pages[i], k = pv.bounds.width / Ink.PW
         let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(60, o.w * k), height: max(o.h, (o.size ?? 18) * 1.4) * k))
         tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.06)
