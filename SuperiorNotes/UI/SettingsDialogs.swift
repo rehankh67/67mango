@@ -1,20 +1,14 @@
 import SwiftUI
 
+/// An on/off setting: a native iOS switch.
 struct Check: View {
     let label: String
     @Binding var on: Bool
     @Environment(\.pal) var pal
     var body: some View {
-        Button { on.toggle() } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 20)).foregroundStyle(on ? pal.acc : pal.mut)
-                Text(label).font(.system(size: 15)).multilineTextAlignment(.leading).foregroundStyle(pal.ink)
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 10)
+        Toggle(isOn: $on) { Text(label).font(.system(size: 15)).foregroundStyle(pal.ink) }
+            .toggleStyle(.switch).tint(pal.acc)
+            .frame(minHeight: 36)
     }
 }
 
@@ -50,7 +44,7 @@ struct RulesEditor: View {
     @Environment(\.pal) var pal
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Check(label: "Highlighting with these colours adds an index entry", on: $on)
+            Check(label: "Smart highlighter", on: $on)
             ForEach(rules.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 6) {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -87,18 +81,18 @@ struct SettingsDialog: View {
                 Field(label: "Tabs bar") { Seg(options: [("top", "Top"), ("bottom", "Bottom")], value: $set.t.tabsPos) }
                 Field(label: "Tool bar") { Seg(options: [("left", "Left"), ("right", "Right"), ("top", "Top"), ("bottom", "Bottom")], value: $set.t.railPos) }
                 H3(s: "Shapes")
-                Check(label: "Snap shapes to the paper grid, or to a graph’s ticks", on: $set.t.gridsnap)
-                Check(label: "Show the edit handles as soon as a shape snaps", on: $set.t.autoHandles)
-                Check(label: "Open the equation panel automatically for graphs and curves", on: $set.t.eqAuto)
-                Check(label: "Also snap to other shapes (triangles, polygons, zig-zags)", on: $set.t.xshapes)
+                Check(label: "Snap to grid", on: $set.t.gridsnap)
+                Check(label: "Show handles on snap", on: $set.t.autoHandles)
+                Check(label: "Auto-open graph panel", on: $set.t.eqAuto)
+                Check(label: "Extra shapes", on: $set.t.xshapes)
                 H3(s: "Highlighter index rules")
                 RulesEditor(rules: $set.t.smart, on: $set.t.smartOn)
                 H3(s: "Comments")
-                Check(label: "Show comment markers in the page margin", on: $set.t.showComments)
+                Check(label: "Comment markers", on: $set.t.showComments)
                 H3(s: "Apple Pencil")
-                Check(label: "Circle something, then tap inside to select it", on: $set.t.loopSel)
-                Check(label: "Scribble over writing to erase it", on: $set.t.scribble)
-                Check(label: "Hold at the end of a stroke to snap it to a shape", on: $set.t.holdShape)
+                Check(label: "Circle to select", on: $set.t.loopSel)
+                Check(label: "Scribble to erase", on: $set.t.scribble)
+                Check(label: "Hold to snap shapes", on: $set.t.holdShape)
                 H3(s: "Finger gestures")
                 VStack(spacing: 8) {
                     PickRow(label: "One finger on the page", options: [("scroll", "Scrolls"), ("draw", "Draws (scroll with two)")], value: $set.t.g.finger)
@@ -110,10 +104,10 @@ struct SettingsDialog: View {
                 }
                 .padding(.top, 6)
                 H3(s: "Handwriting")
-                Check(label: "Index handwriting on this device for search (free)", on: $set.t.localOcr)
-                Check(label: "Let Claude name untitled notebooks automatically", on: $set.t.autoName)
+                Check(label: "Handwriting search", on: $set.t.localOcr)
+                Check(label: "Auto-name notebooks", on: $set.t.autoName)
                 H3(s: "Files")
-                Check(label: "Keep a PDF copy next to each notebook in Files", on: $set.t.keepPDF)
+                Check(label: "PDF copy in Files", on: $set.t.keepPDF)
                 H3(s: "Claude")
                 Field(label: "API key") {
                     SecureField("sk-ant-…", text: $key).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -156,7 +150,7 @@ struct NotebookSettingsDialog: View {
                 }
                 .padding(.top, 14)
                 H3(s: "Highlighter index rules for this notebook")
-                Check(label: "Use different rules from the global settings", on: $ov)
+                Check(label: "Custom rules", on: $ov)
                 if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
                 HStack(spacing: 10) {
                     Button { ui.modal = .settings } label: { Label("Global settings", systemImage: "gearshape") }.buttonStyle(PillButton(small: true))
