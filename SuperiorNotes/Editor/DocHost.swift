@@ -104,7 +104,7 @@ struct Rail: View {
     @State private var picking = false
     @State private var photo: PhotosPickerItem?
 
-    var t: ToolState { set.t }
+    var t: ToolState { self.set.t }
     var inkTool: Bool { ["pen", "hl", "pencil"].contains(t.tool) }
 
     var body: some View {

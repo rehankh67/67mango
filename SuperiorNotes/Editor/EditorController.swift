@@ -54,7 +54,7 @@ final class EditorController: ObservableObject {
     }
 
     var set: Settings { Settings.shared }
-    var t: ToolState { set.t }
+    var t: ToolState { self.set.t }
     var isPDF: Bool { nb.isPDF }
 
     // MARK: saving
