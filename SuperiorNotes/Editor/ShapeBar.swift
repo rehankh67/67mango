@@ -81,33 +81,38 @@ struct MathRow<C: View>: View {
         }
     }
 }
-/// A slider row: label and value above, full-width slider below.
-struct MathSlider: View {
+/// A − / + row (hold to repeat). Steps through round numbers; never leaves lo…hi.
+struct MathStep: View {
     let label: String
     let value: Double
-    let lo: Double, hi: Double
-    var step: Double? = nil
-    var digits = 2
+    var step: Double = 1
+    var lo: Double = -1e6, hi: Double = 1e6
+    var unit = ""
     var divider = true
-    let live: (Double) -> Void
-    let done: (Double) -> Void
+    let set: (Double) -> Void
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                HStack {
-                    Text(label).font(.body)
-                    Spacer()
-                    Text(MathSlider.fmt(value, digits)).font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                SafeSlider(value: value.isFinite ? value : lo, lo: lo, hi: hi, step: step, live: live, done: done).frame(height: 30)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            if divider { Divider().padding(.leading, 14) }
+        let v = value.isFinite ? value : 0
+        MathRow(label: label, divider: divider) {
+            Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit()).foregroundStyle(.secondary)
+            Stepper("", onIncrement: { go(v, +1) }, onDecrement: { go(v, -1) }).labelsHidden().fixedSize()
         }
     }
-    static func fmt(_ v: Double, _ d: Int) -> String {
+    func go(_ v: Double, _ dir: Double) {
+        guard step > 0, step.isFinite else { return }
+        // snap onto the step grid first, so 0.37 + 0.1 lands on 0.4
+        let n = ((v / step).rounded(dir > 0 ? .down : .up) + dir) * step
+        let r = (n / step).rounded() * step
+        set(min(max(r, lo), hi))
+    }
+    /// A round step about 1/40 of a span: 0.01, 0.02, 0.05, 0.1 …
+    static func nice(_ span: Double) -> Double {
+        guard span.isFinite, span > 0 else { return 1 }
+        let raw = span / 40, e = pow(10, floor(log10(raw))), m = raw / e
+        return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e
+    }
+    static func fmt(_ v: Double, _ step: Double) -> String {
         guard v.isFinite else { return "–" }
-        if v == v.rounded() && abs(v) < 1e9 { return String(Int(v)) }
+        let d = step >= 1 ? 0 : min(4, Int(ceil(-log10(step))))
         return String(format: "%.\(d)f", v)
     }
 }
@@ -161,15 +166,12 @@ struct AxisPanel: View {
             }
             MathGroup {
                 if polar {
-                    MathSlider(label: "Radius", value: abs(g.xmax ?? 5), lo: 1, hi: max(50, abs(g.xmax ?? 5)), step: 1,
-                               live: { v in if base == nil { base = geo }; edit(false) { $0.polarR(v) } }, done: { v in edit(true) { $0.polarR(v) }; base = nil })
+                    MathStep(label: "Radius", value: abs(g.xmax ?? 5), step: 1, lo: 1, hi: 500) { v in edit(true) { $0.polarR(v) } }
                     stepRow("Ring spacing", g.xstep ?? 1, Self.steps) { v in edit(true) { $0.xstep = v; $0.ystep = v } }
                     stepRow("Angle spacing", g.tstep ?? 30, Self.angleSteps, unit: "°", divider: false) { v in edit(true) { $0.tstep = v } }
                 } else {
-                    MathSlider(label: "x up to", value: g.xmax ?? 10, lo: 1, hi: max(50, g.xmax ?? 10), step: 1,
-                               live: { v in if base == nil { base = geo }; edit(false) { $0.setX(v) } }, done: { v in edit(true) { $0.setX(v) }; base = nil })
-                    MathSlider(label: "y up to", value: g.ymax ?? 10, lo: 1, hi: max(50, g.ymax ?? 10), step: 1,
-                               live: { v in if base == nil { base = geo }; edit(false) { $0.setY(v) } }, done: { v in edit(true) { $0.setY(v) }; base = nil })
+                    MathStep(label: "x up to", value: g.xmax ?? 10, step: 1, lo: 1, hi: 500) { v in edit(true) { $0.setX(v) } }
+                    MathStep(label: "y up to", value: g.ymax ?? 10, step: 1, lo: 1, hi: 500) { v in edit(true) { $0.setY(v) } }
                     stepRow("x tick every", g.xstep ?? 1, Self.steps) { v in edit(true) { $0.xstep = v } }
                     stepRow("y tick every", g.ystep ?? 1, Self.steps, divider: false) { v in edit(true) { $0.ystep = v } }
                 }
@@ -216,6 +218,16 @@ struct AxisPanel: View {
         if g.polar == true { let b = Shapes.polarBox(o, abs(g.xmax!)); g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye }
         else { let m = Shapes.AxMap(g: o); g.ox = m.X(g.xmin!); g.xe = m.X(g.xmax!); g.oy = m.Y(g.ymin!); g.ye = m.Y(g.ymax!) }
         guard [g.ox!, g.xe!, g.oy!, g.ye!].allSatisfy({ $0.isFinite && abs($0) < 20000 }) else { return }
+        // keep the whole graph on the page: shrink it (same proportions) and slide it back in if it would spill off
+        if g.polar != true, let sh = ed.shp, sh.page < ed.nb.pages.count {
+            let PW = Double(Ink.PW), PH = ed.nb.pages[sh.page].height, pad = 24.0
+            let x0 = min(g.ox!, g.xe!), x1 = max(g.ox!, g.xe!), y0 = min(g.oy!, g.ye!), y1 = max(g.oy!, g.ye!)
+            let f = min(1, (PW - 2 * pad) / max(x1 - x0, 1), (PH - 2 * pad) / max(y1 - y0, 1))
+            let nx0 = min(max(x0, pad), PW - pad - (x1 - x0) * f), ny0 = min(max(y0, pad), PH - pad - (y1 - y0) * f)
+            func X(_ v: Double) -> Double { nx0 + (v - x0) * f }
+            func Y(_ v: Double) -> Double { ny0 + (v - y0) * f }
+            if f < 1 || x0 < pad || y0 < pad || x1 > PW - pad || y1 > PH - pad { g.ox = X(g.ox!); g.xe = X(g.xe!); g.oy = Y(g.oy!); g.ye = Y(g.ye!) }
+        }
         ed.applyShape(Shapes.withGeo(s, g), commit: commit, label: "Axes edited")
     }
 
@@ -278,8 +290,8 @@ struct CurvePanel: View {
                 MathGroup {
                     ForEach(Array(ps.enumerated()), id: \.offset) { n, p in
                         let (k, l, mn, mx) = p, v = value(g, k)
-                        MathSlider(label: l, value: v, lo: min(mn, v), hi: max(mx, v, mn + 0.01), step: k == "b" ? 1 : nil, digits: 2, divider: n < ps.count - 1,
-                                   live: { set(k, k == "b" ? $0.rounded() : $0, commit: false) }, done: { set(k, k == "b" ? $0.rounded() : $0, commit: true) })
+                        MathStep(label: l, value: v, step: k == "b" ? 1 : MathStep.nice(mx - mn), lo: k == "b" ? 1 : 0, hi: k == "b" ? 24 : max(mx * 4, 1),
+                                 divider: n < ps.count - 1) { set(k, $0, commit: true) }
                     }
                 }
             }
@@ -354,8 +366,8 @@ struct CurvePanel: View {
                 MathGroup {
                     ForEach(Array(ps.enumerated()), id: \.offset) { n, p in
                         let (k, l, mn, mx) = p, v = value(g, k)
-                        MathSlider(label: l, value: v, lo: min(mn, v), hi: max(mx, v, mn + 0.01), divider: n < ps.count - 1,
-                                   live: { set(k, $0, commit: false) }, done: { set(k, $0, commit: true) })
+                        MathStep(label: l, value: v, step: MathStep.nice(mx - mn), lo: mn - (mx - mn) * 4, hi: mx + (mx - mn) * 4,
+                                 divider: n < ps.count - 1) { set(k, $0, commit: true) }
                     }
                 }
             }

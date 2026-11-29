@@ -20,7 +20,7 @@ struct DocHost: View {
     /// The editor the rail works on: the side last touched (split view), otherwise this one.
     var railTarget: EditorController {
         let _ = ui.focusTick
-        if lib.split != nil, let e = ui.editor, e !== ed, !e.gone, ui.editors.contains(e) { return e }
+        if lib.split != nil || ui.peek, let e = ui.editor, e !== ed, !e.gone, ui.editors.contains(e) { return e }
         return ed
     }
 
@@ -39,10 +39,11 @@ struct DocHost: View {
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
-                if let id = ed.cmOpen, let p = ed.cmPins.first(where: { $0.id == id }) {
-                    CommentPop(ed: ed, id: id).id(id).fixedSize()
-                        .alignmentGuide(.leading) { _ in -max(10, min(p.pt.x - 320, geo.size.width - 310)) }
-                        .alignmentGuide(.top) { _ in -max(10, min(p.pt.y - 20, geo.size.height - 330)) }
+                // open comments: cards down the margin beside their markers, never on top of each other
+                ForEach(marginCards(geo.size), id: \.id) { m in
+                    CommentPop(ed: ed, id: m.id).id(m.id).fixedSize()
+                        .alignmentGuide(.leading) { _ in -m.x }
+                        .alignmentGuide(.top) { _ in -m.y }
                 }
                 if let r = ed.selRect, ed.sel != nil {
                     if let id = ed.cropping, let o = ed.selPicture, o.id == id {
@@ -77,6 +78,21 @@ struct DocHost: View {
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.flush() }
+    }
+
+    struct Card { let id: String; let x: CGFloat; let y: CGFloat }
+    /// Where each open comment card goes: right of the page if there's room, else along the right edge; stacked by marker height.
+    func marginCards(_ size: CGSize) -> [Card] {
+        let pins = ed.cmPins.filter { ed.cmOpens.contains($0.id) }.sorted { $0.pt.y < $1.pt.y }
+        let w: CGFloat = 300, h: CGFloat = 236, gap: CGFloat = 10
+        var out: [Card] = [], bottom: CGFloat = -1e9
+        for p in pins {
+            let room = size.width - (p.pt.x + 28)
+            let x = room >= w + 12 ? p.pt.x + 28 : max(10, min(p.pt.x - w - 14, size.width - w - 12))
+            let y = max(p.pt.y - 22, bottom + gap)
+            out.append(Card(id: p.id, x: x, y: y)); bottom = y + h
+        }
+        return out
     }
 
     var pill: some View {
@@ -483,106 +499,113 @@ struct FlyPanel: View {
 
     @ViewBuilder var toolFly: some View {
         let t = set.t
-        VStack(alignment: .leading, spacing: 12) {
+        switch t.tool {
+        case "pencil":
+            h4("Graphite", first: true)
+            HStack(spacing: 2) {
+                ForEach(Graphite.order, id: \.self) { g in
+                    Button { set.t.pencil.grade = g } label: {
+                        Text(g).font(.system(size: 13, weight: .bold)).frame(maxWidth: .infinity).frame(height: 34)
+                            .background(t.pencil.grade == g ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }
+            .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
+            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2)
+            Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
+            presetsEditor
+        case "pen", "hl":
+            let hl = t.tool == "hl"
+            h4("Colour", first: true)
+            colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
+            if hl {
+                slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
+                Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
+                Button { set.t.hl.cm = set.t.hl.cm == true ? nil : true } label: {
+                    Label("Comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 11).frame(height: 30)
+                        .foregroundStyle(t.hl.cm == true ? .white : pal.ink)
+                        .background(t.hl.cm == true ? pal.acc : pal.field, in: Capsule())
+                }.buttonStyle(.plain).padding(.bottom, 12)
+            } else {
+                slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
+                HStack(spacing: 2) {
+                    ForEach(["solid", "dash", "dot"], id: \.self) { d in
+                        Button { set.t.pen.dash = d } label: {
+                            DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
+                                .background(t.pen.dash == d ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
+            }
+            presetsEditor
+        case "text":
+            h4("Font", first: true)
+            Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }
+                .pickerStyle(.menu).padding(.bottom, 8)
+            h4("Colour")
+            colorGrid(Ink.penColors + t.cpen, t.text.color, add: false) { set.t.text.color = $0 }
+            slider("Size", $set.t.text.size, 8...72, 1)
+            Toggle("Snap to grid", isOn: $set.t.text.grid).padding(.bottom, 12)
+        case "eraser":
+            h4("Eraser", first: true)
+            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
+            slider("Size", $set.t.er.r, 3...60, 1)
+        case "lasso":
+            h4("Select", first: true)
+            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
+            h4("When resizing")
+            Seg(options: [("keep", "Keep line width"), ("scale", "Scale line width")], value: $set.t.wmode).padding(.bottom, 12)
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder var presetsEditor: some View {
+        let t = set.t
+        h4("Presets")
+        FlowRow {
             switch t.tool {
             case "pencil":
-                MathGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Lead").font(.subheadline).foregroundStyle(.secondary)
-                        Picker("Lead", selection: $set.t.pencil.grade) { ForEach(Graphite.order, id: \.self) { Text($0).tag($0) } }.pickerStyle(.segmented)
-                    }.padding(14)
-                }
-                MathGroup {
-                    ToolSlider(label: "Size", value: $set.t.pencil.w, lo: 0.6, hi: 6, step: 0.1, curve: 2).padding(14)
-                    Divider().padding(.leading, 14)
-                    Picker("Tip", selection: $set.t.pencil.tip) { Text("Sharp").tag("sharp"); Text("Blunt").tag("blunt") }.pickerStyle(.segmented).padding(14)
-                }
-            case "pen", "hl":
-                let hl = t.tool == "hl"
-                MathGroup { colors(hl).padding(12) }
-                MathGroup {
-                    if hl {
-                        ToolSlider(label: "Size", value: $set.t.hl.w, lo: 6, hi: 48, step: 1, curve: 1.6).padding(14)
-                        Divider().padding(.leading, 14)
-                        Picker("Tip", selection: $set.t.hl.cap) { Text("Round").tag("round"); Text("Flat").tag("flat") }.pickerStyle(.segmented).padding(14)
-                    } else {
-                        ToolSlider(label: "Size", value: $set.t.pen.w, lo: 0.6, hi: 16, step: 0.1, curve: 2.2).padding(14)
-                        Divider().padding(.leading, 14)
-                        Picker("Line", selection: $set.t.pen.dash) { Text("Solid").tag("solid"); Text("Dashed").tag("dash"); Text("Dotted").tag("dot") }
-                            .pickerStyle(.segmented).padding(14)
+                ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        PencilPreset(p: p, on: p == t.pencil) { set.t.pencil = p }
+                        removeX { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }
                     }
                 }
-                if hl {
-                    MathGroup {
-                        MathRow(label: "Makes a comment", divider: false) {
-                            Toggle("", isOn: Binding(get: { set.t.hl.cm == true }, set: { set.t.hl.cm = $0 ? true : nil })).labelsHidden()
-                        }
+            case "hl":
+                ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl) { set.t.hl = p }
+                        removeX { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }
                     }
                 }
-            case "text":
-                MathGroup {
-                    MathRow(label: "Font") {
-                        Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }.pickerStyle(.menu).labelsHidden()
-                    }
-                    ToolSlider(label: "Size", value: $set.t.text.size, lo: 8, hi: 72, step: 1).padding(14)
-                    Divider().padding(.leading, 14)
-                    MathRow(label: "Snap to grid", divider: false) { Toggle("", isOn: $set.t.text.grid).labelsHidden() }
-                }
-                MathGroup { swatchRow(Ink.quick + t.cpen.suffix(4), t.text.color, wheel: false) { set.t.text.color = $0 }.padding(12) }
-            case "eraser":
-                MathGroup {
-                    Picker("Erase", selection: $set.t.er.mode) { Text("Whole stroke").tag("stroke"); Text("Precise").tag("precision") }.pickerStyle(.segmented).padding(14)
-                    Divider().padding(.leading, 14)
-                    ToolSlider(label: "Size", value: $set.t.er.r, lo: 3, hi: 60, step: 1).padding(14)
-                }
-            case "lasso":
-                MathGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Select").font(.subheadline).foregroundStyle(.secondary)
-                        Picker("Select", selection: $set.t.sel) { Text("Whole strokes").tag("stroke"); Text("Precise").tag("precision") }.pickerStyle(.segmented)
-                    }.padding(14)
-                    Divider().padding(.leading, 14)
-                    MathRow(label: "Scale line width", divider: false) {
-                        Toggle("", isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })).labelsHidden()
+            default:
+                ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: -6) {
+                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: p == t.pen) { set.t.pen = p }
+                        removeX { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }
                     }
                 }
-            default: EmptyView()
             }
         }
+        .padding(.bottom, 10)
+        let exists = t.tool == "pencil" ? t.presets.pencil.contains(t.pencil) : t.tool == "hl" ? t.presets.hl.contains(t.hl) : t.presets.pen.contains(t.pen)
+        Button {
+            switch t.tool {
+            case "pencil": set.t.presets.pencil.append(t.pencil); if set.t.presets.pencil.count > 8 { set.t.presets.pencil.removeFirst() }
+            case "hl": set.t.presets.hl.append(t.hl); if set.t.presets.hl.count > 8 { set.t.presets.hl.removeFirst() }
+            default: set.t.presets.pen.append(t.pen); if set.t.presets.pen.count > 8 { set.t.presets.pen.removeFirst() }
+            }
+            UIState.shared.say("Preset saved")
+        } label: { Label("Save as preset", systemImage: "plus").frame(maxWidth: .infinity) }
+        .buttonStyle(.glass).controlSize(.regular)
+        .disabled(exists).opacity(exists ? 0.45 : 1)
     }
 
-    /// Colours: one row of big swatches (one tap), plus Apple's colour picker for anything else.
-    func colors(_ hl: Bool) -> some View {
-        let t = set.t
-        let base = hl ? Ink.hlQuick : Ink.quick
-        let custom = (hl ? t.chl : t.cpen).filter { !base.contains($0) }.suffix(hl ? 5 : 4)
-        return swatchRow(base + custom, hl ? t.hl.color : t.pen.color, wheel: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
+    func removeX(_ a: @escaping () -> Void) -> some View {
+        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
     }
-    func swatchRow(_ cols: [String], _ sel: String, wheel: Bool, pick: @escaping (String) -> Void) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 8) {
-            ForEach(Array(cols.enumerated()), id: \.offset) { _, c in
-                Button { pick(c) } label: {
-                    Circle().fill(Color(hex: c)).frame(width: 32, height: 32)
-                        .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
-                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 3).padding(-4).opacity(c.lowercased() == sel.lowercased() ? 1 : 0))
-                        .frame(width: 40, height: 40).contentShape(Circle())
-                }.buttonStyle(.plain)
-            }
-            if wheel {
-                ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
-                    // the wheel reports every colour it passes through: keep one custom swatch per pick
-                    let hex = UIColor(c).hexString, hl = set.t.tool == "hl"
-                    var list = hl ? set.t.chl : set.t.cpen
-                    if let last = CustomColor.last, last.hl == hl, Date().timeIntervalSince(last.t) < 2, let k = list.firstIndex(of: last.hex) { list[k] = hex }
-                    else if !list.contains(hex) { list.append(hex) }
-                    if list.count > 24 { list.removeFirst(list.count - 24) }
-                    CustomColor.last = (hex, hl, Date())
-                    if hl { set.t.chl = list; set.t.hl.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
-                }), supportsOpacity: false).labelsHidden().scaleEffect(1.25).frame(width: 40, height: 40)
-            }
-        }
-    }
-
 }
 
 struct DashSample: View {
@@ -924,7 +947,7 @@ struct FlyPopover: ViewModifier {
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
         ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
-                .frame(width: ed.fly == "tool" ? 320 : 330)
+                .frame(width: ed.fly == "tool" ? 290 : 330)
                 .frame(maxHeight: 660)
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)

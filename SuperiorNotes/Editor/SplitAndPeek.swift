@@ -141,7 +141,12 @@ struct PeekLayer: View {
                     }
                     Group {
                         switch src {
-                        case .doc(let id): if let it = lib.items[id] { RefView(item: it, compact: true).id(id) }
+                        case .doc(let id):
+                            if let it = lib.items[id] {
+                                // a notebook already open on screen is shown read-only (one editor per notebook); anything else is editable
+                                if id == activeID || id == lib.split || it.type == .link { RefView(item: it, compact: true).id(id) }
+                                else { DocHost(item: it, showsRail: false).id("P:" + id).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+                            }
                         case .file(let u): FileRef(url: u).id(u)
                         case .web(let u): WebRef(url: u).id(u).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         case nil:

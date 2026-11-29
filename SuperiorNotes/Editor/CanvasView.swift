@@ -476,7 +476,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
         refreshSel()
         if c.shp != nil { refreshShape() }
-        if c.cmOpen != nil { refreshPins() }
+        if !c.cmOpens.isEmpty { refreshPins() }
         if textView != nil { refreshTextRect() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
@@ -851,7 +851,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
-        if c.cmOpen != nil { c.cmOpen = nil; return }   // the popover saves itself as it closes
         if c.sel != nil { c.clearSel(); return }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
@@ -867,13 +866,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for (i, pv) in pages.enumerated() {
             let k = pv.bounds.width / Ink.PW
             var lastY: CGFloat = -99, list: [(String, CGFloat, String, Bool)] = []
-            if pv.onPin == nil { pv.onPin = { [weak self] id in guard let c = self?.ctrl else { return }; c.cmOpen = c.cmOpen == id ? nil : id; self?.refreshPins() } }   // tapping a marker again closes it
+            if pv.onPin == nil { pv.onPin = { [weak self] id in guard let c = self?.ctrl else { return }; c.cmToggle(id); self?.refreshPins() } }   // tapping a marker again closes it
             if show {
                 for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
                     let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30 / max(zoomScale, 0.01)); lastY = y
                     list.append((cm.id, y, cm.color, !cm.ink.isEmpty))
                     // only the open comment's anchor is needed by the popover
-                    if cm.id == c.cmOpen {
+                    if c.cmOpens.contains(cm.id) {
                         let p = pv.convert(CGPoint(x: pv.bounds.width - 21, y: y + 14), to: self)
                         out.append(CmPin(id: cm.id, pt: CGPoint(x: p.x - contentOffset.x, y: p.y - contentOffset.y), color: cm.color, ink: !cm.ink.isEmpty))
                     }

@@ -98,6 +98,7 @@ struct GroupCluster: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var importing = false
+    @State private var adding = false
 
     var body: some View {
         let gc = Color(hex: lib.groupColor(group))
@@ -122,10 +123,11 @@ struct GroupCluster: View {
             .contextMenu { groupMenu }
             ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split) }
             if !col {
-                Menu { groupMenu } label: {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(gc.mix(with: .white, by: 0.28)).frame(width: 30, height: 30)
+                Button { adding = true } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(gc.mix(with: .white, by: 0.28)).frame(width: 30, height: 30).contentShape(Rectangle())
                 }
-                .menuStyle(.button).buttonStyle(.plain)
+                .buttonStyle(.plain)
+                .confirmationDialog(group.name, isPresented: $adding) { groupMenu }
             }
         }
         .padding(2)

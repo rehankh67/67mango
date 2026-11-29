@@ -147,7 +147,14 @@ final class LogicTests: XCTestCase {
         let cv = line(cp)
         let r = Shapes.recognize(cv.pts, force: true, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: false)!
         let plot = ed.shapeFrom(cv, r.0, r.1, page: 0); ed.commit(plot, page: 0)
-        func render() { _ = PageRenderer.image(page: ed.nb.pages[0], nb: ed.nb, pkg: ed.pkg, width: 400) }
+        // a real canvas, so the on-screen paths (live layer, tiles, handles) run too
+        let canvas = CanvasView(ctrl: ed); canvas.frame = CGRect(x: 0, y: 0, width: 1180, height: 820)
+        ed.canvas = canvas; canvas.rebuild(); canvas.layoutIfNeeded()
+        func render() {
+            _ = PageRenderer.image(page: ed.nb.pages[0], nb: ed.nb, pkg: ed.pkg, width: 400)
+            canvas.refreshShape(); canvas.refreshSel(); canvas.layoutIfNeeded()
+            for v in canvas.subviews { v.layer.displayIfNeeded() }
+        }
         let vals: [Double] = [1, 2, 5, 10, 33.3, 50, 1000, 0.5, 0, -3, 1e9, .infinity, .nan]
         let ap = AxisPanel(ed: ed)
         for q in ["1", "top", "right", "4", "polar", "1", "4", "polar", "top"] {
@@ -161,6 +168,12 @@ final class LogicTests: XCTestCase {
                 }
             }
             for st in AxisPanel.steps + [0.001] { ap.edit(true) { $0.xstep = st; $0.ystep = st } }
+            for n in 1...120 { ap.edit(true) { $0.setX(Double(n * 4)) }; ap.edit(true) { $0.setY(Double(n * 4)) } }
+            for n in stride(from: 120, through: 1, by: -1) { ap.edit(true) { $0.setX(Double(n)) } }
+            render()
+            if let a = ed.nb.pages[0].strokes.first(where: { $0.kind == "axes" })?.geo, a.polar != true, let ox = a.ox, let xe = a.xe {
+                XCTAssertLessThanOrEqual(max(ox, xe), Double(Ink.PW) + 1, "graph stays on the page")
+            }
             ap.edit(true) { $0.arrows = true; $0.labels = true; $0.angles = false; $0.pia = true }; render()
             // the curve on these axes
             guard let pl = ed.nb.pages[0].strokes.first(where: { $0.kind == "plot" }) else { continue }
@@ -169,7 +182,10 @@ final class LogicTests: XCTestCase {
             let A = cpn.axes ?? ShapeGeo(xmin: 0, xmax: 10, ymin: 0, ymax: 10)
             for t in ["lin", "quad", "sin", "cos", "exp", "custom"] {
                 cpn.template(t, A); render()
-                for k in ["a", "b", "c", "d"] { for v in vals { cpn.set(k, v, commit: false); cpn.set(k, v, commit: true) } }
+                for k in ["a", "b", "c", "d"] {
+                    for v in vals { cpn.set(k, v, commit: false); cpn.set(k, v, commit: true) }
+                    for n in -60...60 { cpn.set(k, Double(n) * 0.5, commit: true) }   // holding − / +
+                }
                 render()
             }
             for t in ["pcirc", "rose", "card", "spiral", "custom"] {

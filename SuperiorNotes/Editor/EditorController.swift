@@ -45,7 +45,13 @@ final class EditorController: ObservableObject {
     @Published var textRect: CGRect?         // where it is on screen
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
     @Published var aiScope: AIScope?
-    @Published var cmOpen: String? { didSet { if cmOpen != oldValue { canvas?.refreshPins() } } }   // comment popover
+    @Published var cmOpens: [String] = [] { didSet { if cmOpens != oldValue { canvas?.refreshPins() } } }   // open comments (cards in the margin)
+    /// Opening one adds it to the open cards; nil closes them all.
+    var cmOpen: String? {
+        get { cmOpens.last }
+        set { if let n = newValue { if !cmOpens.contains(n) { cmOpens.append(n) } } else { cmOpens = [] } }
+    }
+    func cmToggle(_ id: String) { if cmOpens.contains(id) { cmClose(id) } else { cmOpens.append(id) } }
     @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
@@ -458,12 +464,12 @@ final class EditorController: ObservableObject {
             push(c.page, before, "Deleted comment")
             canvas?.refresh(c.page)
         } else { changed() }
-        cmOpen = nil
+        cmOpens.removeAll { $0 == id }
         canvas?.refreshPins()
     }
     func cmClose(_ id: String) {
         if let c = nb.comments.first(where: { $0.id == id }), c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, c.ink.isEmpty, c.sid == nil { nb.comments.removeAll { $0.id == id }; canvas?.refreshPins() }
-        cmOpen = nil
+        cmOpens.removeAll { $0 == id }
         changed()
     }
 
@@ -540,7 +546,16 @@ final class EditorController: ObservableObject {
         if let o = nb.pages[i].images.last(where: { x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) {
             closeShape(); select(i, [], [o.id]); return true
         }
-        guard let st = nb.pages[i].strokes.last(where: { Geo.hits($0, x, y, 16 + $0.w / 2) }) else { return false }
+        let hit = nb.pages[i].strokes.last(where: { Geo.hits($0, x, y, 16 + $0.w / 2) }) ?? axesAt(i, x, y)
+        guard let st = hit else { return false }
+        // shapes, graphs and curves reopen their own menu
+        if st.kind != nil {
+            clearSel()
+            shp = ShapeSel(page: i, id: st.id)
+            if st.kind == "axes" || st.kind == "plot" { eqOpen = true }
+            canvas?.refreshShape()
+            return true
+        }
         closeShape()
         select(i, [st.id], [])
         return true
