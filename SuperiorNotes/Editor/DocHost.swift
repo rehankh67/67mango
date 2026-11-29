@@ -4,15 +4,24 @@ import PhotosUI
 /// An open document tab: the canvas with the floating rail, options panel, page pill and selection bar.
 struct DocHost: View {
     let item: Item
+    var showsRail = true                   // the right side of split view uses the left side's rail
     @EnvironmentObject var lib: Library
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @StateObject private var ed: EditorController
 
-    init(item: Item) {
+    init(item: Item, showsRail: Bool = true) {
         self.item = item
-        _ed = StateObject(wrappedValue: EditorController(item: item))
+        self.showsRail = showsRail
+        let e = EditorController(item: item); e.hasRail = showsRail
+        _ed = StateObject(wrappedValue: e)
+    }
+    /// The editor the rail works on: the side last touched (split view), otherwise this one.
+    var railTarget: EditorController {
+        let _ = ui.focusTick
+        if lib.split != nil, let e = ui.editor, e !== ed, !e.gone, ui.editors.contains(e) { return e }
+        return ed
     }
 
     var body: some View {
@@ -26,7 +35,7 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
-                rail(geo.size)
+                if showsRail { rail(geo.size) }
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
@@ -35,8 +44,13 @@ struct DocHost: View {
                         .alignmentGuide(.leading) { _ in -max(10, min(p.pt.x - 320, geo.size.width - 310)) }
                         .alignmentGuide(.top) { _ in -max(10, min(p.pt.y - 20, geo.size.height - 330)) }
                 }
-                if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                if let r = ed.selRect, ed.sel != nil {
+                    if let id = ed.cropping, let o = ed.selPicture, o.id == id {
+                        CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
+                    } else { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                }
                 if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                if let r = ed.textRect, ed.textDraft != nil { TextBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
                 if ed.eqOpen, ed.shp != nil {
                     Group {
                         if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
@@ -78,10 +92,10 @@ struct DocHost: View {
     @ViewBuilder func rail(_ size: CGSize) -> some View {
         let pos = set.t.railPos
         switch pos {
-        case "right": Rail(ed: ed, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12)
-        case "top": Rail(ed: ed, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 10)
-        case "bottom": Rail(ed: ed, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 10)
-        default: Rail(ed: ed, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).padding(.leading, 12)
+        case "right": Rail(ed: railTarget, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12)
+        case "top": Rail(ed: railTarget, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 10)
+        case "bottom": Rail(ed: railTarget, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 10)
+        default: Rail(ed: railTarget, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).padding(.leading, 12)
         }
     }
 }
@@ -205,9 +219,7 @@ struct Rail: View {
         .onChange(of: photo) {
             guard let p = photo else { return }
             Task {
-                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) {
-                    ui.crop = CropJob(image: img) { ed.addImage($0) }   // crop first, then place
-                }
+                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) { ed.addImage(img.normalizedUp()) }
                 photo = nil
             }
         }
@@ -471,109 +483,106 @@ struct FlyPanel: View {
 
     @ViewBuilder var toolFly: some View {
         let t = set.t
-        switch t.tool {
-        case "pencil":
-            h4("Graphite", first: true)
-            HStack(spacing: 2) {
-                ForEach(Graphite.order, id: \.self) { g in
-                    Button { set.t.pencil.grade = g } label: {
-                        Text(g).font(.system(size: 13, weight: .bold)).frame(maxWidth: .infinity).frame(height: 34)
-                            .background(t.pencil.grade == g ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 9))
-                    }.buttonStyle(.plain)
-                }
-            }
-            .padding(2).background(pal.field, in: RoundedRectangle(cornerRadius: 11)).padding(.bottom, 12)
-            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2)
-            Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
-            presetsEditor
-        case "pen", "hl":
-            let hl = t.tool == "hl"
-            h4("Colour", first: true)
-            colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
-            if hl {
-                slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
-                Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
-                Button { set.t.hl.cm = set.t.hl.cm == true ? nil : true } label: {
-                    Label("Comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 11).frame(height: 30)
-                        .foregroundStyle(t.hl.cm == true ? .white : pal.ink)
-                        .background(t.hl.cm == true ? pal.acc : pal.field, in: Capsule())
-                }.buttonStyle(.plain).padding(.bottom, 12)
-            } else {
-                slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
-                HStack(spacing: 2) {
-                    ForEach(["solid", "dash", "dot"], id: \.self) { d in
-                        Button { set.t.pen.dash = d } label: {
-                            DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
-                                .background(t.pen.dash == d ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 9))
-                        }.buttonStyle(.plain)
-                    }
-                }
-                .padding(2).background(pal.field, in: RoundedRectangle(cornerRadius: 11)).padding(.bottom, 12)
-            }
-            presetsEditor
-        case "text":
-            h4("Colour", first: true)
-            colorGrid(Ink.penColors + t.cpen, t.text.color, add: false) { set.t.text.color = $0 }
-            slider("Size", $set.t.text.size, 10...48, 1)
-        case "eraser":
-            h4("Eraser", first: true)
-            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
-            slider("Size", $set.t.er.r, 3...60, 1)
-        case "lasso":
-            h4("Select", first: true)
-            Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
-            h4("When resizing")
-            Seg(options: [("keep", "Keep line width"), ("scale", "Scale line width")], value: $set.t.wmode).padding(.bottom, 12)
-        default: EmptyView()
-        }
-    }
-
-    @ViewBuilder var presetsEditor: some View {
-        let t = set.t
-        h4("Presets")
-        FlowRow {
+        VStack(alignment: .leading, spacing: 12) {
             switch t.tool {
             case "pencil":
-                ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        PencilPreset(p: p, on: p == t.pencil) { set.t.pencil = p }
-                        removeX { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }
+                MathGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Lead").font(.subheadline).foregroundStyle(.secondary)
+                        Picker("Lead", selection: $set.t.pencil.grade) { ForEach(Graphite.order, id: \.self) { Text($0).tag($0) } }.pickerStyle(.segmented)
+                    }.padding(14)
+                }
+                MathGroup {
+                    ToolSlider(label: "Size", value: $set.t.pencil.w, lo: 0.6, hi: 6, step: 0.1, curve: 2).padding(14)
+                    Divider().padding(.leading, 14)
+                    Picker("Tip", selection: $set.t.pencil.tip) { Text("Sharp").tag("sharp"); Text("Blunt").tag("blunt") }.pickerStyle(.segmented).padding(14)
+                }
+            case "pen", "hl":
+                let hl = t.tool == "hl"
+                MathGroup { colors(hl).padding(12) }
+                MathGroup {
+                    if hl {
+                        ToolSlider(label: "Size", value: $set.t.hl.w, lo: 6, hi: 48, step: 1, curve: 1.6).padding(14)
+                        Divider().padding(.leading, 14)
+                        Picker("Tip", selection: $set.t.hl.cap) { Text("Round").tag("round"); Text("Flat").tag("flat") }.pickerStyle(.segmented).padding(14)
+                    } else {
+                        ToolSlider(label: "Size", value: $set.t.pen.w, lo: 0.6, hi: 16, step: 0.1, curve: 2.2).padding(14)
+                        Divider().padding(.leading, 14)
+                        Picker("Line", selection: $set.t.pen.dash) { Text("Solid").tag("solid"); Text("Dashed").tag("dash"); Text("Dotted").tag("dot") }
+                            .pickerStyle(.segmented).padding(14)
                     }
                 }
-            case "hl":
-                ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl) { set.t.hl = p }
-                        removeX { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }
+                if hl {
+                    MathGroup {
+                        MathRow(label: "Makes a comment", divider: false) {
+                            Toggle("", isOn: Binding(get: { set.t.hl.cm == true }, set: { set.t.hl.cm = $0 ? true : nil })).labelsHidden()
+                        }
                     }
                 }
-            default:
-                ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: p == t.pen) { set.t.pen = p }
-                        removeX { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }
+            case "text":
+                MathGroup {
+                    MathRow(label: "Font") {
+                        Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }.pickerStyle(.menu).labelsHidden()
+                    }
+                    ToolSlider(label: "Size", value: $set.t.text.size, lo: 8, hi: 72, step: 1).padding(14)
+                    Divider().padding(.leading, 14)
+                    MathRow(label: "Snap to grid", divider: false) { Toggle("", isOn: $set.t.text.grid).labelsHidden() }
+                }
+                MathGroup { swatchRow(Ink.quick + t.cpen.suffix(4), t.text.color, wheel: false) { set.t.text.color = $0 }.padding(12) }
+            case "eraser":
+                MathGroup {
+                    Picker("Erase", selection: $set.t.er.mode) { Text("Whole stroke").tag("stroke"); Text("Precise").tag("precision") }.pickerStyle(.segmented).padding(14)
+                    Divider().padding(.leading, 14)
+                    ToolSlider(label: "Size", value: $set.t.er.r, lo: 3, hi: 60, step: 1).padding(14)
+                }
+            case "lasso":
+                MathGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Select").font(.subheadline).foregroundStyle(.secondary)
+                        Picker("Select", selection: $set.t.sel) { Text("Whole strokes").tag("stroke"); Text("Precise").tag("precision") }.pickerStyle(.segmented)
+                    }.padding(14)
+                    Divider().padding(.leading, 14)
+                    MathRow(label: "Scale line width", divider: false) {
+                        Toggle("", isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })).labelsHidden()
                     }
                 }
+            default: EmptyView()
             }
         }
-        .padding(.bottom, 10)
-        let exists = t.tool == "pencil" ? t.presets.pencil.contains(t.pencil) : t.tool == "hl" ? t.presets.hl.contains(t.hl) : t.presets.pen.contains(t.pen)
-        Button {
-            switch t.tool {
-            case "pencil": set.t.presets.pencil.append(t.pencil); if set.t.presets.pencil.count > 8 { set.t.presets.pencil.removeFirst() }
-            case "hl": set.t.presets.hl.append(t.hl); if set.t.presets.hl.count > 8 { set.t.presets.hl.removeFirst() }
-            default: set.t.presets.pen.append(t.pen); if set.t.presets.pen.count > 8 { set.t.presets.pen.removeFirst() }
-            }
-            UIState.shared.say("Preset saved")
-        } label: { Label("Save current as preset", systemImage: "plus") }
-        .buttonStyle(.glass).controlSize(.small)
-        .disabled(exists).opacity(exists ? 0.45 : 1)
     }
 
-    func removeX(_ a: @escaping () -> Void) -> some View {
-        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+    /// Colours: one row of big swatches (one tap), plus Apple's colour picker for anything else.
+    func colors(_ hl: Bool) -> some View {
+        let t = set.t
+        let base = hl ? Ink.hlQuick : Ink.quick
+        let custom = (hl ? t.chl : t.cpen).filter { !base.contains($0) }.suffix(hl ? 5 : 4)
+        return swatchRow(base + custom, hl ? t.hl.color : t.pen.color, wheel: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
     }
+    func swatchRow(_ cols: [String], _ sel: String, wheel: Bool, pick: @escaping (String) -> Void) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 8) {
+            ForEach(Array(cols.enumerated()), id: \.offset) { _, c in
+                Button { pick(c) } label: {
+                    Circle().fill(Color(hex: c)).frame(width: 32, height: 32)
+                        .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 3).padding(-4).opacity(c.lowercased() == sel.lowercased() ? 1 : 0))
+                        .frame(width: 40, height: 40).contentShape(Circle())
+                }.buttonStyle(.plain)
+            }
+            if wheel {
+                ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
+                    // the wheel reports every colour it passes through: keep one custom swatch per pick
+                    let hex = UIColor(c).hexString, hl = set.t.tool == "hl"
+                    var list = hl ? set.t.chl : set.t.cpen
+                    if let last = CustomColor.last, last.hl == hl, Date().timeIntervalSince(last.t) < 2, let k = list.firstIndex(of: last.hex) { list[k] = hex }
+                    else if !list.contains(hex) { list.append(hex) }
+                    if list.count > 24 { list.removeFirst(list.count - 24) }
+                    CustomColor.last = (hex, hl, Date())
+                    if hl { set.t.chl = list; set.t.hl.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
+                }), supportsOpacity: false).labelsHidden().scaleEffect(1.25).frame(width: 40, height: 40)
+            }
+        }
+    }
+
 }
 
 struct DashSample: View {
@@ -626,6 +635,7 @@ struct SelBar: View {
                         icon("doc.on.doc", "Copy") { ed.copy() }
                         icon("scissors", "Cut") { ed.cut() }
                         icon("plus.square.on.square", "Duplicate") { ed.dup() }
+                        if ed.selPicture != nil { icon("crop", "Crop") { ed.cropping = ed.selPicture?.id } }
                         icon("paintpalette", "Style") { styling.toggle() }
                             .popover(isPresented: $styling, arrowEdge: .bottom) {
                                 SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover)
@@ -660,9 +670,7 @@ struct SelBar: View {
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
-                if let o = ed.selPicture, let full = NotebookFile.image(ed.pkg, o.blob ?? "") {
-                    Button("Crop", systemImage: "crop") { ui.crop = CropJob(image: full) { ed.replacePicture(o.id, with: $0) } }
-                }
+
                 Divider()
                 Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
             }
@@ -914,9 +922,9 @@ struct FlyPopover: ViewModifier {
         content.popover(isPresented: Binding(
             get: { active && ed.fly.map { kinds.contains($0) } == true },
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
-        ), arrowEdge: edge.opposite) {
+        ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
-                .frame(width: ed.fly == "tool" ? 290 : 330)
+                .frame(width: ed.fly == "tool" ? 320 : 330)
                 .frame(maxHeight: 660)
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)

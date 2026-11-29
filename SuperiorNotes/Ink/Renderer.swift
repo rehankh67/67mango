@@ -250,21 +250,22 @@ enum ObjectDraw {
         for m in objs {
             let r = CGRect(x: m.x, y: m.y, width: m.w, height: m.h)
             if m.kind == "text" {
-                let ps = NSMutableParagraphStyle(); ps.lineHeightMultiple = 1.1
-                let a: [NSAttributedString.Key: Any] = [.font: font(m.size ?? 18), .foregroundColor: UIColor(hex: m.color ?? "#1d1d1f"), .paragraphStyle: ps]
-                (m.text ?? "").draw(with: CGRect(x: m.x, y: m.y, width: m.w, height: 10000), options: [.usesLineFragmentOrigin], attributes: a, context: nil)
+                TextStyle.attributed(m).draw(with: CGRect(x: m.x, y: m.y, width: max(1, m.w), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
             } else if let b = m.blob, let img = ImageCache.get(pkg, b) {
-                img.draw(in: r)
+                if let c = m.crop, c.count == 4, c[2] > c[0], c[3] > c[1] {
+                    // the whole picture, positioned so the kept part fills the box; clipped to the box
+                    let W = m.w / (c[2] - c[0]), H = m.h / (c[3] - c[1])
+                    ctx.saveGState(); ctx.clip(to: r)
+                    img.draw(in: CGRect(x: m.x - c[0] * W, y: m.y - c[1] * H, width: W, height: H))
+                    ctx.restoreGState()
+                } else { img.draw(in: r) }
             } else {
                 ctx.setFillColor(UIColor.black.withAlphaComponent(0.05).cgColor); ctx.fill(r)
             }
         }
         UIGraphicsPopContext()
     }
-    static func textHeight(_ m: PageObject) -> Double {
-        let a: [NSAttributedString.Key: Any] = [.font: font(m.size ?? 18)]
-        return Double((m.text ?? " ").boundingRect(with: CGSize(width: m.w, height: 10000), options: [.usesLineFragmentOrigin], attributes: a, context: nil).height) + 4
-    }
+    static func textHeight(_ m: PageObject) -> Double { TextStyle.height(m) }
 }
 
 enum ImageCache {

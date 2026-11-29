@@ -40,7 +40,9 @@ final class UIState: ObservableObject {
     @Published var share: ShareItems?
     var pendingClip: ClipData?
     @Published var crop: CropJob?
-    weak var editor: EditorController?                 // the one being used (last touched)
+    weak var editor: EditorController? { didSet { if oldValue !== editor { focusTick &+= 1 } } }   // the one being used (last touched)
+    @Published var focusTick = 0                        // the rail follows the side in use
+    @Published var peek = false                         // quick view open
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
 
@@ -127,11 +129,18 @@ struct RootView: View {
                     HStack(spacing: 0) {
                         DocHost(item: it).id(id)
                         if let s = lib.split, lib.items[s] != nil {
-                            Rectangle().fill(Color.black.opacity(0.5)).frame(width: 2)
+                            Rectangle().fill(.separator).frame(width: 1)
                             SplitPane(left: id, right: s)
                         }
                     }
                     PeekLayer()
+                }
+                // swipe in from the right edge for quick view
+                .overlay(alignment: .trailing) {
+                    if !ui.peek {
+                        Color.clear.frame(width: 18).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 20).onEnded { g in if g.translation.width < -40 { withAnimation(.snappy) { ui.peek = true } } })
+                    }
                 }
             } else { LibraryView(folder: nil) }
         }

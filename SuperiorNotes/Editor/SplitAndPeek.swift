@@ -69,76 +69,171 @@ struct SplitPane: View {
     @EnvironmentObject var lib: Library
     @Environment(\.pal) var pal
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topTrailing) {
             if let it = lib.items[right] {
                 if right == left { RefView(item: it).background(DeskBackground()) }   // same notebook: a second view of it
-                else { DocHost(item: it).id("R:" + right) }
+                else { DocHost(item: it, showsRail: false).id("R:" + right) }
             }
-            HStack(spacing: 8) {
-                Text(lib.items[right]?.name ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Button { lib.split = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).accessibilityLabel("Close right side")
+            Button { withAnimation(.snappy) { lib.split = nil } } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
             }
-            .padding(.leading, 12).padding(.trailing, 4).frame(height: 36).glassRect(14)
-            .padding(.top, 8)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .accessibilityLabel("Close right side")
+            .padding(.top, 14).padding(.trailing, 14)
         }
     }
 }
 
-/// Quick view: a button on the right edge that slides in any page, or the Claude chat.
+/// What the quick view shows.
+enum PeekSource: Equatable {
+    case doc(String)
+    case file(URL)
+    case web(URL)
+}
+
+/// Quick view: slides in from the right (tab bar button or swipe from the edge). Shows a notebook,
+/// a PDF or picture from Files, or a website. Remembers what it showed.
 struct PeekLayer: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
-    @State private var open = false
-    @State private var pick: String?
+    @AppStorage("peek.web") private var lastURL = "https://www.google.com"
+    @State private var src: PeekSource?
+    @State private var importing = false
+    @State private var address = ""
+    @State private var webAsk = false
 
     var docs: [Item] {
         let tabs = lib.tabs.compactMap { lib.items[$0] }.filter { $0.type == .notebook || $0.type == .pdf }
         let rest = lib.items.values.filter { ($0.type == .notebook || $0.type == .pdf) && !lib.tabs.contains($0.id) }.sorted { $0.modified > $1.modified }
         return tabs + rest
     }
+    var title: String {
+        switch src {
+        case .doc(let id): return lib.items[id]?.name ?? "Notebook"
+        case .file(let u): return u.deletingPathExtension().lastPathComponent
+        case .web(let u): return u.host() ?? "Website"
+        case nil: return "Quick view"
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            if open {
+            if ui.peek {
                 VStack(spacing: 10) {
                     HStack(spacing: 8) {
                         Menu {
-                            ForEach(docs.prefix(40)) { d in Button(d.name) { pick = d.id } }
+                            Section("Notebooks") { ForEach(docs.prefix(30)) { d in Button(d.name, systemImage: Icon.sf(d.type.rawValue)) { src = .doc(d.id) } } }
+                            Divider()
+                            Button("From Files…", systemImage: "folder") { importing = true }
+                            Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
                         } label: {
-                            HStack(spacing: 6) {
-                                Text(pick.flatMap { lib.items[$0]?.name } ?? "Choose").font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 36).glassRect(12, interactive: true)
+                            Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.headline).lineLimit(1)
+                                .padding(.horizontal, 14).frame(height: 40)
                         }
-                        Spacer()
-                        Button { open = false; ui.editor?.fly = "ai" } label: { Label("Claude", systemImage: "sparkle").font(.system(size: 13, weight: .semibold)) }
-                            .buttonStyle(.glass).controlSize(.small)
-                        Button { open = false } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 36, height: 36).contentShape(Rectangle()) }
-                            .buttonStyle(.plain).accessibilityLabel("Close quick view")
+                        .buttonStyle(.glass)
+                        Spacer(minLength: 0)
+                        Button { withAnimation(.snappy) { ui.peek = false } } label: {
+                            Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
                     }
-                    if let id = pick, let it = lib.items[id] { RefView(item: it, compact: true).id(id) }
-                    else { Spacer() }
+                    Group {
+                        switch src {
+                        case .doc(let id): if let it = lib.items[id] { RefView(item: it, compact: true).id(id) }
+                        case .file(let u): FileRef(url: u).id(u)
+                        case .web(let u): WebRef(url: u).id(u).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        case nil:
+                            ContentUnavailableView {
+                                Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
+                            } actions: {
+                                Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(12)
-                .frame(width: 420)
+                .frame(width: 440)
                 .frame(maxHeight: .infinity)
-                .glassRect(22)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .padding(.vertical, 10).padding(.trailing, 10)
+                .gesture(DragGesture(minimumDistance: 30).onEnded { g in
+                    if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(.snappy) { ui.peek = false } }
+                })
                 .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                Button { if pick == nil { pick = docs.first { $0.id != activeID }?.id }; open = true } label: {
-                    Image(systemName: "sidebar.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(pal.ink)
-                        .frame(width: 34, height: 64).glassRect(14, interactive: true)
-                }
-                .buttonStyle(.plain).accessibilityLabel("Quick view")
-                .padding(.trailing, 6)
             }
         }
-        .animation(.snappy(duration: 0.22), value: open)
+        .animation(.snappy(duration: 0.22), value: ui.peek)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { r in
+            guard case .success(let u) = r else { return }
+            // keep a private copy so it still opens later
+            let acc = u.startAccessingSecurityScopedResource(); defer { if acc { u.stopAccessingSecurityScopedResource() } }
+            let d = FileManager.default.temporaryDirectory.appendingPathComponent("peek", isDirectory: true)
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            let dst = d.appendingPathComponent(u.lastPathComponent)
+            try? FileManager.default.removeItem(at: dst)
+            if (try? FileManager.default.copyItem(at: u, to: dst)) != nil { src = .file(dst) }
+        }
+        .alert("Website", isPresented: $webAsk) {
+            TextField("Address", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Open") {
+                var a = address.trimmingCharacters(in: .whitespaces)
+                if !a.contains("://") { a = a.contains(".") && !a.contains(" ") ? "https://" + a : "https://www.google.com/search?q=" + (a.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? a) }
+                if let u = URL(string: a) { lastURL = a; src = .web(u) }
+            }
+        }
+        .onAppear { if src == nil, let d = docs.first(where: { $0.id != activeID }) { src = .doc(d.id) } }
     }
     var activeID: String? { if case .doc(let id) = lib.view { return id }; return nil }
+}
+
+struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View { HStack(spacing: 6) { configuration.title; configuration.icon.font(.caption.weight(.bold)) } }
+}
+
+import PDFKit
+import WebKit
+
+/// A PDF or picture from Files.
+struct FileRef: View {
+    let url: URL
+    var body: some View {
+        if url.pathExtension.lowercased() == "pdf" { PDFRef(url: url) }
+        else if let img = UIImage(contentsOfFile: url.path) {
+            ScrollView([.vertical]) { Image(uiImage: img).resizable().scaledToFit() }
+        } else { ContentUnavailableView("Can't open this file", systemImage: "doc.questionmark") }
+    }
+}
+struct PDFRef: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView(); v.autoScales = true; v.displayMode = .singlePageContinuous; v.backgroundColor = .clear
+        v.document = PDFDocument(url: url); return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) {}
+}
+/// A website, with back / forward.
+struct WebRef: View {
+    let url: URL
+    @State private var web = WKWebView()
+    var body: some View {
+        VStack(spacing: 6) {
+            WebBox(web: web, url: url)
+            HStack(spacing: 6) {
+                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Spacer()
+                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+            }
+        }
+    }
+}
+struct WebBox: UIViewRepresentable {
+    let web: WKWebView
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView { web.allowsBackForwardNavigationGestures = true; web.load(URLRequest(url: url)); return web }
+    func updateUIView(_ v: WKWebView, context: Context) {}
 }

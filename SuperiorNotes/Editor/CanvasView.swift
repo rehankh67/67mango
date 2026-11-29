@@ -393,6 +393,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
         let ai: CGFloat = ctrl?.fly == "ai" ? 364 : 0
+        if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
         switch Settings.shared.t.railPos {
         case "right": return (20 + ai, 96, 18, 20)
         case "top": return (20, 20 + ai, 84, 20)
@@ -457,7 +458,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { ctrl?.zoom = scale; updateLiveScale() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
@@ -476,6 +477,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         refreshSel()
         if c.shp != nil { refreshShape() }
         if c.cmOpen != nil { refreshPins() }
+        if textView != nil { refreshTextRect() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
@@ -585,7 +587,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if touch.view is PinButton { return false }
         // touches inside the text being typed belong to the text view
-        var v = touch.view; while let x = v { if x is UITextView { return false }; if x === content { break }; v = x.superview }
+        var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
         return touch.type != .pencil
     }
@@ -971,30 +973,228 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func editText(_ i: Int, _ o: PageObject) {
         guard i < pages.count else { return }
         let pv = pages[i], k = pv.bounds.width / Ink.PW
-        let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(60, o.w * k), height: max(o.h, (o.size ?? 18) * 1.4) * k))
-        tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.06)
+        let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(40, o.w) * k, height: max(o.h, (o.size ?? 18) * 1.4) * k))
+        tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.05)
         tv.layer.borderColor = UIColor(hex: "#0a84ff").cgColor; tv.layer.borderWidth = 1; tv.layer.cornerRadius = 4
         tv.textContainerInset = .zero; tv.textContainer.lineFragmentPadding = 0
-        tv.font = .systemFont(ofSize: CGFloat(o.size ?? 18) * k)
-        tv.textColor = UIColor(hex: o.color ?? "#1d1d1f")
-        tv.text = o.text
         tv.isScrollEnabled = false
+        tv.autocorrectionType = .default
+        tv.attributedText = TextStyle.attributed(o, scale: k)
+        tv.typingAttributes = TextStyle.typing(tv.attributedText.length > 0 ? tv.attributedText.attributes(at: tv.attributedText.length - 1, effectiveRange: nil) : [:], o, k)
         tv.delegate = self
         pv.addSubview(tv)
-        textView = tv
+        textView = tv; textDraft = o; textPage = i
+        let mv = TextGrip(kind: .move), wd = TextGrip(kind: .width)
+        mv.onDrag = { [weak self] d, end in self?.moveText(d, end) }
+        wd.onDrag = { [weak self] d, end in self?.widenText(d, end) }
+        pv.addSubview(mv); pv.addSubview(wd)
+        grips = [mv, wd]
+        fitText()
         refresh(i)
         tv.becomeFirstResponder()
     }
-    func textViewDidChange(_ tv: UITextView) {
+    private var textDraft: PageObject? { didSet { if ctrl?.textDraft != textDraft { ctrl?.textDraft = textDraft } } }
+    private var textPage = 0
+    private var grips: [TextGrip] = []
+    private var gripStart: CGRect = .zero
+
+    private var textK: CGFloat { textPage < pages.count ? pages[textPage].bounds.width / Ink.PW : 1 }
+
+    /// Grows the box to fit: wider until the margin (for boxes that haven't been sized by hand), then taller.
+    func fitText() {
+        guard let tv = textView, let d = textDraft else { return }
+        let k = textK
+        if d.autoW == true {
+            var m = d; m.text = tv.text
+            m.runs = TextStyle.runs(tv.attributedText, base: d)
+            let w = min(max(40, TextStyle.naturalWidth(m)), max(40, Double(Ink.PW) - Double(tv.frame.minX / k) - 20))
+            tv.frame.size.width = CGFloat(w) * k
+        }
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
-        tv.frame.size.height = max(fit.height, tv.font?.lineHeight ?? 20)
+        tv.frame.size.height = max(fit.height, CGFloat(d.size ?? 18) * 1.3 * k)
+        placeGrips()
+    }
+    func placeGrips() {
+        guard let tv = textView, grips.count == 2 else { return }
+        let s = 30 / max(zoomScale, 0.3)
+        grips[0].frame = CGRect(x: tv.frame.midX - s / 2, y: tv.frame.minY - s - 4 / max(zoomScale, 0.3), width: s, height: s)
+        grips[1].frame = CGRect(x: tv.frame.maxX - s * 0.3, y: tv.frame.midY - s * 0.6, width: s * 0.6, height: s * 1.2)
+        refreshTextRect()
+    }
+    func refreshTextRect() {
+        guard let c = ctrl else { return }
+        if let tv = textView, textPage < pages.count {
+            let r = pages[textPage].convert(tv.frame.insetBy(dx: -6, dy: -40 / max(zoomScale, 0.3)), to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
+            if c.textRect != r { c.textRect = r }
+        } else if c.textRect != nil { c.textRect = nil }
+    }
+    private func snapText(_ p: CGPoint) -> CGPoint {
+        guard Settings.shared.t.text.grid, let c = ctrl, textPage < c.nb.pages.count else { return p }
+        let pg = c.nb.pages[textPage], k = textK
+        let g = Shapes.grid(pg.pdf != nil ? "blank" : (pg.paper ?? c.nb.paper))
+        guard let g else { return p }
+        let gr = Shapes.Grid(gx: g.gx, gy: g.gy, ox: g.ox, oy: g.oy)
+        let sx = gr.ox + ((Double(p.x / k) - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((Double(p.y / k) - gr.oy) / gr.gy).rounded() * gr.gy
+        return CGPoint(x: CGFloat(sx) * k, y: CGFloat(sy) * k)
+    }
+    func moveText(_ d: CGPoint?, _ end: Bool) {
+        guard let tv = textView else { return }
+        guard let d else { gripStart = tv.frame; return }
+        let k = textK, pw = Ink.PW * k, ph = (textPage < pages.count ? pages[textPage].bounds.height : 2000)
+        var o = CGPoint(x: gripStart.minX + d.x, y: gripStart.minY + d.y)
+        o.x = min(max(o.x, 0), max(0, pw - tv.frame.width)); o.y = min(max(o.y, 0), max(0, ph - tv.frame.height))
+        if end { o = snapText(o) }
+        tv.frame.origin = o
+        if end { fitText() } else { placeGrips() }
+    }
+    func widenText(_ d: CGPoint?, _ end: Bool) {
+        guard let tv = textView else { return }
+        guard let d else { gripStart = tv.frame; textDraft?.autoW = false; return }
+        let k = textK
+        tv.frame.size.width = min(max(40 * k, gripStart.width + d.x), Ink.PW * k - tv.frame.minX)
+        fitText()
+    }
+
+    // formatting, from the text bar
+    private func restyleText(keep sel: NSRange? = nil) {
+        guard let tv = textView, let d = textDraft else { return }
+        let r = sel ?? tv.selectedRange
+        TextStyle.restyle(tv.textStorage, d, textK)
+        let at: [NSAttributedString.Key: Any] = tv.textStorage.length == 0 ? [:] :
+            tv.textStorage.attributes(at: max(0, min(r.location, tv.textStorage.length) - (r.location > 0 ? 1 : 0)), effectiveRange: nil)
+        var keys = tv.typingAttributes; for (kk, v) in at where kk == .paragraphStyle { keys[kk] = v }
+        tv.typingAttributes = TextStyle.typing(keys, d, textK)
+        tv.selectedRange = r
+        fitText()
+    }
+    func textSet(_ f: (inout PageObject) -> Void) {
+        guard var d = textDraft else { return }
+        f(&d); textDraft = d; restyleText()
+    }
+    func textToggle(_ key: String) {
+        guard let tv = textView, var d = textDraft else { return }
+        let K = key == "b" ? TextStyle.kB : key == "i" ? TextStyle.kI : TextStyle.kU
+        let r = tv.selectedRange
+        if r.length > 0 {
+            let cur = tv.textStorage.attribute(K, at: r.location, effectiveRange: nil) as? Bool ?? false
+            tv.textStorage.addAttribute(K, value: !cur, range: r)
+        } else {
+            let cur = (key == "b" ? d.bold : key == "i" ? d.italic : d.underline) == true
+            if key == "b" { d.bold = !cur } else if key == "i" { d.italic = !cur } else { d.underline = !cur }
+            if tv.textStorage.length > 0 { tv.textStorage.addAttribute(K, value: !cur, range: NSRange(location: 0, length: tv.textStorage.length)) }
+            tv.typingAttributes[K] = !cur
+            textDraft = d
+        }
+        restyleText(keep: r)
+    }
+    func textColor(_ hex: String) {
+        guard let tv = textView, var d = textDraft else { return }
+        let r = tv.selectedRange
+        if r.length > 0 { tv.textStorage.addAttribute(TextStyle.kC, value: hex, range: r) }
+        else {
+            d.color = hex; textDraft = d
+            if tv.textStorage.length > 0 { tv.textStorage.addAttribute(TextStyle.kC, value: hex, range: NSRange(location: 0, length: tv.textStorage.length)) }
+            tv.typingAttributes[TextStyle.kC] = hex
+        }
+        restyleText(keep: r)
+    }
+    /// Changes the leading tabs (indent) or bullet of every paragraph the cursor or selection touches.
+    func textParagraphs(indent: Int = 0, bullets: Bool = false) {
+        guard let tv = textView else { return }
+        let ns = tv.textStorage.string as NSString
+        var sel = tv.selectedRange
+        let pr = ns.paragraphRange(for: sel)
+        var starts: [Int] = []
+        ns.enumerateSubstrings(in: pr, options: [.byParagraphs, .substringNotRequired]) { _, _, enc, _ in starts.append(enc.location) }
+        if starts.isEmpty { starts = [pr.location] }
+        let allBul = starts.allSatisfy { TextStyle.prefix(ns, at: $0).1 }
+        let attrs = tv.typingAttributes
+        tv.textStorage.beginEditing()
+        for st in starts.reversed() {
+            let (tabs, bul) = TextStyle.prefix(tv.textStorage.string as NSString, at: st)
+            var shift = 0
+            if indent > 0 { tv.textStorage.insert(NSAttributedString(string: "\t", attributes: attrs), at: st); shift = 1 }
+            if indent < 0, tabs > 0 { tv.textStorage.deleteCharacters(in: NSRange(location: st, length: 1)); shift = -1 }
+            if bullets {
+                let at = st + tabs + (shift > 0 ? 1 : shift < 0 ? -1 : 0)
+                if allBul, bul { tv.textStorage.deleteCharacters(in: NSRange(location: at, length: 2)); shift -= 2 }
+                else if !bul { tv.textStorage.insert(NSAttributedString(string: TextStyle.bullet, attributes: attrs), at: at); shift += 2 }
+            }
+            if st <= sel.location { sel.location = max(st, sel.location + shift) } else { sel.length = max(0, sel.length + shift) }
+        }
+        tv.textStorage.endEditing()
+        restyleText(keep: NSRange(location: min(sel.location, tv.textStorage.length), length: min(sel.length, tv.textStorage.length - min(sel.location, tv.textStorage.length))))
+    }
+    func textDone() { endTextEditing() }
+
+    func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText t: String) -> Bool {
+        guard t == "\n", range.length == 0 else { return true }
+        // Return in a bulleted or indented line keeps the bullet/indent; Return on an empty bullet ends the list
+        let ns = tv.textStorage.string as NSString
+        let pr = ns.paragraphRange(for: NSRange(location: range.location, length: 0))
+        let (tabs, bul) = TextStyle.prefix(ns, at: pr.location)
+        guard tabs > 0 || bul else { return true }
+        let pre = String(repeating: "\t", count: tabs) + (bul ? TextStyle.bullet : "")
+        let content = ns.substring(with: pr).trimmingCharacters(in: .newlines)
+        if content == pre {
+            tv.textStorage.deleteCharacters(in: NSRange(location: pr.location, length: (pre as NSString).length))
+            tv.selectedRange = NSRange(location: pr.location, length: 0)
+        } else {
+            tv.textStorage.insert(NSAttributedString(string: "\n" + pre, attributes: tv.typingAttributes), at: range.location)
+            tv.selectedRange = NSRange(location: range.location + 1 + (pre as NSString).length, length: 0)
+        }
+        restyleText()
+        return false
+    }
+    func textViewDidChange(_ tv: UITextView) {
+        if tv.markedTextRange == nil, tv.textStorage.length > 0 { restyleText() } else { fitText() }
     }
     func textViewDidEndEditing(_ tv: UITextView) {
-        let txt = tv.text ?? ""
-        tv.removeFromSuperview()
-        if textView === tv { textView = nil }
-        ctrl?.endText(txt)
+        let k = textK
+        var o = textDraft ?? PageObject(kind: "text")
+        o.x = Double(tv.frame.minX / k); o.y = Double(tv.frame.minY / k); o.w = Double(tv.frame.width / k)
+        o.text = tv.textStorage.string
+        o.runs = TextStyle.runs(tv.textStorage, base: o)
+        tv.removeFromSuperview(); grips.forEach { $0.removeFromSuperview() }; grips = []
+        if textView === tv { textView = nil; textDraft = nil }
+        refreshTextRect()
+        ctrl?.endText(o)
     }
+}
+
+/// Handles on a text box being typed in: move (above) and width (right edge).
+final class TextGrip: UIView {
+    enum Kind { case move, width }
+    let kind: Kind
+    var onDrag: ((CGPoint?, Bool) -> Void)?
+    private var start: CGPoint?
+    init(kind: Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        backgroundColor = .clear; isOpaque = false; contentMode = .redraw
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ rect: CGRect) {
+        let b = bounds.insetBy(dx: 1, dy: 1)
+        UIColor.white.setFill(); UIColor.systemBlue.setStroke()
+        let p = kind == .move ? UIBezierPath(ovalIn: b) : UIBezierPath(roundedRect: b, cornerRadius: b.width / 2)
+        p.lineWidth = max(1, b.width * 0.06); p.fill(); p.stroke()
+        if kind == .move, let img = UIImage(systemName: "arrow.up.and.down.and.arrow.left.and.right")?.withTintColor(.systemBlue, renderingMode: .alwaysOriginal) {
+            img.draw(in: b.insetBy(dx: b.width * 0.24, dy: b.height * 0.24))
+        }
+    }
+    // the grip owns its touches (no drawing, no scrolling underneath)
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent?) { start = t.first?.location(in: superview); onDrag?(nil, false) }
+    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) {
+        guard let s = start, let p = t.first?.location(in: superview) else { return }
+        onDrag?(CGPoint(x: p.x - s.x, y: p.y - s.y), false)
+    }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) {
+        guard let s = start, let p = t.first?.location(in: superview) else { return }
+        onDrag?(CGPoint(x: p.x - s.x, y: p.y - s.y), true); start = nil
+    }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { touchesEnded(t, with: e) }
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -10, dy: -10).contains(p) }
 }
 
 struct CanvasHost: UIViewRepresentable {

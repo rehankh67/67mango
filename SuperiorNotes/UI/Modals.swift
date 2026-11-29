@@ -22,13 +22,17 @@ struct ModalHost: View {
     @EnvironmentObject var ui: UIState
     /// A system sheet: Liquid Glass, corners and behaviour come from iPadOS.
     @ViewBuilder var body: some View {
-        if isSettings {
+        if case .newNotebook = kind {
+            content.presentationSizing(.page).presentationDragIndicator(.hidden)
+        } else if isSettings {
             content.presentationSizing(.page).presentationDragIndicator(.hidden)
         } else {
             content.environment(\.modalMaxH, 700).padding(24).presentationSizing(.form).presentationDragIndicator(.hidden)
         }
     }
-    var isSettings: Bool { if case .settings = kind { return true }; return false }
+    var isSettings: Bool {
+        switch kind { case .settings, .newNotebook: return true; default: return false }
+    }
 
     @ViewBuilder var content: some View {
         switch kind {
@@ -74,7 +78,6 @@ struct TextBox: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(pal.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(pal.line))
-            .onAppear { f = true }
     }
 }
 
@@ -140,26 +143,102 @@ struct PaperSwatch: View {
     }
 }
 
+/// Page sizes. Width is always the same in page units, so only the height changes.
+struct PaperSize: Identifiable {
+    let id: String, name: String, detail: String, h: Double
+    static let all: [PaperSize] = [
+        PaperSize(id: "letter", name: "Letter", detail: "8.5 × 11 in", h: 1035),
+        PaperSize(id: "a4", name: "A4", detail: "210 × 297 mm", h: 1131),
+        PaperSize(id: "legal", name: "Legal", detail: "8.5 × 14 in", h: 1318),
+        PaperSize(id: "a5", name: "A5", detail: "148 × 210 mm", h: 1135),
+        PaperSize(id: "square", name: "Square", detail: "1 : 1", h: 800),
+        PaperSize(id: "wide", name: "Widescreen", detail: "16 : 9, landscape", h: 450),
+        PaperSize(id: "land", name: "Letter landscape", detail: "11 × 8.5 in", h: 618)]
+}
+
 struct NewNotebookDialog: View {
     let parent: String?
     @EnvironmentObject var lib: Library
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
-    @State private var name = "Untitled notebook"
+    @Environment(\.pal) var pal
+    @State private var name = ""
     @State private var paper = "eng"
+    @State private var size = "letter"
+
+    var sz: PaperSize { PaperSize.all.first { $0.id == size } ?? PaperSize.all[0] }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: "New notebook")
-            Field(label: "Name") { TextBox(text: $name) }
-            Field(label: "Paper") { PaperPicker(paper: $paper) }
-            DialogActions(ok: "Create", disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) {
-                if lib.folderPaper(parent) == nil { set.t.lastPaper = paper }
-                let id = lib.newNotebook(name, in: parent, paper: paper)
-                ui.modal = nil
-                if let id { lib.openDoc(id) }
+        NavigationStack {
+            HStack(spacing: 0) {
+                // big live preview
+                VStack(spacing: 14) {
+                    Spacer(minLength: 0)
+                    let w: CGFloat = sz.h < 800 ? 300 : 230
+                    PaperSwatch(kind: paper)
+                        .frame(width: w, height: w * CGFloat(sz.h) / Ink.PW)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+                        .animation(.snappy(duration: 0.2), value: size)
+                    VStack(spacing: 2) {
+                        Text(name.isEmpty ? "Untitled notebook" : name).font(.headline).lineLimit(1)
+                        Text("\(Ink.papers.first { $0.0 == paper }?.1 ?? "") · \(sz.name)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(24)
+                .frame(width: 340)
+                .frame(maxHeight: .infinity)
+                .background(.quaternary.opacity(0.5))
+
+                Form {
+                    Section("Name") {
+                        TextField("Untitled notebook", text: $name)
+                    }
+                    Section("Paper") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
+                            ForEach(Ink.papers, id: \.0) { p in
+                                Button { paper = p.0 } label: {
+                                    VStack(spacing: 6) {
+                                        PaperSwatch(kind: p.0).frame(width: 58, height: 74).clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(paper == p.0 ? Color.accentColor : .clear, lineWidth: 3).padding(-3))
+                                            .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+                                        Text(p.1).font(.caption.weight(.semibold)).foregroundStyle(paper == p.0 ? Color.accentColor : .primary).lineLimit(1).minimumScaleFactor(0.8)
+                                    }
+                                    .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    Section("Page size") {
+                        Picker("Size", selection: $size) {
+                            ForEach(PaperSize.all) { s in
+                                Text("\(s.name)  ·  \(s.detail)").tag(s.id)
+                            }
+                        }
+                        .pickerStyle(.inline).labelsHidden()
+                    }
+                }
+                .formStyle(.grouped)
+            }
+            .navigationTitle("New Notebook").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { ui.modal = nil } }
+                ToolbarItem(placement: .confirmationAction) { Button("Create") { create() }.buttonStyle(.glassProminent) }
             }
         }
-        .onAppear { paper = lib.folderPaper(parent) ?? set.t.lastPaper }
+        .onAppear { paper = lib.folderPaper(parent) ?? set.t.lastPaper; size = set.t.lastSize }
+    }
+
+    func create() {
+        if lib.folderPaper(parent) == nil { set.t.lastPaper = paper }
+        set.t.lastSize = size
+        let n = name.trimmingCharacters(in: .whitespaces)
+        let id = lib.newNotebook(n.isEmpty ? "Untitled notebook" : n, in: parent, paper: paper, size: size)
+        ui.modal = nil
+        if let id { lib.openDoc(id) }
     }
 }
 

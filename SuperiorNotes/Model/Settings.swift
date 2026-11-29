@@ -5,7 +5,15 @@ struct PenCfg: Codable, Equatable, Hashable { var color = "#1d1d1f"; var w = 2.2
 struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil }
 struct PencilCfg: Codable, Equatable, Hashable { var grade = "HB"; var w = 1.6; var tip = "sharp" }
 struct EraserCfg: Codable, Equatable { var mode = "stroke"; var r = 14.0 }
-struct TextCfg: Codable, Equatable { var size = 18.0; var color = "#1d1d1f" }
+struct TextCfg: Codable, Equatable {
+    var size = 18.0; var color = "#1d1d1f"; var font = "system"; var grid = false
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self), z = TextCfg()
+        size = (try? c.decode(Double.self, forKey: .size)) ?? z.size; color = (try? c.decode(String.self, forKey: .color)) ?? z.color
+        font = (try? c.decode(String.self, forKey: .font)) ?? z.font; grid = (try? c.decode(Bool.self, forKey: .grid)) ?? z.grid
+    }
+}
 struct Presets: Codable, Equatable {
     var pen: [PenCfg] = [PenCfg(color: "#1d1d1f", w: 2.2), PenCfg(color: "#1d1d1f", w: 4.2), PenCfg(color: "#0a60ff", w: 3), PenCfg(color: "#e0352b", w: 3), PenCfg(color: "#1d1d1f", w: 2.6, dash: "dash")]
     var hl: [HLCfg] = [HLCfg(color: "#ffd60a", w: 22), HLCfg(color: "#5ee07a", w: 22), HLCfg(color: "#ff7fc4", w: 22), HLCfg(color: "#ffd60a", w: 30, cap: "flat"), HLCfg(color: "#c9a3ff", w: 22, cap: "round", cm: true)]
@@ -68,7 +76,7 @@ struct ToolState: Codable, Equatable {
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
-        lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio)
+        lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -80,6 +88,7 @@ struct ToolState: Codable, Equatable {
     var hand = "right"        // writing hand: panels open on the other side
     var lockFree: [String: Bool] = [:]    // per shape type: off the grid
     var lockRatio: [String: Bool] = [:]   // per shape type: keep proportions
+    var lastSize = "letter"               // page size for new notebooks
 }
 
 @MainActor

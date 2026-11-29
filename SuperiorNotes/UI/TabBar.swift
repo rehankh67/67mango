@@ -10,29 +10,35 @@ struct TabBar: View {
     private var isLib: Bool { if case .library = lib.view { return true }; return false }
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button { lib.go(.library(lib.lastFolder)) } label: {
-                Ic(name: "library", size: 21).foregroundStyle(isLib ? pal.acc : pal.ink)
-                    .frame(width: 40, height: 40)
-                    .background(isLib ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            ScrollViewReader { sp in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(clusters(), id: \.key) { c in
-                            if let g = c.group { GroupCluster(group: g, members: c.items, active: active) }
-                            else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split) }
-                        }
-                    }
-                    .padding(.horizontal, 2)
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button { lib.go(.library(lib.lastFolder)) } label: {
+                    Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
-                .onChange(of: active) { if let a = active { withAnimation { sp.scrollTo(a) } } }
+                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Library")
+
+                ScrollViewReader { sp in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) {
+                            ForEach(clusters(), id: \.key) { c in
+                                if let g = c.group { GroupCluster(group: g, members: c.items, active: active) }
+                                else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split) }
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .onChange(of: active) { if let a = active { withAnimation { sp.scrollTo(a) } } }
+                }
+                .frame(height: 48)
+                .glassEffect(.regular, in: Capsule())
+
+                Button { withAnimation(.snappy) { ui.peek.toggle() } } label: {
+                    Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                        .foregroundStyle(ui.peek ? Color.accentColor : .primary)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Quick view")
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 50)
-        .glassRect(18)
     }
 
     struct Cluster { let key: String; let group: Item?; let items: [Item] }
@@ -62,8 +68,8 @@ struct DocTab: View {
                     Ic(name: item.type.rawValue, size: 15)
                     Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundStyle(on ? pal.ink : pal.mut)
-                .padding(.leading, 11).padding(.trailing, 2).frame(height: 38)
+                .foregroundStyle(on ? Color.primary : Color.secondary)
+                .padding(.leading, 14).padding(.trailing, 2).frame(height: 40)
             }
             .buttonStyle(.plain)
             Button { lib.closeTab(item.id) } label: {
@@ -74,7 +80,7 @@ struct DocTab: View {
             .disabled(!on)
             .padding(.trailing, 3)
         }
-        .background(on ? pal.glass2 : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(on ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
         .id(item.id)
         .contextMenu {
             if lib.split == item.id { Button("Close right side", systemImage: "rectangle.righthalf.inset.filled") { lib.split = nil } }
@@ -122,8 +128,8 @@ struct GroupCluster: View {
                 .menuStyle(.button).buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .background(gc.opacity(0.24), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .padding(2)
+        .background(gc.opacity(0.22), in: Capsule())
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { var last: String?; for u in urls { last = lib.importPDF(u, in: group.id) }; if let last { lib.openDoc(last) } }
         }

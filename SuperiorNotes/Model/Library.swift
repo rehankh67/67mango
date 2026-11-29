@@ -157,10 +157,13 @@ final class Library: ObservableObject {
     }
 
     @discardableResult
-    func newNotebook(_ name: String, in pid: String?, paper: String?) -> String? {
+    func newNotebook(_ name: String, in pid: String?, paper: String?, size: String? = nil) -> String? {
         let u = unique(name, ext: "snote", in: dir(for: pid))
         var nb = Notebook()
         nb.paper = paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper
+        if let size, let s = PaperSize.all.first(where: { $0.id == size }), s.id != "letter" {
+            nb.pageH = s.h; nb.pages = nb.pages.map { var p = $0; p.h = s.h; return p }
+        }
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }
 

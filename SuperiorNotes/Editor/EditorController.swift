@@ -41,6 +41,8 @@ final class EditorController: ObservableObject {
     @Published var redoN = 0
     @Published var pull: CGFloat = 0
     @Published var textEditing: (page: Int, obj: PageObject)?
+    @Published var textDraft: PageObject?    // style of the box being typed in (for the text bar)
+    @Published var textRect: CGRect?         // where it is on screen
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
     @Published var aiScope: AIScope?
     @Published var cmOpen: String? { didSet { if cmOpen != oldValue { canvas?.refreshPins() } } }   // comment popover
@@ -278,6 +280,21 @@ final class EditorController: ObservableObject {
         guard let s = sel, s.strokes.isEmpty, s.objects.count == 1, s.page < nb.pages.count else { return nil }
         return nb.pages[s.page].images.first { s.objects.contains($0.id) && $0.blob != nil }
     }
+    var hasRail = true
+    @Published var cropping: String?          // picture being cropped in place
+    func cropCommit(_ id: String, frame: [Double], crop: [Double]) {
+        guard let s = sel, s.page < nb.pages.count, frame.allSatisfy({ $0.isFinite }), crop.allSatisfy({ $0.isFinite }) else { cropping = nil; return }
+        let before = snap(s.page)
+        nb.pages[s.page].images = nb.pages[s.page].images.map { o in
+            guard o.id == id else { return o }
+            var n = o; n.x = frame[0]; n.y = frame[1]; n.w = max(4, frame[2]); n.h = max(4, frame[3])
+            n.crop = crop == [0, 0, 1, 1] ? nil : crop
+            return n
+        }
+        cropping = nil
+        push(s.page, before, "Cropped")
+        select(s.page, [], [id]); canvas?.refresh(s.page)
+    }
     /// Swaps a picture for a new (cropped) one, keeping its width and position.
     func replacePicture(_ id: String, with img: UIImage) {
         guard let s = sel, img.size.width > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
@@ -313,7 +330,7 @@ final class EditorController: ObservableObject {
         let st = PDFText.hlStroke(PDFText.lines(tx).map { [$0.words.first!.x0, $0.words.last!.x1, $0.y0, $0.y1] }, base: base)
         clearSel(); commit(st, page: s.page); canvas?.refresh(s.page)
     }
-    func clearSel() { if let s = sel { sel = nil; canvas?.refresh(s.page) } }
+    func clearSel() { cropping = nil; if let s = sel { sel = nil; canvas?.refresh(s.page) } }
     var cp: Int { max(0, min(curPage, nb.pages.count - 1)) }
 
     var selStrokes: [Stroke] { guard let s = sel else { return [] }; return nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) } }
@@ -662,6 +679,7 @@ final class EditorController: ObservableObject {
     func addPage(after i: Int? = nil) {
         let before = nb.pages
         var p = Page()
+        p.h = nb.pageH
         let at = (i ?? (nb.pages.count - 1)) + 1
         if let i, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
         let meta = (nb.index, nb.comments)
@@ -741,24 +759,40 @@ final class EditorController: ObservableObject {
         guard i < nb.pages.count else { return }
         if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
         let size = t.text.size
-        let o = PageObject(kind: "text", x: x, y: y - size * 0.6, w: min(320, Double(Ink.PW) - x - 20), h: size * 1.3, text: "", size: size, color: t.text.color)
+        var px = x, py = y - size * 0.6
+        if t.text.grid, let g = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper)) {
+            px = g.ox + ((px - g.ox) / g.gx).rounded() * g.gx; py = g.oy + ((py - g.oy) / g.gy).rounded() * g.gy
+        }
+        var o = PageObject(kind: "text", x: px, y: py, w: 40, h: size * 1.3, text: "", size: size, color: t.text.color)
+        o.font = t.text.font == "system" ? nil : t.text.font
+        o.autoW = true
         textEditing = (i, o)
         canvas?.editText(i, o)
     }
-    func endText(_ text: String) {
+    func endText(_ edited: PageObject) {
         guard let te = textEditing else { return }
-        let i = te.page, o = te.obj
+        let i = te.page
         textEditing = nil
         guard i < nb.pages.count else { return }
         let before = snap(i)
-        let tr = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-        let exists = nb.pages[i].images.contains { $0.id == o.id }
+        var n = edited
+        let raw = n.text ?? ""
+        let tr = raw.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        let L = (tr as NSString).length
+        n.text = tr
+        n.runs = n.runs?.compactMap { r -> TextRun? in
+            guard r.loc < L else { return nil }
+            var x = r; x.len = min(r.len, L - r.loc); return x.len > 0 ? x : nil
+        }
+        if n.runs?.isEmpty == true { n.runs = nil }
+        let old = nb.pages[i].images.first { $0.id == n.id }
         if tr.isEmpty {
-            if exists { nb.pages[i].images.removeAll { $0.id == o.id }; push(i, before, "Deleted text") }
+            if old != nil { nb.pages[i].images.removeAll { $0.id == n.id }; push(i, before, "Deleted text") }
         } else {
-            var n = o; n.text = tr; n.h = ObjectDraw.textHeight(n)
-            if exists { nb.pages[i].images = nb.pages[i].images.map { $0.id == o.id ? n : $0 } } else { nb.pages[i].images.append(n) }
-            push(i, before, exists ? "Edited text" : "Added text")
+            n.h = ObjectDraw.textHeight(n)
+            if let old {
+                if old != n { nb.pages[i].images = nb.pages[i].images.map { $0.id == n.id ? n : $0 }; push(i, before, "Edited text") }
+            } else { nb.pages[i].images.append(n); push(i, before, "Added text") }
         }
         canvas?.refresh(i)
     }

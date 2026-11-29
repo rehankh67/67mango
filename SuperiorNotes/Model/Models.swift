@@ -86,6 +86,21 @@ struct PageObject: Codable, Equatable {
     var text: String? = nil
     var size: Double? = nil
     var color: String? = nil
+    // typed text styling (whole box; runs override parts)
+    var font: String? = nil
+    var bold: Bool? = nil, italic: Bool? = nil, underline: Bool? = nil
+    var align: String? = nil            // left | center | right
+    var runs: [TextRun]? = nil
+    var autoW: Bool? = nil              // box widens as you type until the margin
+    var crop: [Double]? = nil           // picture: shown part of the image, as fractions [x0, y0, x1, y1]
+}
+
+/// Bold / italic / underline / colour on part of a text box (UTF-16 offsets).
+struct TextRun: Codable, Equatable {
+    var loc: Int
+    var len: Int
+    var b: Bool? = nil, i: Bool? = nil, u: Bool? = nil
+    var c: String? = nil
 }
 
 struct Page: Codable, Equatable {
@@ -192,6 +207,7 @@ struct Notebook: Codable {
     var isPDF: Bool = false
     var smart: [SmartRule]? = nil       // notebook override of highlighter index rules
     var named: Bool = false             // user or Claude gave it a real name
+    var pageH: Double? = nil            // height of new pages (paper size); width is always Ink.PW
 
     init() {}
     init(from d: Decoder) throws {
@@ -199,6 +215,7 @@ struct Notebook: Codable {
         paper = (try? c.decode(String.self, forKey: .paper)) ?? "eng"
         pages = (try? c.decode([Page].self, forKey: .pages)) ?? [Page()]
         if pages.isEmpty { pages = [Page()] }
+        pageH = try? c.decodeIfPresent(Double.self, forKey: .pageH)
         index = (try? c.decode([IndexEntry].self, forKey: .index)) ?? []
         comments = (try? c.decode([Comment].self, forKey: .comments)) ?? []
         marks = (try? c.decode([TutorMark].self, forKey: .marks)) ?? []

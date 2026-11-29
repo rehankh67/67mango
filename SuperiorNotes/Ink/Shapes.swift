@@ -11,7 +11,8 @@ enum Shapes {
     static func snapG(_ x: Double, _ y: Double, _ gr: Grid?) -> (Double, Double) {
         guard let gr else { return (x, y) }
         let sx = gr.ox + ((x - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((y - gr.oy) / gr.gy).rounded() * gr.gy
-        return (abs(sx - x) < gr.gx * 0.45 ? sx : x, abs(sy - y) < gr.gy * 0.45 ? sy : y)
+        // magnetic: pulls in near a grid line, moves freely in between (no jumping)
+        return (abs(sx - x) < gr.gx * 0.22 ? sx : x, abs(sy - y) < gr.gy * 0.22 ? sy : y)
     }
     static func snapAng(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> (Double, Double) {
         let a = atan2(y1 - y0, x1 - x0) * 180 / .pi, L = hypot(x1 - x0, y1 - y0)

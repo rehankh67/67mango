@@ -176,6 +176,9 @@ enum Folder {
 enum Ink {
     static let PW: CGFloat = 800
     static let PH: CGFloat = 1035
+    /// One-tap colours in the brush panel.
+    static let quick = ["#1d1d1f", "#5c5c5a", "#2f7ff0", "#e5322d", "#3cb54a", "#f2801f", "#9b5de5", "#e8508f"]
+    static let hlQuick = ["#ffd60a", "#5ee07a", "#ff7fc4", "#64d2ff", "#c9a3ff", "#ff9f0a"]
     static let penColors = ["#e5322d", "#f2801f", "#f2c12e", "#3cb54a", "#2bb3c6", "#2f7ff0", "#9b5de5", "#e8508f", "#8c1d18", "#94481a", "#8a6a0c", "#1c6b33", "#155e6b", "#1d3f8f", "#5a2d91", "#8c2457", "#ffffff", "#d9d9d6", "#a3a3a0", "#5c5c5a", "#1d1d1f", "#9cc8ff", "#ffc2e0", "#fff3a8", "#bfe8c4", "#a6d4ff", "#d9c2ff", "#ffb8a8", "#ffd8a8", "#b8f0ee", "#e6f0a3", "#cfd4ff"]
     static let hlColors = ["#ffe14d", "#ffb84d", "#ff8fb8", "#c9a3ff", "#7fd4ff", "#86e3a1", "#ff9e8f", "#f5f08a", "#ffd0e6", "#cde7ff", "#d8f5c2", "#ffe3c2"]
     static let papers: [(String, String)] = [("eng", "Engineering"), ("grid", "Grid"), ("lined", "Lined"), ("dots", "Dots"), ("blank", "Blank")]

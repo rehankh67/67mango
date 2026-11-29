@@ -135,6 +135,54 @@ final class LogicTests: XCTestCase {
         let after = ed.nb.pages[0].strokes.first { $0.kind == "plot" }!.pts
         XCTAssertNotEqual(before, after, "curve redraws when its axes change")
     }
+    /// Drives the graph panels like a finger would — every control, extreme values, live then commit —
+    /// rendering the page after each change. Anything that would crash on the iPad crashes here.
+    func testGraphPanelsNeverCrash() {
+        let ed = editor()
+        let L = line([(200, 500), (200, 630), (200, 760), (380, 760), (560, 760)])
+        let ax0 = Shapes.recognize(L.pts, force: true, ctx: ed.shapeCtx(0, L.pts, free: false), xshapes: false)!
+        let axes = ed.shapeFrom(L, ax0.0, ax0.1, page: 0); ed.commit(axes, page: 0)
+        var cp: [(Double, Double)] = []
+        for k in 0...30 { cp.append((215.0 + Double(k) * 8.0, 700.0 - Double(k))) }
+        let cv = line(cp)
+        let r = Shapes.recognize(cv.pts, force: true, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: false)!
+        let plot = ed.shapeFrom(cv, r.0, r.1, page: 0); ed.commit(plot, page: 0)
+        func render() { _ = PageRenderer.image(page: ed.nb.pages[0], nb: ed.nb, pkg: ed.pkg, width: 400) }
+        let vals: [Double] = [1, 2, 5, 10, 33.3, 50, 1000, 0.5, 0, -3, 1e9, .infinity, .nan]
+        let ap = AxisPanel(ed: ed)
+        for q in ["1", "top", "right", "4", "polar", "1", "4", "polar", "top"] {
+            ed.shp = ShapeSel(page: 0, id: axes.id); ed.eqOpen = true
+            ap.quad(q); render()
+            for v in vals {
+                for commit in [false, true] {
+                    ap.edit(commit) { $0.setX(v) }; ap.edit(commit) { $0.setY(v) }; ap.edit(commit) { $0.polarR(v) }
+                    ap.edit(commit) { $0.xstep = v; $0.ystep = v }; ap.edit(commit) { $0.tstep = v }
+                    render()
+                }
+            }
+            for st in AxisPanel.steps + [0.001] { ap.edit(true) { $0.xstep = st; $0.ystep = st } }
+            ap.edit(true) { $0.arrows = true; $0.labels = true; $0.angles = false; $0.pia = true }; render()
+            // the curve on these axes
+            guard let pl = ed.nb.pages[0].strokes.first(where: { $0.kind == "plot" }) else { continue }
+            ed.shp = ShapeSel(page: 0, id: pl.id)
+            let cpn = CurvePanel(ed: ed)
+            let A = cpn.axes ?? ShapeGeo(xmin: 0, xmax: 10, ymin: 0, ymax: 10)
+            for t in ["lin", "quad", "sin", "cos", "exp", "custom"] {
+                cpn.template(t, A); render()
+                for k in ["a", "b", "c", "d"] { for v in vals { cpn.set(k, v, commit: false); cpn.set(k, v, commit: true) } }
+                render()
+            }
+            for t in ["pcirc", "rose", "card", "spiral", "custom"] {
+                cpn.polarTemplate(t, abs(A.xmax ?? 5)); render()
+                for k in ["a", "b"] { for v in vals { cpn.set(k, v, commit: true) } }
+                render()
+            }
+        }
+        ed.shp = ShapeSel(page: 0, id: axes.id)
+        for a in ["lockg", "lockr", "lockg", "orig", "x"] { ed.shapeAction(a) }
+        render()
+        XCTAssertFalse(ed.nb.pages[0].strokes.isEmpty)
+    }
     func testExpressionParser() {
         XCTAssertEqual(Plots.parse("x^2+1")?(2) ?? .nan, 5, accuracy: 1e-9)
         XCTAssertEqual(Plots.parse("2x")?(3) ?? .nan, 6, accuracy: 1e-9)
