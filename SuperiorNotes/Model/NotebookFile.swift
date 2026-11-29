@@ -48,12 +48,25 @@ enum NotebookFile {
     }
 
     static func image(_ u: URL, _ name: String) -> UIImage? { UIImage(contentsOfFile: u.appendingPathComponent("images").appendingPathComponent(name).path) }
-    static func storeImage(_ u: URL, _ img: UIImage) -> String? {
+    static func storeImage(_ u: URL, _ img0: UIImage) -> String? {
+        // big photos are stored at a sensible size (keeps notebooks small and fast)
+        let alpha: Bool = {
+            guard let a = img0.cgImage?.alphaInfo else { return false }
+            return ![.none, .noneSkipFirst, .noneSkipLast].contains(a)
+        }()
+        var img = img0
+        let longest = max(img0.size.width * img0.scale, img0.size.height * img0.scale)
+        if longest > 3000 {
+            let k = 3000 / longest, size = CGSize(width: img0.size.width * img0.scale * k, height: img0.size.height * img0.scale * k)
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = !alpha
+            img = UIGraphicsImageRenderer(size: size, format: f).image { _ in img0.draw(in: CGRect(origin: .zero, size: size)) }
+        }
         let dir = u.appendingPathComponent("images")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let name = UID.make() + ".jpg"
-        guard let d = img.jpegData(compressionQuality: 0.88) else { return nil }
-        try? d.write(to: dir.appendingPathComponent(name))
+        // keep transparency: JPEG would turn see-through areas black
+        let name = UID.make() + (alpha ? ".png" : ".jpg")
+        guard let d = alpha ? img.pngData() : img.jpegData(compressionQuality: 0.88) else { return nil }
+        guard (try? d.write(to: dir.appendingPathComponent(name))) != nil else { return nil }
         return name
     }
 

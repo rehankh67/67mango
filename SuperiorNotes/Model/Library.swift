@@ -168,7 +168,8 @@ final class Library: ObservableObject {
         let access = src.startAccessingSecurityScopedResource()
         defer { if access { src.stopAccessingSecurityScopedResource() } }
         let u = unique(src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
-        do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) } catch { return nil }
+        do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) }
+        catch { try? fm.removeItem(at: u); UIState.shared.say("Couldn’t import that PDF"); return nil }   // no half-made notebook left behind
     }
 
     @discardableResult
@@ -224,6 +225,14 @@ final class Library: ObservableObject {
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         if it.url.pathExtension == "snote" { try? fm.removeItem(at: side) }
         tabs.removeAll { $0 == id || $0.hasPrefix(id + "/") }
+        // don't stay inside something that no longer exists
+        func inside(_ x: String?) -> Bool { guard let x else { return false }; return x == id || x.hasPrefix(id + "/") }
+        if inside(lastFolder) { lastFolder = it.parent }
+        switch view {
+        case .doc(let d) where inside(d): view = tabs.last.map { .doc($0) } ?? .library(it.parent)
+        case .library(let f) where inside(f): view = .library(it.parent)
+        default: break
+        }
         scan()
     }
     func duplicate(_ id: String) {
@@ -237,6 +246,8 @@ final class Library: ObservableObject {
         tabs = tabs.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 }
         if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
         if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }
+        if let f = lastFolder, f == old || f.hasPrefix(old + "/") { lastFolder = new + f.dropFirst(old.count) }
+        collapsed = Set(collapsed.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 })
     }
 
     // MARK: navigation + tabs (same rules as the prototype)

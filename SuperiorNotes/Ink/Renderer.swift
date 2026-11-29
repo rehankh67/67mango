@@ -1,4 +1,5 @@
 import UIKit
+import ImageIO
 
 /// Paper and ink drawing, ported from the prototype's canvas code (paper, drawStroke, drawPencil, drawInk).
 /// All drawing happens in page units (800 wide); `k` is device pixels per page unit, used for hairlines.
@@ -275,12 +276,26 @@ enum ObjectDraw {
 enum ImageCache {
     private static var c: [String: UIImage] = [:]
     private static let lock = NSLock()
+    private static var order: [String] = []
+    /// Decoded pictures, downsized to at most 2400 px and capped in number so photos can't exhaust memory.
     static func get(_ pkg: URL, _ name: String) -> UIImage? {
         let key = pkg.path + "/" + name
         lock.lock(); if let i = c[key] { lock.unlock(); return i }; lock.unlock()
-        guard let i = NotebookFile.image(pkg, name) else { return nil }
-        lock.lock(); c[key] = i; lock.unlock()
+        let u = pkg.appendingPathComponent("images").appendingPathComponent(name)
+        guard let i = downsample(u, max: 2400) else { return nil }
+        lock.lock()
+        if c[key] == nil { order.append(key) }
+        c[key] = i
+        while order.count > 40 { c[order.removeFirst()] = nil }
+        lock.unlock()
         return i
+    }
+    static func downsample(_ u: URL, max px: CGFloat) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(u as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: px]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
