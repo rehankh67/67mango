@@ -49,7 +49,8 @@ enum Shapes {
         ((g.ymin! < 0 && g.ymax! > 0) ? 0 : g.ymin!, (g.xmin! < 0 && g.xmax! > 0) ? 0 : g.xmin!)
     }
     static func normAxes(_ g: inout ShapeGeo) {
-        if g.xmin == nil {
+        if g.ox == nil || g.oy == nil || g.xe == nil || g.ye == nil { g.ox = g.ox ?? 0; g.oy = g.oy ?? 0; g.xe = g.xe ?? 32; g.ye = g.ye ?? -32 }
+        if g.xmin == nil || g.xmax == nil || g.ymin == nil || g.ymax == nil {
             let t = 32.0
             g.xmin = 0; g.ymin = 0; g.xmax = max(1, (abs(g.xe! - g.ox!) / t).rounded()); g.ymax = max(1, (abs(g.ye! - g.oy!) / t).rounded())
             g.xstep = 1; g.ystep = 1; g.arrows = true; g.labels = true

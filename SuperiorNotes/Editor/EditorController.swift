@@ -102,6 +102,7 @@ final class EditorController: ObservableObject {
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String) {
         undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before))
+        if undoS.count > 150 { undoS.removeFirst() }
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
     }
@@ -120,7 +121,7 @@ final class EditorController: ObservableObject {
             inv = UndoOp(pages: back, label: op.label, t: op.t)
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
-        if redo { undoS.append(inv) } else { redoS.append(inv) }
+        if redo { undoS.append(inv); if undoS.count > 150 { undoS.removeFirst() } } else { redoS.append(inv) }
         sel = nil
         undoN = undoS.count; redoN = redoS.count
         changed()
