@@ -80,7 +80,7 @@ final class EditorController: ObservableObject {
         rev += 1
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1500))
+            try? await Task.sleep(for: .milliseconds(2500))
             guard !Task.isCancelled, let self else { return }
             self.saveInBackground()
         }
