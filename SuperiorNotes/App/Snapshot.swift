@@ -5,9 +5,14 @@ import SwiftUI
 enum Snapshot {
     static func startIfNeeded() {
         guard let s = UserDefaults.standard.string(forKey: "SNSnap") else { return }
-        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        func rotate() {
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeLeft)) { _ in }
+                scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
+        rotate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rotate() }
         if let th = UserDefaults.standard.string(forKey: "SNTheme") { Settings.shared.t.theme = th }
         let lib = Library.shared, ui = UIState.shared
         lib.scan()

@@ -28,7 +28,7 @@ struct DocHost: View {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 rail(geo.size)
                 if let f = ed.fly, f != "ai" { FlyPanel(ed: ed, kind: f).modifier(FlyPlace(size: geo.size, kind: f)) }
-                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .trailing) }
+                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
                 if let r = ed.selRect, ed.sel != nil { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
             }
@@ -40,7 +40,10 @@ struct DocHost: View {
         .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil } }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
-        .onChange(of: ed.fly) { ed.canvas?.refreshMarks() }
+        .onChange(of: ed.fly) { old, new in
+            ed.canvas?.refreshMarks()
+            if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.flush() }
     }
 

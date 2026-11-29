@@ -269,11 +269,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
+        let ai: CGFloat = ctrl?.fly == "ai" ? 364 : 0
         switch Settings.shared.t.railPos {
-        case "right": return (20, 96, 18, 20)
-        case "top": return (20, 20, 84, 20)
-        case "bottom": return (20, 20, 18, 84)
-        default: return (96, 20, 18, 20)
+        case "right": return (20 + ai, 96, 18, 20)
+        case "top": return (20, 20 + ai, 84, 20)
+        case "bottom": return (20, 20 + ai, 18, 84)
+        default: return (96, 20 + ai, 18, 20)
         }
     }
 

@@ -85,8 +85,12 @@ struct DeskBackground: View {
 struct GlassBG<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
+    @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
-        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        // Tinted like the prototype's --glass so it reads the same over the desk and over white paper.
+        let tint = pal.dark ? Color(red: 38/255, green: 38/255, blue: 44/255).opacity(0.62) : Color.white.opacity(0.64)
+        let g: Glass = interactive ? .regular.tint(tint).interactive() : .regular.tint(tint)
+        content.glassEffect(g, in: shape)
     }
 }
 extension View {
@@ -110,7 +114,7 @@ enum Icon {
         case "close": return "xmark"
         case "more": return "ellipsis"
         case "pen": return "pencil"
-        case "pencil": return "pencil.tip"
+        case "pencil": return "pencil.and.outline"
         case "hl": return "highlighter"
         case "eraser": return "eraser"
         case "lasso": return "lasso"
