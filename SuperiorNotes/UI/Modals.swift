@@ -21,12 +21,12 @@ struct ModalHost: View {
     let kind: ModalKind
     @EnvironmentObject var ui: UIState
     /// A system sheet: Liquid Glass, corners and behaviour come from iPadOS.
-    var body: some View {
-        content
-            .environment(\.modalMaxH, 700)
-            .padding(isSettings ? 0 : 24)
-            .presentationSizing(isSettings ? .page : .form)
-            .presentationDragIndicator(.hidden)
+    @ViewBuilder var body: some View {
+        if isSettings {
+            content.presentationSizing(.page).presentationDragIndicator(.hidden)
+        } else {
+            content.environment(\.modalMaxH, 700).padding(24).presentationSizing(.form).presentationDragIndicator(.hidden)
+        }
     }
     var isSettings: Bool { if case .settings = kind { return true }; return false }
 
