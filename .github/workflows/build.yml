@@ -1,0 +1,98 @@
+name: Build iPad app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick the newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned — SideStore signs it on the iPad)
+        run: |
+          set -o pipefail
+          xcodebuild -project SuperiorNotes.xcodeproj -scheme SuperiorNotes \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)|\*\* " || true
+          grep -q "BUILD SUCCEEDED" build.log || { echo "---- errors ----"; grep -E "error:" build.log | sort -u | head -80; exit 1; }
+
+      - name: Package the .ipa
+        run: |
+          APP=build/Build/Products/Release-iphoneos/SuperiorNotes.app
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          cd dist && zip -qry SuperiorNotes.ipa Payload && ls -la
+
+      - name: Write the SideStore source
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          n = os.environ["GITHUB_RUN_NUMBER"]; repo = os.environ["GITHUB_REPOSITORY"]
+          size = os.path.getsize("dist/SuperiorNotes.ipa")
+          src = {
+            "name": "Superior Notes", "identifier": "com.rehankh67.superiornotes.source",
+            "subtitle": "Rehan's iPad notes app", "website": f"https://github.com/{repo}",
+            "apps": [{
+              "name": "Superior Notes", "bundleIdentifier": "com.rehankh67.superiornotes",
+              "developerName": "rehankh67", "subtitle": "Handwritten notes with Claude",
+              "localizedDescription": "Handwritten notes, PDFs and a Claude tutor for iPad.",
+              "iconURL": f"https://raw.githubusercontent.com/{repo}/main/SuperiorNotes/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+              "tintColor": "#3D8EEF",
+              "versions": [{
+                "version": f"1.0.{n}", "buildVersion": n,
+                "date": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "downloadURL": f"https://github.com/{repo}/releases/download/build-{n}/SuperiorNotes.ipa",
+                "size": size, "minOSVersion": "26.0"
+              }],
+              "appPermissions": {"entitlements": [], "privacy": {}}
+            }],
+            "news": []
+          }
+          json.dump(src, open("dist/source.json", "w"), indent=2)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperiorNotes-ipa
+          path: dist/SuperiorNotes.ipa
+
+      - name: Publish a release (SideStore pulls updates from here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" dist/SuperiorNotes.ipa dist/source.json \
+            --title "Superior Notes 1.0.${{ github.run_number }}" \
+            --notes "Built from ${{ github.sha }}" --latest
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
