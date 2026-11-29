@@ -9,7 +9,7 @@ enum Geo {
         let P = s.pts
         var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
         while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }
-        let h = s.w / 2 + (s.kind == "axes" && s.geo?.labels == true ? 18 : 0)
+        let h = s.w / 2 + (s.kind == "axes" && s.geo?.labels == true ? (s.geo?.polar == true ? 40 : 18) : 0)
         return [a - h, c - h, d + h, e + h]
     }
 

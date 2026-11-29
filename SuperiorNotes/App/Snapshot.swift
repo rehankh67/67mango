@@ -56,6 +56,19 @@ enum Snapshot {
                             }
                             var el = Stroke(); el.pts = (0...40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [620 + 80 * cos(a), 300 + 60 * sin(a), 0.5] }
                             if let r = Shapes.recognize(el.pts, force: false, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) { ed.commit(Shapes.make(el, r.0, r.1), page: 0) }
+                        case "polar":
+                            var st = Stroke(); st.pts = [230, 480, 0.5, 230, 620, 0.5, 230, 780, 0.5, 400, 780, 0.5, 560, 780, 0.5]
+                            if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
+                                let ax = ed.makePolar(ed.shapeFrom(st, r.0, r.1, page: 0), page: 0); ed.commit(ax, page: 0)
+                                if var A = ax.geo {
+                                    Shapes.normAxes(&A); let m = Shapes.AxMap(g: A), a = A.xmax! * 0.45
+                                    var pc = Stroke(); pc.color = "#2f6fe0"; pc.w = 2.6
+                                    pc.pts = (0...80).flatMap { k -> [Double] in let t = Double(k) / 80 * 2 * .pi, q = a * (1 + cos(t)); return [m.X(q * cos(t)), m.Y(q * sin(t)), 0.5] }
+                                    if let pr = Shapes.recognize(pc.pts, force: true, ctx: ed.shapeCtx(0, pc.pts, free: false), xshapes: false) {
+                                        let sh = ed.shapeFrom(pc, pr.0, pr.1, page: 0); ed.commit(sh, page: 0); ed.shp = ShapeSel(page: 0, id: sh.id); ed.eqOpen = true; ed.canvas?.refreshShape()
+                                    }
+                                }
+                            }
                         default: Settings.shared.t.tool = "pen"
                         }
                     }

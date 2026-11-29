@@ -63,7 +63,17 @@ enum StressTest {
                 if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: true) { ed.commit(ed.shapeFrom(s, res.0, res.1, page: i), page: i) }
             case 14:
                 var s = Stroke(); s.pts = [100, 100, 0.5, 100, 250, 0.5, 100, 400, 0.5, 300, 400, 0.5, 500, 400, 0.5]
-                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) { ed.commit(ed.shapeFrom(s, res.0, res.1, page: i), page: i) }
+                if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) {
+                    var ax = ed.shapeFrom(s, res.0, res.1, page: i)
+                    if ax.kind == "axes" && Bool.random() {
+                        ax = ed.makePolar(ax, page: i); ed.commit(ax, page: i)
+                        if var A = ax.geo {
+                            Shapes.normAxes(&A); let m = Shapes.AxMap(g: A), rr = r(0.2, 1.2) * A.xmax!, turns = r(0.3, 2.5)
+                            var pc = Stroke(); pc.pts = (0...60).flatMap { k -> [Double] in let t = Double(k) / 60 * 2 * .pi * turns, q = rr * (Bool.random() ? 1 : 1 + cos(t)) * r(0.95, 1.05); return [m.X(q * cos(t)), m.Y(q * sin(t)), 0.5] }
+                            if let pr = Shapes.recognize(pc.pts, force: Bool.random(), ctx: ed.shapeCtx(i, pc.pts, free: false), xshapes: false) { ed.commit(ed.shapeFrom(pc, pr.0, pr.1, page: i), page: i) }
+                        }
+                    } else { ed.commit(ax, page: i) }
+                }
                 var cv = Stroke(); cv.pts = (0...30).flatMap { k -> [Double] in let x = 120 + Double(k) * 12; return [x, 380 - 0.002 * (x - 120) * (x - 120) - r(0, 3), 0.5] }
                 if let res = Shapes.recognize(cv.pts, force: Bool.random(), ctx: ed.shapeCtx(i, cv.pts, free: false), xshapes: false) { ed.commit(ed.shapeFrom(cv, res.0, res.1, page: i), page: i) }
             case 15: if ed.nb.pages.count < 6 { ed.addPage(after: i) } else { ed.deletePage(i) }
@@ -82,7 +92,8 @@ enum StressTest {
                 // equation panel: templates, slider values (incl. extreme), custom expressions, x range
                 if let s = ed.nb.pages[i].strokes.filter({ $0.kind == "plot" }).randomElement(), var g = s.geo {
                     ed.shp = ShapeSel(page: i, id: s.id)
-                    g.tpl = ["lin", "quad", "sin", "cos", "exp", "custom"].randomElement()!
+                    g.tpl = (g.polar == true ? ["pcirc", "rose", "card", "spiral", "custom"] : ["lin", "quad", "sin", "cos", "exp", "custom"]).randomElement()!
+                    if g.polar == true { g.t0 = [0, r(-20, 20), .nan].randomElement()!; g.t1 = [2 * .pi, r(-50, 50), 1e9].randomElement()! }
                     g.a = r(-50, 50); g.b = [r(-10, 10), 0, 1e9, -1e9].randomElement()!; g.c = r(-100, 100); g.d = r(-20, 20)
                     g.expr = ["x^2", "sin(x)/x", "1/x", "ln(x)", "sqrt(x-3)", "2x+", "((", "e^x", "tan(x)", "x^x^x", "", "3(x+1)(x-2)"].randomElement()!
                     if Bool.random() { g.x0 = r(-100, 100); g.x1 = r(-100, 100) }

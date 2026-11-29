@@ -380,6 +380,16 @@ final class EditorController: ObservableObject {
             var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); return p
         }
     }
+    /// Turns cartesian axes into polar axes (same as the Polar chip).
+    func makePolar(_ s: Stroke, page i: Int) -> Stroke {
+        guard var g = s.geo, s.kind == "axes" else { return s }
+        Shapes.normAxes(&g)
+        let r = max(abs(g.xmin!), abs(g.xmax!), abs(g.ymin!), abs(g.ymax!), 1)
+        g.polar = true; g.arrows = false; g.xmin = -r; g.xmax = r; g.ymin = -r; g.ymax = r
+        g.xstep = g.xstep ?? 1; g.ystep = g.xstep; g.tstep = g.tstep ?? 30
+        let b = Shapes.polarBox(g, r); g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
+        return Shapes.withGeo(s, g)
+    }
     func shapeFrom(_ base: Stroke, _ k: String, _ g: ShapeGeo, page i: Int) -> Stroke { k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g) }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
@@ -397,6 +407,15 @@ final class EditorController: ObservableObject {
     /// Handle positions for any shape, including curve ends (which need their axes).
     func handles(_ s: Stroke, page i: Int) -> [(String, Double, Double, Double, Double)] {
         guard let k = s.kind, let g = s.geo else { return [] }
+        if k == "plot" && g.polar == true {
+            guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A), f = Plots.fn(g), cx = m.X(0), cy = m.Y(0)
+            func pt(_ t: Double) -> (Double, Double) { var r = f(t); if !r.isFinite { r = 0 }; return (m.X(r * cos(t)), m.Y(r * sin(t))) }
+            func U(_ x: Double, _ y: Double) -> (Double, Double) { let L = max(hypot(x, y), 1e-9); return (x / L, y / L) }
+            let a = pt(g.t0 ?? 0), b = pt(g.t1 ?? 2 * .pi), ua = U(a.0 - cx, a.1 - cy), ub = U(b.0 - cx, b.1 - cy)
+            return [("p0", a.0, a.1, ua.0, ua.1), ("p1", b.0, b.1, ub.0, ub.1)]
+        }
         if k == "plot" {
             guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
             var A = A0; Shapes.normAxes(&A)
@@ -408,6 +427,18 @@ final class EditorController: ObservableObject {
         return Shapes.handles(k, g)
     }
     func moved(_ s: Stroke, _ key: String, _ x: Double, _ y: Double, page i: Int) -> Stroke {
+        if s.kind == "plot", var g = s.geo, g.polar == true, let A0 = axesByID(i, g.gid)?.geo {
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A)
+            guard m.sx != 0, m.sy != 0 else { return s }
+            var t = atan2(A.ymin! + (y - A.oy!) / m.sy, A.xmin! + (x - A.ox!) / m.sx)
+            let old = key == "p0" ? g.t0 ?? 0 : g.t1 ?? 2 * .pi
+            guard old.isFinite else { return s }
+            while t - old > .pi { t -= 2 * .pi }
+            while t - old < -.pi { t += 2 * .pi }
+            if key == "p0" { g.t0 = t } else { g.t1 = t }
+            return plotStroke(s, g, i)
+        }
         if s.kind == "plot", var g = s.geo, let A0 = axesByID(i, g.gid)?.geo {
             var A = A0; Shapes.normAxes(&A)
             let m = Shapes.AxMap(g: A), st = A.xstep ?? 1

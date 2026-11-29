@@ -74,6 +74,10 @@ enum Plots {
         case "sin": return { a * sin(b * $0 + c) + d }
         case "cos": return { a * cos(b * $0 + c) + d }
         case "exp": return { a * exp(b * $0) + c }
+        case "pcirc": return { _ in a }
+        case "rose": return { a * cos(b * $0) }
+        case "card": return { a * (1 + cos($0)) }
+        case "spiral": return { a * $0 }
         default: return parse(g.expr ?? "") ?? { _ in .nan }
         }
     }
@@ -87,12 +91,29 @@ enum Plots {
         case "sin": return "\(f(g.a))·sin(\(f(g.b))x\(sg(g.c)))\(sg(g.d))"
         case "cos": return "\(f(g.a))·cos(\(f(g.b))x\(sg(g.c)))\(sg(g.d))"
         case "exp": return "\(f(g.a))·e^(\(f(g.b))x)\(sg(g.c))"
+        case "pcirc": return f(g.a)
+        case "rose": return "\(f(g.a))·cos(\(f(g.b))θ)"
+        case "card": return "\(f(g.a))(1 + cos θ)"
+        case "spiral": return "\(f(g.a))θ"
         default: return g.expr ?? ""
         }
     }
 
     static func gen(_ g: ShapeGeo, _ A0: ShapeGeo, _ p: Double) -> [Double] {
         var A = A0; Shapes.normAxes(&A)
+        if g.polar == true {
+            let m = Shapes.AxMap(g: A), f = fn(g), RR = abs(A.xmax!) * 1.1, N = 480
+            let t0 = g.t0 ?? 0, t1 = g.t1 ?? 2 * .pi
+            guard t0.isFinite, t1.isFinite, abs(t1 - t0) < 400 else { return [m.X(0), m.Y(0), p] }
+            var o: [Double] = [], pen = false
+            for k in 0...N {
+                let t = t0 + (t1 - t0) * Double(k) / Double(N), r = f(t)
+                if !r.isFinite || abs(r) > RR { pen = false; continue }
+                o += [m.X(r * cos(t)), m.Y(r * sin(t)), pen ? p : -1]; pen = true
+            }
+            if !o.isEmpty { o[2] = p }
+            return o.isEmpty ? [m.X(0), m.Y(0), p] : o
+        }
         guard A.xmax! > A.xmin!, A.ymax! > A.ymin! else { return [A.ox ?? 0, A.oy ?? 0, p] }
         let m = Shapes.AxMap(g: A), f = fn(g), R = A.ymax! - A.ymin!, lo = A.ymin! - R * 0.02, hi = A.ymax! + R * 0.02, N = 260
         var o: [Double] = [], pen = false
@@ -104,6 +125,39 @@ enum Plots {
         }
         if !o.isEmpty { o[2] = p }
         return o.isEmpty ? [m.X(x0), m.Y(A.ymin!), p] : o
+    }
+
+    /// A stroke around polar axes → circle, cardioid, spiral or rose (prototype fitPolar).
+    static func fitPolar(_ pts: [(Double, Double)], axes A: ShapeGeo) -> (tpl: String, a: Double, b: Double?, e: Double, t0: Double, t1: Double)? {
+        let m = Shapes.AxMap(g: A)
+        guard m.sx != 0, m.sy != 0 else { return nil }
+        var th: [Double] = [], r: [Double] = [], prev: Double?, off = 0.0
+        for (x, y) in pts {
+            let X = A.xmin! + (x - A.ox!) / m.sx, Y = A.ymin! + (y - A.oy!) / m.sy
+            var t = atan2(Y, X) + off
+            if let pv = prev {
+                while t - pv > .pi { off -= 2 * .pi; t -= 2 * .pi }
+                while t - pv < -.pi { off += 2 * .pi; t += 2 * .pi }
+            }
+            th.append(t); r.append(hypot(X, Y)); prev = t
+        }
+        if th.last! < th.first! { th.reverse(); r.reverse() }
+        let k = floor(th[0] / (2 * .pi)); th = th.map { $0 - k * 2 * .pi }
+        let n = th.count, R = A.xmax ?? 1, span = th[n - 1] - th[0]
+        guard span >= 0.4, span.isFinite else { return nil }
+        func err(_ f: (Double) -> Double) -> Double { var s = 0.0; for i in 0..<n { let d = f(th[i]) - r[i]; s += d * d }; return sqrt(s / Double(n)) / (R == 0 ? 1 : R) }
+        var C: [(String, Double, Double?, Double)] = []
+        let ac = r.reduce(0, +) / Double(n); C.append(("pcirc", ac, nil, err { _ in ac }))
+        do { var nu = 0.0, de = 0.0; for i in 0..<n { let c = 1 + cos(th[i]); nu += r[i] * c; de += c * c }; let a = nu / (de == 0 ? 1 : de); C.append(("card", a, nil, err { a * (1 + cos($0)) } * 1.1)) }
+        do { var nu = 0.0, de = 0.0; for i in 0..<n { nu += r[i] * th[i]; de += th[i] * th[i] }; let a = nu / (de == 0 ? 1 : de); C.append(("spiral", a, nil, err { a * $0 } * 1.1)) }
+        for b in [2.0, 3, 4, 5, 6] {
+            var nu = 0.0, de = 0.0; for i in 0..<n { let c = abs(cos(b * th[i])); nu += r[i] * c; de += c * c }
+            let a = nu / (de == 0 ? 1 : de); C.append(("rose", a, b, err { abs(a * cos(b * $0)) } * 1.15))
+        }
+        let best = C.min { $0.3 < $1.3 }!
+        var t0 = th[0], t1 = th[n - 1]
+        if span > 5.2 && best.0 != "spiral" { t0 = 0; t1 = 2 * .pi }
+        return (best.0, best.1, best.2, best.3, t0, t1)
     }
 
     // MARK: fitting

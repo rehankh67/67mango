@@ -126,7 +126,7 @@ jobs:
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged || true
           xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
           mkdir -p shots
-          for s in library folder search settings newnb customize group editor pen hl pencil select index tutor export shape stress; do
+          for s in library folder search settings newnb customize group editor pen hl pencil select index tutor export shape polar stress; do
             xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
             xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s"
             if [ "$s" = "stress" ]; then sleep 120; else sleep 8; fi

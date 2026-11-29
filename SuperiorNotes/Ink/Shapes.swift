@@ -57,11 +57,23 @@ enum Shapes {
         if g.gid == nil { g.gid = UID.make() }
     }
 
+    /// Square box (page units) for polar axes of radius r around the current centre.
+    static func polarBox(_ o: ShapeGeo, _ r: Double) -> (ox: Double, xe: Double, oy: Double, ye: Double) {
+        let m = AxMap(g: o), sc = min(abs(m.sx), abs(m.sy)), cx = m.X(0), cy = m.Y(0)
+        let sg: Double = (o.oy! - o.ye!) >= 0 ? 1 : -1
+        return (cx - r * sc, cx + r * sc, cy + r * sc * sg, cy - r * sc * sg)
+    }
     static func genAxes(_ g0: ShapeGeo, _ p: Double) -> [Double] {
         var g = g0; normAxes(&g)
         var o: [Double] = []
         func M(_ x: Double, _ y: Double) { o += [x, y, -1] }
         func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
+        if g.polar == true {
+            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
+            M(m.X(-R), cy); Lt(m.X(R), cy); M(cx, m.Y(-R)); Lt(cx, m.Y(R))
+            for v in tickVals(-R, R, g.xstep ?? 1) where abs(v) > 1e-9 { M(m.X(v), cy - 4); Lt(m.X(v), cy + 4) }
+            return o
+        }
         let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
         func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let bx = tx - 9 * dx, by = ty - 9 * dy; M(bx - 5 * dy, by + 5 * dx); Lt(tx, ty); Lt(bx + 5 * dy, by - 5 * dx) }
         M(m.X(g.xmin!), yA); Lt(m.X(g.xmax!), yA); M(xA, m.Y(g.ymin!)); Lt(xA, m.Y(g.ymax!))
@@ -80,6 +92,30 @@ enum Shapes {
         return o
     }
 
+    /// Rings and spokes behind polar axes.
+    static func polarGrid(_ s: Stroke, ctx: CGContext) {
+        guard var g = s.geo, g.polar == true else { return }
+        normAxes(&g)
+        let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
+        let rs = (g.xstep ?? 0) > 0 ? g.xstep! : R / 4, ts = ((g.tstep ?? 0) > 0 ? g.tstep! : 30) * .pi / 180
+        ctx.saveGState(); ctx.setAlpha(0.3); ctx.setLineWidth(0.8); ctx.setLineDash(phase: 0, lengths: [])
+        let p = CGMutablePath()
+        for r in tickVals(rs, R, rs).prefix(200) where r > 1e-9 {
+            let rx = abs(m.X(r) - cx), ry = abs(m.Y(r) - cy)
+            p.addEllipse(in: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
+        }
+        if g.angles != false && ts > 0.01 {
+            var t = 0.0
+            while t < 2 * .pi - 1e-6 { p.move(to: CGPoint(x: cx, y: cy)); p.addLine(to: CGPoint(x: m.X(R * cos(t)), y: m.Y(R * sin(t)))); t += ts }
+        }
+        ctx.addPath(p); ctx.strokePath(); ctx.restoreGState()
+    }
+    static func fmtPi(_ t: Double) -> String {
+        let q = (t / .pi * 12).rounded() / 12
+        if q == 0 { return "0" }
+        for d in [1, 2, 3, 4, 6, 12] { let n = q * Double(d); if abs(n - n.rounded()) < 1e-6 { let k = Int(n.rounded()); return (k == 1 ? "" : String(k)) + "π" + (d == 1 ? "" : "/\(d)") } }
+        return String(format: "%.2fπ", q)
+    }
     static func axisLabels(_ s: Stroke, ctx: CGContext) {
         guard var g = s.geo, g.labels == true else { return }
         normAxes(&g)
@@ -88,6 +124,23 @@ enum Shapes {
         let font = UIFont.systemFont(ofSize: 11), col = UIColor(hex: s.color)
         let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
         UIGraphicsPushContext(ctx)
+        if g.polar == true {
+            let cx = m.X(0), cy = m.Y(0), R = g.xmax!, ts = (g.tstep ?? 0) > 0 ? g.tstep! : 30
+            let rv = tickVals(0, R, (g.xstep ?? 0) > 0 ? g.xstep! : R / 4), er = max(1, Int(ceil(Double(rv.count) / 8)))
+            for (j, v) in rv.enumerated() where v != 0 && j % er == 0 {
+                let t = fmt(v) as NSString, sz = t.size(withAttributes: a); t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: cy + 7), withAttributes: a)
+            }
+            if g.angles != false {
+                var d = 0.0
+                while d < 360 - 1e-6 {
+                    let t = d * .pi / 180, str = (g.pia == true ? fmtPi(t) : fmt(d) + "°") as NSString, sz = str.size(withAttributes: a)
+                    str.draw(at: CGPoint(x: m.X(R * 1.1 * cos(t)) - sz.width / 2, y: m.Y(R * 1.1 * sin(t)) - sz.height / 2), withAttributes: a)
+                    d += ts
+                }
+            }
+            _ = (yA, xA)
+            UIGraphicsPopContext(); return
+        }
         let xs = tickVals(g.xmin!, g.xmax!, g.xstep ?? 1), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
         let ex = max(1, Int(ceil(Double(xs.count) / 12))), ey = max(1, Int(ceil(Double(ys.count) / 12)))
         for (j, v) in xs.enumerated() where j % ex == 0 && abs(v - z.xa) > 1e-9 {
@@ -192,8 +245,16 @@ enum Shapes {
         let mnx = xs.min()!, mxx = xs.max()!, mny = ys.min()!, mxy = ys.max()!
         let bw = mxx - mnx, bh = mxy - mny, diag = max(hypot(bw, bh), 1), cx = mnx + bw / 2, cy = mny + bh / 2, rx = max(bw / 2, 1), ry = max(bh / 2, 1)
         let closed = D < 0.3 * diag, straight = D / L > 0.92
+        // inside polar axes, strokes become r(θ) curves
+        if var ax = ctx.axes?.geo, ax.polar == true {
+            normAxes(&ax)
+            if let fp = Plots.fitPolar(pts, axes: ax), fp.e < 0.06 || force {
+                var g = ShapeGeo(); g.tpl = fp.tpl; g.a = (fp.a * 100).rounded() / 100; g.b = fp.b; g.gid = ax.gid; g.polar = true; g.t0 = fp.t0; g.t1 = fp.t1
+                return ("plot", g)
+            }
+        }
         // inside a graph, open strokes that read left to right become plotted functions
-        if let ax = ctx.axes?.geo, !closed, !(straight && abs(b.0 - a.0) < 0.2 * abs(b.1 - a.1)),
+        if let ax = ctx.axes?.geo, ax.polar != true, !closed, !(straight && abs(b.0 - a.0) < 0.2 * abs(b.1 - a.1)),
            let g = Plots.fit(pts, axes: ax, force: force, straight: straight, gridsnap: !ctx.free && ctx.gr != nil) {
             return ("plot", g)
         }
@@ -330,6 +391,9 @@ enum Shapes {
         switch k {
         case "line": let a = U(g.x0! - g.x1!, g.y0! - g.y1!); return [("a", g.x0!, g.y0!, a.0, a.1), ("b", g.x1!, g.y1!, -a.0, -a.1)]
         case "plot": return []
+        case "axes" where g.polar == true:
+            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0)
+            return [("o", cx, cy, -0.7071, 0.7071), ("x", m.X(g.xmax!), cy, 1, 0)]
         case "axes":
             let m = AxMap(g: g), z = at0(g), xA = m.X(z.xa), yA = m.Y(z.ya)
             let sx: Double = g.xe! >= g.ox! ? 1 : -1, sy: Double = g.ye! >= g.oy! ? 1 : -1, o = U(-sx, -sy)
@@ -355,6 +419,10 @@ enum Shapes {
         case "line":
             let r = h == "a" ? fitLine((x, y), (g.x1!, g.y1!), free ? nil : gr, free: free) : fitLine((g.x0!, g.y0!), (x, y), free ? nil : gr, free: free)
             n.x0 = r.x0; n.y0 = r.y0; n.x1 = r.x1; n.y1 = r.y1
+            return n
+        case "axes" where g.polar == true && h == "x":
+            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), Rp = max(20, abs(x - cx)), sg: Double = (g.oy! - g.ye!) >= 0 ? 1 : -1
+            n.ox = cx - Rp; n.xe = cx + Rp; n.oy = cy + Rp * sg; n.ye = cy - Rp * sg
             return n
         case "axes":
             if h == "o" { let m = AxMap(g: g), z = at0(g), dx = x - m.X(z.xa), dy = y - m.Y(z.ya); n.ox! += dx; n.xe! += dx; n.oy! += dy; n.ye! += dy }
@@ -410,6 +478,6 @@ enum Shapes {
 
 /// Extra drawing for snapped shapes: graph axis numbers.
 enum ShapeDraw {
-    static func underlay(_ s: Stroke, ctx: CGContext) {}
+    static func underlay(_ s: Stroke, ctx: CGContext) { if s.kind == "axes", s.geo?.polar == true { Shapes.polarGrid(s, ctx: ctx) } }
     static func overlay(_ s: Stroke, ctx: CGContext) { if s.kind == "axes" { Shapes.axisLabels(s, ctx: ctx) } }
 }
