@@ -77,7 +77,7 @@ struct AxisPanel: View {
                 }
             }
             if polar {
-                slider("Radius", abs(g.xmax ?? 5), 1...max(50, abs(g.xmax ?? 5))) { v, c in edit(c) { $0.polarR(v.rounded()) } }
+                slider("Radius", abs(g.xmax ?? 5), rng(1, max(50, abs(g.xmax ?? 5)))) { v, c in edit(c) { $0.polarR(v.rounded()) } }
                 stepSlider("Rings every", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v; $0.ystep = v } }
                 stepSlider("Angle every", g.tstep ?? 30, Self.angleSteps, unit: "°") { v, c in edit(c) { $0.tstep = v } }
                 HStack(spacing: 8) {
@@ -86,8 +86,8 @@ struct AxisPanel: View {
                     toggle("π", g.pia == true) { edit(true) { $0.pia = !($0.pia == true) } }
                 }
             } else {
-                slider("x to", g.xmax ?? 10, 1...max(50, g.xmax ?? 10)) { v, c in edit(c) { $0.setX(v.rounded()) } }
-                slider("y to", g.ymax ?? 10, 1...max(50, g.ymax ?? 10)) { v, c in edit(c) { $0.setY(v.rounded()) } }
+                slider("x to", g.xmax ?? 10, rng(1, max(50, g.xmax ?? 10))) { v, c in edit(c) { $0.setX(v.rounded()) } }
+                slider("y to", g.ymax ?? 10, rng(1, max(50, g.ymax ?? 10))) { v, c in edit(c) { $0.setY(v.rounded()) } }
                 stepSlider("x ticks every", g.xstep ?? 1, Self.steps) { v, c in edit(c) { $0.xstep = v } }
                 stepSlider("y ticks every", g.ystep ?? 1, Self.steps) { v, c in edit(c) { $0.ystep = v } }
                 HStack(spacing: 8) {
@@ -111,18 +111,20 @@ struct AxisPanel: View {
     func slider(_ l: String, _ v: Double, _ r: ClosedRange<Double>, _ set: @escaping (Double, Bool) -> Void) -> some View {
         VStack(spacing: 2) {
             HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(fmt(v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-            Slider(value: Binding(get: { v }, set: { set($0, false) }), in: r, onEditingChanged: { began in if began { base = geo } else { set(v, true); base = nil } })
+            SafeSlider(value: v, lo: r.lowerBound, hi: r.upperBound, live: { if base == nil { base = geo }; set($0, false) }, done: { set($0, true); base = nil })
         }
     }
     func stepSlider(_ l: String, _ v: Double, _ list: [Double], unit: String = "", _ set: @escaping (Double, Bool) -> Void) -> some View {
         let idx = Double(list.enumerated().min { abs($0.1 - v) < abs($1.1 - v) }?.0 ?? 0)
         return VStack(spacing: 2) {
             HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(fmt(v) + unit).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-            Slider(value: Binding(get: { idx }, set: { set(list[Int($0.rounded())], false) }), in: 0...Double(list.count - 1), step: 1,
-                   onEditingChanged: { began in if began { base = geo } else { set(v, true); base = nil } })
+            SafeSlider(value: idx, lo: 0, hi: Double(list.count - 1), step: 1,
+                       live: { if base == nil { base = geo }; set(list[max(0, min(list.count - 1, Int($0.rounded())))], false) },
+                       done: { set(list[max(0, min(list.count - 1, Int($0.rounded())))], true); base = nil })
         }
     }
-    func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%g", v) }
+    func fmt(_ v: Double) -> String { guard v.isFinite else { return "–" }; return v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%g", v) }
+    func rng(_ a: Double, _ b: Double) -> ClosedRange<Double> { let c = SafeSlider.clean(a, b, a); return c.0...c.1 }
 
     /// Applies a change; ranges grow or shrink the graph while keeping the same size per unit.
     func edit(_ commit: Bool, _ f: (inout ShapeGeo) -> Void) {
@@ -215,8 +217,8 @@ struct CurvePanel: View {
                 let v = value(g, k)
                 VStack(spacing: 2) {
                     HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(String(format: k == "b" ? "%.0f" : "%.2f", v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-                    Slider(value: Binding(get: { v }, set: { set(k, k == "b" ? $0.rounded() : $0, commit: false) }), in: min(mn, v)...max(mx, v, mn + 0.01),
-                           onEditingChanged: { if !$0 { set(k, value(ed.shpStroke?.geo ?? g, k), commit: true) } })
+                    SafeSlider(value: v, lo: min(mn, v), hi: max(mx, v, mn + 0.01), step: k == "b" ? 1 : nil,
+                               live: { set(k, k == "b" ? $0.rounded() : $0, commit: false) }, done: { set(k, k == "b" ? $0.rounded() : $0, commit: true) })
                 }
             }
             Button("Full turn") { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) }.buttonStyle(PillButton(small: true))
@@ -283,7 +285,7 @@ struct CurvePanel: View {
                 let v = value(g, k)
                 VStack(spacing: 2) {
                     HStack { Text(l).font(.system(size: 13, weight: .semibold)); Spacer(); Text(String(format: "%.2f", v)).font(.system(size: 13)).monospacedDigit().foregroundStyle(pal.mut) }
-                    Slider(value: Binding(get: { v }, set: { set(k, $0, commit: false) }), in: min(mn, v)...max(mx, v), onEditingChanged: { if !$0 { set(k, value(ed.shpStroke?.geo ?? g, k), commit: true) } })
+                    SafeSlider(value: v, lo: min(mn, v), hi: max(mx, v), live: { set(k, $0, commit: false) }, done: { set(k, $0, commit: true) })
                 }
             }
             HStack(spacing: 8) {
@@ -297,9 +299,9 @@ struct CurvePanel: View {
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
     }
 
-    func value(_ g: ShapeGeo, _ k: String) -> Double { k == "a" ? g.a ?? 0 : k == "b" ? g.b ?? 0 : k == "c" ? g.c ?? 0 : g.d ?? 0 }
+    func value(_ g: ShapeGeo, _ k: String) -> Double { let v = k == "a" ? g.a ?? 0 : k == "b" ? g.b ?? 0 : k == "c" ? g.c ?? 0 : g.d ?? 0; return v.isFinite ? v : 0 }
     func set(_ k: String, _ v: Double, commit: Bool) {
-        guard var g = ed.shpStroke?.geo else { return }
+        guard v.isFinite, var g = ed.shpStroke?.geo else { return }
         switch k { case "a": g.a = v; case "b": g.b = v; case "c": g.c = v; default: g.d = v }
         push(g, commit: commit)
         expr = Plots.text(g)

@@ -121,7 +121,7 @@ enum Shapes {
         guard var g = s.geo, g.labels == true else { return }
         normAxes(&g)
         let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
-        func fmt(_ v: Double) -> String { let r = (v * 1000).rounded() / 1000; return r == r.rounded() ? String(Int(r)) : String(r) }
+        func fmt(_ v: Double) -> String { let r = (v * 1000).rounded() / 1000; guard r.isFinite else { return "" }; return r == r.rounded() && abs(r) < 1e15 ? String(Int(r)) : String(r) }
         let font = UIFont.systemFont(ofSize: 11), col = UIColor(hex: s.color)
         let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
         UIGraphicsPushContext(ctx)
@@ -273,7 +273,8 @@ enum Shapes {
             for (x, y) in pts {
                 let u = (x - cx) / rx, v = (y - cy) / ry
                 s += abs(hypot(u, v) - 1)
-                bins[Int((atan2(v, u) + .pi) / (2 * .pi) * 16) % 16] = 1
+                let ang = atan2(v, u)
+                if ang.isFinite { bins[max(0, Int((ang + .pi) / (2 * .pi) * 16)) % 16] = 1 }
             }
             let cov = Double(bins.reduce(0, +)) / 16, e = s / Double(n)
             cs.append(C(k: "ellipse", e: e, ok: e < 0.14 && cov >= 0.9 && (closed || cov == 1), fok: cov >= 0.6))

@@ -76,7 +76,12 @@ final class Settings: ObservableObject {
     init() {
         if let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode(ToolState.self, from: d) { t = s } else { t = ToolState() }
     }
-    private func save() { if let d = try? JSONEncoder().encode(t) { UserDefaults.standard.set(d, forKey: key) } }
+    private var saveWork: DispatchWorkItem?
+    private func save() {
+        saveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in guard let self else { return }; if let d = try? JSONEncoder().encode(self.t) { UserDefaults.standard.set(d, forKey: self.key) } }
+        saveWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: w)
+    }
 
     var dark: Bool { t.theme != "light" }
     var pal: Palette { Palette(dark: dark) }

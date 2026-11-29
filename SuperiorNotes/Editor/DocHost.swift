@@ -397,7 +397,7 @@ struct FlyPanel: View {
     func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double) -> some View {
         VStack(spacing: 6) {
             HStack { Text(label).font(.system(size: 14, weight: .semibold)); Spacer(); Text(step < 1 ? String(format: "%.1f", v.wrappedValue) : "\(Int(v.wrappedValue))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut) }
-            Slider(value: v, in: r, step: step).tint(pal.acc)
+            SafeSlider(value: v.wrappedValue, lo: r.lowerBound, hi: r.upperBound, step: step, done: { v.wrappedValue = $0 }).tint(pal.acc)
         }
         .padding(.bottom, 12)
     }

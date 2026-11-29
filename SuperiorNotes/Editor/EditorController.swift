@@ -477,7 +477,8 @@ final class EditorController: ObservableObject {
     /// Replaces a shape (live while dragging a handle; `commit` records undo).
     var shapeBefore: (Int, [Stroke], [PageObject])?
     func applyShape(_ nw: Stroke, commit: Bool, label: String = "Shape edited") {
-        guard let sh = shp else { return }
+        guard let sh = shp, sh.page < nb.pages.count, nw.pts.count >= 3, nw.pts.allSatisfy({ $0.isFinite }) else { return }
+        objectWillChange.send()
         let i = sh.page
         if shapeBefore == nil { shapeBefore = snap(i) }
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in

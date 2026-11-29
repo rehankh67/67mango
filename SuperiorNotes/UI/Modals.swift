@@ -1,18 +1,39 @@
 import SwiftUI
 
+private struct ModalMaxHKey: EnvironmentKey { static let defaultValue: CGFloat = 700 }
+extension EnvironmentValues { var modalMaxH: CGFloat { get { self[ModalMaxHKey.self] } set { self[ModalMaxHKey.self] = newValue } } }
+
+/// A dialog's scrolling body: runs to the glass edge (no hard cut inside the card), scroll bar kept off the rounded corners.
+struct DialogScroll: ViewModifier {
+    @Environment(\.modalMaxH) var maxH
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(22, for: .scrollContent)
+            .contentMargins(.vertical, 20, for: .scrollIndicators)
+            .scrollBounceBehavior(.basedOnSize)
+            .padding(-22)
+            .frame(maxHeight: maxH)
+    }
+}
+
 /// Prototype-style dialogs: a frosted card over a dim scrim.
 struct ModalHost: View {
     let kind: ModalKind
     @EnvironmentObject var ui: UIState
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.4).ignoresSafeArea().onTapGesture { ui.modal = nil }
-            content
-                .padding(22)
-                .frame(maxWidth: width)
-                .glassRect(24)
-                .shadow(color: .black.opacity(0.5), radius: 40, y: 30)
-                .padding(16)
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.4).ignoresSafeArea().onTapGesture { ui.modal = nil }
+                content
+                    .environment(\.modalMaxH, max(240, geo.size.height - 32))
+                    .padding(22)
+                    .frame(maxWidth: width)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .glassRect(24)
+                    .shadow(color: .black.opacity(0.5), radius: 40, y: 30)
+                    .padding(16)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
     var width: CGFloat { if case .settings = kind { return 620 }; if case .export = kind { return 620 }; return 580 }

@@ -117,8 +117,7 @@ struct SettingsDialog: View {
                 HStack { Spacer(); Button("Done") { set.apiKey = key; ui.modal = nil }.buttonStyle(PillButton(primary: true)) }.padding(.top, 20)
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 760)
+        .modifier(DialogScroll())
         .onAppear { key = set.apiKey }
     }
 }
@@ -161,8 +160,7 @@ struct NotebookSettingsDialog: View {
                 .padding(.top, 20)
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 720)
+        .modifier(DialogScroll())
         .onAppear {
             name = lib.items[id]?.name ?? ""
             if let ed { paper = ed.nb.pages[i].paper ?? ed.nb.paper; ov = ed.nb.smart != nil; rules = ed.nb.smart ?? set.t.smart }
@@ -238,8 +236,7 @@ struct ExportDialog: View {
                 .padding(.top, 20)
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 760)
+        .modifier(DialogScroll())
         .onAppear {
             guard let it else { return }
             ui.editor?.flush()

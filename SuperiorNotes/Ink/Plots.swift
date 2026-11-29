@@ -83,7 +83,7 @@ enum Plots {
     }
 
     static func text(_ g: ShapeGeo) -> String {
-        func f(_ v: Double?) -> String { let n = ((v ?? 0) * 100).rounded() / 100; return n == n.rounded() ? String(Int(n)) : String(n) }
+        func f(_ v: Double?) -> String { let n = ((v ?? 0) * 100).rounded() / 100; guard n.isFinite else { return "?" }; return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n) }
         func sg(_ v: Double?) -> String { let n = ((v ?? 0) * 100).rounded() / 100; return (n < 0 ? " − " : " + ") + f(abs(n)) }
         switch g.tpl {
         case "lin": return "\(f(g.a))x\(sg(g.b))"
