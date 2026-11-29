@@ -12,21 +12,18 @@ struct ShapeBar: View {
         GlassEffectContainer(spacing: 6) {
             HStack(spacing: 6) {
                 HStack(spacing: 0) {
-                    if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) || s?.raw != nil {
-                        Menu {
-                            if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) {
-                                ForEach([("ellipse", "Ellipse", "circle"), ("rect", "Rectangle", "rectangle"), ("line", "Line", "line.diagonal")].filter { $0.0 != kind }, id: \.0) { v, l, ic in
-                                    Button(l, systemImage: ic) { ed.shapeAction(v) }
-                                }
-                                if set.t.xshapes && kind != "poly" { Button("Triangle", systemImage: "triangle") { ed.shapeAction("tri") } }
-                            }
-                            if let o = s?.orig, o != kind, !["ellipse", "rect", "line"].contains(o) {
-                                Button(["axes": "Axes", "sine": "Sine wave", "poly": "Polygon"][o] ?? "Original", systemImage: "arrow.uturn.backward") { ed.shapeAction("orig") }
-                            }
-                            if s?.raw != nil { Divider(); Button("Back to freehand", systemImage: "scribble") { ed.shapeAction("free") } }
-                        } label: { icon("square.on.circle") }
-                        .accessibilityLabel("Change shape")
+                    if kind == nil || ["ellipse", "rect", "line", "sine", "poly"].contains(kind!) {
+                        ForEach([("ellipse", "circle", "Ellipse"), ("rect", "rectangle", "Rectangle"), ("line", "line.diagonal", "Line"),
+                                 ("tri", "triangle", "Triangle"), ("sine", "alternatingcurrent", "Sine wave")], id: \.0) { v, ic, l in
+                            let on = v == kind || (v == "tri" && kind == "poly" && s?.geo?.v?.count == 3)
+                            Button { if !on { ed.shapeAction(v) } } label: { icon(ic, on: on) }.buttonStyle(.plain).accessibilityLabel(l)
+                        }
+                        Divider().frame(height: 22).padding(.horizontal, 2)
                     }
+                    if let o = s?.orig, o != kind, !["ellipse", "rect", "line", "sine"].contains(o) {
+                        Button { ed.shapeAction("orig") } label: { icon("arrow.uturn.backward") }.buttonStyle(.plain).accessibilityLabel(["axes": "Axes", "poly": "Polygon"][o] ?? "Original")
+                    }
+                    if s?.raw != nil { Button { ed.shapeAction("free") } label: { icon("scribble") }.buttonStyle(.plain).accessibilityLabel("Back to freehand") }
                     if kind == "axes" || kind == "plot" {
                         Button { ed.eqOpen.toggle() } label: { icon("function", on: ed.eqOpen) }.buttonStyle(.plain).accessibilityLabel("Graph settings")
                     }
@@ -81,6 +78,45 @@ struct MathRow<C: View>: View {
         }
     }
 }
+/// A small keypad for typing a number (no system keyboard).
+struct NumberPad: View {
+    let start: String
+    let done: (Double) -> Void
+    @State private var t = ""
+    @State private var fresh = true     // the first key replaces the old value
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(t.isEmpty ? "0" : t).font(.system(.title, design: .rounded).monospacedDigit().weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).frame(height: 54)
+                .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach([["7", "8", "9"], ["4", "5", "6"], ["1", "2", "3"], ["−", "0", "."]], id: \.self) { row in
+                    GridRow { ForEach(row, id: \.self) { k in key(k) } }
+                }
+                GridRow {
+                    Button { fresh = false; if !t.isEmpty { t.removeLast() } } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 50) }
+                        .buttonStyle(.glass)
+                    Button { if let v = Double(t), v.isFinite { done(v) } } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50) }
+                        .buttonStyle(.glassProminent).gridCellColumns(2).disabled(Double(t) == nil)
+                }
+            }
+        }
+        .padding(14).frame(width: 260)
+        .onAppear { t = start }
+    }
+    func key(_ k: String) -> some View {
+        Button {
+            if fresh { fresh = false; if k != "−" { t = "" } }
+            switch k {
+            case "−": t = t.hasPrefix("-") ? String(t.dropFirst()) : "-" + t
+            case ".": if !t.contains(".") { t += t.isEmpty || t == "-" ? "0." : "." }
+            default: t = (t == "0" ? "" : t == "-0" ? "-" : t) + k
+            }
+        } label: { Text(k).font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 50) }
+        .buttonStyle(.glass)
+    }
+}
+
 /// A − / + row (hold to repeat). Steps through round numbers; never leaves lo…hi.
 struct MathStep: View {
     let label: String
@@ -93,10 +129,19 @@ struct MathStep: View {
     var body: some View {
         let v = value.isFinite ? value : 0
         MathRow(label: label, divider: divider) {
-            Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit()).foregroundStyle(.secondary)
+            Button { typing = true } label: {
+                Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit()).foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8).frame(minWidth: 54, minHeight: 34).background(.fill.tertiary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $typing, arrowEdge: .leading) {
+                NumberPad(start: MathStep.fmt(v, step)) { n in set(min(max(n, lo), hi)); typing = false }
+                    .presentationCompactAdaptation(.popover)
+            }
             Stepper("", onIncrement: { go(v, +1) }, onDecrement: { go(v, -1) }).labelsHidden().fixedSize()
         }
     }
+    @State private var typing = false
     func go(_ v: Double, _ dir: Double) {
         guard step > 0, step.isFinite else { return }
         // snap onto the step grid first, so 0.37 + 0.1 lands on 0.4

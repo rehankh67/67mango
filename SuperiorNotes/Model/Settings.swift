@@ -1,8 +1,14 @@
 import SwiftUI
 import Security
 
-struct PenCfg: Codable, Equatable, Hashable { var color = "#1d1d1f"; var w = 2.2; var dash = "solid" }
-struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil }
+struct PenCfg: Codable, Equatable, Hashable {
+    var color = "#1d1d1f"; var w = 2.2; var dash = "solid"
+    var sens: Double? = nil      // how much pressure changes width (nil = 1)
+    var smooth: Double? = nil    // smoothing of shaky lines (nil = 0)
+    var op: Double? = nil        // opacity (nil = 1)
+    var taper: Bool? = nil       // thin start and end
+}
+struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil }
 struct PencilCfg: Codable, Equatable, Hashable { var grade = "HB"; var w = 1.6; var tip = "sharp" }
 struct EraserCfg: Codable, Equatable { var mode = "stroke"; var r = 14.0 }
 struct TextCfg: Codable, Equatable {

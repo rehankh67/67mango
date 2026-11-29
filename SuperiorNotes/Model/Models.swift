@@ -24,6 +24,8 @@ struct Stroke: Codable, Equatable {
     var raw: [Double]? = nil            // the freehand stroke a shape came from
     var orig: String? = nil             // what it first snapped to
     var cm: String? = nil               // comment id for comment-highlights
+    var ps: Double? = nil               // pen: pressure sensitivity (nil = 1)
+    var op: Double? = nil               // pen: opacity (nil = 1)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -132,6 +134,7 @@ struct IndexEntry: Codable, Equatable, Identifiable {
     var label: String
     var kind: String = "bookmark"       // bookmark | smart | manual
     var color: String? = nil
+    var sym: String? = nil
 }
 
 struct Comment: Codable, Equatable, Identifiable {
@@ -230,6 +233,7 @@ struct Notebook: Codable {
 struct SmartRule: Codable, Equatable, Hashable {
     var color: String
     var label: String
+    var sym: String? = nil
 }
 
 enum UID {

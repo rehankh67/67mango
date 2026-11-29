@@ -107,6 +107,7 @@ enum Icon {
         case "hl": return "highlighter"
         case "eraser": return "eraser"
         case "lasso": return "lasso"
+        case "review": return "hand.point.up.left"
         case "image": return "photo"
         case "sliders": return "slider.horizontal.3"
         case "undo": return "arrow.uturn.backward"
@@ -181,5 +182,9 @@ enum Ink {
     static let hlQuick = ["#ffd60a", "#5ee07a", "#ff7fc4", "#64d2ff", "#c9a3ff", "#ff9f0a"]
     static let penColors = ["#e5322d", "#f2801f", "#f2c12e", "#3cb54a", "#2bb3c6", "#2f7ff0", "#9b5de5", "#e8508f", "#8c1d18", "#94481a", "#8a6a0c", "#1c6b33", "#155e6b", "#1d3f8f", "#5a2d91", "#8c2457", "#ffffff", "#d9d9d6", "#a3a3a0", "#5c5c5a", "#1d1d1f", "#9cc8ff", "#ffc2e0", "#fff3a8", "#bfe8c4", "#a6d4ff", "#d9c2ff", "#ffb8a8", "#ffd8a8", "#b8f0ee", "#e6f0a3", "#cfd4ff"]
     static let hlColors = ["#ffe14d", "#ffb84d", "#ff8fb8", "#c9a3ff", "#7fd4ff", "#86e3a1", "#ff9e8f", "#f5f08a", "#ffd0e6", "#cde7ff", "#d8f5c2", "#ffe3c2"]
-    static let papers: [(String, String)] = [("eng", "Engineering"), ("grid", "Grid"), ("lined", "Lined"), ("dots", "Dots"), ("blank", "Blank")]
+    static let builtInPapers: [(String, String)] = [("eng", "Engineering"), ("grid", "Grid"), ("lined", "Lined"), ("dots", "Dots"), ("blank", "Blank"),
+                                                    ("college", "College"), ("small", "Small grid"), ("graph", "Graph"), ("cornell", "Cornell"),
+                                                    ("iso", "Isometric"), ("music", "Music"), ("legal", "Legal pad")]
+    /// Built-in papers, then your own backgrounds.
+    @MainActor static var papers: [(String, String)] { builtInPapers + Backgrounds.list().map { ("bg:" + $0, "Custom") } }
 }

@@ -169,4 +169,32 @@ enum Geo {
         if let s = o.size { n.size = s * sc }
         return n
     }
+
+    /// Pen finishing: smooth shaky lines (moving average, ends kept) and taper the ends (pressure ramps).
+    static func finishPen(_ P: [Double], smooth: Double, taper: Bool) -> [Double] {
+        let n = P.count / 3
+        guard n >= 4 else { return P }
+        var o = P
+        let passes = Int((max(0, min(1, smooth)) * 4).rounded())
+        for _ in 0..<passes {
+            var q = o
+            for i in 1..<(n - 1) {
+                q[i * 3] = (o[(i - 1) * 3] + 2 * o[i * 3] + o[(i + 1) * 3]) / 4
+                q[i * 3 + 1] = (o[(i - 1) * 3 + 1] + 2 * o[i * 3 + 1] + o[(i + 1) * 3 + 1]) / 4
+            }
+            o = q
+        }
+        if taper {
+            let m = min(8, n / 3)
+            if m >= 2 {
+                for j in 0..<m {
+                    let f = 0.25 + 0.75 * Double(j) / Double(m)
+                    if o[j * 3 + 2] >= 0 { o[j * 3 + 2] *= f }
+                    let e = (n - 1 - j) * 3 + 2
+                    if o[e] >= 0 { o[e] *= f }
+                }
+            }
+        }
+        return o
+    }
 }

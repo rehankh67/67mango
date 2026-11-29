@@ -287,6 +287,7 @@ final class EditorController: ObservableObject {
         return nb.pages[s.page].images.first { s.objects.contains($0.id) && $0.blob != nil }
     }
     var hasRail = true
+    let study = StudySession()
     @Published var cropping: String?          // picture being cropped in place
     func cropCommit(_ id: String, frame: [Double], crop: [Double]) {
         guard let s = sel, s.page < nb.pages.count, frame.allSatisfy({ $0.isFinite }), crop.allSatisfy({ $0.isFinite }) else { cropping = nil; return }
@@ -675,7 +676,7 @@ final class EditorController: ObservableObject {
     func smartIndex(_ i: Int, _ s: Stroke, _ rule: SmartRule) {
         let n = nb.index.filter { $0.kind == "smart" && $0.label.hasPrefix(rule.label) }.count + 1
         let b = Geo.bb(s)
-        nb.index.append(IndexEntry(page: i, y: b[1], box: b, label: "\(rule.label) \(n)", kind: "smart", color: rule.color))
+        nb.index.append(IndexEntry(page: i, y: b[1], box: b, label: "\(rule.label) \(n)", kind: "smart", color: rule.color, sym: rule.sym ?? t.hl.sym))
     }
     func addBookmark(page i: Int, y: Double, label: String? = nil) {
         let n = nb.index.filter { $0.kind == "bookmark" }.count + 1

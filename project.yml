@@ -37,6 +37,7 @@ targets:
         UILaunchScreen:
           UIColorName: ""
         UIFileSharingEnabled: true
+        NSCameraUsageDescription: Scan pages and take photos for your notes.
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:

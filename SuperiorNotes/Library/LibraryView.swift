@@ -8,6 +8,8 @@ struct LibraryView: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var importing = false
+    @State private var scanning = false
+    @State private var shooting = false
     @State private var hits: [SearchHit] = []
 
     var body: some View {
@@ -93,21 +95,45 @@ struct LibraryView: View {
             }
             .buttonStyle(.plain)
             } }
+            // straight into a fresh notebook with your usual paper and size
+            Button { quickWrite() } label: {
+                Label("Write", systemImage: "square.and.pencil").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 6).frame(height: 30)
+            }
+            .buttonStyle(.glassProminent)
+            .accessibilityLabel("New notebook now")
             Menu {
                 Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: folder) }
+                Button("Scan document", systemImage: "doc.viewfinder") { scanning = true }
+                Button("Take photo", systemImage: "camera") { shooting = true }
+                Divider()
                 Button("New group", systemImage: Icon.sf("group")) { ui.modal = .folder(type: .group, parent: folder, edit: nil) }
                 Button("New folder", systemImage: Icon.sf("folder")) { ui.modal = .folder(type: .folder, parent: folder, edit: nil) }
                 Divider()
                 Button("Import PDF", systemImage: Icon.sf("pdf")) { importing = true }
                 Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: folder) }
             } label: {
-                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).accessibilityLabel("New")
-                    .frame(width: 40, height: 40).background(pal.acc, in: Circle())
-                    .shadow(color: Color(hex: "#0a84ff").opacity(0.4), radius: 9, y: 6)
+                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
         }
         .padding(.bottom, 26)
+        .fullScreenCover(isPresented: $scanning) {
+            ScannerView { imgs in
+                scanning = false
+                if let u = Capture.pdf(imgs, name: "Scan \(Capture.stamp())"), let id = lib.importPDF(u, in: folder) { lib.openDoc(id) }
+            }.ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $shooting) {
+            CameraView { img in
+                shooting = false
+                if let img, let u = Capture.pdf([img], name: "Photo \(Capture.stamp())"), let id = lib.importPDF(u, in: folder) { lib.openDoc(id) }
+            }.ignoresSafeArea()
+        }
+    }
+
+    func quickWrite() {
+        let name = "Notes " + Date().formatted(.dateTime.month(.abbreviated).day())
+        if let id = lib.newNotebook(name, in: folder, paper: nil, size: set.t.lastSize) { lib.openDoc(id) }
     }
 
     func crumb(_ s: String, id: String?, last: Bool) -> some View {

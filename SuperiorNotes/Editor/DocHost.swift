@@ -38,7 +38,16 @@ struct DocHost: View {
                 if showsRail { rail(geo.size) }
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
-                pill.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16).padding(.trailing, ed.fly == "ai" ? 380 : 16)
+                if showsRail && set.t.tool == "review" {
+                    ReviewPanel(ed: ed).padding(.vertical, 12).padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .trailing)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+                HStack(spacing: 8) {
+                    if set.t.tool != "review" { TimerPill(s: ed.study) { set.t.tool = "review" } }
+                    pill
+                }
+                .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
+                .padding(.trailing, ed.fly == "ai" ? 380 : (set.t.tool == "review" && showsRail ? 372 : 16))
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
                     CommentPop(ed: ed, id: m.id).id(m.id).fixedSize()
@@ -73,6 +82,10 @@ struct DocHost: View {
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.tool) { o, n in
+            if (o == "review") != (n == "review") { ed.clearSel(); ed.closeShape(); withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.applyTouchMode() }
+        }
+        .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
@@ -87,8 +100,7 @@ struct DocHost: View {
         let w: CGFloat = 300, h: CGFloat = 236, gap: CGFloat = 10
         var out: [Card] = [], bottom: CGFloat = -1e9
         for p in pins {
-            let room = size.width - (p.pt.x + 28)
-            let x = room >= w + 12 ? p.pt.x + 28 : max(10, min(p.pt.x - w - 14, size.width - w - 12))
+            let x = min(p.pt.x + 30, size.width - w - 12)
             let y = max(p.pt.y - 22, bottom + gap)
             out.append(Card(id: p.id, x: x, y: y)); bottom = y + h
         }
@@ -195,6 +207,9 @@ struct Rail: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var picking = false
+    @State private var adding = false
+    @State private var scanning = false
+    @State private var shooting = false
     @State private var photo: PhotosPickerItem?
 
     var t: ToolState { self.set.t }
@@ -204,10 +219,10 @@ struct Rail: View {
         let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
             stack {
-                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
+                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image"), ("review", "Review")], id: \.0) { k, l in
                     RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
                         .accessibilityLabel(l)
-                        .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
+                        .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image" && k != "review", edge: arrowEdge))
                 }
                 if inkTool {
                     collapseToggle
@@ -232,6 +247,24 @@ struct Rail: View {
         .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
         .glassRect(24)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
+        .confirmationDialog("Add", isPresented: $adding) {
+            Button("Photo library") { picking = true }
+            Button("Take photo") { shooting = true }
+            Button("Scan document") { scanning = true }
+        }
+        .fullScreenCover(isPresented: $scanning) {
+            ScannerView { imgs in
+                scanning = false
+                // first scan on this page, the rest each on a new page after it
+                for (n, img) in imgs.enumerated() {
+                    if n > 0 { ed.addPage(after: ed.cp); ed.curPage = min(ed.cp + 1, ed.nb.pages.count - 1) }
+                    ed.addImage(img)
+                }
+            }.ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $shooting) {
+            CameraView { img in shooting = false; if let img { ed.addImage(img) } }.ignoresSafeArea()
+        }
         .onChange(of: photo) {
             guard let p = photo else { return }
             Task {
@@ -244,7 +277,7 @@ struct Rail: View {
     var arrowEdge: Edge { switch t.railPos { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
 
     func toolTap(_ k: String) {
-        if k == "image" { picking = true; return }
+        if k == "image" { adding = true; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -284,7 +317,7 @@ struct Rail: View {
         case "hl":
             if !t.presets.hl.contains(where: { hlMatch($0) }) { current { set.t.presets.hl.append(t.hl); trim() } }
             ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
-                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p)) { set.t.hl = p }
+                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p }
                     .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }
             }
         default:
@@ -296,8 +329,8 @@ struct Rail: View {
         }
     }
     func pencilMatch(_ p: PencilCfg) -> Bool { p.grade == t.pencil.grade && abs(p.w - t.pencil.w) < 0.05 && p.tip == t.pencil.tip }
-    func hlMatch(_ p: HLCfg) -> Bool { p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true) }
-    func penMatch(_ p: PenCfg) -> Bool { p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash }
+    func hlMatch(_ p: HLCfg) -> Bool { p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true) && p.sym == t.hl.sym }
+    func penMatch(_ p: PenCfg) -> Bool { p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash && p.sens == t.pen.sens && p.smooth == t.pen.smooth && p.op == t.pen.op && p.taper == t.pen.taper }
     func trim() {
         if set.t.presets.pen.count > 10 { set.t.presets.pen.removeFirst() }
         if set.t.presets.hl.count > 10 { set.t.presets.hl.removeFirst() }
@@ -391,9 +424,67 @@ struct RailButton<L: View>: View {
     }
 }
 
+/// What a highlighter does besides highlight: nothing, open a comment, or add an index entry — with a symbol.
+enum HLRole {
+    static let symbols = ["star.fill", "flag.fill", "questionmark", "exclamationmark", "checkmark", "lightbulb.fill", "bookmark.fill", "pin.fill", "bolt.fill", "heart.fill"]
+    @MainActor static func role(_ p: HLCfg, _ ed: EditorController) -> String { p.cm == true ? "comment" : ed.smartRule(p.color) != nil ? "index" : "none" }
+    @MainActor static func badge(_ p: HLCfg, _ ed: EditorController) -> String? {
+        switch role(p, ed) {
+        case "comment": return p.sym ?? "text.bubble.fill"
+        case "index": return p.sym ?? ed.smartRule(p.color)?.sym ?? "list.bullet"
+        default: return nil
+        }
+    }
+}
+
+struct HLRoleEditor: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var set: Settings
+    @Environment(\.pal) var pal
+    var body: some View {
+        let t = set.t, role = HLRole.role(t.hl, ed)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Also").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
+            Picker("Also", selection: Binding(get: { role }, set: { setRole($0) })) {
+                Text("Nothing").tag("none"); Text("Comment").tag("comment"); Text("Index").tag("index")
+            }
+            .pickerStyle(.segmented)
+            if role == "index", let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == t.hl.color.lowercased() }) {
+                TextField("Name in index", text: Binding(get: { set.t.smart[i].label }, set: { set.t.smart[i].label = $0 }))
+                    .textFieldStyle(.roundedBorder)
+            }
+            if role != "none" {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 6) {
+                    ForEach(HLRole.symbols, id: \.self) { sy in
+                        let on = (HLRole.badge(t.hl, ed) ?? "") == sy
+                        Button { setSym(sy) } label: {
+                            Image(systemName: sy).font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 36)
+                                .foregroundStyle(on ? Color.white : pal.ink)
+                                .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+    func setRole(_ r: String) {
+        let c = set.t.hl.color
+        set.t.hl.cm = r == "comment" ? true : nil
+        if r == "index" {
+            set.t.smartOn = true
+            if !set.t.smart.contains(where: { $0.color.lowercased() == c.lowercased() }) { set.t.smart.append(SmartRule(color: c, label: "Highlight", sym: set.t.hl.sym)) }
+        } else { set.t.smart.removeAll { $0.color.lowercased() == c.lowercased() } }
+    }
+    func setSym(_ sy: String) {
+        set.t.hl.sym = sy
+        if let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == set.t.hl.color.lowercased() }) { set.t.smart[i].sym = sy }
+    }
+}
+
 /// The prototype's preset button: a coloured disc with a bar showing width and line style.
 struct InkPreset: View {
     let color: String, w: Double, hl: Bool, dash: String, flat: Bool, cm: Bool, on: Bool
+    var badge: String? = nil              // what this highlighter does (comment / index), as its symbol
     let action: () -> Void
     @Environment(\.pal) var pal
     var body: some View {
@@ -410,8 +501,10 @@ struct InkPreset: View {
                 } else {
                     RoundedRectangle(cornerRadius: 2).fill(bc).frame(width: 16, height: h)
                 }
-                if cm {
-                    RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 10, height: 9).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(hex: "#1d1d1f"), lineWidth: 1.5)).offset(x: 13, y: -13)
+                if let b = badge ?? (cm ? "text.bubble.fill" : nil) {
+                    Image(systemName: b).font(.system(size: 9, weight: .bold)).foregroundStyle(Color(hex: "#1d1d1f"))
+                        .frame(width: 17, height: 17).background(.white, in: Circle()).overlay(Circle().stroke(Color.black.opacity(0.2), lineWidth: 0.5))
+                        .offset(x: 14, y: -13)
                 }
             }
             .frame(width: 44, height: 38)
@@ -521,12 +614,7 @@ struct FlyPanel: View {
             if hl {
                 slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
                 Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
-                Button { set.t.hl.cm = set.t.hl.cm == true ? nil : true } label: {
-                    Label("Comment", systemImage: Icon.sf("comment")).font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 11).frame(height: 30)
-                        .foregroundStyle(t.hl.cm == true ? .white : pal.ink)
-                        .background(t.hl.cm == true ? pal.acc : pal.field, in: Capsule())
-                }.buttonStyle(.plain).padding(.bottom, 12)
+                HLRoleEditor(ed: ed).padding(.bottom, 12)
             } else {
                 slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
                 HStack(spacing: 2) {
@@ -538,6 +626,11 @@ struct FlyPanel: View {
                     }
                 }
                 .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
+                h4("Brush")
+                slider("Pressure", Binding(get: { set.t.pen.sens ?? 1 }, set: { set.t.pen.sens = abs($0 - 1) < 0.01 ? nil : $0 }), 0...1, 0.05)
+                slider("Smoothing", Binding(get: { set.t.pen.smooth ?? 0 }, set: { set.t.pen.smooth = $0 < 0.01 ? nil : $0 }), 0...1, 0.05)
+                slider("Opacity", Binding(get: { set.t.pen.op ?? 1 }, set: { set.t.pen.op = $0 > 0.99 ? nil : $0 }), 0.1...1, 0.05)
+                Toggle("Tapered ends", isOn: Binding(get: { set.t.pen.taper == true }, set: { set.t.pen.taper = $0 ? true : nil })).padding(.bottom, 12)
             }
             presetsEditor
         case "text":
@@ -576,7 +669,7 @@ struct FlyPanel: View {
             case "hl":
                 ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl) { set.t.hl = p }
+                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl, badge: HLRole.badge(p, ed)) { set.t.hl = p }
                         removeX { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }
                     }
                 }
@@ -763,7 +856,10 @@ struct IndexFly: View {
                     Button { ed.canvas?.jump(page: e.page, y: e.y); ed.fly = nil } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                if let c = e.color { RoundedRectangle(cornerRadius: 3).fill(Color(hex: c)).frame(width: 10, height: 10) }
+                                if let c = e.color {
+                                    if let sy = e.sym { Image(systemName: sy).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: c)).frame(width: 14) }
+                                    else { RoundedRectangle(cornerRadius: 3).fill(Color(hex: c)).frame(width: 10, height: 10) }
+                                }
                                 Text(e.label).font(.system(size: 14, weight: .semibold))
                             }
                             Text("Page \(e.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
@@ -867,29 +963,62 @@ struct ClipFly: View {
 struct HistFly: View {
     @ObservedObject var ed: EditorController
     @Environment(\.pal) var pal
+    @State private var open: Set<Int> = []
+
+    /// Runs of the same kind of edit made close together become one row.
+    struct Run { let first: Int; let last: Int; let label: String; let t: Date }
+    func runs(_ ops: [UndoOp]) -> [Run] {
+        var out: [Run] = []
+        for (j, op) in ops.enumerated() {
+            if let r = out.last, r.label == op.label, op.t.timeIntervalSince(ops[r.last].t) < 90 {
+                out[out.count - 1] = Run(first: r.first, last: j, label: r.label, t: op.t)
+            } else { out.append(Run(first: j, last: j, label: op.label, t: op.t)) }
+        }
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("History").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 8)
             if ed.undoS.isEmpty && ed.redoS.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
-            ForEach(Array(ed.redoS.enumerated()), id: \.offset) { j, op in
-                row(op, cur: false, fut: true).onTapGesture { for _ in 0..<(ed.redoS.count - j) { ed.redo() } }
+            if !ed.redoS.isEmpty {
+                row(ed.redoS.count == 1 ? ed.redoS[0].label : "\(ed.redoS.count) undone", ed.redoS.last?.t ?? Date(), n: 1, cur: false, fut: true)
+                    .onTapGesture { for _ in 0..<ed.redoS.count { ed.redo() } }
             }
-            ForEach(Array(ed.undoS.enumerated().reversed()), id: \.offset) { j, op in
-                row(op, cur: j == ed.undoS.count - 1, fut: false).onTapGesture { while ed.undoS.count > j + 1 { ed.undo() } }
+            let rs = runs(ed.undoS)
+            ForEach(Array(rs.enumerated().reversed()), id: \.offset) { k, r in
+                let isCur = r.last == ed.undoS.count - 1
+                row(r.label, r.t, n: r.last - r.first + 1, cur: isCur, fut: false, expanded: open.contains(k)) {
+                    if open.contains(k) { open.remove(k) } else { open.insert(k) }
+                }
+                .onTapGesture { while ed.undoS.count > r.last + 1 { ed.undo() } }
+                if open.contains(k) && r.last > r.first {
+                    ForEach((r.first..<r.last).reversed(), id: \.self) { j in
+                        row(ed.undoS[j].label, ed.undoS[j].t, n: 1, cur: false, fut: false).padding(.leading, 18)
+                            .onTapGesture { while ed.undoS.count > j + 1 { ed.undo() } }
+                    }
+                }
             }
         }
         .id(ed.undoN * 1000 + ed.redoN)
     }
-    func row(_ op: UndoOp, cur: Bool, fut: Bool) -> some View {
-        let big = op.pages.contains { (i, s, _) in i < ed.nb.pages.count && abs(s.count - ed.nb.pages[i].strokes.count) >= 10 }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(op.label).font(.system(size: 14, weight: .semibold)).foregroundStyle(big ? Color(hex: "#ff9f0a") : pal.ink)
-            Text(op.t.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(pal.mut)
+    func row(_ label: String, _ t: Date, n: Int, cur: Bool, fut: Bool, expanded: Bool = false, toggle: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(n > 1 ? "\(label) ×\(n)" : label).font(.system(size: 14, weight: .semibold)).foregroundStyle(pal.ink)
+                Text(t.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(pal.mut)
+            }
+            Spacer(minLength: 0)
+            if n > 1, let toggle {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).rotationEffect(.degrees(expanded ? 90 : 0))
+                        .foregroundStyle(pal.mut).frame(width: 32, height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(cur ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(alignment: .leading) { Rectangle().fill(cur ? pal.acc : .clear).frame(width: 3) }
+        .background(cur ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 11))
         .opacity(fut ? 0.45 : 1)
         .contentShape(Rectangle())
     }

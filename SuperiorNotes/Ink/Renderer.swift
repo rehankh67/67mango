@@ -8,7 +8,10 @@ enum Paper {
 
     static func grid(_ p: String) -> (gx: Double, gy: Double, ox: Double, oy: Double)? {
         if p == "eng" { return (ENG.g, ENG.g, ENG.L, ENG.top) }
-        if p == "grid" || p == "dots" { return (32, 32, 0, 0) }
+        if p == "grid" || p == "dots" || p == "graph" { return (32, 32, 0, 0) }
+        if p == "small" { return (16, 16, 0, 0) }
+        if p == "iso" { return (32 * 0.866, 16, 0, 0) }
+        if p == "college" || p == "legal" { return (24, 24, 0, 112) }
         return nil
     }
 
@@ -19,6 +22,13 @@ enum Paper {
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         if type.hasPrefix("tpl:"), let template {
             template.draw(in: CGRect(x: 0, y: 0, width: W, height: H))
+            ctx.restoreGState(); return
+        }
+        // your own background picture: fills the page (cropped to fit, never stretched)
+        if type.hasPrefix("bg:"), let img = Backgrounds.image(String(type.dropFirst(3))) {
+            let s = max(W / img.size.width, H / img.size.height), w = img.size.width * s, h = img.size.height * s
+            ctx.clip(to: CGRect(x: 0, y: 0, width: W, height: H))
+            img.draw(in: CGRect(x: (W - w) / 2, y: (H - h) / 2, width: w, height: h))
             ctx.restoreGState(); return
         }
         let G: CGFloat = 32
@@ -53,6 +63,47 @@ enum Paper {
                 var x = G; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += G }
                 var y = G; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G }
             }
+        case "college", "legal":
+            let lw = max(0.9, 0.7 / k)
+            if type == "legal" { ctx.setFillColor(UIColor(hex: "#fdf6b8").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H)) }
+            stroke(UIColor(hex: type == "legal" ? "#9fb8d8" : "#cfdaf0"), lw) { var y: CGFloat = 112; while y < H - 16 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += 24 } }
+            stroke(UIColor(hex: "#f1b9b4"), lw) {
+                ctx.move(to: CGPoint(x: 84, y: 0)); ctx.addLine(to: CGPoint(x: 84, y: H))
+                if type == "legal" { ctx.move(to: CGPoint(x: 90, y: 0)); ctx.addLine(to: CGPoint(x: 90, y: H)) }
+            }
+        case "cornell":
+            let lw = max(0.9, 0.7 / k)
+            let sumTop = H - 190
+            stroke(UIColor(hex: "#cfdaf0"), lw) { var y: CGFloat = 112; while y < sumTop - 8 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G } }
+            stroke(UIColor(hex: "#9fb3d6"), max(1.2, 0.9 / k)) {
+                ctx.move(to: CGPoint(x: 0, y: 80)); ctx.addLine(to: CGPoint(x: W, y: 80))
+                ctx.move(to: CGPoint(x: 220, y: 80)); ctx.addLine(to: CGPoint(x: 220, y: sumTop))
+                ctx.move(to: CGPoint(x: 0, y: sumTop)); ctx.addLine(to: CGPoint(x: W, y: sumTop))
+            }
+        case "small", "graph":
+            let g: CGFloat = type == "small" ? 16 : G
+            stroke(UIColor(hex: "#e6e9ef"), max(0.7, 0.5 / k)) {
+                var x = g; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g }
+                var y = g; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += g }
+            }
+            if type == "graph" {
+                stroke(UIColor(hex: "#c9cfd9"), max(1, 0.8 / k)) {
+                    var x = G * 5; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += G * 5 }
+                    var y = G * 5; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G * 5 }
+                }
+            }
+        case "iso":
+            ctx.setFillColor(UIColor(hex: "#d4d8df").cgColor)
+            let dr = max(1.0, 0.7 / k), dx = G * 0.866, dy = G / 2
+            var row = 0, y: CGFloat = dy
+            while y < H { var x: CGFloat = row % 2 == 0 ? dx / 2 : dx; while x < W { ctx.addEllipse(in: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)); x += dx }; y += dy; row += 1 }
+            ctx.fillPath()
+        case "music":
+            let lw = max(0.9, 0.7 / k)
+            stroke(UIColor(hex: "#b9c2d0"), lw) {
+                var top: CGFloat = 96
+                while top + 40 < H - 40 { for l in 0..<5 { let y = top + CGFloat(l) * 10; ctx.move(to: CGPoint(x: 48, y: y)); ctx.addLine(to: CGPoint(x: W - 48, y: y)) }; top += 96 }
+            }
         case "dots":
             ctx.setFillColor(UIColor(hex: "#d9dde3").cgColor)
             let dr = max(1.05, 0.7 / k)   // small, soft dots
@@ -67,7 +118,7 @@ enum Paper {
 
 enum StrokeDraw {
     static let HLA: CGFloat = 0.38
-    static func pw(_ s: Stroke, _ p: Double) -> CGFloat { CGFloat(s.w * (0.35 + 0.9 * p)) }
+    static func pw(_ s: Stroke, _ p: Double) -> CGFloat { CGFloat(s.w * max(0.1, 1 + (s.ps ?? 1) * (0.9 * p - 0.65))) }
     static func avgP(_ s: Stroke) -> Double {
         var a = 0.0, n = 0.0, i = 2
         while i < s.pts.count { if s.pts[i] >= 0 { a += s.pts[i]; n += 1 }; i += 3 }
@@ -95,6 +146,9 @@ enum StrokeDraw {
         if s.tool == "pencil" { Graphite.draw(s, ctx: ctx); return }
         let col = UIColor(hex: s.color).cgColor
         ctx.saveGState()
+        // see-through pen: one layer for the whole stroke so its own overlaps don't darken
+        let faded = s.tool == "pen" && (s.op ?? 1) < 0.99
+        if faded { ctx.setAlpha(CGFloat(max(0.05, s.op ?? 1))); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
         ctx.setStrokeColor(col); ctx.setFillColor(col)
         ctx.setLineJoin(.round); ctx.setLineCap(.round)
         if s.tool == "hl" {
@@ -131,6 +185,7 @@ enum StrokeDraw {
             ctx.addLine(to: CGPoint(x: P[L], y: P[L + 1]))
             ctx.setLineWidth(w); ctx.strokePath()
         }
+        if faded { ctx.endTransparencyLayer() }
         ctx.restoreGState()
     }
 

@@ -297,11 +297,11 @@ enum Shapes {
             let e = s / Double(n) / m, all = sides.allSatisfy { Double($0) > Double(n) * 0.06 }
             cs.append(C(k: "rect", e: e * 1.5, ok: e < 0.08 && all && cm < 0.16 && closed, fok: all && cm < 0.32))
         }
-        if !closed && bw > 1.4 * bh {
+        if !closed && bw > 1.1 * bh {
             let sgn: Double = b.0 - a.0 >= 0 ? 1 : -1
             var mono = 0
             for j in 1..<n where (pts[j].0 - pts[j - 1].0) * sgn > 0 { mono += 1 }
-            if Double(mono) / Double(n - 1) > 0.85 {
+            if Double(mono) / Double(n - 1) > 0.8 {
                 let c = ys.reduce(0, +) / Double(n), sorted = ys.sorted()
                 let A = (sorted[Int(Double(n) * 0.92)] - sorted[Int(Double(n) * 0.08)]) / 2
                 var cr: [Double] = []
@@ -317,7 +317,7 @@ enum Shapes {
                     for (x, y) in pts { s += abs(y - (c + dir * A * sin(2 * .pi * (x - xz) / lam))) }
                     let e = s / Double(n) / A
                     var g = ShapeGeo(); g.x0 = a.0; g.x1 = b.0; g.c = gr != nil ? snapG(0, c, gr).1 : c; g.A = A; g.lam = lam; g.xz = xz; g.dir = dir
-                    cs.append(C(k: "sine", e: e * 0.3, ok: e < 0.35 && cr.count >= 3, fok: true, g: g))
+                    cs.append(C(k: "sine", e: e * 0.3, ok: e < 0.42 && (cr.count >= 3 || (cr.count >= 2 && e < 0.25)), fok: true, g: g))
                 }
             }
         }
@@ -488,6 +488,7 @@ enum Shapes {
         case "line":
             if s.kind == "line", let og = s.geo { g = og } else { let P = s.raw ?? s.pts; g.x0 = P[0]; g.y0 = P[1]; g.x1 = P[P.count - 3]; g.y1 = P[P.count - 2] }
         case "tri": k = "poly"; g.v = [[cx, y0], [x1, y1], [x0, y1]]; g.closed = true
+        case "sine": g.x0 = x0; g.x1 = x1; g.c = cy; g.A = max((y1 - y0) / 2, 8); g.lam = max((x1 - x0) / 2, 24); g.xz = x0; g.dir = 1
         default: break
         }
         g.free = free

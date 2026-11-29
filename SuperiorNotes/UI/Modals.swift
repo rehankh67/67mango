@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 private struct ModalMaxHKey: EnvironmentKey { static let defaultValue: CGFloat = 700 }
@@ -110,22 +111,68 @@ struct Seg: View {
 
 struct PaperPicker: View {
     @Binding var paper: String
+    var big = true
     @Environment(\.pal) var pal
+    @State private var adding = false
+    @State private var picking = false
+    @State private var importing = false
+    @State private var photo: PhotosPickerItem?
+    @State private var tick = 0
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 10)], spacing: 10) {
+        let w: CGFloat = big ? 76 : 58
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: w + 22), spacing: 10)], spacing: 12) {
             ForEach(Ink.papers, id: \.0) { p in
                 Button { paper = p.0 } label: {
                     VStack(spacing: 6) {
-                        PaperSwatch(kind: p.0).frame(width: 62, height: 80).clipShape(RoundedRectangle(cornerRadius: 4))
-                            .shadow(color: .black.opacity(0.3), radius: 1, y: 1).shadow(color: .black.opacity(0.2), radius: 5, y: 4)
-                        Text(p.1).font(.system(size: 12, weight: .semibold))
+                        PaperSwatch(kind: p.0).frame(width: w, height: w * 1.29).clipShape(RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(paper == p.0 ? Color.accentColor : .clear, lineWidth: 3).padding(-3))
+                            .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+                        Text(p.1).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(paper == p.0 ? Color.accentColor : .primary)
                     }
-                    .foregroundStyle(paper == p.0 ? pal.acc : pal.ink)
-                    .padding(.vertical, 8).padding(.horizontal, 6).frame(maxWidth: .infinity)
-                    .background(paper == p.0 ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(maxWidth: .infinity).padding(.vertical, 4).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    if p.0.hasPrefix("bg:") {
+                        Button("Remove background", systemImage: "trash", role: .destructive) {
+                            Backgrounds.remove(String(p.0.dropFirst(3))); if paper == p.0 { paper = "blank" }; tick += 1
+                        }
+                    }
+                }
             }
+            Button { adding = true } label: {
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(.secondary)
+                        .frame(width: w, height: w * 1.29).overlay(Image(systemName: "plus").font(.title2).foregroundStyle(.secondary))
+                    Text("Your own").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 4).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .id(tick)
+        .confirmationDialog("Background", isPresented: $adding) {
+            Button("Photo library") { picking = true }
+            Button("PDF or picture from Files") { importing = true }
+        }
+        .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
+        .onChange(of: photo) {
+            guard let p = photo else { return }
+            Task {
+                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d), let n = Backgrounds.add(img.normalizedUp()) { paper = n; tick += 1 }
+                photo = nil
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { r in
+            guard case .success(let u) = r else { return }
+            let n: String?
+            if u.pathExtension.lowercased() == "pdf" { n = Backgrounds.add(pdf: u) }
+            else {
+                let acc = u.startAccessingSecurityScopedResource(); defer { if acc { u.stopAccessingSecurityScopedResource() } }
+                n = UIImage(contentsOfFile: u.path).flatMap { Backgrounds.add($0.normalizedUp()) }
+            }
+            if let n { paper = n; tick += 1 }
         }
     }
 }
@@ -196,21 +243,7 @@ struct NewNotebookDialog: View {
                         TextField("Untitled notebook", text: $name)
                     }
                     Section("Paper") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 5), spacing: 10) {
-                            ForEach(Ink.papers, id: \.0) { p in
-                                Button { paper = p.0 } label: {
-                                    VStack(spacing: 6) {
-                                        PaperSwatch(kind: p.0).frame(width: 58, height: 74).clipShape(RoundedRectangle(cornerRadius: 4))
-                                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(paper == p.0 ? Color.accentColor : .clear, lineWidth: 3).padding(-3))
-                                            .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
-                                        Text(p.1).font(.caption.weight(.semibold)).foregroundStyle(paper == p.0 ? Color.accentColor : .primary).lineLimit(1).minimumScaleFactor(0.8)
-                                    }
-                                    .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
+                        PaperPicker(paper: $paper).padding(.vertical, 4)
                     }
                     Section("Page size") {
                         Picker("Size", selection: $size) {

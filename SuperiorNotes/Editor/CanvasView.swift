@@ -312,9 +312,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     required init?(coder: NSCoder) { fatalError() }
 
     func applyTouchMode() {
-        let fingerDraws = Settings.shared.t.g.finger == "draw"
+        let review = Settings.shared.t.tool == "review"
+        let fingerDraws = Settings.shared.t.g.finger == "draw" && !review
         panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
-        panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        var types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        if review { types.append(NSNumber(value: UITouch.TouchType.pencil.rawValue)) }
+        if panGestureRecognizer.allowedTouchTypes != types { panGestureRecognizer.allowedTouchTypes = types }
     }
 
     // MARK: building and layout
@@ -392,7 +395,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
-        let ai: CGFloat = ctrl?.fly == "ai" ? 364 : 0
+        // open comment cards get their own margin, so they never cover the page
+        let review = Settings.shared.t.tool == "review" && ctrl?.hasRail == true
+        let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0) + (review ? 360 : 0)
         if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
         switch Settings.shared.t.railPos {
         case "right": return (20 + ai, 96, 18, 20)
@@ -578,6 +583,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func accepts(_ t: UITouch) -> Bool {
+        if Settings.shared.t.tool == "review" { return false }   // review: nothing draws, everything scrolls
         if selHit(t) != nil || handleHit(t) != nil { return true }
         if t.type == .pencil { return true }
         if t.type == .direct { return Settings.shared.t.g.finger == "draw" }
@@ -589,7 +595,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // touches inside the text being typed belong to the text view
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
-        return touch.type != .pencil
+        return touch.type != .pencil || Settings.shared.t.tool == "review"
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
         if g === ink || o === ink { return false }
@@ -647,6 +653,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
             default:
                 s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
+                s.ps = c.t.pen.sens; if let o = c.t.pen.op, o < 0.99 { s.op = o }
             }
             cur = .ink(page: i, stroke: s)
             anchor = p
@@ -813,6 +820,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 }
             }
             if c.t.scribble, s.tool == "pen", Geo.isScribble(s.pts), c.scribbleErase(s.pts, page: i) { loopCand = nil; pv.live.setNeedsDisplay(); return }
+            var s = s
+            if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
             loopCand = c.t.loopSel && s.tool == "pen" && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
@@ -852,7 +861,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pt = g.location(in: content)
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
         if c.sel != nil { c.clearSel(); return }
-        guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
+        guard Settings.shared.t.g.tap != "none", Settings.shared.t.tool != "review", let hit = pageAt(pt) else { return }
         let (i, p) = hit
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
         _ = c.tapStroke(i, Double(p.x), Double(p.y))
@@ -903,7 +912,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     var fingerLasso: (Int, [Double])?
     @objc func hold(_ g: UILongPressGestureRecognizer) {
-        guard let c = ctrl, Settings.shared.t.g.hold == "lasso" else { return }
+        guard let c = ctrl, Settings.shared.t.g.hold == "lasso", Settings.shared.t.tool != "review" else { return }
         let pt = g.location(in: content)
         switch g.state {
         case .began:
