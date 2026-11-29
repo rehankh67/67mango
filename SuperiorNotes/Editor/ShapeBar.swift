@@ -161,7 +161,8 @@ struct AxisPanel: View {
             let r = max(abs(o.xmin ?? 0), abs(o.xmax ?? 0), abs(o.ymin ?? 0), abs(o.ymax ?? 0), 1)
             g.polar = true; g.arrows = false; g.xmin = -r; g.xmax = r; g.ymin = -r; g.ymax = r
             g.xstep = o.xstep ?? 1; g.ystep = g.xstep; g.tstep = o.tstep ?? 30
-            let b = Shapes.polarBox(g, r); g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
+            var o2 = o; Shapes.normAxes(&o2)
+            let b = Shapes.polarBox(o2, r); g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
             ed.applyShape(Shapes.withGeo(s, g), commit: true, label: "Axes: polar"); load(); return
         }
         if o.polar == true { g.polar = false; g.arrows = true }

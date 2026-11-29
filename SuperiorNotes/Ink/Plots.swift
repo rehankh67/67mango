@@ -132,8 +132,10 @@ enum Plots {
         let m = Shapes.AxMap(g: A)
         guard m.sx != 0, m.sy != 0 else { return nil }
         var th: [Double] = [], r: [Double] = [], prev: Double?, off = 0.0
+        let near = abs(A.xmax ?? 1) * 0.03
         for (x, y) in pts {
             let X = A.xmin! + (x - A.ox!) / m.sx, Y = A.ymin! + (y - A.oy!) / m.sy
+            if hypot(X, Y) < near { continue }   // the angle is meaningless at the pole
             var t = atan2(Y, X) + off
             if let pv = prev {
                 while t - pv > .pi { off -= 2 * .pi; t -= 2 * .pi }
@@ -141,6 +143,7 @@ enum Plots {
             }
             th.append(t); r.append(hypot(X, Y)); prev = t
         }
+        guard th.count >= 4 else { return nil }
         if th.last! < th.first! { th.reverse(); r.reverse() }
         let k = floor(th[0] / (2 * .pi)); th = th.map { $0 - k * 2 * .pi }
         let n = th.count, R = A.xmax ?? 1, span = th[n - 1] - th[0]

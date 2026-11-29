@@ -386,9 +386,9 @@ final class EditorController: ObservableObject {
         guard var g = s.geo, s.kind == "axes" else { return s }
         Shapes.normAxes(&g)
         let r = max(abs(g.xmin!), abs(g.xmax!), abs(g.ymin!), abs(g.ymax!), 1)
+        let b = Shapes.polarBox(g, r)   // keeps the origin where it was
         g.polar = true; g.arrows = false; g.xmin = -r; g.xmax = r; g.ymin = -r; g.ymax = r
-        g.xstep = g.xstep ?? 1; g.ystep = g.xstep; g.tstep = g.tstep ?? 30
-        let b = Shapes.polarBox(g, r); g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
+        g.xstep = g.xstep ?? 1; g.ystep = g.xstep; g.tstep = g.tstep ?? 30; g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
         return Shapes.withGeo(s, g)
     }
     func shapeFrom(_ base: Stroke, _ k: String, _ g: ShapeGeo, page i: Int) -> Stroke { k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g) }
