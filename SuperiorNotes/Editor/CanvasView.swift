@@ -6,7 +6,10 @@ final class PageTiles: UIView {
     struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = [] }
     private let lock = NSLock()
     private var _snap: Snap
-    var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; lock.unlock() } }
+    private var _version = 0
+    var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; _version &+= 1; lock.unlock() } }
+    var version: Int { lock.lock(); defer { lock.unlock() }; return _version }
+    var onDrawn: ((Int) -> Void)?       // a tile finished drawing this version
     let pkg: URL
     let pdf: CGPDFDocument?
 
@@ -28,7 +31,8 @@ final class PageTiles: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
-        let s = snap
+        lock.lock(); let s = _snap, v = _version; lock.unlock()
+        defer { let f = onDrawn; DispatchQueue.main.async { f?(v) } }
         let k = bounds.width / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = abs(ctx.ctm.a)
@@ -166,6 +170,33 @@ final class PageView: UIView {
     let live = LiveLayer(frame: .zero)
     // what's being dragged right now (drawn on the live layer, hidden from the tiles)
     var dragIDs = Set<String>(), dragObjIDs = Set<String>(), dragGen = 0
+    // live copies waiting for the tiles to show the real thing
+    private var waiting: [(v: Int, ids: Set<String>, objs: Set<String>)] = []
+    private var drawn = 0
+    private var flush: DispatchWorkItem?
+    /// Removes live copies once the tiles have drawn them (no blink on slow pages), with a safety timeout.
+    func handOff(_ ids: Set<String>, objs: Set<String> = []) {
+        guard !ids.isEmpty || !objs.isEmpty else { return }
+        waiting.append((tiles.version, ids, objs))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.release(upTo: Int.max) }
+    }
+    private func tilesDrew(_ v: Int) {
+        drawn = max(drawn, v)
+        // wait until the tiles go quiet (a stroke can span several tiles)
+        flush?.cancel()
+        let w = DispatchWorkItem { [weak self] in guard let self else { return }; self.release(upTo: self.drawn) }
+        flush = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w)
+    }
+    private func release(upTo v: Int) {
+        let done = waiting.filter { $0.v <= v }
+        guard !done.isEmpty else { return }
+        waiting.removeAll { $0.v <= v }
+        let ids = done.reduce(into: Set<String>()) { $0.formUnion($1.ids) }.subtracting(dragIDs)
+        let os = done.reduce(into: Set<String>()) { $0.formUnion($1.objs) }.subtracting(dragObjIDs)
+        live.committed.removeAll { ids.contains($0.id) }; live.objs.removeAll { os.contains($0.id) }
+        live.setNeedsDisplay()
+    }
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
@@ -192,6 +223,7 @@ final class PageView: UIView {
     init(index: Int, tiles: PageTiles) {
         self.index = index; self.tiles = tiles
         super.init(frame: .zero)
+        tiles.onDrawn = { [weak self] v in self?.tilesDrew(v) }
         addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins)
         layer.cornerRadius = 3
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
@@ -399,16 +431,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // everything that was being dragged, whether or not something else refreshed the tiles meanwhile
         let had = pv.dragIDs.union(pv.tiles.snap.hideStrokes), hadO = pv.dragObjIDs.union(pv.tiles.snap.hideObjs)
         pv.dragIDs = []; pv.dragObjIDs = []; pv.dragGen &+= 1
-        let gen = pv.dragGen
         refresh(i)
-        guard !had.isEmpty || !hadO.isEmpty else { return }
-        // keep the live copy a moment so there's no flash while the tiles catch up (unless a new drag started)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self, i < self.pages.count else { return }
-            let p = self.pages[i]
-            guard p.dragGen == gen else { return }
-            p.live.committed.removeAll { had.contains($0.id) }; p.live.objs.removeAll { hadO.contains($0.id) }; p.live.setNeedsDisplay()
-        }
+        // keep the live copy until the tiles have drawn the real thing
+        pv.handOff(had, objs: hadO)
     }
     func refresh(_ i: Int, rect: [Double]? = nil, keepHidden: Bool = false) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
@@ -831,10 +856,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pages[i].live.committed.append(s)
             c.commit(s, page: i)
             // handles and menus open on a finger tap, not right after drawing
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-                guard let self, i < self.pages.count else { return }
-                self.pages[i].live.committed.removeAll { $0.id == s.id }; self.pages[i].live.setNeedsDisplay()
-            }
+            pages[i].handOff([s.id])
         case .ink(let i, let s):
             let pv = pages[i]
             pv.live.predicted = []
@@ -863,11 +885,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pv.live.committed.append(s)
             c.commit(s, page: i)
             loopCand = c.t.loopSel && s.tool == "pen" && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak pv] in
-                guard let pv else { return }
-                pv.live.committed.removeAll { $0.id == s.id }
-                pv.live.setNeedsDisplay()
-            }
+            pv.handOff([s.id])
             pv.live.setNeedsDisplay()
         case .erase(let i):
             pages[i].live.eraser = nil; pages[i].live.setNeedsDisplay()

@@ -85,6 +85,32 @@ enum Snapshot {
                                     }
                                 }
                             }
+                        case "eraser": Settings.shared.t.tool = "eraser"; ed.fly = "tool"
+                        case "lasso": Settings.shared.t.tool = "lasso"; ed.fly = "tool"
+                        case "text":
+                            Settings.shared.t.tool = "text"
+                            ed.beginText(0, x: 160, y: 520)
+                        case "timer": ed.study.shown = true; ed.study.toggle(); ed.study.lap()
+                        case "peek": withAnimation { ui.peek = true }
+                        case "split": if let o = lib.items.values.first(where: { $0.type == .notebook && $0.id != sc.id }) { lib.split = o.id }
+                        case "cards":
+                            for (n, k) in [(0, 2), (2, 4)] {
+                                let ids = Set(ed.nb.pages[0].strokes[min(n, ed.nb.pages[0].strokes.count - 1)..<min(k, ed.nb.pages[0].strokes.count)].map(\.id))
+                                ed.select(0, ids, [])
+                                if let sl = ed.sel { ed.clearSel(); _ = ed.cmNew(0, sl.box, n == 0 ? "#c9a3ff" : "#ffd60a", sid: nil) }
+                            }
+                        case "shapebar":
+                            var el = Stroke(); el.pts = (0...40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [520 + 110 * cos(a), 560 + 70 * sin(a), 0.5] }
+                            if let r = Shapes.recognize(el.pts, force: true, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) {
+                                let sh = Shapes.make(el, r.0, r.1); ed.commit(sh, page: 0); ed.shp = ShapeSel(page: 0, id: sh.id); ed.canvas?.refreshShape()
+                            }
+                        case "crop", "picture":
+                            let img = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 400)).image { c in
+                                UIColor.systemTeal.setFill(); c.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+                                UIColor.systemOrange.setFill(); c.cgContext.fillEllipse(in: CGRect(x: 180, y: 80, width: 240, height: 240))
+                            }
+                            ed.addImage(img)
+                            if s == "crop", let o = ed.selPicture { ed.cropping = o.id }
                         default: Settings.shared.t.tool = "pen"
                         }
                     }

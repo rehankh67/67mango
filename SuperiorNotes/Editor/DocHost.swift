@@ -31,6 +31,11 @@ struct DocHost: View {
         }
     }
 
+    var selKey: String {
+        guard let s = ed.sel else { return "" }
+        let ids: [String] = Array(s.strokes) + Array(s.objects)
+        return "\(s.page):" + ids.sorted().joined(separator: ",")
+    }
     var menuKey: String { "\(ed.sel != nil)|\(ed.shp?.id ?? "")|\(ed.eqOpen)|\(ed.textDraft?.id ?? "")|\(ed.cropping ?? "")|\(ed.cmOpens.count)" }
 
     var editor: some View {
@@ -56,7 +61,7 @@ struct DocHost: View {
                     if let id = ed.cropping, let o = ed.selPicture, o.id == id {
                         CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
                     } else {
-                        SelBar(ed: ed).modifier(StickyPlace(key: "s\(ed.sel?.page ?? 0)" + (ed.sel.map { ($0.strokes + $0.objects).sorted().joined() } ?? ""), rect: r, size: geo.size, tick: ed.viewTick))
+                        SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: ed.viewTick))
                             .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }

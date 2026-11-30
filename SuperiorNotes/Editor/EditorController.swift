@@ -39,7 +39,7 @@ final class EditorController: ObservableObject {
     @Published var rev = 0
     @Published var undoN = 0
     @Published var redoN = 0
-    @Published var pull: CGFloat = 0
+    var pull: CGFloat = 0               // overscroll for pull-to-add-page (drawn by the canvas itself)
     @Published var textEditing: (page: Int, obj: PageObject)?
     @Published var textDraft: PageObject?    // style of the box being typed in (for the text bar)
     @Published var textRect: CGRect?         // where it is on screen
