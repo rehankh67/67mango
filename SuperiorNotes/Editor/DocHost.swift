@@ -818,9 +818,10 @@ struct SelBar: View {
                 .glassEffect(.regular, in: Capsule())
 
                 Button(role: .destructive) { ed.delSel() } label: {
-                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).tint(.red)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
                 .accessibilityLabel("Delete")
             }
         }
@@ -845,7 +846,7 @@ struct SelBar: View {
                 Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("More")
     }

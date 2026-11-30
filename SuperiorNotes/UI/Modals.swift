@@ -28,7 +28,9 @@ struct ModalHost: View {
         } else if isSettings {
             content.presentationSizing(.page).presentationDragIndicator(.hidden)
         } else {
-            content.environment(\.modalMaxH, 700).padding(24).presentationSizing(.form).presentationDragIndicator(.hidden)
+            // sized to what's in it: no empty space under short dialogs
+            content.environment(\.modalMaxH, 640).padding(24)
+                .presentationSizing(.form.fitted(horizontal: false, vertical: true)).presentationDragIndicator(.hidden)
         }
     }
     var isSettings: Bool {

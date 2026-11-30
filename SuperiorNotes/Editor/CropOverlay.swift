@@ -38,10 +38,17 @@ struct CropOverlay: View {
                         .onEnded { _ in start = nil })
             }
             // bar
-            HStack(spacing: 6) {
-                Button("Reset") { c = [0, 0, 1, 1] }.buttonStyle(.glass)
-                Button("Cancel") { ed.cropping = nil }.buttonStyle(.glass)
-                Button("Done") { commit(W, H, o) }.buttonStyle(.glassProminent)
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 0) {
+                        Button { c = [0, 0, 1, 1] } label: { Text("Reset").padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle()) }
+                        Button { ed.cropping = nil } label: { Text("Cancel").padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle()) }
+                    }
+                    .buttonStyle(.plain).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    Button { commit(W, H, o) } label: { Text("Done").fontWeight(.semibold).padding(.horizontal, 6).frame(height: 30) }
+                        .buttonStyle(.glassProminent)
+                }
             }
             .fixedSize()
             .environment(\.colorScheme, .light)

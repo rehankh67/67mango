@@ -555,6 +555,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func scrollViewWillBeginZooming(_ s: UIScrollView, with view: UIView?) { setMoving(true) }
     func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate d: Bool) { if !d { DispatchQueue.main.async { [weak self] in self?.settle() } } }
     func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
+    // programmatic scrolls (keyboard, jumping to a page) re-anchor menus too
+    func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { settle() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
         for p in pages { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
