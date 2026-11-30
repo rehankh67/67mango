@@ -31,6 +31,8 @@ struct DocHost: View {
         }
     }
 
+    var menuKey: String { "\(ed.sel != nil)|\(ed.shp?.id ?? "")|\(ed.eqOpen)|\(ed.textDraft?.id ?? "")|\(ed.cropping ?? "")|\(ed.cmOpens.count)" }
+
     var editor: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
@@ -38,16 +40,12 @@ struct DocHost: View {
                 if showsRail { rail(geo.size) }
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
-                if showsRail && set.t.tool == "review" {
-                    ReviewPanel(ed: ed).padding(.vertical, 12).padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .trailing)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
                 HStack(spacing: 8) {
-                    if set.t.tool != "review" { TimerPill(s: ed.study) { set.t.tool = "review" } }
+                    if ed.study.shown { TimerPill(s: ed.study) }
                     pill
                 }
                 .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
-                .padding(.trailing, ed.fly == "ai" ? 380 : (set.t.tool == "review" && showsRail ? 372 : 16))
+                .padding(.trailing, ed.fly == "ai" ? 380 : 16)
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
                     CommentPop(ed: ed, id: m.id).id(m.id).fixedSize()
@@ -57,10 +55,19 @@ struct DocHost: View {
                 if let r = ed.selRect, ed.sel != nil {
                     if let id = ed.cropping, let o = ed.selPicture, o.id == id {
                         CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
-                    } else { SelBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                    } else {
+                        SelBar(ed: ed).modifier(StickyPlace(key: "s\(ed.sel?.page ?? 0)" + (ed.sel.map { ($0.strokes + $0.objects).sorted().joined() } ?? ""), rect: r, size: geo.size, tick: ed.viewTick))
+                            .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                    }
                 }
-                if let r = ed.shpRect, ed.shp != nil { ShapeBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
-                if let r = ed.textRect, ed.textDraft != nil { TextBar(ed: ed).modifier(SelPlace(rect: r, size: geo.size)) }
+                if let r = ed.shpRect, let sh = ed.shp {
+                    ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: ed.viewTick))
+                        .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                }
+                if let r = ed.textRect, let d = ed.textDraft {
+                    TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: ed.viewTick))
+                        .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                }
                 if ed.eqOpen, ed.shp != nil {
                     Group {
                         if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
@@ -68,9 +75,12 @@ struct DocHost: View {
                     }
                     .modifier(SidePlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size,
                                         leftSide: set.t.hand != "left", railLeft: set.t.railPos == "left", railRight: set.t.railPos == "right"))
+                    .transition(.opacity.combined(with: .move(edge: set.t.hand != "left" ? .leading : .trailing)))
                 }
             }
             .coordinateSpace(.named("doc"))
+            // menus appear and disappear with a quick fade, not a pop
+            .animation(.easeOut(duration: 0.16), value: menuKey)
         }
         .onAppear {
             ui.editor = ed; ui.editors.add(ed)
@@ -82,9 +92,6 @@ struct DocHost: View {
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
-        .onChange(of: set.t.tool) { o, n in
-            if (o == "review") != (n == "review") { ed.clearSel(); ed.closeShape(); withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.applyTouchMode() }
-        }
         .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
@@ -166,7 +173,7 @@ struct SidePlace: ViewModifier {
         func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
         return content.fixedSize()
             .alignmentGuide(.leading) { d in leftSide ? -(railLeft ? 84 : 16) : -(size.width - d.width - (railRight ? 84 : 16)) }
-            .alignmentGuide(.top) { d in -cl(rect.midY - d.height / 2, 12, size.height - d.height - 12) }
+            .alignmentGuide(.top) { d in -cl(72, 12, size.height - d.height - 12) }   // one fixed spot: never follows the graph
     }
 }
 
@@ -184,6 +191,31 @@ struct NearPlace: ViewModifier {
                 return -cl(rect.maxX - d.width, 82, size.width - d.width - 12)
             }
             .alignmentGuide(.top) { d in -cl(rect.minY, 12, size.height - d.height - 12) }
+    }
+}
+
+/// Fades a menu out while the page or an item is moving (and makes it untouchable), then back.
+struct StepAside: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        content.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden)
+            .animation(.easeOut(duration: hidden ? 0.1 : 0.18), value: hidden)
+    }
+}
+
+/// Like SelPlace, but stays where it first appeared while you work on the item (moving, resizing, changing a graph);
+/// it only re-anchors for a different item or after you scroll or zoom.
+struct StickyPlace: ViewModifier {
+    let key: String
+    let rect: CGRect
+    let size: CGSize
+    let tick: Int
+    @State private var anchor: CGRect?
+    @State private var at: String = ""
+    func body(content: Content) -> some View {
+        content.modifier(SelPlace(rect: anchor ?? rect, size: size))
+            .onAppear { anchor = rect; at = "\(key)|\(tick)" }
+            .onChange(of: "\(key)|\(tick)") { _, n in if n != at { anchor = rect; at = n } }
     }
 }
 
@@ -219,7 +251,7 @@ struct Rail: View {
         let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
             stack {
-                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image"), ("review", "Review")], id: \.0) { k, l in
+                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
                     RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
                         .accessibilityLabel(l)
                         .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image" && k != "review", edge: arrowEdge))
@@ -369,6 +401,7 @@ struct Rail: View {
             Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
+            Button(ed.study.shown ? "Hide timer" : "Timer", systemImage: "timer") { ed.study.shown.toggle() }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {

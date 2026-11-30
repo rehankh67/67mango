@@ -164,6 +164,8 @@ final class PageView: UIView {
     let index: Int
     let tiles: PageTiles
     let live = LiveLayer(frame: .zero)
+    // what's being dragged right now (drawn on the live layer, hidden from the tiles)
+    var dragIDs = Set<String>(), dragObjIDs = Set<String>(), dragGen = 0
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
@@ -263,7 +265,23 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var holdT: DispatchWorkItem?
     var forceT: DispatchWorkItem?
     static let OFF: CGFloat = 0     // handles sit right on the shape
-    var cur: Cur?
+    var cur: Cur? {
+        didSet {
+            var d = false
+            if case .move? = cur { d = true }; if case .handle? = cur { d = true }
+            if d != dragOn { dragOn = d; if d { setMoving(true) } else { settle() } }
+        }
+    }
+    private var dragOn = false
+    /// Menus hide while the page or an item is moving, and come back where things ended up.
+    func setMoving(_ m: Bool) { if ctrl?.moving != m { ctrl?.moving = m } }
+    var quiet: Bool { ctrl?.moving == true }
+    func settle() {
+        guard !dragOn, !isDragging, !isDecelerating, !isZooming else { return }
+        setMoving(false)
+        refreshSel(); refreshShape(); if textView != nil { refreshTextRect() }
+        ctrl?.viewTick &+= 1
+    }
     var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
 
     init(ctrl: EditorController) {
@@ -300,7 +318,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let dtap = UITapGestureRecognizer(target: self, action: #selector(dTap)); dtap.numberOfTapsRequired = 2; dtap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         let tap = UITapGestureRecognizer(target: self, action: #selector(oneTap(_:))); tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         tap.require(toFail: dtap)
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.38; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        dtapG = dtap
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.45; hold.allowableMovement = 8; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         content.addGestureRecognizer(hover)
@@ -311,12 +330,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private weak var dtapG: UIGestureRecognizer?
     func applyTouchMode() {
-        let review = Settings.shared.t.tool == "review"
-        let fingerDraws = Settings.shared.t.g.finger == "draw" && !review
+        // a disabled double-tap doesn't make single taps wait
+        dtapG?.isEnabled = Settings.shared.t.g.dtap != "none"
+        let fingerDraws = Settings.shared.t.g.finger == "draw"
         panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
-        var types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
-        if review { types.append(NSNumber(value: UITouch.TouchType.pencil.rawValue)) }
+        let types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         if panGestureRecognizer.allowedTouchTypes != types { panGestureRecognizer.allowedTouchTypes = types }
     }
 
@@ -365,28 +385,37 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
             if !bs.isEmpty || !bo.isEmpty { let b = Geo.bounds(bs, bo); refresh(i, rect: [b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30], keepHidden: true) }
         }
-        pv.live.committed = ss
-        pv.live.objs = objs; pv.live.pkg = c.pkg
+        // replace only the dragged copies; ink still waiting for its tiles stays
+        let prev = pv.dragIDs, prevO = pv.dragObjIDs
+        pv.live.committed = pv.live.committed.filter { !ids.contains($0.id) && !prev.contains($0.id) } + ss
+        pv.live.objs = pv.live.objs.filter { !oids.contains($0.id) && !prevO.contains($0.id) } + objs
+        pv.live.pkg = c.pkg
+        pv.dragIDs = ids; pv.dragObjIDs = oids; pv.dragGen &+= 1
         pv.live.setNeedsDisplay()
     }
     func endLiveShape(_ i: Int) {
         guard i < pages.count else { return }
         let pv = pages[i]
-        let had = pv.tiles.snap.hideStrokes, hadO = pv.tiles.snap.hideObjs
+        // everything that was being dragged, whether or not something else refreshed the tiles meanwhile
+        let had = pv.dragIDs.union(pv.tiles.snap.hideStrokes), hadO = pv.dragObjIDs.union(pv.tiles.snap.hideObjs)
+        pv.dragIDs = []; pv.dragObjIDs = []; pv.dragGen &+= 1
+        let gen = pv.dragGen
         refresh(i)
         guard !had.isEmpty || !hadO.isEmpty else { return }
-        // keep the live copy a moment so there's no flash while the tiles catch up
+        // keep the live copy a moment so there's no flash while the tiles catch up (unless a new drag started)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, i < self.pages.count else { return }
-            let l = self.pages[i].live
-            l.committed.removeAll { had.contains($0.id) }; l.objs.removeAll { hadO.contains($0.id) }; l.setNeedsDisplay()
+            let p = self.pages[i]
+            guard p.dragGen == gen else { return }
+            p.live.committed.removeAll { had.contains($0.id) }; p.live.objs.removeAll { hadO.contains($0.id) }; p.live.setNeedsDisplay()
         }
     }
     func refresh(_ i: Int, rect: [Double]? = nil, keepHidden: Bool = false) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
         let pv = pages[i]
+        // things mid-drag stay hidden from the tiles (they're on the live layer) whatever else refreshes
         pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
-                              hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : [], hideObjs: keepHidden ? pv.tiles.snap.hideObjs : [])
+                              hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs)
         if let r = rect {
             let k = pv.bounds.width / Ink.PW
             pv.tiles.setNeedsDisplay(CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6))
@@ -396,8 +425,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
         // open comment cards get their own margin, so they never cover the page
-        let review = Settings.shared.t.tool == "review" && ctrl?.hasRail == true
-        let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0) + (review ? 360 : 0)
+        let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0)
         if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
         switch Settings.shared.t.railPos {
         case "right": return (20 + ai, 96, 18, 20)
@@ -464,7 +492,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { ctrl?.zoom = scale; updateLiveScale() }
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        ctrl?.zoom = scale; updateLiveScale()
+        DispatchQueue.main.async { [weak self] in self?.settle() }
+    }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { setMoving(true) }
+    func scrollViewWillBeginZooming(_ s: UIScrollView, with view: UIView?) { setMoving(true) }
+    func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate d: Bool) { if !d { DispatchQueue.main.async { [weak self] in self?.settle() } } }
+    func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
     func updateLiveScale() {
         let s = (window?.screen.scale ?? 2) * zoomScale
         for p in pages { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
@@ -531,7 +566,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let r = CGRect(x: CGFloat(s.box[0]) * k - pad, y: CGFloat(s.box[1]) * k - pad, width: CGFloat(s.box[2] - s.box[0]) * k + pad * 2, height: CGFloat(s.box[3] - s.box[1]) * k + pad * 2)
             let inSelf = pv.convert(r, to: self)
             let vis = inSelf.offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
-            if c.selRect != vis { c.selRect = vis }
+            if c.selRect != vis && !quiet { c.selRect = vis }
         } else if c.selRect != nil { c.selRect = nil }
     }
 
@@ -583,7 +618,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func accepts(_ t: UITouch) -> Bool {
-        if Settings.shared.t.tool == "review" { return false }   // review: nothing draws, everything scrolls
         if selHit(t) != nil || handleHit(t) != nil { return true }
         if t.type == .pencil { return true }
         if t.type == .direct { return Settings.shared.t.g.finger == "draw" }
@@ -595,7 +629,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // touches inside the text being typed belong to the text view
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
-        return touch.type != .pencil || Settings.shared.t.tool == "review"
+        return touch.type != .pencil
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
         if g === ink || o === ink { return false }
@@ -796,7 +830,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if cancelled { pages[i].live.setNeedsDisplay(); return }
             pages[i].live.committed.append(s)
             c.commit(s, page: i)
-            if c.t.autoHandles { c.shp = ShapeSel(page: i, id: s.id); refreshShape(); if c.t.eqAuto && (s.kind == "axes" || s.kind == "plot") { c.eqOpen = true } }
+            // handles and menus open on a finger tap, not right after drawing
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
                 guard let self, i < self.pages.count else { return }
                 self.pages[i].live.committed.removeAll { $0.id == s.id }; self.pages[i].live.setNeedsDisplay()
@@ -864,8 +898,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
-        if c.sel != nil { c.clearSel(); return }
-        guard Settings.shared.t.g.tap != "none", Settings.shared.t.tool != "review", let hit = pageAt(pt) else { return }
+        if let s = c.sel {
+            // a tap inside the selection keeps it; anywhere else drops it and acts on what was tapped
+            if let h = pageAt(pt), h.0 == s.page {
+                let x = Double(h.1.x), y = Double(h.1.y)
+                if x >= s.box[0] - 6 && x <= s.box[2] + 6 && y >= s.box[1] - 6 && y <= s.box[3] + 6 { return }
+            }
+            c.clearSel()
+        }
+        guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
         _ = c.tapStroke(i, Double(p.x), Double(p.y))
@@ -912,11 +953,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let b = Geo.bb(s)
         let r = CGRect(x: CGFloat(b[0]) * k, y: CGFloat(b[1]) * k, width: CGFloat(b[2] - b[0]) * k, height: CGFloat(b[3] - b[1]) * k)
         let vis = pv.convert(r, to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
-        if c.shpRect != vis { c.shpRect = vis }
+        if c.shpRect != vis && !quiet { c.shpRect = vis }
     }
     var fingerLasso: (Int, [Double])?
     @objc func hold(_ g: UILongPressGestureRecognizer) {
-        guard let c = ctrl, Settings.shared.t.g.hold == "lasso", Settings.shared.t.tool != "review" else { return }
+        guard let c = ctrl, Settings.shared.t.g.hold == "lasso", !isDragging, !isDecelerating else { return }
         let pt = g.location(in: content)
         switch g.state {
         case .began:
@@ -1037,7 +1078,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         if let tv = textView, textPage < pages.count {
             let r = pages[textPage].convert(tv.frame.insetBy(dx: -6, dy: -40 / max(zoomScale, 0.3)), to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
-            if c.textRect != r { c.textRect = r }
+            if c.textRect != r && !quiet { c.textRect = r }
         } else if c.textRect != nil { c.textRect = nil }
     }
     private func snapText(_ p: CGPoint) -> CGPoint {

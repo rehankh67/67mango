@@ -25,6 +25,12 @@ struct CropOverlay: View {
             Rectangle().stroke(Color.white, lineWidth: 2).shadow(color: .black.opacity(0.4), radius: 2)
                 .frame(width: C.width, height: C.height).offset(x: C.minX, y: C.minY)
                 .allowsHitTesting(false)
+            // drag inside the frame to move it
+            Color.clear.contentShape(Rectangle())
+                .frame(width: max(0, C.width - 40), height: max(0, C.height - 40)).offset(x: C.minX + 20, y: C.minY + 20)
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { g in move(g.translation, F) }
+                    .onEnded { _ in start = nil })
             ForEach(handles(C), id: \.0) { h, p in
                 handle(h).position(p)
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -38,8 +44,7 @@ struct CropOverlay: View {
                 Button("Done") { commit(W, H, o) }.buttonStyle(.glassProminent)
             }
             .fixedSize()
-            .alignmentGuide(.leading) { d in -max(8, min(C.midX - d.width / 2, size.width - d.width - 8)) }
-            .alignmentGuide(.top) { d in let top = C.minY - d.height - 22; return -(top < 8 ? min(C.maxY + 22, size.height - d.height - 8) : top) }
+            .modifier(StickyPlace(key: obj.id, rect: rect.insetBy(dx: 0, dy: -14), size: size, tick: ed.viewTick))
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onAppear {
@@ -62,6 +67,12 @@ struct CropOverlay: View {
     func handles(_ r: CGRect) -> [(String, CGPoint)] {
         [("tl", CGPoint(x: r.minX, y: r.minY)), ("t", CGPoint(x: r.midX, y: r.minY)), ("tr", CGPoint(x: r.maxX, y: r.minY)), ("r", CGPoint(x: r.maxX, y: r.midY)),
          ("br", CGPoint(x: r.maxX, y: r.maxY)), ("b", CGPoint(x: r.midX, y: r.maxY)), ("bl", CGPoint(x: r.minX, y: r.maxY)), ("l", CGPoint(x: r.minX, y: r.midY))]
+    }
+    func move(_ t: CGSize, _ F: CGRect) {
+        let s = start ?? c; start = s
+        let w = s[2] - s[0], h = s[3] - s[1]
+        let x0 = min(max(s[0] + t.width / max(F.width, 1), 0), 1 - w), y0 = min(max(s[1] + t.height / max(F.height, 1), 0), 1 - h)
+        c = [x0, y0, x0 + w, y0 + h]
     }
     func drag(_ h: String, _ t: CGSize, _ F: CGRect) {
         let s = start ?? c; start = s
