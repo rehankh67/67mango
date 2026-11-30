@@ -1110,7 +1110,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if d.autoW == true {
             var m = d; m.text = tv.text
             m.runs = TextStyle.runs(tv.attributedText, base: d)
-            let w = min(max(40, TextStyle.naturalWidth(m)), max(40, Double(Ink.PW) - Double(tv.frame.minX / k) - 20))
+            // an empty box still has room to see and tap; it grows with the text up to the margin
+            let floor = (tv.text ?? "").isEmpty ? 140.0 : 40.0
+            let w = min(max(floor, TextStyle.naturalWidth(m)), max(40, Double(Ink.PW) - Double(tv.frame.minX / k) - 20))
             tv.frame.size.width = CGFloat(w) * k
         }
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
