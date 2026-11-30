@@ -26,7 +26,7 @@ struct TextBar: View {
                         .accessibilityLabel("Font")
                         sep
                         icon("minus") { ed.canvas?.textSet { $0.size = max(8, ($0.size ?? 18) - 1) } }.accessibilityLabel("Smaller")
-                        Text("\(Int(d.size ?? 18))").font(.subheadline.monospacedDigit().weight(.semibold)).frame(width: 26)
+                        Text("\(Int(d.size ?? 18))").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary).frame(width: 26)
                         icon("plus") { ed.canvas?.textSet { $0.size = min(96, ($0.size ?? 18) + 1) } }.accessibilityLabel("Larger")
                     }
                     .padding(.horizontal, 4).glassEffect(.regular, in: Capsule())

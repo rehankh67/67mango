@@ -130,7 +130,7 @@ struct MathStep: View {
         let v = value.isFinite ? value : 0
         MathRow(label: label, divider: divider) {
             Button { typing = true } label: {
-                Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(.primary)
+                Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
                     .padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).background(.fill.secondary, in: Capsule())
             }
             .buttonStyle(.plain)

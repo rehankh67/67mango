@@ -846,7 +846,7 @@ struct SelBar: View {
                 Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("More")
     }
