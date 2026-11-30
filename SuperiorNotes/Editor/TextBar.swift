@@ -21,7 +21,7 @@ struct TextBar: View {
                             }
                         } label: {
                             Text(TextStyle.fontName(d.font)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                .foregroundStyle(pal.ink).frame(width: 96, height: 44).contentShape(Rectangle())
+                                .foregroundStyle(Color.primary).frame(width: 96, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Font")
                         sep
@@ -49,7 +49,7 @@ struct TextBar: View {
                             }
                         } label: {
                             Image(systemName: d.align == "center" ? "text.aligncenter" : d.align == "right" ? "text.alignright" : "text.alignleft")
-                                .font(.system(size: 16, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
+                                .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle())
                         }.accessibilityLabel("Alignment")
                         icon("decrease.indent") { ed.canvas?.textParagraphs(indent: -1) }.accessibilityLabel("Outdent")
                         icon("increase.indent") { ed.canvas?.textParagraphs(indent: 1) }.accessibilityLabel("Indent")
@@ -81,7 +81,7 @@ struct TextBar: View {
     func icon(_ sf: String, on: Bool = false, _ a: @escaping () -> Void) -> some View {
         Button(action: a) {
             Image(systemName: sf).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(on ? Color.accentColor : pal.ink)
+                .foregroundStyle(on ? Color.accentColor : Color.primary)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }

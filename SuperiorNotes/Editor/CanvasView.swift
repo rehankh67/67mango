@@ -233,7 +233,10 @@ final class PageView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSubviews() {
         super.layoutSubviews()
+        // a new page size (split view, rail, comment margin) needs fresh tiles, not the old ones stretched
+        let resized = tiles.bounds.size != bounds.size
         tiles.frame = bounds; live.frame = bounds; pins.frame = bounds
+        if resized { tiles.setNeedsDisplay(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
     }
@@ -359,8 +362,35 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pi = UIPencilInteraction(delegate: self)
         addInteraction(pi)
         applyTouchMode()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Keeps the text box you're typing in above the keyboard.
+    @objc func keyboard(_ n: Notification) {
+        guard let win = window else { return }
+        var overlap: CGFloat = 0
+        if n.name != UIResponder.keyboardWillHideNotification, let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            let mine = convert(bounds, to: win)
+            overlap = max(0, mine.maxY - f.minY)
+        }
+        if contentInset.bottom != overlap {
+            contentInset.bottom = overlap; verticalScrollIndicatorInsets.bottom = overlap
+        }
+        if overlap > 0 { keepTextVisible() }
+    }
+    func keepTextVisible() {
+        let overlap = contentInset.bottom
+        if overlap > 0, let tv = textView, textPage < pages.count {
+            let r = pages[textPage].convert(tv.frame.insetBy(dx: 0, dy: -60), to: self)
+            let visTop = contentOffset.y, visBot = contentOffset.y + bounds.height - overlap
+            if r.maxY > visBot || r.minY < visTop {
+                let y = min(max(0, r.maxY - (bounds.height - overlap)), max(0, contentSize.height + overlap - bounds.height))
+                setContentOffset(CGPoint(x: contentOffset.x, y: r.height > bounds.height - overlap ? r.minY : y), animated: true)
+            }
+        }
+    }
 
     private weak var dtapG: UIGestureRecognizer?
     func applyTouchMode() {
@@ -1084,6 +1114,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
         tv.frame.size.height = max(fit.height, CGFloat(d.size ?? 18) * 1.3 * k)
         placeGrips()
+        if contentInset.bottom > 0 { keepTextVisible() }
     }
     func placeGrips() {
         guard let tv = textView, grips.count == 2 else { return }

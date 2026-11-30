@@ -44,6 +44,7 @@ struct CropOverlay: View {
                 Button("Done") { commit(W, H, o) }.buttonStyle(.glassProminent)
             }
             .fixedSize()
+            .environment(\.colorScheme, .light)
             .modifier(StickyPlace(key: obj.id, rect: rect.insetBy(dx: 0, dy: -14), size: size, tick: ed.viewTick))
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)

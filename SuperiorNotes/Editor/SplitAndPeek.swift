@@ -162,7 +162,9 @@ struct PeekLayer: View {
                 .padding(12)
                 .frame(width: 440)
                 .frame(maxHeight: .infinity)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                // a content pane, not a control: solid, so it never fogs or refracts the page behind
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
                 .padding(.vertical, 10).padding(.trailing, 10)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
                     if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(.snappy) { ui.peek = false } }

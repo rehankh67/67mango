@@ -170,7 +170,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 18)], spacing: 30) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 22)], spacing: 34) {
                 ForEach(l) { it in Card(item: it, searching: !lib.query.isEmpty) }
             }
         }
@@ -211,7 +211,7 @@ struct Card: View {
         VStack(spacing: 0) {
             Button { lib.openAny(item.id) } label: {
                 VStack(spacing: 0) {
-                    thumb.frame(height: 150, alignment: .bottom).frame(maxWidth: .infinity)
+                    thumb.scaleEffect(1.25, anchor: .bottom).frame(height: 188, alignment: .bottom).frame(maxWidth: .infinity)
                     Text(item.name).font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10).foregroundStyle(pal.ink)
                 }
                 .padding(.vertical, 6).padding(.horizontal, 4)
@@ -250,7 +250,9 @@ struct Card: View {
 struct HitStyle: ButtonStyle {
     @Environment(\.pal) var pal
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background(configuration.isPressed ? pal.line : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
     }
 }
 

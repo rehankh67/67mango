@@ -48,7 +48,7 @@ struct ShapeBar: View {
     }
     func icon(_ sf: String, on: Bool = false) -> some View {
         Image(systemName: sf).font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(on ? Color.accentColor : pal.ink)
+            .foregroundStyle(on ? Color.accentColor : Color.primary)
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
@@ -130,8 +130,8 @@ struct MathStep: View {
         let v = value.isFinite ? value : 0
         MathRow(label: label, divider: divider) {
             Button { typing = true } label: {
-                Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit()).foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 8).frame(minWidth: 54, minHeight: 34).background(.fill.tertiary, in: Capsule())
+                Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(.primary)
+                    .padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).background(.fill.secondary, in: Capsule())
             }
             .buttonStyle(.plain)
             .popover(isPresented: $typing, arrowEdge: .leading) {

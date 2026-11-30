@@ -24,6 +24,12 @@ final class StudySession: ObservableObject {
     }
 }
 
+/// Watches the timer itself (the page doesn't redraw for it).
+struct TimerSlot: View {
+    @ObservedObject var s: StudySession
+    var body: some View { if s.shown { TimerPill(s: s).transition(.opacity.combined(with: .scale(0.9))) } }
+}
+
 struct TimerPill: View {
     @ObservedObject var s: StudySession
     var body: some View {

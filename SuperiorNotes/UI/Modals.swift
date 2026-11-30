@@ -236,7 +236,7 @@ struct NewNotebookDialog: View {
                 .padding(24)
                 .frame(width: 340)
                 .frame(maxHeight: .infinity)
-                .background(.quaternary.opacity(0.5))
+                .background(Color(uiColor: .tertiarySystemBackground))
 
                 Form {
                     Section("Name") {

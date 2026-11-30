@@ -46,7 +46,7 @@ struct DocHost: View {
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 HStack(spacing: 8) {
-                    if ed.study.shown { TimerPill(s: ed.study) }
+                    TimerSlot(s: ed.study)
                     pill
                 }
                 .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
@@ -62,15 +62,18 @@ struct DocHost: View {
                         CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
                     } else {
                         SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: ed.viewTick))
+                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                             .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }
                 if let r = ed.shpRect, let sh = ed.shp {
                     ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: ed.viewTick))
+                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                         .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
                     TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: ed.viewTick))
+                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                         .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if ed.eqOpen, ed.shp != nil {
@@ -406,7 +409,7 @@ struct Rail: View {
             Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
-            Button(ed.study.shown ? "Hide timer" : "Timer", systemImage: "timer") { ed.study.shown.toggle() }
+            Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
@@ -489,7 +492,8 @@ struct HLRoleEditor: View {
             .pickerStyle(.segmented)
             if role == "index", let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == t.hl.color.lowercased() }) {
                 TextField("Name in index", text: Binding(get: { set.t.smart[i].label }, set: { set.t.smart[i].label = $0 }))
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 12).frame(height: 36)
+                    .background(.fill.tertiary, in: Capsule())
             }
             if role != "none" {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 6) {
@@ -647,30 +651,42 @@ struct FlyPanel: View {
             presetsEditor
         case "pen", "hl":
             let hl = t.tool == "hl"
-            h4("Colour", first: true)
-            colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
-            if hl {
-                slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
-                Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap).padding(.bottom, 12)
-                HLRoleEditor(ed: ed).padding(.bottom, 12)
-            } else {
-                slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
-                HStack(spacing: 2) {
-                    ForEach(["solid", "dash", "dot"], id: \.self) { d in
-                        Button { set.t.pen.dash = d } label: {
-                            DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
-                                .background(t.pen.dash == d ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
-                        }.buttonStyle(.plain)
+            // two columns: what the ink looks like | how the brush behaves + presets
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Colour", first: true)
+                    colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
+                    if hl {
+                        slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
+                        Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap)
+                    } else {
+                        slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
+                        HStack(spacing: 2) {
+                            ForEach(["solid", "dash", "dot"], id: \.self) { d in
+                                Button { set.t.pen.dash = d } label: {
+                                    DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
+                                        .background(t.pen.dash == d ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        .padding(3).glassEffect(.regular.interactive(), in: Capsule())
                     }
                 }
-                .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
-                h4("Brush")
-                slider("Pressure", Binding(get: { set.t.pen.sens ?? 1 }, set: { set.t.pen.sens = abs($0 - 1) < 0.01 ? nil : $0 }), 0...1, 0.05)
-                slider("Smoothing", Binding(get: { set.t.pen.smooth ?? 0 }, set: { set.t.pen.smooth = $0 < 0.01 ? nil : $0 }), 0...1, 0.05)
-                slider("Opacity", Binding(get: { set.t.pen.op ?? 1 }, set: { set.t.pen.op = $0 > 0.99 ? nil : $0 }), 0.1...1, 0.05)
-                Toggle("Tapered ends", isOn: Binding(get: { set.t.pen.taper == true }, set: { set.t.pen.taper = $0 ? true : nil })).padding(.bottom, 12)
+                .frame(width: 252)
+                VStack(alignment: .leading, spacing: 0) {
+                    if hl {
+                        HLRoleEditor(ed: ed).padding(.bottom, 14)
+                    } else {
+                        h4("Brush", first: true)
+                        slider("Pressure", Binding(get: { set.t.pen.sens ?? 1 }, set: { set.t.pen.sens = abs($0 - 1) < 0.01 ? nil : $0 }), 0...1, 0.05)
+                        slider("Smoothing", Binding(get: { set.t.pen.smooth ?? 0 }, set: { set.t.pen.smooth = $0 < 0.01 ? nil : $0 }), 0...1, 0.05)
+                        slider("Opacity", Binding(get: { set.t.pen.op ?? 1 }, set: { set.t.pen.op = $0 > 0.99 ? nil : $0 }), 0.1...1, 0.05)
+                        Toggle("Tapered ends", isOn: Binding(get: { set.t.pen.taper == true }, set: { set.t.pen.taper = $0 ? true : nil })).padding(.bottom, 12)
+                    }
+                    presetsEditor
+                }
+                .frame(width: 252)
             }
-            presetsEditor
         case "text":
             h4("Font", first: true)
             Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }
@@ -835,7 +851,7 @@ struct SelBar: View {
     }
 
     func icon(_ sf: String, _ label: String, _ a: @escaping () -> Void) -> some View {
-        Button(action: a) { Image(systemName: sf).font(.system(size: 16, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle()) }
+        Button(action: a) { Image(systemName: sf).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: 44, height: 44).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 }
@@ -1108,13 +1124,14 @@ struct FlyPopover: ViewModifier {
     let active: Bool
     let edge: Edge
     @Environment(\.pal) var pal
+    @EnvironmentObject var set: Settings
     func body(content: Content) -> some View {
         content.popover(isPresented: Binding(
             get: { active && ed.fly.map { kinds.contains($0) } == true },
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
         ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
-                .frame(width: ed.fly == "tool" ? 290 : 330)
+                .frame(width: ed.fly == "tool" ? (["pen", "hl"].contains(set.t.tool) ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
