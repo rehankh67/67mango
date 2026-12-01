@@ -110,18 +110,29 @@ enum Geo {
         let m = R.count / 3
         var L = 0.0
         for k in 1..<m { L += hypot(R[k * 3] - R[k * 3 - 3], R[k * 3 + 1] - R[k * 3 - 2]) }
-        guard L > 1.8 * big else { return false }
-        // sharp turn-backs: direction a few points before vs. a few points after
-        let win = max(2, Int((max(3.0, min(wd, ht, 40) * 0.25)) / step))
-        var turns = 0, k = win, lastTurn = -1000
-        while k + win < m {
-            let ax = R[k * 3] - R[(k - win) * 3], ay = R[k * 3 + 1] - R[(k - win) * 3 + 1]
-            let bx = R[(k + win) * 3] - R[k * 3], by = R[(k + win) * 3 + 1] - R[k * 3 + 1]
-            let la = hypot(ax, ay), lb = hypot(bx, by)
-            if la > 1e-6, lb > 1e-6, (ax * bx + ay * by) / (la * lb) < -0.35, k - lastTurn > win { turns += 1; lastTurn = k }
-            k += 1
+        guard L > 1.4 * big else { return false }
+        // back-and-forth along the scribble's main axis AND across it: a zigzag that travels along a word
+        // swings across its main axis; a scrub on the spot swings along it. Rounded turns count too.
+        var mx = 0.0, my = 0.0
+        for k in 0..<m { mx += R[k * 3]; my += R[k * 3 + 1] }
+        mx /= Double(m); my /= Double(m)
+        var sxx = 0.0, syy = 0.0, sxy = 0.0
+        for k in 0..<m { let dx = R[k * 3] - mx, dy = R[k * 3 + 1] - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy }
+        let th = 0.5 * atan2(2 * sxy, sxx - syy)
+        func reversals(_ ux: Double, _ uy: Double) -> Int {
+            let pr = (0..<m).map { R[$0 * 3] * ux + R[$0 * 3 + 1] * uy }
+            let span = (pr.max() ?? 0) - (pr.min() ?? 0)
+            guard span >= 6 else { return 0 }
+            let h = span * 0.35
+            var dir = 0.0, ext = pr[0], count = 0
+            for v in pr.dropFirst() {
+                if dir == 0 { if abs(v - ext) > h { dir = v > ext ? 1 : -1; ext = v } else if abs(v - pr[0]) > abs(ext - pr[0]) { ext = v }; continue }
+                if (v - ext) * dir > 0 { ext = v }
+                else if abs(v - ext) > h { count += 1; dir = -dir; ext = v }
+            }
+            return count
         }
-        if turns >= 3 { return true }
+        if max(reversals(cos(th), sin(th)), reversals(-sin(th), cos(th))) >= 3 { return true }
         // round-and-round: about three full turns packed into a small area
         var turn = 0.0, pa: Double? = nil
         for k in 1..<m {
@@ -144,6 +155,12 @@ enum Geo {
             if strokes.contains(where: { hits($0, x, y, max(10.0, $0.w * 3)) }) { on += 1 }
         }
         return Double(on) / Double(n)
+    }
+
+    /// True when the scratch-out takes this stroke whole (not just a cut piece of it).
+    static func scribbleWhole(_ s: Stroke, _ P: [Double]) -> Bool {
+        let r = scribbleCut([s], P)
+        return r.remove.contains(s.id) && r.add.isEmpty
     }
 
     /// What a scratch-out removes: anything mostly inside its outline goes whole (touched or not — the bits

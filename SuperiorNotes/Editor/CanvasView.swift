@@ -732,7 +732,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
            Geo.pip(lc.poly, Double(h.1.x), Double(h.1.y)) {
             loopCand = nil
             if c.circleSelect(page: lc.page, loop: lc.id, poly: lc.poly) {
-                flashLasso(lc.page, lc.poly)
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 return
             }
@@ -952,7 +951,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     loopCand = nil
                     // only if the loop goes around something — otherwise your shape stays and the tap is just a dot
                     if c.circleSelect(page: i, loop: lc.id, poly: lc.poly) {
-                        flashLasso(i, lc.poly)
                         if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                         pv.live.setNeedsDisplay()
                         return

@@ -205,10 +205,15 @@ final class EditorController: ObservableObject {
         let cut = Geo.scribbleCut(nb.pages[i].strokes, P)
         guard !cut.remove.isEmpty else { return false }
         // only when drawn on top of that ink: letters written on empty paper never erase anything
-        guard Geo.coverage(P, over: nb.pages[i].strokes.filter { cut.remove.contains($0.id) }) >= 0.25 else { return false }
+        let cov = Geo.coverage(P, over: nb.pages[i].strokes.filter { cut.remove.contains($0.id) })
+        guard cov >= 0.2 else { return false }
         let before = snap(i)
-        nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) }
-        nb.pages[i].strokes += cut.add
+        // cutting part of a longer stroke needs a clearly on-ink scribble; whole strokes under it go either way
+        let partial = Set(cut.add.isEmpty ? [] : nb.pages[i].strokes.filter { cut.remove.contains($0.id) && !Geo.scribbleWhole($0, P) }.map(\.id))
+        let cutOK = cov >= 0.3
+        nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) && (cutOK || !partial.contains($0.id)) }
+        if cutOK { nb.pages[i].strokes += cut.add }
+        guard cutOK || cut.remove.count > partial.count else { return false }
         push(i, before, "Scribble erase")
         canvas?.refresh(i)
         return true

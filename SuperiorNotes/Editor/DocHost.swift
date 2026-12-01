@@ -730,7 +730,7 @@ struct FlyPanel: View {
                 }
             }
             .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
-            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2, sample: .pencil)
+            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2, sample: .pencil(t.pencil.grade, tip: t.pencil.tip))
             Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
             presetsEditor
         case "pen", "hl":
@@ -744,7 +744,7 @@ struct FlyPanel: View {
                         slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6, sample: .hl(t.hl.color, flat: t.hl.cap == "flat"))
                         Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap)
                     } else {
-                        slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2, sample: .pen(t.pen.color, dash: t.pen.dash, op: t.pen.op ?? 1))
+                        slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2, sample: .pen(t.pen.color, dash: t.pen.dash, op: t.pen.op ?? 1, sens: t.pen.sens ?? 1, taper: t.pen.taper == true))
                         HStack(spacing: 2) {
                             ForEach(["solid", "dash", "dot"], id: \.self) { d in
                                 Button { set.t.pen.dash = d } label: {
@@ -1185,36 +1185,55 @@ enum CustomColor { static var last: (hex: String, hl: Bool, t: Date)? }
 /// A tool-size slider: the thumb and number move smoothly; the setting is written once on release.
 /// A sample of the brush at the size being set: a short wave for inks, a circle for the eraser.
 struct BrushSample: View {
-    enum Kind { case pen(String, dash: String, op: Double), hl(String, flat: Bool), pencil, eraser }
+    enum Kind: Equatable { case pen(String, dash: String, op: Double, sens: Double = 1, taper: Bool = false), hl(String, flat: Bool), pencil(String = "HB", tip: String = "sharp"), eraser }
     let kind: Kind
     let width: Double
+    @Environment(\.displayScale) var scale
+    var ink: String {
+        switch kind { case .pen(let c, _, _, _, _), .hl(let c, _): return c; case .pencil(let g, _): return Graphite.grades[g]?.c ?? "#55575c"; case .eraser: return "#8e8e93" }
+    }
+    /// White or very light ink is drawn on a dark card so you can see it.
+    var light: Bool {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(hex: ink).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return 0.299 * r + 0.587 * g + 0.114 * b > 0.78
+    }
     var body: some View {
         Canvas { ctx, size in
             let w = CGFloat(width), midY = size.height / 2
-            switch kind {
-            case .eraser:
+            if case .eraser = kind {
                 let r = min(w, size.height / 2 - 2)
                 let c = CGRect(x: size.width / 2 - r, y: midY - r, width: r * 2, height: r * 2)
                 ctx.fill(Path(ellipseIn: c), with: .color(.gray.opacity(0.25)))
                 ctx.stroke(Path(ellipseIn: c), with: .color(.gray), lineWidth: 1.5)
-            default:
-                var p = Path()
-                let x0: CGFloat = 24, x1 = size.width - 24, amp = min(12, size.height / 2 - w / 2 - 2)
-                p.move(to: CGPoint(x: x0, y: midY))
-                for i in 1...60 { let f = CGFloat(i) / 60; p.addLine(to: CGPoint(x: x0 + (x1 - x0) * f, y: midY - sin(f * .pi * 2) * max(0, amp))) }
-                switch kind {
-                case .pen(let c, let dash, let op):
-                    let d: [CGFloat] = dash == "dash" ? [w * 3, w * 2] : dash == "dot" ? [0.1, w * 2] : []
-                    ctx.stroke(p, with: .color(Color(hex: c).opacity(op)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round, dash: d))
-                case .hl(let c, let flat):
-                    ctx.stroke(p, with: .color(Color(hex: c).opacity(0.45)), style: StrokeStyle(lineWidth: w, lineCap: flat ? .butt : .round, lineJoin: .round))
-                case .pencil:
-                    ctx.stroke(p, with: .color(Color(white: 0.35).opacity(0.85)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
-                case .eraser: break
-                }
+                return
+            }
+            // a gentle S, pressed lightly at the ends and harder in the middle — like a real stroke
+            var s = Stroke()
+            let x0: Double = 26, x1 = Double(size.width) - 26, amp = max(0, min(12, Double(size.height) / 2 - Double(w) - 2))
+            var pts: [Double] = []
+            for i in 0...90 {
+                let f = Double(i) / 90
+                pts += [x0 + (x1 - x0) * f, Double(midY) - sin(f * .pi * 2) * amp, 0.18 + 0.82 * pow(sin(f * .pi), 0.7)]
+            }
+            switch kind {
+            case .pen(let c, let dash, let op, let sens, let taper):
+                s.tool = "pen"; s.color = c; s.w = width; s.ps = sens
+                if dash != "solid" { s.dash = dash }
+                if op < 0.99 { s.op = op }
+                s.pts = Geo.finishPen(pts, smooth: 0, taper: taper)
+            case .hl(let c, let flat):
+                s.tool = "hl"; s.color = c; s.w = width; s.cap = flat ? "flat" : "round"; s.pts = pts
+            case .pencil(let g, let tip):
+                s.tool = "pencil"; s.grade = g; s.tip = tip; s.w = width; s.seed = 7; s.color = ink; s.pts = pts
+            case .eraser: break
+            }
+            ctx.withCGContext { cg in
+                if s.tool == "hl" { cg.setAlpha(StrokeDraw.HLA) }
+                StrokeDraw.draw(s, ctx: cg, k: scale)
             }
         }
-        .background(Color(hex: "#fbfaf6"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(light ? Color(hex: "#2c2c2e") : Color(hex: "#fbfaf6"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .animation(nil, value: width)
     }
 }
