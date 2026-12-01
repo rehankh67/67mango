@@ -301,21 +301,30 @@ final class Library: ObservableObject {
         try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
         if let d = try? JSONEncoder.sn.encode(l) { try? d.write(to: trashIndexURL) }
     }
-    /// Moves to Recently Deleted (kept 30 days).
-    func trash(_ id: String) {
-        guard let it = items[id] else { return }
+    /// Moves to Recently Deleted (kept 30 days). Returns the entry so it can be undone.
+    @discardableResult
+    func trash(_ id: String) -> Trashed? {
+        guard let it = items[id] else { return nil }
         try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
         let fname = UID.make() + "-" + it.url.lastPathComponent
         let dest = trashDir.appendingPathComponent(fname)
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         release(id); retire(id)       // open editors save first, then stop writing
-        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return nil }
         if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
         var l = trashed()
-        l.append(Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue))
+        let entry = Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue)
+        l.append(entry)
         saveTrash(l)
         Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
         delete(id)   // drops tabs / views pointing at it (the file is already gone) and rescans
+        return entry
+    }
+    /// Delete straight away (it's in Recently Deleted), with Undo in the banner.
+    func trashWithUndo(_ ids: [String]) {
+        let done = ids.compactMap { trash($0) }
+        guard !done.isEmpty else { return }
+        UIState.shared.say(done.count == 1 ? "Deleted “\(done[0].name)”" : "Deleted \(done.count) items", action: ("Undo", { [weak self] in for t in done { self?.restore(t) } }))
     }
     func restore(_ t: Trashed) {
         let src = trashDir.appendingPathComponent(t.id)

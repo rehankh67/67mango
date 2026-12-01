@@ -59,10 +59,14 @@ final class UIState: ObservableObject {
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
 
-    func say(_ s: String) {
+    var toastAction: (String, () -> Void)?
+    var renameText = ""
+    @Published var renameAsk: String?                    // rename through Apple's own alert
+    func say(_ s: String, action: (String, () -> Void)? = nil) {
+        toastAction = action
         toast = s
         toastTask?.cancel()
-        toastTask = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { toast = nil } }
+        toastTask = Task { try? await Task.sleep(for: .seconds(action == nil ? 2.2 : 5)); if !Task.isCancelled { toast = nil; toastAction = nil } }
     }
 }
 
@@ -128,13 +132,35 @@ struct RootView: View {
                     .environment(\.pal, pal)
             }
             if let t = ui.toast {
-                VStack { Spacer(); Text(t).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 12).glassRect(16).padding(.bottom, 28) }
-                    .transition(.move(edge: .bottom).combined(with: .opacity)).allowsHitTesting(false)
+                VStack {
+                    Spacer()
+                    HStack(spacing: 14) {
+                        Text(t).font(.system(size: 15, weight: .semibold))
+                        if let a = ui.toastAction {
+                            Button(a.0) { a.1(); ui.toast = nil; ui.toastAction = nil }
+                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.accentColor).buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .padding(.bottom, 28)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(ui.toastAction != nil)
             }
         }
         .animation(.snappy(duration: 0.2), value: ui.toast)
         .foregroundStyle(pal.ink)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
+        .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {
+            TextField("Name", text: Binding(get: { ui.renameText }, set: { ui.renameText = $0 }))
+            Button("Cancel", role: .cancel) { ui.renameAsk = nil }
+            Button("Rename") {
+                let n = ui.renameText.trimmingCharacters(in: .whitespaces)
+                if let id = ui.renameAsk, !n.isEmpty { _ = lib.rename(id, to: n) }
+                ui.renameAsk = nil
+            }
+        }
         .onOpenURL { url in
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
             // a PDF from another app: put it where you are, then ask where it should live

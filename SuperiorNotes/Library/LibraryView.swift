@@ -34,7 +34,7 @@ struct LibraryView: View {
         .onAppear { lib.cleanTrash() }
         .onChange(of: folder) { ui.picking = false; ui.picked = [] }
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
-        .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.modal = .rename(r) } }
+        .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.renameText = lib.items[r]?.name ?? ""; ui.renameAsk = r } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
             // into the folder that's on screen when the picker closes
             if case .success(let urls) = r {
@@ -216,7 +216,7 @@ struct LibraryView: View {
                         ui.modal = .folder(type: .group, parent: folder, edit: nil)
                     }
                     act("plus.square.on.square", "Duplicate") { for id in ids { lib.duplicate(id) }; ui.picked = [] }
-                    act("trash", "Delete", red: true) { ui.modal = .deleteMany(ids) }
+                    act("trash", "Delete", red: true) { lib.trashWithUndo(ids); ui.picked = []; ui.picking = false }
                 }
                 .padding(.horizontal, 6)
                 .glassEffect(.regular, in: Capsule())
@@ -462,7 +462,7 @@ struct ItemMenu: View {
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }
         Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }
         Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { ui.modal = .delete(item.id) }
+        Button("Delete", systemImage: "trash", role: .destructive) { lib.trashWithUndo([item.id]) }
     }
 }
 

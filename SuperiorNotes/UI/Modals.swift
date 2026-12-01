@@ -35,7 +35,7 @@ struct ModalHost: View {
         }
     }
     var isSettings: Bool {
-        switch kind { case .settings, .newNotebook, .folder, .toolbar, .trash: return true; default: return false }
+        switch kind { case .settings, .newNotebook, .folder, .toolbar, .trash, .link, .snippet, .move, .moveMany, .place, .export: return true; default: return false }
     }
 
     @ViewBuilder var content: some View {
@@ -422,6 +422,27 @@ struct Swatch: View {
     }
 }
 
+/// A standard form sheet: title, Cancel and the action in the bar, the fields in a grouped form.
+struct FormSheet<Content: View>: View {
+    let title: String
+    let action: String
+    var disabled = false
+    let cancel: () -> Void
+    let done: () -> Void
+    @ViewBuilder let content: Content
+    var body: some View {
+        NavigationStack {
+            Form { content }
+                .formStyle(.grouped)
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                    ToolbarItem(placement: .confirmationAction) { Button(action, action: done).buttonStyle(.glassProminent).disabled(disabled) }
+                }
+        }
+    }
+}
+
 struct LinkDialog: View {
     let parent: String?
     @EnvironmentObject var lib: Library
@@ -430,18 +451,16 @@ struct LinkDialog: View {
     @State private var name = ""
     @State private var note = ""
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: "Add a link")
-            Field(label: "Web address") { TextBox(text: $url, placeholder: "https://").keyboardType(.URL).textInputAutocapitalization(.never) }
-            Field(label: "Name") { TextBox(text: $name) }
-            Field(label: "Note") { TextBox(text: $note) }
-            DialogActions(ok: "Add", disabled: url.trimmingCharacters(in: .whitespaces).isEmpty) {
-                var u = url.trimmingCharacters(in: .whitespaces); if !u.contains("://") { u = "https://" + u }
-                let id = lib.newLink(name.isEmpty ? (URL(string: u)?.host() ?? "Link") : name, url: u, note: note.isEmpty ? nil : note, in: parent)
-                ui.modal = nil
-                if let p = parent.flatMap({ lib.items[$0] }), p.type == .group { lib.addTab(id) }
-            }
+        FormSheet(title: "Add Link", action: "Add", disabled: url.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { ui.modal = nil }, done: add) {
+            Section { TextField("https://", text: $url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled() } header: { Text("Web address") }
+            Section { TextField("Name (optional)", text: $name); TextField("Note (optional)", text: $note, axis: .vertical).lineLimit(1...4) }
         }
+    }
+    func add() {
+        var u = url.trimmingCharacters(in: .whitespaces); if !u.contains("://") { u = "https://" + u }
+        let id = lib.newLink(name.isEmpty ? (URL(string: u)?.host() ?? "Link") : name, url: u, note: note.isEmpty ? nil : note, in: parent)
+        ui.modal = nil
+        if let p = parent.flatMap({ lib.items[$0] }), p.type == .group { lib.addTab(id) }
     }
 }
 
@@ -465,45 +484,47 @@ struct MoveDialog: View {
     var placing = false                   // just imported: pick its folder, then open it
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
-    @Environment(\.pal) var pal
+    @State private var target: String? = nil
+    @State private var chosen = false
     var body: some View {
         let first = lib.items[ids.first ?? ""]
         let inside: (String) -> Bool = { t in ids.contains { t == $0 || t.hasPrefix($0 + "/") } }
         let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
-        let here = ids.count == 1 ? first?.parent : nil
-        VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: placing ? "Where should “\(first?.name ?? "")” go?" : ids.count == 1 ? "Move \(first?.name ?? "")" : "Move \(ids.count) items")
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(targets.indices, id: \.self) { i in
-                        let t = targets[i]
-                        let depth = t.map { $0.id.split(separator: "/").count } ?? 0
-                        Button {
-                            for id in ids { lib.move(id, to: t?.id) }
-                            ui.picked = []; ui.picking = false; ui.modal = nil
-                            if placing, let n = (lib.items.values.first { $0.parent == t?.id && $0.name == first?.name }) { lib.openDoc(n.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Ic(name: t?.type == .group ? "group" : t == nil ? "library" : "folder", size: 18).foregroundStyle(Color(hex: t?.type == .group ? lib.groupColor(t) : Folder.hex(t?.color)))
-                                Text(t?.name ?? "Library").font(.system(size: 15)).foregroundStyle(Color.primary)
-                                Spacer()
-                            }
-                            .padding(.leading, CGFloat(depth) * 18 + 12).frame(minHeight: 44)
-                            .background(pal.field.opacity(here == t?.id && ids.count == 1 ? 1 : 0), in: RoundedRectangle(cornerRadius: 12))
-                            .contentShape(Rectangle())
+        NavigationStack {
+            List {
+                ForEach(targets.indices, id: \.self) { i in
+                    let t = targets[i]
+                    let depth = t.map { $0.id.split(separator: "/").count } ?? 0
+                    Button { target = t?.id; chosen = true } label: {
+                        HStack(spacing: 12) {
+                            Ic(name: t?.type == .group ? "group" : t == nil ? "library" : "folder", size: 20)
+                                .foregroundStyle(Color(hex: t?.type == .group ? lib.groupColor(t) : t == nil ? "#8e8e93" : Folder.hex(t?.color)))
+                            Text(t?.name ?? "Library").foregroundStyle(Color.primary)
+                            Spacer()
+                            if chosen && target == t?.id { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(ids.count == 1 && here == t?.id && !placing)
+                        .padding(.leading, CGFloat(depth) * 20)
                     }
                 }
             }
-            .frame(maxHeight: 420)
-            HStack {
-                Spacer()
-                if placing { Button("Keep here and open") { ui.modal = nil; if let i = ids.first { lib.openDoc(i) } }.buttonStyle(.glassProminent) }
-                else { Button("Cancel") { ui.modal = nil }.buttonStyle(.glass) }
-            }.padding(.top, 20)
+            .navigationTitle(placing ? "Choose a Folder" : ids.count == 1 ? "Move “\(first?.name ?? "")”" : "Move \(ids.count) Items")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(placing ? "Keep Here" : "Cancel") { ui.modal = nil; if placing, let i = ids.first { lib.openDoc(i) } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(placing ? "Move and Open" : "Move") { go() }.buttonStyle(.glassProminent).disabled(!chosen)
+                }
+            }
         }
+        .onAppear { if ids.count == 1 { target = first?.parent } }
+    }
+    func go() {
+        let name = lib.items[ids.first ?? ""]?.name
+        for id in ids { lib.move(id, to: target) }
+        ui.picked = []; ui.picking = false; ui.modal = nil
+        if placing, let n = (lib.items.values.first { $0.parent == target && $0.name == name }) { lib.openDoc(n.id) }
     }
 }
 
@@ -577,38 +598,33 @@ struct SnippetDialog: View {
     let existing: String?
     @EnvironmentObject var ui: UIState
     @ObservedObject var store = SnippetStore.shared
-    @Environment(\.pal) var pal
     @State private var name = "Snippet"
     @State private var coll = "General"
+    @State private var newColl = ""
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: existing == nil ? "Save snippet" : "Edit snippet")
-            Field(label: "Name") { TextBox(text: $name) }
-            Field(label: "Collection") {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !store.collections.isEmpty {
-                        FlowRow {
-                            ForEach(store.collections, id: \.self) { c in
-                                Button { coll = c } label: {
-                                    Text(c).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 34)
-                                        .foregroundStyle(coll == c ? .white : pal.ink).background(coll == c ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
-                                }.buttonStyle(.plain)
-                            }
-                        }
+        FormSheet(title: existing == nil ? "Save Snippet" : "Edit Snippet", action: "Save", disabled: name.trimmingCharacters(in: .whitespaces).isEmpty,
+                  cancel: { ui.pendingClip = nil; ui.modal = nil }, done: save) {
+            Section("Name") { TextField("Snippet", text: $name) }
+            Section("Collection") {
+                ForEach(store.collections.isEmpty ? ["General"] : store.collections, id: \.self) { c in
+                    Button { coll = c; newColl = "" } label: {
+                        HStack { Text(c).foregroundStyle(Color.primary); Spacer(); if coll == c && newColl.isEmpty { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }
                     }
-                    TextBox(text: $coll)
                 }
-            }
-            DialogActions(ok: "Save", disabled: name.trimmingCharacters(in: .whitespaces).isEmpty) {
-                let n = name.trimmingCharacters(in: .whitespaces), g = coll.trimmingCharacters(in: .whitespaces).isEmpty ? "General" : coll.trimmingCharacters(in: .whitespaces)
-                if let e = existing { store.rename(e, name: n, coll: g) } else if let c = ui.pendingClip { store.save(c, name: n, coll: g) }
-                ui.pendingClip = nil; ui.modal = nil; ui.say("Saved to \(g)")
+                TextField("New collection", text: $newColl)
             }
         }
         .onAppear {
             if let e = existing, let s = store.all.first(where: { $0.id == e }) { name = s.name; coll = s.coll }
             else { coll = store.collections.first ?? "General" }
         }
+    }
+    func save() {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        let nc = newColl.trimmingCharacters(in: .whitespaces)
+        let g = !nc.isEmpty ? nc : (coll.trimmingCharacters(in: .whitespaces).isEmpty ? "General" : coll)
+        if let e = existing { store.rename(e, name: n, coll: g) } else if let c = ui.pendingClip { store.save(c, name: n, coll: g) }
+        ui.pendingClip = nil; ui.modal = nil; ui.say("Saved to \(g)")
     }
 }
 

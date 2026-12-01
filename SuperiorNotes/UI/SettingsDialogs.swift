@@ -241,50 +241,55 @@ struct ExportDialog: View {
     var body: some View {
         let it = lib.items[id]
         let n = nb?.pages.count ?? it?.pages ?? 1
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                DialogTitle(s: "Print or export")
-                Field(label: "Name") { TextBox(text: $name) }
-                Field(label: "Pages") {
-                    Seg(options: [("all", "All \(n)")] + (page != nil ? [("cur", "Page \((page ?? 0) + 1)")] : []) + [("sel", "Select")], value: $pg)
+        NavigationStack {
+            Form {
+                Section("Name") { TextField("Name", text: $name) }
+                Section("Pages") {
+                    Picker("Pages", selection: $pg) {
+                        Text("All \(n)").tag("all")
+                        if page != nil { Text("Page \((page ?? 0) + 1)").tag("cur") }
+                        Text("Choose").tag("sel")
+                    }
+                    .pickerStyle(.segmented)
                     if pg == "sel" {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)], spacing: 10) {
                             ForEach(0..<n, id: \.self) { j in
                                 Button { if picked.contains(j) { picked.remove(j) } else { picked.insert(j) } } label: {
                                     VStack(spacing: 4) {
                                         Group { if let t = thumbs[j] { Image(uiImage: t).resizable().scaledToFit() } else { Color.white.aspectRatio(800.0 / 1035, contentMode: .fit) } }
                                             .clipShape(RoundedRectangle(cornerRadius: 6))
-                                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(picked.contains(j) ? pal.acc : pal.line, lineWidth: picked.contains(j) ? 3 : 1))
-                                        Text("\(j + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(picked.contains(j) ? pal.acc : pal.mut)
+                                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(picked.contains(j) ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: picked.contains(j) ? 3 : 1))
+                                        Text("\(j + 1)").font(.caption.weight(.semibold)).foregroundStyle(picked.contains(j) ? Color.accentColor : .secondary)
                                     }
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.top, 8)
+                        .padding(.vertical, 6)
                     }
                 }
-                Field(label: "Include") {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 0) {
-                        if nb?.isPDF == true { Check(label: "Original PDF", on: $o.orig) }
-                        if nb?.pages.contains(where: { $0.pdf == nil }) ?? true { Check(label: "Paper background", on: $o.paper) }
-                        Check(label: "Pen and shapes", on: $o.ink)
-                        Check(label: "Highlighter", on: $o.hl)
-                        Check(label: "Pictures and text", on: $o.media)
-                        Check(label: "Bookmarks", on: $o.marks)
-                    }
+                Section("Include") {
+                    if nb?.isPDF == true { Toggle("Original PDF", isOn: $o.orig) }
+                    if nb?.pages.contains(where: { $0.pdf == nil }) ?? true { Toggle("Paper background", isOn: $o.paper) }
+                    Toggle("Pen and shapes", isOn: $o.ink)
+                    Toggle("Highlighter", isOn: $o.hl)
+                    Toggle("Pictures and text", isOn: $o.media)
+                    Toggle("Bookmarks", isOn: $o.marks)
                 }
-                Field(label: "Quality") { Seg(options: [("std", "Standard"), ("hi", "High")], value: $o.q) }
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
-                    Button { run(print: true) } label: { Label("Print", systemImage: "printer") }.buttonStyle(.glass)
-                    Button { run(print: false) } label: { Label("Export PDF", systemImage: "square.and.arrow.up") }.buttonStyle(.glassProminent)
+                Section {
+                    Picker("Quality", selection: $o.q) { Text("Standard").tag("std"); Text("High").tag("hi") }
                 }
-                .padding(.top, 20)
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Print or Export").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { ui.modal = nil } }
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    Button { run(print: true) } label: { Image(systemName: "printer") }.accessibilityLabel("Print")
+                    Button("Export") { run(print: false) }.buttonStyle(.glassProminent)
+                }
             }
         }
-        .modifier(DialogScroll())
         .onAppear {
             guard let it else { return }
             ui.editor?.flush()
