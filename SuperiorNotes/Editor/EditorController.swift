@@ -259,6 +259,28 @@ final class EditorController: ObservableObject {
     }
 
     // MARK: selection
+    /// Circle-to-select: only when the loop actually goes around something. Then the loop itself turns into
+    /// the selection (it isn't kept as ink). A plain circle or shape with nothing inside is left alone.
+    func circleSelect(page i: Int, loop id: String, poly: [Double]) -> Bool {
+        guard i < nb.pages.count, poly.count >= 8 else { return false }
+        let inside: (Double, Double) -> Bool = { Geo.pip(poly, $0, $1) }
+        let pg = nb.pages[i]
+        let any = pg.strokes.contains { s in
+            guard s.id != id else { return false }
+            var c = 0, j = 0
+            while j < s.pts.count { if inside(s.pts[j], s.pts[j + 1]) { c += 1 }; j += 3 }
+            return Double(c) / Double(max(1, s.count)) >= 0.5
+        } || pg.images.contains { inside($0.x + $0.w / 2, $0.y + $0.h / 2) }
+          || (pdfWords(i)?.contains { inside(($0.x0 + $0.x1) / 2, ($0.y0 + $0.y1) / 2) } ?? false)
+        guard any else { return false }
+        let before = snap(i)
+        nb.pages[i].strokes.removeAll { $0.id == id }
+        push(i, before, "Circle to select")
+        canvas?.refresh(i)
+        finishLasso(poly, page: i)
+        return true
+    }
+
     func finishLasso(_ poly: [Double], page i: Int) {
         guard poly.count >= 8 else { return }
         let inside: (Double, Double) -> Bool = { Geo.pip(poly, $0, $1) }

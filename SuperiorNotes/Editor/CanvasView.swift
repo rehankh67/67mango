@@ -731,13 +731,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if let lc = loopCand, c.t.loopSel, Date().timeIntervalSince(lc.t) < 3, let h = pageAt(pt), h.0 == lc.page,
            Geo.pip(lc.poly, Double(h.1.x), Double(h.1.y)) {
             loopCand = nil
-            let i = lc.page, before = c.snap(i)
-            c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
-            c.push(i, before, "Circle to select")
-            refresh(i)
-            c.finishLasso(lc.poly, page: i)
-            if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            return
+            if c.circleSelect(page: lc.page, loop: lc.id, poly: lc.poly) {
+                flashLasso(lc.page, lc.poly)
+                if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                return
+            }
         }
         c.clearSel()
         let tool = c.t.tool
@@ -892,6 +890,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
 
+    /// The circle turns into the lasso outline for a moment, then the selection takes over.
+    func flashLasso(_ i: Int, _ poly: [Double]) {
+        guard i < pages.count else { return }
+        let lv = pages[i].live
+        lv.lasso = poly; lv.setNeedsDisplay()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, i < self.pages.count, self.pages[i].live === lv else { return }
+            if case .lasso? = self.cur { return }
+            lv.lasso = []; lv.setNeedsDisplay()
+        }
+    }
+
     /// The Pencil sends a first guess at pressure, then the real value a moment later: put the real one in.
     var pending: [Int: Int] = [:]
     func estimatedUpdate(_ touches: Set<UITouch>) {
@@ -940,13 +950,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 let b = Geo.ptsBox(s.pts)
                 if b[2] - b[0] < 16 && b[3] - b[1] < 16 && Geo.pip(lc.poly, s.pts[0], s.pts[1]) {
                     loopCand = nil
-                    let before = c.snap(i)
-                    c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
-                    c.push(i, before, "Circle to select")
-                    refresh(i)
-                    c.finishLasso(lc.poly, page: i)
-                    pv.live.setNeedsDisplay()
-                    return
+                    // only if the loop goes around something — otherwise your shape stays and the tap is just a dot
+                    if c.circleSelect(page: i, loop: lc.id, poly: lc.poly) {
+                        flashLasso(i, lc.poly)
+                        if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                        pv.live.setNeedsDisplay()
+                        return
+                    }
                 }
             }
             if c.t.scribble, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
