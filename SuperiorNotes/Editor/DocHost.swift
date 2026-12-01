@@ -133,6 +133,14 @@ struct DocHost: View {
     }
 
     @ViewBuilder func rail(_ size: CGSize) -> some View {
+        railPlaced(size)
+            .offset(ui.railDrag ?? .zero)
+            .scaleEffect(ui.railDrag != nil ? 1.03 : 1)
+            .shadow(color: .black.opacity(ui.railDrag != nil ? 0.35 : 0), radius: 18)
+            .onAppear { ui.docSize = size }
+            .onChange(of: size) { ui.docSize = size }
+    }
+    @ViewBuilder func railPlaced(_ size: CGSize) -> some View {
         let pos = set.t.railPos
         switch pos {
         case "right": Rail(ed: railTarget, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12)
@@ -259,28 +267,17 @@ struct Rail: View {
         let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
             stack {
-                ForEach([("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"), ("image", "Add image")], id: \.0) { k, l in
-                    RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
-                        .accessibilityLabel(l)
-                        .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image" && k != "review", edge: arrowEdge))
+                let items = t.railList
+                let lastTool = items.lastIndex { RailItem.tools.contains($0) }
+                ForEach(Array(items.enumerated()), id: \.offset) { n, k in
+                    item(k, items)
+                    // the brush presets follow the tools
+                    if n == lastTool && inkTool {
+                        collapseToggle
+                        if t.railColl["pre"] != true { presets }
+                    }
                 }
-                if inkTool {
-                    collapseToggle
-                    if t.railColl["pre"] != true { presets }
-                }
-                sep
-                RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
-                    .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
-                    .accessibilityLabel("Undo")
-                    .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrowEdge))
-                RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
-                    .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
-                    .accessibilityLabel("Redo")
-                RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("Claude")
-                moreMenu.accessibilityLabel("More")
-                    .modifier(FlyPopover(ed: ed, kinds: ["index", "clip"], active: true, edge: arrowEdge))
+                grip
             }
             .padding(vertical ? .vertical : .horizontal, 8)
         }
@@ -312,6 +309,88 @@ struct Rail: View {
                 photo = nil
             }
         }
+    }
+
+    @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
+        switch k {
+        case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
+            RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
+                .accessibilityLabel(RailItem.label(k))
+                .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
+        case "|": sep
+        case "undo":
+            RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
+                .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                .accessibilityLabel("Undo")
+                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: !items.contains("history"), edge: arrowEdge))
+        case "redo":
+            RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
+                .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
+                .accessibilityLabel("Redo")
+        case "ai":
+            RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("Claude")
+        case "history":
+            RailButton(on: ed.fly == "hist") { Ic(name: "history", size: 21) } action: { ed.fly = ed.fly == "hist" ? nil : "hist" }
+                .accessibilityLabel("History")
+                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrowEdge))
+        case "index":
+            RailButton(on: ed.fly == "index") { Ic(name: "index", size: 21) } action: { ed.fly = ed.fly == "index" ? nil : "index" }
+                .accessibilityLabel("Index")
+                .modifier(FlyPopover(ed: ed, kinds: ["index"], active: true, edge: arrowEdge))
+        case "clip":
+            RailButton(on: ed.fly == "clip") { Ic(name: "clip", size: 21) } action: { ed.fly = ed.fly == "clip" ? nil : "clip" }
+                .accessibilityLabel("Clipboard")
+                .modifier(FlyPopover(ed: ed, kinds: ["clip"], active: true, edge: arrowEdge))
+        case "timer":
+            RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
+                if ed.study.shown { ed.study.shown = false } else { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
+            }.accessibilityLabel("Timer")
+        case "addpage":
+            RailButton(on: false) { Image(systemName: "doc.badge.plus").font(.system(size: 18)) } action: { ed.addPage(after: ed.curPage) }.accessibilityLabel("Add page")
+        case "peek":
+            RailButton(on: ui.peek) { Image(systemName: "sidebar.right").font(.system(size: 18)) } action: { withAnimation(.snappy) { ui.peek.toggle() } }.accessibilityLabel("Quick view")
+        case "export":
+            RailButton(on: false) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) } action: { ed.flush(); ui.modal = .export(ed.itemID, page: nil) }.accessibilityLabel("Export")
+        case "more":
+            let others = Set(["index", "clip"]).subtracting(items)
+            moreMenu.accessibilityLabel("More")
+                .modifier(FlyPopover(ed: ed, kinds: others, active: !others.isEmpty, edge: arrowEdge))
+        default: EmptyView()
+        }
+    }
+
+    /// Hold and drag to move the toolbar to another edge.
+    var grip: some View {
+        Image(systemName: vertical ? "line.3.horizontal" : "line.3.horizontal")
+            .rotationEffect(.degrees(vertical ? 0 : 90))
+            .font(.system(size: 13, weight: .bold)).foregroundStyle(pal.mut)
+            .frame(width: vertical ? 44 : 30, height: vertical ? 30 : 44).contentShape(Rectangle())
+            .gesture(
+                LongPressGesture(minimumDuration: 0.25)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
+                    .onChanged { v in
+                        if case .second(true, let d) = v {
+                            if ui.railDrag == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                            ui.railDrag = d?.translation ?? .zero
+                            ui.railDrop = d?.location
+                        }
+                    }
+                    .onEnded { _ in
+                        if let p = ui.railDrop, ui.docSize.width > 0 {
+                            let W = ui.docSize.width, H = ui.docSize.height
+                            let ds: [(String, CGFloat)] = [("left", p.x), ("right", W - p.x), ("top", p.y), ("bottom", H - p.y)]
+                            if let best = ds.min(by: { $0.1 < $1.1 })?.0, best != set.t.railPos {
+                                withAnimation(.snappy) { set.t.railPos = best }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
+                        withAnimation(.snappy) { ui.railDrag = nil }; ui.railDrop = nil
+                    }
+            )
+            .contextMenu { Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar } }
+            .accessibilityLabel("Move toolbar")
     }
 
     var arrowEdge: Edge { switch t.railPos { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
@@ -410,6 +489,7 @@ struct Rail: View {
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
+            Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {

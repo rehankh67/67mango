@@ -83,7 +83,7 @@ struct ToolState: Codable, Equatable {
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
-        graph = v(.graph, z.graph); dots = v(.dots, z.dots)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -96,7 +96,9 @@ struct ToolState: Codable, Equatable {
     var lockFree: [String: Bool] = [:]    // per shape type: off the grid
     var lockRatio: [String: Bool] = [:]   // per shape type: keep proportions
     var lastSize = "letter"               // page size for new notebooks
-    var graph = GraphPrefs()              // how new graphs start: whatever was last chosen
+    var graph = GraphPrefs()
+    var railItems: [String]? = nil        // toolbar contents and order (nil = default)
+    var railList: [String] { railItems ?? RailItem.defaults }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }
 }
@@ -168,4 +170,18 @@ enum Keychain {
         SecItemAdd(query as CFDictionary, nil)
     }
     static func delete(_ k: String) { SecItemDelete(q(k) as CFDictionary) }
+}
+
+/// Everything the toolbar can hold.
+enum RailItem {
+    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image", "|", "undo", "redo", "ai", "more"]
+    static let all: [(String, String, String)] = [
+        ("pen", "Pen", "pen"), ("pencil", "Pencil", "pencil"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
+        ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("|", "Divider", "minus"),
+        ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "Claude", "spark"), ("index", "Index", "index"),
+        ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
+        ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("more", "More", "more")]
+    static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
+    static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
+    static let tools: Set<String> = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image"]
 }

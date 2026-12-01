@@ -35,7 +35,7 @@ struct ModalHost: View {
         }
     }
     var isSettings: Bool {
-        switch kind { case .settings, .newNotebook, .folder: return true; default: return false }
+        switch kind { case .settings, .newNotebook, .folder, .toolbar: return true; default: return false }
     }
 
     @ViewBuilder var content: some View {
@@ -50,6 +50,7 @@ struct ModalHost: View {
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
         case .snippet(let e): SnippetDialog(existing: e)
+        case .toolbar: ToolbarCustomizer()
         }
     }
 }
@@ -542,5 +543,51 @@ struct SnippetDialog: View {
             if let e = existing, let s = store.all.first(where: { $0.id == e }) { name = s.name; coll = s.coll }
             else { coll = store.collections.first ?? "General" }
         }
+    }
+}
+
+/// Pick what's in the toolbar and its order: drag to reorder, swipe or tap − to remove, tap + to add.
+struct ToolbarCustomizer: View {
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    var body: some View {
+        let items = set.t.railList
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, k in row(k) }
+                        .onMove { from, to in var l = set.t.railList; l.move(fromOffsets: from, toOffset: to); set.t.railItems = l }
+                        .onDelete { idx in
+                            var l = set.t.railList
+                            for i in idx.sorted(by: >) where l[i] != "more" { l.remove(at: i) }
+                            set.t.railItems = l
+                        }
+                } header: { Text("In the toolbar") } footer: { Text("Hold the grip at the end of the toolbar and drag it to any edge to move it.") }
+                Section("Add") {
+                    ForEach(RailItem.all.filter { !items.contains($0.0) || $0.0 == "|" }, id: \.0) { k, l, _ in
+                        Button { set.t.railItems = set.t.railList + [k] } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.title3)
+                                icon(k)
+                                Text(l).foregroundStyle(Color.primary)
+                            }
+                        }
+                    }
+                }
+                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil } }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Toolbar").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) } }
+        }
+    }
+    func row(_ k: String) -> some View {
+        HStack(spacing: 12) { icon(k); Text(RailItem.label(k)) }
+            .deleteDisabled(k == "more")
+    }
+    @ViewBuilder func icon(_ k: String) -> some View {
+        if k == "|" { Rectangle().fill(.secondary).frame(width: 18, height: 2).frame(width: 26) }
+        else if ["timer", "addpage", "peek", "export"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
+        else { Ic(name: RailItem.icon(k), size: 19).frame(width: 26) }
     }
 }

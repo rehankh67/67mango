@@ -43,6 +43,9 @@ final class UIState: ObservableObject {
     weak var editor: EditorController? { didSet { if oldValue !== editor { focusTick &+= 1 } } }   // the one being used (last touched)
     @Published var focusTick = 0                        // the rail follows the side in use
     @Published var peek = false                         // quick view open
+    @Published var railDrag: CGSize?                    // toolbar being dragged to another edge
+    var railDrop: CGPoint?
+    var docSize: CGSize = .zero
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
 
@@ -66,9 +69,11 @@ enum ModalKind: Identifiable {
     case notebookSettings(String)
     case export(String, page: Int?)
     case snippet(existing: String?)        // save / rename a snippet (the copy to save is UIState.pendingClip)
+    case toolbar                            // customize the toolbar
     var id: String {
         switch self {
         case .snippet(let e): return "sn\(e ?? "")"
+        case .toolbar: return "tb"
         case .newNotebook(let p): return "nb\(p ?? "")"
         case .folder(let t, let p, let e): return "f\(t)\(p ?? "")\(e ?? "")"
         case .link(let p): return "l\(p ?? "")"
