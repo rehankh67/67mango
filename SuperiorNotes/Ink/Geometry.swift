@@ -103,7 +103,7 @@ enum Geo {
         let n = P.count / 3
         if n < 12 { return false }
         let b = ptsBox(P), big = max(b[2] - b[0], b[3] - b[1])
-        if big < 12 || big > 520 { return false }
+        if big < 12 { return false }              // any size: big scratch-outs over a whole paragraph count too
         // main direction of the scribble (principal axis)
         var mx = 0.0, my = 0.0
         for k in 0..<n { mx += P[k * 3]; my += P[k * 3 + 1] }
@@ -129,7 +129,9 @@ enum Geo {
         legs.append(abs(ext - start))
         let long = legs.filter { $0 > span * 0.4 }.count           // legs that cross most of the scribble
         let perSec = Double(legs.count) / max(duration, 0.05)
-        return legs.count >= 4 && long >= 3 && L > 2.6 * span && perSec > 1.6
+        // quick: enough turns per second, or (for big ones, whose legs take longer) a fast hand overall
+        let fast = perSec > 1.4 || L / max(duration, 0.05) > 700
+        return legs.count >= 4 && long >= 3 && L > 2.6 * span && fast
     }
 
     /// Ink a scratch-out covers: anything with most of itself inside the scribble's outline and touched by it.
