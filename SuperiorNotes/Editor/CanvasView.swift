@@ -76,6 +76,7 @@ final class LiveLayer: UIView {
         for s in committed { drawOne(s, ctx, dev) }
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
+            if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
             drawOne(s, ctx, dev)
         }
         if lasso.count >= 4 {
@@ -753,6 +754,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             s.tool = tool
             let pr = pressure(t)
             s.pts = [Double(p.x), Double(p.y), pr]
+            pending.removeAll()
+            if t.estimatedPropertiesExpectingUpdates.contains(.force), let u = t.estimationUpdateIndex { pending[u.intValue] = 0 }
             switch tool {
             case "pencil":
                 let g = Graphite.grades[c.t.pencil.grade] ?? Graphite.grades["HB"]!
@@ -831,10 +834,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < 0.6 { continue }
                 dirty = dirty.union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0)).union(CGRect(x: x, y: y, width: 0, height: 0))
                 s.pts += [x, y, pressure(ct)]
+                if ct.estimatedPropertiesExpectingUpdates.contains(.force), let u = ct.estimationUpdateIndex { pending[u.intValue] = s.pts.count / 3 - 1 }
                 if s.tl != nil { s.tl!.append(ct.type == .pencil ? Double(ct.altitudeAngle) : s.tl!.last ?? 1.2) }
             }
             var pred: [Double] = []
-            if let pt = e.predictedTouches(for: t)?.last {
+            if let pt = e.predictedTouches(for: t)?.first {
                 let lp = pt.location(in: pv)
                 pred = [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
@@ -888,7 +892,24 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
 
-    func estimatedUpdate(_ touches: Set<UITouch>) {}
+    /// The Pencil sends a first guess at pressure, then the real value a moment later: put the real one in.
+    var pending: [Int: Int] = [:]
+    func estimatedUpdate(_ touches: Set<UITouch>) {
+        guard case .ink(let i, var s)? = cur, snapped == nil, i < pages.count else { pending.removeAll(); return }
+        var lo = Int.max
+        for t in touches {
+            guard let u = t.estimationUpdateIndex?.intValue, let j = pending.removeValue(forKey: u), j * 3 + 2 < s.pts.count else { continue }
+            s.pts[j * 3 + 2] = pressure(t); lo = min(lo, j)
+        }
+        guard lo != .max else { return }
+        cur = .ink(page: i, stroke: s)
+        let pv = pages[i], k = pv.bounds.width / Ink.PW
+        pv.live.stroke = s
+        var r = CGRect.null, j = max(0, lo - 2)
+        while j * 3 + 1 < s.pts.count { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
+        let w = CGFloat(max(s.w * 1.6, 24))
+        pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2))
+    }
 
     func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
         holdT?.cancel(); forceT?.cancel()

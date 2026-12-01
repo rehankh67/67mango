@@ -187,13 +187,18 @@ enum StrokeDraw {
             if let l = c.last, abs(l.x - p.x) + abs(l.y - p.y) < 0.05 { return }
             c.append(p); w.append(wd)
         }
-        let w0 = pw(s, P[2])
+        // pressure: a light running average along the stroke, so the Pencil's jitter doesn't show as lumps.
+        // It only looks backwards, so ink already on screen never changes as you keep writing.
+        var pe = P[2], ps = [Double](repeating: 0, count: n)
+        for i in 0..<n { let p = P[i * 3 + 2]; if p >= 0 { pe += (p - pe) * 0.45 }; ps[i] = pe }
+        func pw(_ s: Stroke, _ p: Double) -> CGFloat { StrokeDraw.pw(s, p) }
+        let w0 = pw(s, ps[0])
         add(CGPoint(x: P[0], y: P[1]), w0)
         var prev = CGPoint(x: P[0], y: P[1]), prevW = w0
         for i in 1..<(n - 1) {
             let ctl = CGPoint(x: P[i * 3], y: P[i * 3 + 1])
             let m = CGPoint(x: (P[i * 3] + P[i * 3 + 3]) / 2, y: (P[i * 3 + 1] + P[i * 3 + 4]) / 2)
-            let mw = (pw(s, P[i * 3 + 2]) + pw(s, P[i * 3 + 5])) / 2
+            let mw = (pw(s, ps[i]) + pw(s, ps[i + 1])) / 2
             let len = hypot(ctl.x - prev.x, ctl.y - prev.y) + hypot(m.x - ctl.x, m.y - ctl.y)
             let k = max(1, min(6, Int(len / 2)))
             for j in 1...k {
@@ -202,18 +207,18 @@ enum StrokeDraw {
             }
             prev = m; prevW = mw
         }
-        add(CGPoint(x: P[(n - 1) * 3], y: P[(n - 1) * 3 + 1]), pw(s, P[(n - 1) * 3 + 2]))
+        add(CGPoint(x: P[(n - 1) * 3], y: P[(n - 1) * 3 + 1]), pw(s, ps[n - 1]))
         let m = c.count
         let path = CGMutablePath(), ends = CGMutablePath()
         guard m >= 2 else {
             let r = w0 / 2; ends.addEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2)); return (path, ends)
         }
-        // ease width changes (no sudden steps): limit change per unit length, both directions
-        var d = [CGFloat](repeating: 0, count: m)
-        for i in 1..<m { d[i] = hypot(c[i].x - c[i - 1].x, c[i].y - c[i - 1].y) }
-        let rate: CGFloat = 0.35
-        for i in 1..<m { w[i] = min(w[i], w[i - 1] + rate * d[i]); w[i] = max(w[i], w[i - 1] - rate * d[i]) }
-        for i in stride(from: m - 2, through: 0, by: -1) { w[i] = min(w[i], w[i + 1] + rate * d[i + 1]); w[i] = max(w[i], w[i + 1] - rate * d[i + 1]) }
+        // no sudden steps in width: limit the change per unit length (forwards only — never reshapes ink behind the tip)
+        let rate: CGFloat = 0.6
+        for i in 1..<m {
+            let d = hypot(c[i].x - c[i - 1].x, c[i].y - c[i - 1].y)
+            w[i] = min(max(w[i], w[i - 1] - rate * d), w[i - 1] + rate * d)
+        }
         var L: [CGPoint] = [], R: [CGPoint] = []
         L.reserveCapacity(m); R.reserveCapacity(m)
         var lastN = CGPoint(x: 0, y: -1)

@@ -129,9 +129,42 @@ enum Geo {
         legs.append(abs(ext - start))
         let long = legs.filter { $0 > span * 0.4 }.count           // legs that cross most of the scribble
         let perSec = Double(legs.count) / max(duration, 0.05)
-        // quick: enough turns per second, or (for big ones, whose legs take longer) a fast hand overall
-        let fast = perSec > 1.4 || L / max(duration, 0.05) > 700
-        return legs.count >= 4 && long >= 3 && L > 2.6 * span && fast
+        // quick-ish: enough turns per second, or (for big ones, whose legs take longer) a fast hand overall
+        let fast = perSec > 1.0 || L / max(duration, 0.05) > 400
+        if legs.count >= 4 && long >= 3 && L > 2.4 * span && fast { return true }
+        // round-and-round scrubbing: three or more full turns packed into a small area
+        var turn = 0.0, pa: Double? = nil, lx = P[0], ly = P[1]
+        for k in 1..<n {
+            let dx = P[k * 3] - lx, dy = P[k * 3 + 1] - ly
+            if dx * dx + dy * dy < 9 { continue }
+            let a = atan2(dy, dx)
+            if let p = pa { var d = a - p; while d > .pi { d -= 2 * .pi }; while d < -.pi { d += 2 * .pi }; turn += abs(d) }
+            pa = a; lx = P[k * 3]; ly = P[k * 3 + 1]
+        }
+        let diag = hypot(b[2] - b[0], b[3] - b[1])
+        return turn > 6 * .pi && L > 3.2 * diag && L / max(duration, 0.05) > 300
+    }
+
+    /// How much of a scratch-out lies on the ink it would erase (0…1). Handwriting is written on empty paper,
+    /// a scratch-out is drawn on top of ink — so this tells a fast "m" or "w" from a real scribble.
+    static func coverage(_ P: [Double], over strokes: [Stroke]) -> Double {
+        let n = P.count / 3
+        guard n > 0, !strokes.isEmpty else { return 0 }
+        var on = 0
+        for k in 0..<n {
+            let x = P[k * 3], y = P[k * 3 + 1]
+            search: for s in strokes {
+                let r = max(9.0, s.w * 2.5), r2 = r * r, b = bb(s)
+                if x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r { continue }
+                var j = 0
+                while j + 2 < s.pts.count {
+                    let dx = s.pts[j] - x, dy = s.pts[j + 1] - y
+                    if dx * dx + dy * dy < r2 { on += 1; break search }
+                    j += 3
+                }
+            }
+        }
+        return Double(on) / Double(n)
     }
 
     /// Ink a scratch-out covers: anything with most of itself inside the scribble's outline and touched by it.
@@ -139,7 +172,7 @@ enum Geo {
         let n = P.count / 3
         guard n >= 3 else { return [] }
         let hull = convexHull((0..<n).map { (P[$0 * 3], P[$0 * 3 + 1]) })
-        let sb = ptsBox(P), pad = 14.0
+        let sb = ptsBox(P), pad = 10.0
         func inside(_ x: Double, _ y: Double) -> Bool {
             // in the hull, or within pad of its edge
             var c = false, j = hull.count - 1
@@ -182,7 +215,7 @@ enum Geo {
                 j += 3
             }
             let mid = inside((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-            if touched && m > 0 && (Double(inB) / Double(m) >= 0.34 || mid) { out.insert(s.id) }
+            if touched && m > 0 && (Double(inB) / Double(m) >= 0.4 || (mid && Double(inB) / Double(m) >= 0.2)) { out.insert(s.id) }
         }
         return out
     }
