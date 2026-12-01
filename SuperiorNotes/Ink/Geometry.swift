@@ -94,7 +94,7 @@ enum Geo {
         var L = 0.0, j = 3
         while j < P.count { L += hypot(P[j] - P[j - 3], P[j + 1] - P[j - 2]); j += 3 }
         let gap = hypot(P[0] - P[P.count - 3], P[1] - P[P.count - 2])
-        return gap < max(18, 0.12 * L) && L < 3.6 * (w + h)
+        return gap < max(26, 0.18 * L) && L < 4.2 * (w + h)
     }
 
     /// A scratch-out: a quick back-and-forth in any direction (its own main axis, not just left-right),
@@ -127,9 +127,9 @@ enum Geo {
             }
         }
         legs.append(abs(ext - start))
-        let long = legs.filter { $0 > span * 0.45 }.count          // legs that cross most of the scribble
+        let long = legs.filter { $0 > span * 0.4 }.count           // legs that cross most of the scribble
         let perSec = Double(legs.count) / max(duration, 0.05)
-        return legs.count >= 5 && long >= 4 && L > 3.2 * span && perSec > 2.2
+        return legs.count >= 4 && long >= 3 && L > 2.6 * span && perSec > 1.6
     }
 
     /// Ink a scratch-out covers: anything with most of itself inside the scribble's outline and touched by it.
@@ -137,7 +137,7 @@ enum Geo {
         let n = P.count / 3
         guard n >= 3 else { return [] }
         let hull = convexHull((0..<n).map { (P[$0 * 3], P[$0 * 3 + 1]) })
-        let sb = ptsBox(P), pad = 10.0
+        let sb = ptsBox(P), pad = 14.0
         func inside(_ x: Double, _ y: Double) -> Bool {
             // in the hull, or within pad of its edge
             var c = false, j = hull.count - 1
@@ -179,7 +179,8 @@ enum Geo {
                 }
                 j += 3
             }
-            if touched && m > 0 && Double(inB) / Double(m) >= 0.5 { out.insert(s.id) }
+            let mid = inside((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+            if touched && m > 0 && (Double(inB) / Double(m) >= 0.34 || mid) { out.insert(s.id) }
         }
         return out
     }

@@ -168,25 +168,83 @@ enum StrokeDraw {
             ctx.fillEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2))
             if n == 2 { ctx.setLineWidth(pw(s, P[5])); ctx.move(to: CGPoint(x: P[0], y: P[1])); ctx.addLine(to: CGPoint(x: P[3], y: P[4])); ctx.strokePath() }
         } else {
-            // segments are grouped into runs of (nearly) the same pressure width: one draw call per run, not per segment
-            let step = max(CGFloat(s.w) * 0.09, 0.15)
-            func bucket(_ p: Double) -> CGFloat { max(0.1, (pw(s, p) / step).rounded() * step) }
-            var px = P[0], py = P[1]
-            var w = bucket(P[5])
-            ctx.beginPath(); ctx.move(to: CGPoint(x: px, y: py))
-            for i in 1..<(n - 1) {
-                let b = bucket(P[i * 3 + 2])
-                if b != w { ctx.setLineWidth(w); ctx.strokePath(); ctx.move(to: CGPoint(x: px, y: py)); w = b }
-                let mx = (P[i * 3] + P[i * 3 + 3]) / 2, my = (P[i * 3 + 1] + P[i * 3 + 4]) / 2
-                ctx.addQuadCurve(to: CGPoint(x: mx, y: my), control: CGPoint(x: P[i * 3], y: P[i * 3 + 1]))
-                px = mx; py = my
-            }
-            let L = (n - 1) * 3
-            ctx.addLine(to: CGPoint(x: P[L], y: P[L + 1]))
-            ctx.setLineWidth(w); ctx.strokePath()
+            // one smooth filled outline: width follows pressure without steps, edges stay clean at any zoom
+            let o = outline(s)
+            ctx.addPath(o.body); ctx.fillPath()
+            ctx.addPath(o.ends); ctx.fillPath()
         }
         if faded { ctx.endTransparencyLayer() }
         ctx.restoreGState()
+    }
+
+    /// The pen stroke as a filled shape: the smoothed centre line (same curve as before), offset by half the width
+    /// on each side, with round ends and round joins at sharp turns. Width changes are eased so there are no steps.
+    static func outline(_ s: Stroke) -> (body: CGPath, ends: CGPath) {
+        let P = s.pts, n = P.count / 3
+        var c: [CGPoint] = [], w: [CGFloat] = []
+        c.reserveCapacity(n * 3); w.reserveCapacity(n * 3)
+        func add(_ p: CGPoint, _ wd: CGFloat) {
+            if let l = c.last, abs(l.x - p.x) + abs(l.y - p.y) < 0.05 { return }
+            c.append(p); w.append(wd)
+        }
+        let w0 = pw(s, P[2])
+        add(CGPoint(x: P[0], y: P[1]), w0)
+        var prev = CGPoint(x: P[0], y: P[1]), prevW = w0
+        for i in 1..<(n - 1) {
+            let ctl = CGPoint(x: P[i * 3], y: P[i * 3 + 1])
+            let m = CGPoint(x: (P[i * 3] + P[i * 3 + 3]) / 2, y: (P[i * 3 + 1] + P[i * 3 + 4]) / 2)
+            let mw = (pw(s, P[i * 3 + 2]) + pw(s, P[i * 3 + 5])) / 2
+            let len = hypot(ctl.x - prev.x, ctl.y - prev.y) + hypot(m.x - ctl.x, m.y - ctl.y)
+            let k = max(1, min(6, Int(len / 2)))
+            for j in 1...k {
+                let t = CGFloat(j) / CGFloat(k), u = 1 - t
+                add(CGPoint(x: u * u * prev.x + 2 * u * t * ctl.x + t * t * m.x, y: u * u * prev.y + 2 * u * t * ctl.y + t * t * m.y), prevW + (mw - prevW) * t)
+            }
+            prev = m; prevW = mw
+        }
+        add(CGPoint(x: P[(n - 1) * 3], y: P[(n - 1) * 3 + 1]), pw(s, P[(n - 1) * 3 + 2]))
+        let m = c.count
+        let path = CGMutablePath(), ends = CGMutablePath()
+        guard m >= 2 else {
+            let r = w0 / 2; ends.addEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2)); return (path, ends)
+        }
+        // ease width changes (no sudden steps): limit change per unit length, both directions
+        var d = [CGFloat](repeating: 0, count: m)
+        for i in 1..<m { d[i] = hypot(c[i].x - c[i - 1].x, c[i].y - c[i - 1].y) }
+        let rate: CGFloat = 0.35
+        for i in 1..<m { w[i] = min(w[i], w[i - 1] + rate * d[i]); w[i] = max(w[i], w[i - 1] - rate * d[i]) }
+        for i in stride(from: m - 2, through: 0, by: -1) { w[i] = min(w[i], w[i + 1] + rate * d[i + 1]); w[i] = max(w[i], w[i + 1] - rate * d[i + 1]) }
+        var L: [CGPoint] = [], R: [CGPoint] = []
+        L.reserveCapacity(m); R.reserveCapacity(m)
+        var lastN = CGPoint(x: 0, y: -1)
+        for i in 0..<m {
+            let a = c[max(0, i - 1)], b = c[min(m - 1, i + 1)]
+            var tx = b.x - a.x, ty = b.y - a.y
+            let tl = hypot(tx, ty)
+            if tl > 1e-6 { tx /= tl; ty /= tl; lastN = CGPoint(x: -ty, y: tx) }
+            let h = max(0.05, w[i] / 2)
+            L.append(CGPoint(x: c[i].x + lastN.x * h, y: c[i].y + lastN.y * h))
+            R.append(CGPoint(x: c[i].x - lastN.x * h, y: c[i].y - lastN.y * h))
+        }
+        // one quad per step, all wound the same way so overlaps add up (never cancel into holes)
+        for i in 0..<(m - 1) {
+            let q = [L[i], L[i + 1], R[i + 1], R[i]]
+            var area: CGFloat = 0
+            for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
+            let o = area >= 0 ? q : q.reversed()
+            path.move(to: o[0]); path.addLine(to: o[1]); path.addLine(to: o[2]); path.addLine(to: o[3]); path.closeSubpath()
+        }
+        // round ends, and round joins where the line turns sharply
+        func dot(_ i: Int) { let r = max(0.05, w[i] / 2); ends.addEllipse(in: CGRect(x: c[i].x - r, y: c[i].y - r, width: r * 2, height: r * 2)) }
+        dot(0); dot(m - 1)
+        if m > 2 {
+            for i in 1..<(m - 1) {
+                let ax = c[i].x - c[i - 1].x, ay = c[i].y - c[i - 1].y, bx = c[i + 1].x - c[i].x, by = c[i + 1].y - c[i].y
+                let la = hypot(ax, ay), lb = hypot(bx, by)
+                if la > 1e-6, lb > 1e-6, (ax * bx + ay * by) / (la * lb) < 0.5 { dot(i) }
+            }
+        }
+        return (path, ends)
     }
 
     /// Highlighters share one translucent layer so overlaps never get darker; everything else on top.

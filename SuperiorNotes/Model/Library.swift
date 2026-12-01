@@ -104,6 +104,8 @@ final class Library: ObservableObject {
     }
 
     // MARK: queries
+    /// The folder on screen now (or the last one visited, from inside a notebook).
+    var currentFolder: String? { if case .library(let f) = view { return f }; return lastFolder }
     func kids(_ pid: String?) -> [Item] { items.values.filter { $0.parent == pid } }
     func path(_ id: String?) -> [Item] {
         var out: [Item] = []; var cur = id.flatMap { items[$0] }

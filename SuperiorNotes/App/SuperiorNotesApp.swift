@@ -37,7 +37,12 @@ final class UIState: ObservableObject {
     static let shared = UIState()
     @Published var modal: ModalKind?
     @Published var toast: String?
-    @Published var share: ShareItems?
+    /// Share sheet. Presented by UIKit from whatever is on top, once any sheet that's closing has gone
+    /// (SwiftUI silently drops a sheet opened while another is dismissing — that's what broke saving).
+    var share: ShareItems? {
+        get { nil }
+        set { if let i = newValue?.items { Share.present(i) } }
+    }
     var pendingClip: ClipData?
     @Published var crop: CropJob?
     weak var editor: EditorController? { didSet { if oldValue !== editor { focusTick &+= 1 } } }   // the one being used (last touched)
@@ -78,6 +83,7 @@ enum ModalKind: Identifiable {
     case moveMany([String])
     case deleteMany([String])
     case trash                              // recently deleted
+    case place(String)                      // choose a folder for something just imported, then open it
     var id: String {
         switch self {
         case .snippet(let e): return "sn\(e ?? "")"
@@ -85,6 +91,7 @@ enum ModalKind: Identifiable {
         case .moveMany(let l): return "mm" + l.joined()
         case .deleteMany(let l): return "dm" + l.joined()
         case .trash: return "tr"
+        case .place(let i): return "pl" + i
         case .newNotebook(let p): return "nb\(p ?? "")"
         case .folder(let t, let p, let e): return "f\(t)\(p ?? "")\(e ?? "")"
         case .link(let p): return "l\(p ?? "")"
@@ -127,11 +134,11 @@ struct RootView: View {
         }
         .animation(.snappy(duration: 0.2), value: ui.toast)
         .foregroundStyle(pal.ink)
-        .sheet(item: $ui.share) { ActivityView(items: $0.items).ignoresSafeArea() }
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
         .onOpenURL { url in
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
-            else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: nil) { lib.openDoc(id) }
+            // a PDF from another app: put it where you are, then ask where it should live
+            else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) { ui.modal = .place(id) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }
     }
@@ -167,4 +174,25 @@ struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+@MainActor enum Share {
+    static func present(_ items: [Any], tries: Int = 0) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene.windows.first?.rootViewController else { return }
+        var top = root
+        while let p = top.presentedViewController { top = p }
+        // something still closing: try again shortly
+        if top.isBeingDismissed || top.isBeingPresented, tries < 20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { present(items, tries: tries + 1) }
+            return
+        }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        top.present(vc, animated: true)
+    }
 }

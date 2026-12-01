@@ -49,6 +49,7 @@ struct ModalHost: View {
         case .moveMany(let l): MoveDialog(ids: l)
         case .deleteMany(let l): DeleteDialog(ids: l)
         case .trash: TrashSheet()
+        case .place(let id): MoveDialog(ids: [id], placing: true)
         case .settings: SettingsDialog()
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
@@ -461,6 +462,7 @@ struct RenameDialog: View {
 
 struct MoveDialog: View {
     let ids: [String]
+    var placing = false                   // just imported: pick its folder, then open it
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
@@ -470,7 +472,7 @@ struct MoveDialog: View {
         let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
         let here = ids.count == 1 ? first?.parent : nil
         VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: ids.count == 1 ? "Move \(first?.name ?? "")" : "Move \(ids.count) items")
+            DialogTitle(s: placing ? "Where should “\(first?.name ?? "")” go?" : ids.count == 1 ? "Move \(first?.name ?? "")" : "Move \(ids.count) items")
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(targets.indices, id: \.self) { i in
@@ -479,6 +481,7 @@ struct MoveDialog: View {
                         Button {
                             for id in ids { lib.move(id, to: t?.id) }
                             ui.picked = []; ui.picking = false; ui.modal = nil
+                            if placing, let n = (lib.items.values.first { $0.parent == t?.id && $0.name == first?.name }) { lib.openDoc(n.id) }
                         } label: {
                             HStack(spacing: 12) {
                                 Ic(name: t?.type == .group ? "group" : t == nil ? "library" : "folder", size: 18).foregroundStyle(Color(hex: t?.type == .group ? lib.groupColor(t) : Folder.hex(t?.color)))
@@ -490,12 +493,16 @@ struct MoveDialog: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(ids.count == 1 && here == t?.id)
+                        .disabled(ids.count == 1 && here == t?.id && !placing)
                     }
                 }
             }
             .frame(maxHeight: 420)
-            HStack { Spacer(); Button("Cancel") { ui.modal = nil }.buttonStyle(.glass) }.padding(.top, 20)
+            HStack {
+                Spacer()
+                if placing { Button("Keep here and open") { ui.modal = nil; if let i = ids.first { lib.openDoc(i) } }.buttonStyle(.glassProminent) }
+                else { Button("Cancel") { ui.modal = nil }.buttonStyle(.glass) }
+            }.padding(.top, 20)
         }
     }
 }

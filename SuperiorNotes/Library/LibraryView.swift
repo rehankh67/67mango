@@ -38,7 +38,12 @@ struct LibraryView: View {
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
         .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.modal = .rename(r) } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r { for u in urls { _ = lib.importPDF(u, in: folder) } }
+            // into the folder that's on screen when the picker closes
+            if case .success(let urls) = r {
+                var last: String?
+                for u in urls { last = lib.importPDF(u, in: lib.currentFolder) ?? last }
+                if urls.count == 1, let last { lib.openDoc(last) }
+            }
         }
         .task(id: lib.query) {
             let q = lib.query.trimmingCharacters(in: .whitespaces)
@@ -133,13 +138,13 @@ struct LibraryView: View {
         .fullScreenCover(isPresented: $scanning) {
             ScannerView { imgs in
                 scanning = false
-                if let u = Capture.pdf(imgs, name: "Scan \(Capture.stamp())"), let id = lib.importPDF(u, in: folder) { lib.openDoc(id) }
+                if let u = Capture.pdf(imgs, name: "Scan \(Capture.stamp())"), let id = lib.importPDF(u, in: lib.currentFolder) { lib.openDoc(id) }
             }.ignoresSafeArea()
         }
         .fullScreenCover(isPresented: $shooting) {
             CameraView { img in
                 shooting = false
-                if let img, let u = Capture.pdf([img], name: "Photo \(Capture.stamp())"), let id = lib.importPDF(u, in: folder) { lib.openDoc(id) }
+                if let img, let u = Capture.pdf([img], name: "Photo \(Capture.stamp())"), let id = lib.importPDF(u, in: lib.currentFolder) { lib.openDoc(id) }
             }.ignoresSafeArea()
         }
     }
@@ -237,6 +242,15 @@ struct LibraryView: View {
             Text(s).font(.system(size: 30, weight: .bold)).kerning(-0.6).foregroundStyle(last ? pal.ink : pal.mut).padding(.horizontal, 6).padding(.vertical, 2)
         }
         .buttonStyle(.plain)
+        // drop on a folder name up the path to move things there
+        .dropDestination(for: String.self) { payload, _ in
+            guard !last else { return false }
+            let ids = payload.flatMap { $0.split(separator: "\n").map(String.init) }.filter { lib.items[$0] != nil }
+            for i in ids { lib.move(i, to: id) }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            ui.picked = []; ui.picking = false
+            return !ids.isEmpty
+        }
     }
 
     // MARK: grid
@@ -353,10 +367,24 @@ struct Card: View {
                 }
             }
             .contextMenu { if !ui.picking { ItemMenu(item: item) } }
-            .draggable(item.id)
-            .dropDestination(for: String.self) { ids, _ in
-                guard item.type == .folder || item.type == .group else { return false }
-                for i in ids where i != item.id { lib.move(i, to: item.id) }
+            // dragging a picked item takes everything picked along
+            .draggable(ui.picking && picked ? ui.picked.sorted().joined(separator: "\n") : item.id)
+            .dropDestination(for: String.self) { payload, _ in
+                let ids = payload.flatMap { $0.split(separator: "\n").map(String.init) }.filter { $0 != item.id && lib.items[$0] != nil }
+                guard !ids.isEmpty else { return false }
+                if item.type == .folder || item.type == .group {
+                    for i in ids { lib.move(i, to: item.id) }
+                } else {
+                    // notebook onto notebook: make a group of them, like folders on the Home Screen
+                    let docs = ids.filter { lib.items[$0]?.isDoc == true }
+                    guard !docs.isEmpty else { return false }
+                    let gid = lib.newFolder("New group", in: item.parent, meta: FolderMeta(type: "group", color: "blue", symbol: nil, paper: nil))
+                    lib.move(item.id, to: gid)
+                    for i in docs { lib.move(i, to: gid) }
+                    ui.renaming = nil
+                }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                ui.picked = []; ui.picking = false
                 return true
             }
             HStack(spacing: 2) {

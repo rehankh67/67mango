@@ -530,6 +530,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         updateLiveScale()
         refreshSel()
         refreshPins()
+        updateLiveScale()
     }
 
     func stylePull() {
@@ -559,10 +560,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
     // programmatic scrolls (keyboard, jumping to a page) re-anchor menus too
     func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { settle() }
+    /// The live ink layer draws at screen resolution for the current zoom (otherwise writing looks soft or pixelated).
     func updateLiveScale() {
-        let s = (window?.screen.scale ?? 2) * zoomScale
-        for p in pages { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
+        for p in pages where abs(p.live.contentScaleFactor - s) > 0.01 { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
     }
+    override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
     func resetZoom() { setZoomScale(1, animated: true) }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -723,6 +726,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let hit = pageAt(pt) else { return }
         let (i, p) = hit
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
+        // circle, then a finger tap inside → select what was circled
+        if let lc = loopCand, c.t.loopSel, Date().timeIntervalSince(lc.t) < 3, let h = pageAt(pt), h.0 == lc.page,
+           Geo.pip(lc.poly, Double(h.1.x), Double(h.1.y)) {
+            loopCand = nil
+            let i = lc.page, before = c.snap(i)
+            c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
+            c.push(i, before, "Circle to select")
+            refresh(i)
+            c.finishLasso(lc.poly, page: i)
+            if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            return
+        }
         c.clearSel()
         let tool = c.t.tool
         switch tool {
@@ -890,6 +905,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if cancelled { pages[i].live.setNeedsDisplay(); return }
             pages[i].live.committed.append(s)
             c.commit(s, page: i)
+            // a circle that snapped into an ellipse still works for circle-to-select
+            loopCand = c.t.loopSel && s.kind == "ellipse" ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
             // handles and menus open on a finger tap, not right after drawing
             pages[i].handOff([s.id])
         case .ink(let i, let s):
@@ -898,9 +915,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pv.live.stroke = nil
             if cancelled { pv.live.setNeedsDisplay(); return }
             // circle, then tap inside → select what was circled
-            if let lc = loopCand, c.t.loopSel, s.tool == "pen", lc.page == i, Date().timeIntervalSince(lc.t) < 2.5, s.count < 8 {
+            if let lc = loopCand, c.t.loopSel, s.tool == "pen" || s.tool == "pencil", lc.page == i, Date().timeIntervalSince(lc.t) < 3, s.count < 12 {
                 let b = Geo.ptsBox(s.pts)
-                if b[2] - b[0] < 10 && b[3] - b[1] < 10 && Geo.pip(lc.poly, s.pts[0], s.pts[1]) {
+                if b[2] - b[0] < 16 && b[3] - b[1] < 16 && Geo.pip(lc.poly, s.pts[0], s.pts[1]) {
                     loopCand = nil
                     let before = c.snap(i)
                     c.nb.pages[i].strokes.removeAll { $0.id == lc.id }
@@ -911,7 +928,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     return
                 }
             }
-            if c.t.scribble, s.tool == "pen", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
+            if c.t.scribble, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
@@ -919,7 +936,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
-            loopCand = c.t.loopSel && s.tool == "pen" && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
+            loopCand = c.t.loopSel && (s.tool == "pen" || s.tool == "pencil") && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
             pv.handOff([s.id])
             pv.live.setNeedsDisplay()
         case .erase(let i):

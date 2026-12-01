@@ -40,11 +40,13 @@ struct TimerPill: View {
                         Image(systemName: s.running ? "pause.fill" : "play.fill").font(.system(size: 14, weight: .bold)).frame(width: 36, height: 36).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel(s.running ? "Pause" : "Start")
-                    // only ticks while running
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        Text(StudySession.fmt(s.current(s.running ? ctx.date : Date())))
-                            .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
-                            .frame(minWidth: 52)
+                    // ticks only while running; paused, it's plain text (no work at all)
+                    if s.running {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            Text(StudySession.fmt(s.current(ctx.date))).font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit()).frame(minWidth: 52)
+                        }
+                    } else {
+                        Text(StudySession.fmt(s.current())).font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit()).frame(minWidth: 52)
                     }
                     Menu {
                         Button("Next question", systemImage: "arrow.right") { s.lap() }.disabled(!s.running)

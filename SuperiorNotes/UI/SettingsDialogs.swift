@@ -311,7 +311,8 @@ struct ExportDialog: View {
         else {
             let u = FileManager.default.temporaryDirectory.appendingPathComponent(Exporter.fsafe(name)).appendingPathExtension("pdf")
             try? data.write(to: u, options: .atomic)
-            ui.share = ShareItems(items: [u])
+            // after the dialog has closed, so the share sheet (Save to Files, AirDrop…) actually appears
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Share.present([u]) }
         }
     }
 }

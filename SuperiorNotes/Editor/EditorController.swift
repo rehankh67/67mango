@@ -90,6 +90,7 @@ final class EditorController: ObservableObject {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
             guard !Task.isCancelled, let self else { return }
+            NotificationCenter.default.post(name: .snDocSaved, object: self.itemID)
             self.saveInBackground()
         }
     }
@@ -834,3 +835,5 @@ final class EditorController: ObservableObject {
         }
     }
 }
+
+extension Notification.Name { static let snDocSaved = Notification.Name("sn.docSaved") }

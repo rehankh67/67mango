@@ -10,7 +10,6 @@ struct RefView: View {
     @State private var nb: Notebook?
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
-    let tick = Timer.publish(every: 1.2, on: .main, in: .common).autoconnect()
 
     var liveEditor: EditorController? { ui.editors.allObjects.first { $0.itemID == item.id && !$0.gone } }
 
@@ -31,7 +30,10 @@ struct RefView: View {
         }
         .onAppear(perform: reload)
         .onChange(of: item.id) { reload() }
-        .onReceive(tick) { _ in if let e = liveEditor, e.rev != lastRev { lastRev = e.rev; nb = e.nb } }
+        // follows edits made in the open notebook (told when it saves; no polling)
+        .onReceive(NotificationCenter.default.publisher(for: .snDocSaved)) { n in
+            if (n.object as? String) == item.id, let e = liveEditor, e.rev != lastRev { lastRev = e.rev; nb = e.nb }
+        }
     }
     @State private var lastRev = -1
     func reload() { nb = liveEditor?.nb ?? NotebookFile.load(item.url) }
