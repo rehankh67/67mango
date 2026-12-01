@@ -208,7 +208,14 @@ final class EditorController: ObservableObject {
         let under = nb.pages[i].strokes.filter { cut.remove.contains($0.id) }
         let cov = Geo.coverage(P, over: under), cr = Geo.crossings(P, over: under)
         // on top of ink: much of it lies on the ink, or it crosses the ink again and again (big loose scribbles)
-        guard cov >= 0.2 || cr >= 3 || (cr >= 2 && cov >= 0.1) else { return false }
+        guard cov >= 0.25 || cr >= 3 || (cr >= 2 && cov >= 0.125) else { return false }
+        // bigger than the letters it would erase (a letter written next to another is the same size)
+        let whole = under.filter { Geo.scribbleWhole($0, P) }
+        if !whole.isEmpty {
+            let hs = whole.map { Geo.bb($0)[3] - Geo.bb($0)[1] }.sorted()
+            let b = Geo.ptsBox(P)
+            if max(b[2] - b[0], b[3] - b[1]) < 1.5 * hs[hs.count / 2] { return false }
+        }
         let before = snap(i)
         // cutting part of a longer stroke needs a clearly on-ink scribble; whole strokes under it go either way
         let partial = Set(cut.add.isEmpty ? [] : nb.pages[i].strokes.filter { cut.remove.contains($0.id) && !Geo.scribbleWhole($0, P) }.map(\.id))

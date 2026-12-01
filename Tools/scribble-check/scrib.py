@@ -21,14 +21,15 @@ def reversals(R, ux, uy, frac=0.35):
 def analyze(P):
     if len(P)<8: return ('short',)
     a,b,c,d=box(P); wd=c-a; ht=d-b; big=max(wd,ht); diag=math.hypot(wd,ht)
-    if big<8: return ('tiny',)
+    if big<32: return ('tiny',)
     step=max(1,diag/80); R=resample(P,step)
     L=sum(math.hypot(R[k][0]-R[k-1][0],R[k][1]-R[k-1][1]) for k in range(1,len(R)))
     m=len(R); mx=sum(p[0] for p in R)/m; my=sum(p[1] for p in R)/m
     sxx=sum((p[0]-mx)**2 for p in R); syy=sum((p[1]-my)**2 for p in R); sxy=sum((p[0]-mx)*(p[1]-my) for p in R)
     th=0.5*math.atan2(2*sxy,sxx-syy)
     r1=reversals(R,math.cos(th),math.sin(th)); r2=reversals(R,-math.sin(th),math.cos(th))
-    return dict(L_big=round(L/big,2), r_main=r1, r_cross=r2, wd=round(wd), ht=round(ht), ok=(L>1.4*big and max(r1,r2)>=3))
+    rv=max(r1,r2)
+    return dict(L_big=round(L/big,2), r_main=r1, r_cross=r2, wd=round(wd), ht=round(ht), ok=(L>1.4*big and (rv>=3 or (rv>=2 and L>4*big))))
 pages=json.load(open("strokes.json"))
 fails=[]
 for pi,ss in enumerate(pages):

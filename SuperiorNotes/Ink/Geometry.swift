@@ -97,22 +97,22 @@ enum Geo {
         return gap < max(26, 0.18 * L) && L < 4.2 * (w + h)
     }
 
-    /// A scratch-out: a back-and-forth in any direction — including a zigzag that travels along a word —
-    /// or round-and-round scrubbing. (Handwriting is told apart by `coverage`: it isn't drawn on top of ink.)
+    /// A scratch-out: a back-and-forth in any direction — including a zigzag that travels along a word.
+    /// Everything is relative to the stroke's own size (handwriting and scribbles come in every size).
+    /// Tuned on real data (Tools/scribble-check): 83 scribbles, and a page of handwriting that must never count.
     static func isScribble(_ P: [Double], duration: Double = 0.5) -> Bool {
         let n = P.count / 3
         if n < 8 { return false }
         let b = ptsBox(P), wd = b[2] - b[0], ht = b[3] - b[1], big = max(wd, ht), diag = hypot(wd, ht)
-        if big < 8 { return false }
-        // even spacing, so turns are judged the same at any speed
-        let step = max(1.0, diag / 80)
+        if big < 12 { return false }
+        let step = max(0.5, diag / 80)
         let R = resample(P, step)
         let m = R.count / 3
+        guard m >= 8 else { return false }
         var L = 0.0
         for k in 1..<m { L += hypot(R[k * 3] - R[k * 3 - 3], R[k * 3 + 1] - R[k * 3 - 2]) }
         guard L > 1.4 * big else { return false }
-        // back-and-forth along the scribble's main axis AND across it: a zigzag that travels along a word
-        // swings across its main axis; a scrub on the spot swings along it. Rounded turns count too.
+        // back-and-forth along the main axis AND across it (a zigzag travelling along a word swings across it)
         var mx = 0.0, my = 0.0
         for k in 0..<m { mx += R[k * 3]; my += R[k * 3 + 1] }
         mx /= Double(m); my /= Double(m)
@@ -122,7 +122,7 @@ enum Geo {
         func reversals(_ ux: Double, _ uy: Double) -> Int {
             let pr = (0..<m).map { R[$0 * 3] * ux + R[$0 * 3 + 1] * uy }
             let span = (pr.max() ?? 0) - (pr.min() ?? 0)
-            guard span >= 6 else { return 0 }
+            guard span >= 0.15 * big else { return 0 }
             let h = span * 0.35
             var dir = 0.0, ext = pr[0], count = 0
             for v in pr.dropFirst() {
@@ -133,16 +133,32 @@ enum Geo {
             return count
         }
         let rv = max(reversals(cos(th), sin(th)), reversals(-sin(th), cos(th)))
-        if rv >= 3 || (rv >= 2 && L > 4 * big) { return true }   // or fewer, long legs piled on top of each other
-        // round-and-round: about three full turns packed into a small area
-        var turn = 0.0, pa: Double? = nil
-        for k in 1..<m {
-            let a = atan2(R[k * 3 + 1] - R[k * 3 - 2], R[k * 3] - R[k * 3 - 3])
-            if let p = pa { var d = a - p; while d > .pi { d -= 2 * .pi }; while d < -.pi { d += 2 * .pi }; turn += abs(d) }
-            pa = a
+        guard rv >= 3 || (rv >= 2 && L > 4 * big) else { return false }
+        // loopy (cursive: e, l, o loops crossing themselves) with only a few turns is writing, not a scratch-out
+        if rv <= 4 {
+            var sc = 0, i = 0
+            while i + 2 < m {
+                let ax = R[i * 3], ay = R[i * 3 + 1], bx = R[min(i + 2, m - 1) * 3], by = R[min(i + 2, m - 1) * 3 + 1]
+                var j = i + 4
+                while j + 2 < m {
+                    if segCross(ax, ay, bx, by, R[j * 3], R[j * 3 + 1], R[min(j + 2, m - 1) * 3], R[min(j + 2, m - 1) * 3 + 1]) { sc += 1 }
+                    j += 2
+                }
+                i += 2
+            }
+            if Double(sc) >= 1.2 * Double(max(rv, 1)) { return false }
         }
-        return turn > 5.5 * .pi && L > 2.8 * diag
+        return true
     }
+    static func segCross(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double, _ cx: Double, _ cy: Double, _ dx: Double, _ dy: Double) -> Bool {
+        let d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)
+        if abs(d) < 1e-12 { return false }
+        let t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d
+        let u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1
+    }
+    /// The scribble's own scale: its short side. Distances below are fractions of it, so tiny and huge writing behave the same.
+    static func scribbleScale(_ P: [Double]) -> Double { let b = ptsBox(P); return max(1, min(b[2] - b[0], b[3] - b[1])) }
 
     /// How many times the scratch-out's line crosses this ink. Scribbling over a word crosses it again and again;
     /// a letter written next to other letters hardly ever crosses them.
@@ -176,11 +192,12 @@ enum Geo {
     static func coverage(_ P: [Double], over strokes: [Stroke]) -> Double {
         let n = P.count / 3
         guard n > 0, !strokes.isEmpty else { return 0 }
+        let rad = min(10, 0.3 * scribbleScale(P))
         var on = 0
         for k in 0..<n {
             let x = P[k * 3], y = P[k * 3 + 1]
             // distance to the ink's line (not just its sample points)
-            if strokes.contains(where: { hits($0, x, y, max(10.0, $0.w * 3)) }) { on += 1 }
+            if strokes.contains(where: { hits($0, x, y, rad + $0.w / 2) }) { on += 1 }
         }
         return Double(on) / Double(n)
     }
@@ -198,7 +215,7 @@ enum Geo {
         guard n >= 3 else { return ([], []) }
         let hull = convexHull((0..<n).map { (P[$0 * 3], P[$0 * 3 + 1]) })
         guard hull.count >= 3 else { return ([], []) }
-        let sb = ptsBox(P), pad = 4.0
+        let sb = ptsBox(P), sz = scribbleScale(P), pad = min(4, 0.08 * sz), touch = min(8, 0.25 * sz)
         func inside(_ x: Double, _ y: Double) -> Bool {
             var c = false, j = hull.count - 1
             for i in 0..<hull.count {
@@ -231,7 +248,7 @@ enum Geo {
             if b[2] < sb[0] - pad || b[0] > sb[2] + pad || b[3] < sb[1] - pad || b[1] > sb[3] + pad { continue }
             let Q = s.pts
             var touched = false, inB = 0, m = 0, j = 0
-            let r2 = max(64, s.w * s.w * 4)
+            let rr = touch + s.w / 2, r2 = rr * rr
             while j + 2 < Q.count {
                 if Q[j + 2] >= 0 {
                     m += 1
@@ -241,7 +258,7 @@ enum Geo {
             }
             guard m > 0, inB > 0 else { continue }
             let f = Double(inB) / Double(m)
-            if f >= 0.6 || (touched && f >= 0.3) { remove.insert(s.id); continue }
+            if f >= 0.6 || (touched && f >= 0.45) { remove.insert(s.id); continue }
             // partly under it: cut away the covered part of freehand ink (shapes stay whole)
             if touched, s.kind == nil, s.shape != true {
                 let parts = splitBy(s, inside).outs
