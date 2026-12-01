@@ -110,6 +110,20 @@ final class EditorController: ObservableObject {
         let snapshot = nb, u = pkg
         Self.saveQ.sync { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
+    /// The app is going to the background with this notebook open: save, and bring the PDF copy in Files
+    /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
+    func backgrounded() {
+        flush()
+        guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
+        let nb = self.nb, u = pkg, keep = t.keepPDF
+        var bg = UIBackgroundTaskIdentifier.invalid
+        bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
+        DispatchQueue.global(qos: .utility).async {
+            NotebookFile.writeThumb(nb, at: u)
+            if keep { Exporter.writeSibling(nb, pkg: u) }
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(bg) }
+        }
+    }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
         flush()
