@@ -140,16 +140,8 @@ enum Geo {
         var on = 0
         for k in 0..<n {
             let x = P[k * 3], y = P[k * 3 + 1]
-            search: for s in strokes {
-                let r = max(10.0, s.w * 3), r2 = r * r, b = bb(s)
-                if x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r { continue }
-                var j = 0
-                while j + 2 < s.pts.count {
-                    let dx = s.pts[j] - x, dy = s.pts[j + 1] - y
-                    if dx * dx + dy * dy < r2 { on += 1; break search }
-                    j += 3
-                }
-            }
+            // distance to the ink's line (not just its sample points)
+            if strokes.contains(where: { hits($0, x, y, max(10.0, $0.w * 3)) }) { on += 1 }
         }
         return Double(on) / Double(n)
     }

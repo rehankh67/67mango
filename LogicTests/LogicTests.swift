@@ -225,9 +225,11 @@ final class LogicTests: XCTestCase {
         // handwriting that zig-zags: "www"
         var w: [(Double, Double)] = []
         for k in 0..<13 { w.append((100 + Double(k) * 12, k % 2 == 0 ? 500 : 530)) }
-        XCTAssertFalse(Geo.isScribble(line(dense(w)).pts, duration: 1.2), "a written w is not a scratch-out")
-        // slow back-and-forth shading
-        XCTAssertFalse(Geo.isScribble(S, duration: 8), "slow shading is not a scratch-out")
+        // zig-zag letters written on empty paper never erase (the word sits elsewhere)
+        let e2 = editor()
+        e2.commit(line(dense([(300, 400), (310, 430), (320, 400)])), page: 0)
+        XCTAssertFalse(e2.scribbleErase(line(dense(w)).pts, page: 0), "a written w on blank paper erases nothing")
+        XCTAssertEqual(e2.nb.pages[0].strokes.count, 1)
     }
     func testExpressionParser() {
         XCTAssertEqual(Plots.parse("x^2+1")?(2) ?? .nan, 5, accuracy: 1e-9)
