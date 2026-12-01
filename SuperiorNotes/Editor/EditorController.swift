@@ -202,12 +202,13 @@ final class EditorController: ObservableObject {
     }
 
     func scribbleErase(_ P: [Double], page i: Int) -> Bool {
-        let hit = Geo.scribbleHits(nb.pages[i].strokes, P)
-        guard !hit.isEmpty else { return false }
+        let cut = Geo.scribbleCut(nb.pages[i].strokes, P)
+        guard !cut.remove.isEmpty else { return false }
         // only when drawn on top of that ink: letters written on empty paper never erase anything
-        guard Geo.coverage(P, over: nb.pages[i].strokes.filter { hit.contains($0.id) }) >= 0.3 else { return false }
+        guard Geo.coverage(P, over: nb.pages[i].strokes.filter { cut.remove.contains($0.id) }) >= 0.25 else { return false }
         let before = snap(i)
-        nb.pages[i].strokes.removeAll { hit.contains($0.id) }
+        nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) }
+        nb.pages[i].strokes += cut.add
         push(i, before, "Scribble erase")
         canvas?.refresh(i)
         return true
