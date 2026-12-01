@@ -98,10 +98,12 @@ final class LiveLayer: UIView {
             ctx.setFillColor(UIColor(red: 10/255, green: 132/255, blue: 1, alpha: 0.06).cgColor); ctx.addPath(path.cgPath); ctx.fillPath()
             ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(1.5 / k); ctx.setLineDash(phase: 0, lengths: [5 / k, 4 / k])
             ctx.addPath(path.cgPath); ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
-            // resize handle, offset out past the corner (prototype .hd)
+            // resize handle, offset out past the corner (prototype .hd); can be turned off in Settings
+            if Settings.shared.t.dotsOn("select") {
             let hc = CGPoint(x: r.maxX + 10 / k, y: r.maxY + 10 / k), hr = 7.5 / k
             ctx.setFillColor(UIColor(hex: "#1c1c1f").cgColor); ctx.fillEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
             ctx.setStrokeColor(UIColor(hex: "#0a84ff").cgColor); ctx.setLineWidth(2 / k); ctx.strokeEllipse(in: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2))
+            }
         }
         // handles: white dots with a blue centre, sitting right on the shape
         for h in handles {
@@ -647,7 +649,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let x = p.x / k, y = p.y / k, pad = 14 / k
         let b = s.box
         let hx = CGFloat(b[2]) + (8 + 10) / k, hy = CGFloat(b[3]) + (8 + 10) / k
-        if hypot(x - hx, y - hy) < max(24, 32 / zoomScale) / k { return (true, true) }
+        if Settings.shared.t.dotsOn("select"), hypot(x - hx, y - hy) < max(24, 32 / zoomScale) / k { return (true, true) }
         if x >= CGFloat(b[0]) - pad && x <= CGFloat(b[2]) + pad && y >= CGFloat(b[1]) - pad && y <= CGFloat(b[3]) + pad { return (true, false) }
         return nil
     }
@@ -658,7 +660,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // nearest handle within ~30pt on screen, whatever the zoom
         var best: (Int, String, Double, Double)?, bd = max(26, 32 / zoomScale)
         var mid: (Double, Double)?
-        for h in c.handles(s, page: sh.page) {
+        let dots = Settings.shared.t.dotsOn(s.kind == "axes" || s.kind == "plot" ? "graph" : "shape")
+        for h in (dots ? c.handles(s, page: sh.page) : []) {
             if h.0 == "m" { mid = (h.1, h.2) }
             let hx = CGFloat(h.1) * kk, hy = CGFloat(h.2) * kk
             let d = hypot(p.x - hx, p.y - hy) * (h.0 == "m" ? 1.15 : 1)   // corners and edges win ties with the move handle
@@ -993,7 +996,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for p in pages where !p.live.handles.isEmpty || p.live.moveHandle != nil { p.live.handles = []; p.live.moveHandle = nil; p.live.setNeedsDisplay() }
         guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { if c.shpRect != nil { c.shpRect = nil }; return }
         let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
-        if s.kind != nil {
+        if s.kind != nil, Settings.shared.t.dotsOn(s.kind == "axes" || s.kind == "plot" ? "graph" : "shape") {
             let hs = c.handles(s, page: sh.page)
             pv.live.handles = hs.filter { $0.0 != "m" }.map { CGPoint(x: $0.1, y: $0.2) }
             pv.live.moveHandle = hs.first { $0.0 == "m" }.map { CGPoint(x: $0.1, y: $0.2) }

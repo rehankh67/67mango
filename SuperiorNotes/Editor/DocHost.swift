@@ -467,7 +467,9 @@ struct RailButton<L: View>: View {
 
 /// What a highlighter does besides highlight: nothing, open a comment, or add an index entry — with a symbol.
 enum HLRole {
-    static let symbols = ["star.fill", "flag.fill", "questionmark", "exclamationmark", "checkmark", "lightbulb.fill", "bookmark.fill", "pin.fill", "bolt.fill", "heart.fill"]
+    static let symbols = ["star.fill", "flag.fill", "questionmark", "exclamationmark", "checkmark", "xmark", "lightbulb.fill", "bookmark.fill", "pin.fill", "bolt.fill",
+                          "heart.fill", "target", "sparkles", "flame.fill", "eye.fill", "hand.raised.fill", "exclamationmark.triangle.fill", "number", "function",
+                          "book.fill", "pencil", "clock.fill", "circle.fill", "square.fill"]
     @MainActor static func role(_ p: HLCfg, _ ed: EditorController) -> String { p.cm == true ? "comment" : ed.smartRule(p.color) != nil ? "index" : "none" }
     @MainActor static func badge(_ p: HLCfg, _ ed: EditorController) -> String? {
         switch role(p, ed) {
@@ -607,14 +609,14 @@ struct FlyPanel: View {
         Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10).padding(.top, first ? 0 : 14)
     }
 
-    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1) -> some View {
-        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve).padding(.bottom, 12)
+    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
+        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve, sample: sample).padding(.bottom, 12)
     }
 
     func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
             ForEach(cols, id: \.self) { c in
-                Button { pick(c) } label: { Swatch(hex: c, on: c.lowercased() == sel.lowercased(), size: 20).frame(width: 29, height: 30) }.buttonStyle(.plain)
+                Button { pick(c) } label: { Swatch(hex: c, on: c.lowercased() == sel.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30) }.buttonStyle(.plain)
             }
             if add {
                 ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
@@ -626,10 +628,11 @@ struct FlyPanel: View {
                     if list.count > 24 { list.removeFirst(list.count - 24) }
                     CustomColor.last = (hex, hl, Date())
                     if hl { set.t.chl = list; set.t.hl.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
-                }), supportsOpacity: false).labelsHidden().frame(width: 29, height: 30)
+                }), supportsOpacity: false).labelsHidden().frame(maxWidth: .infinity).frame(height: 30)
             }
         }
-        .padding(.horizontal, -6).padding(.bottom, 10)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder var toolFly: some View {
@@ -646,7 +649,7 @@ struct FlyPanel: View {
                 }
             }
             .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
-            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2)
+            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2, sample: .pencil)
             Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
             presetsEditor
         case "pen", "hl":
@@ -657,10 +660,10 @@ struct FlyPanel: View {
                     h4("Colour", first: true)
                     colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
                     if hl {
-                        slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6)
+                        slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6, sample: .hl(t.hl.color, flat: t.hl.cap == "flat"))
                         Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap)
                     } else {
-                        slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2)
+                        slider("Size", $set.t.pen.w, 0.6...16, 0.1, curve: 2.2, sample: .pen(t.pen.color, dash: t.pen.dash, op: t.pen.op ?? 1))
                         HStack(spacing: 2) {
                             ForEach(["solid", "dash", "dot"], id: \.self) { d in
                                 Button { set.t.pen.dash = d } label: {
@@ -698,7 +701,7 @@ struct FlyPanel: View {
         case "eraser":
             h4("Eraser", first: true)
             Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
-            slider("Size", $set.t.er.r, 3...60, 1)
+            slider("Size", $set.t.er.r, 3...60, 1, sample: .eraser)
         case "lasso":
             h4("Select", first: true)
             Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
@@ -1099,16 +1102,54 @@ struct LinkView: View {
 enum CustomColor { static var last: (hex: String, hl: Bool, t: Date)? }
 
 /// A tool-size slider: the thumb and number move smoothly; the setting is written once on release.
+/// A sample of the brush at the size being set: a short wave for inks, a circle for the eraser.
+struct BrushSample: View {
+    enum Kind { case pen(String, dash: String, op: Double), hl(String, flat: Bool), pencil, eraser }
+    let kind: Kind
+    let width: Double
+    var body: some View {
+        Canvas { ctx, size in
+            let w = CGFloat(width), midY = size.height / 2
+            switch kind {
+            case .eraser:
+                let r = min(w, size.height / 2 - 2)
+                let c = CGRect(x: size.width / 2 - r, y: midY - r, width: r * 2, height: r * 2)
+                ctx.fill(Path(ellipseIn: c), with: .color(.gray.opacity(0.25)))
+                ctx.stroke(Path(ellipseIn: c), with: .color(.gray), lineWidth: 1.5)
+            default:
+                var p = Path()
+                let x0: CGFloat = 24, x1 = size.width - 24, amp = min(12, size.height / 2 - w / 2 - 2)
+                p.move(to: CGPoint(x: x0, y: midY))
+                for i in 1...60 { let f = CGFloat(i) / 60; p.addLine(to: CGPoint(x: x0 + (x1 - x0) * f, y: midY - sin(f * .pi * 2) * max(0, amp))) }
+                switch kind {
+                case .pen(let c, let dash, let op):
+                    let d: [CGFloat] = dash == "dash" ? [w * 3, w * 2] : dash == "dot" ? [0.1, w * 2] : []
+                    ctx.stroke(p, with: .color(Color(hex: c).opacity(op)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round, dash: d))
+                case .hl(let c, let flat):
+                    ctx.stroke(p, with: .color(Color(hex: c).opacity(0.45)), style: StrokeStyle(lineWidth: w, lineCap: flat ? .butt : .round, lineJoin: .round))
+                case .pencil:
+                    ctx.stroke(p, with: .color(Color(white: 0.35).opacity(0.85)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+                case .eraser: break
+                }
+            }
+        }
+        .background(Color(hex: "#fbfaf6"), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .animation(nil, value: width)
+    }
+}
+
 struct ToolSlider: View {
     let label: String
     @Binding var value: Double
     let lo: Double, hi: Double, step: Double
     var curve: Double = 1
+    var sample: BrushSample.Kind? = nil       // live preview of the size while you drag
     @Environment(\.pal) var pal
     @State private var live: Double?
     var body: some View {
         let v = live ?? value
         VStack(spacing: 6) {
+            if let sample { BrushSample(kind: sample, width: v).frame(height: 58).frame(maxWidth: .infinity) }
             HStack {
                 Text(label).font(.system(size: 14, weight: .semibold)); Spacer()
                 Text(step < 1 ? String(format: "%.1f", v) : "\(Int(v.isFinite ? v : 0))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)

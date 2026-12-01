@@ -73,6 +73,7 @@ struct ShapeGeo: Codable, Equatable {
     var ox: Double?, oy: Double?, xe: Double?, ye: Double?        // axes: origin and ends (page units)
     var xmin: Double?, xmax: Double?, ymin: Double?, ymax: Double?, xstep: Double?, ystep: Double?
     var arrows: Bool?, labels: Bool?, gid: String?
+    var pix: Bool?, rings: Bool?                                  // x axis counted in π; polar rings shown
     var v: [[Double]]?, closed: Bool?                             // polygon
     var ratio: Bool?, free: Bool?
     var tpl: String?, a: Double?, b: Double?, d: Double?, expr: String?   // plotted curve y = f(x)

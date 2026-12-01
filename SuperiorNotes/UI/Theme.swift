@@ -171,7 +171,12 @@ struct Ic: View {
 enum Folder {
     static let colors: [(String, String)] = [("blue", "#3d8eef"), ("red", "#ff5a4f"), ("orange", "#ff9f0a"), ("yellow", "#f5c400"), ("green", "#30c85e"), ("teal", "#36c3dd"), ("indigo", "#5e5ce6"), ("purple", "#bf5af2"), ("pink", "#ff6ba8"), ("gray", "#8e8e93")]
     static func hex(_ key: String?) -> String { colors.first { $0.0 == key }?.1 ?? "#3d8eef" }
-    static let symbols = ["none", "book", "flask", "gear", "bolt", "atom", "fx", "sigma", "ruler", "code", "calc", "globe", "plane", "star", "heart", "music"]
+    static let symbols = ["none", "book", "books.vertical", "graduationcap", "pencil.and.ruler", "flask", "testtube.2", "atom", "fx", "sigma", "x.squareroot", "percent",
+                          "calc", "chart.xyaxis.line", "chart.bar", "ruler", "cube", "gear", "gearshape.2", "wrench.and.screwdriver", "hammer", "bolt", "cpu", "memorychip",
+                          "antenna.radiowaves.left.and.right", "waveform", "code", "brain.head.profile", "lightbulb", "globe", "map", "building.columns", "plane", "car",
+                          "bicycle", "figure.run", "leaf", "tree", "mountain.2", "drop", "flame", "snowflake", "sun.max", "moon", "cloud", "pawprint", "bird", "fish",
+                          "paintpalette", "camera", "film", "music", "gamecontroller", "theatermasks", "briefcase", "dollarsign", "calendar", "house", "person.2",
+                          "flag", "bookmark", "star", "heart", "sparkles"]
 }
 
 enum Ink {

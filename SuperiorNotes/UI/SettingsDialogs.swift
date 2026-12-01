@@ -61,6 +61,10 @@ struct RulesEditor: View {
 }
 
 /// Settings: a native iPad settings sheet — section sidebar, grouped forms, standard controls.
+extension SettingsDialog {
+    func dots(_ k: String) -> Binding<Bool> { Binding(get: { set.t.dotsOn(k) }, set: { set.t.dots[k] = $0 }) }
+}
+
 struct SettingsDialog: View {
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
@@ -118,9 +122,13 @@ struct SettingsDialog: View {
                 Toggle("Hold to snap", isOn: $set.t.holdShape)
                 Picker("Hold time", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
                 Toggle("Snap to grid", isOn: $set.t.gridsnap)
-                Toggle("Show handles", isOn: $set.t.autoHandles)
                 Toggle("More shapes", isOn: $set.t.xshapes)
             }
+            Section {
+                Toggle("Shapes", isOn: dots("shape"))
+                Toggle("Graphs and curves", isOn: dots("graph"))
+                Toggle("Selections and pictures", isOn: dots("select"))
+            } header: { Text("Resize dots") } footer: { Text("With dots off, drag inside an item to move it.") }
             Section("Graphs") { Toggle("Open graph panel", isOn: $set.t.eqAuto) }
         case "hl":
             Section("Highlighter") { Toggle("Snap to PDF text", isOn: Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) }

@@ -217,7 +217,7 @@ struct AxisPanel: View {
                 } else {
                     MathStep(label: "x up to", value: g.xmax ?? 10, step: 1, lo: 1, hi: 500) { v in edit(true) { $0.setX(v) } }
                     MathStep(label: "y up to", value: g.ymax ?? 10, step: 1, lo: 1, hi: 500) { v in edit(true) { $0.setY(v) } }
-                    stepRow("x tick every", g.xstep ?? 1, Self.steps) { v in edit(true) { $0.xstep = v } }
+                    stepRow("x tick every", g.xstep ?? 1, Self.steps, unit: g.pix == true ? "π" : "") { v in edit(true) { $0.xstep = v } }
                     stepRow("y tick every", g.ystep ?? 1, Self.steps, divider: false) { v in edit(true) { $0.ystep = v } }
                 }
             }
@@ -225,10 +225,14 @@ struct AxisPanel: View {
                 if polar {
                     MathRow(label: "Numbers") { Toggle("", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } })).labelsHidden() }
                     MathRow(label: "Angles") { Toggle("", isOn: Binding(get: { g.angles != false }, set: { v in edit(true) { $0.angles = v } })).labelsHidden() }
-                    MathRow(label: "Angles in π", divider: false) { Toggle("", isOn: Binding(get: { g.pia == true }, set: { v in edit(true) { $0.pia = v } })).labelsHidden() }
+                    MathRow(label: "Angles in π") { Toggle("", isOn: Binding(get: { g.pia == true }, set: { v in edit(true) { $0.pia = v } })).labelsHidden() }
+                    MathRow(label: "Rings", divider: false) { Toggle("", isOn: Binding(get: { g.rings != false }, set: { v in edit(true) { $0.rings = v } })).labelsHidden() }
                 } else {
                     MathRow(label: "Arrows") { Toggle("", isOn: Binding(get: { g.arrows == true }, set: { v in edit(true) { $0.arrows = v } })).labelsHidden() }
-                    MathRow(label: "Numbers", divider: false) { Toggle("", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } })).labelsHidden() }
+                    MathRow(label: "Numbers") { Toggle("", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } })).labelsHidden() }
+                    MathRow(label: "x in π", divider: false) {
+                        Toggle("", isOn: Binding(get: { g.pix == true }, set: { v in edit(true) { $0.pix = v; if v { $0.setX(2 * .pi); $0.xstep = 0.5 } else { $0.xstep = 1 } } })).labelsHidden()
+                    }
                 }
             }
         }
@@ -274,6 +278,7 @@ struct AxisPanel: View {
             if f < 1 || x0 < pad || y0 < pad || x1 > PW - pad || y1 > PH - pad { g.ox = X(g.ox!); g.xe = X(g.xe!); g.oy = Y(g.oy!); g.ye = Y(g.ye!) }
         }
         ed.applyShape(Shapes.withGeo(s, g), commit: commit, label: "Axes edited")
+        if commit { Settings.shared.t.graph.learn(g) }     // the next graph starts the same way
     }
 
     func quad(_ q: String) {

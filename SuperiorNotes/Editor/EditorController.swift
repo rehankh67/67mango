@@ -522,6 +522,7 @@ final class EditorController: ObservableObject {
         let b = Shapes.polarBox(g, r)   // keeps the origin where it was
         g.polar = true; g.arrows = false; g.xmin = -r; g.xmax = r; g.ymin = -r; g.ymax = r
         g.xstep = g.xstep ?? 1; g.ystep = g.xstep; g.tstep = g.tstep ?? 30; g.ox = b.ox; g.xe = b.xe; g.oy = b.oy; g.ye = b.ye
+        g.pix = nil; t.graph.apply(&g, polar: true)
         return Shapes.withGeo(s, g)
     }
     func shapeFrom(_ base: Stroke, _ k: String, _ g0: ShapeGeo, page i: Int) -> Stroke {
@@ -529,6 +530,7 @@ final class EditorController: ObservableObject {
         var g = g0
         if let f = t.lockFree[k] { g.free = f }
         if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r }
+        if k == "axes" { t.graph.apply(&g, polar: g.polar == true) }     // graphs start the way you last set one up
         return k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g)
     }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }

@@ -85,7 +85,7 @@ enum Shapes {
             if g.xmin! < 0 { arrow(m.X(g.xmin!), yA, -sx, 0) }
             if g.ymin! < 0 { arrow(xA, m.Y(g.ymin!), 0, -sy) }
         }
-        for v in tickVals(g.xmin!, g.xmax!, g.xstep ?? 1) where abs(v - z.xa) > 1e-9 {
+        for v in tickVals(g.xmin!, g.xmax!, xStep(g)) where abs(v - z.xa) > 1e-9 {
             let x = m.X(v); if abs(x - m.X(g.xmax!)) < 10 && g.arrows == true { continue }; M(x, yA - 4); Lt(x, yA + 4)
         }
         for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where abs(v - z.ya) > 1e-9 {
@@ -93,6 +93,9 @@ enum Shapes {
         }
         return o
     }
+
+    /// x tick spacing: counted in π when the axis is in π.
+    static func xStep(_ g: ShapeGeo) -> Double { (g.xstep ?? 1) * (g.pix == true ? .pi : 1) }
 
     /// Rings and spokes behind polar axes.
     static func polarGrid(_ s: Stroke, ctx: CGContext) {
@@ -102,7 +105,7 @@ enum Shapes {
         let rs = (g.xstep ?? 0) > 0 ? g.xstep! : R / 4, ts = ((g.tstep ?? 0) > 0 ? g.tstep! : 30) * .pi / 180
         ctx.saveGState(); ctx.setAlpha(0.3); ctx.setLineWidth(0.8); ctx.setLineDash(phase: 0, lengths: [])
         let p = CGMutablePath()
-        for r in tickVals(rs, R, rs).prefix(200) where r > 1e-9 {
+        for r in tickVals(rs, R, rs).prefix(200) where r > 1e-9 && g.rings != false {
             let rx = abs(m.X(r) - cx), ry = abs(m.Y(r) - cy)
             p.addEllipse(in: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
         }
@@ -143,10 +146,10 @@ enum Shapes {
             _ = (yA, xA)
             UIGraphicsPopContext(); return
         }
-        let xs = tickVals(g.xmin!, g.xmax!, g.xstep ?? 1), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
+        let xs = tickVals(g.xmin!, g.xmax!, xStep(g)), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
         let ex = max(1, Int(ceil(Double(xs.count) / 12))), ey = max(1, Int(ceil(Double(ys.count) / 12)))
         for (j, v) in xs.enumerated() where j % ex == 0 && abs(v - z.xa) > 1e-9 {
-            let t = fmt(v) as NSString, sz = t.size(withAttributes: a)
+            let t = (g.pix == true ? fmtPi(v) : fmt(v)) as NSString, sz = t.size(withAttributes: a)
             t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: yA + (m.sy < 0 ? 7 : -18)), withAttributes: a)
         }
         for (j, v) in ys.enumerated() where j % ey == 0 && abs(v - z.ya) > 1e-9 {

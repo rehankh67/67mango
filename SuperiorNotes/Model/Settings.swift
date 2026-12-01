@@ -83,6 +83,7 @@ struct ToolState: Codable, Equatable {
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -95,6 +96,29 @@ struct ToolState: Codable, Equatable {
     var lockFree: [String: Bool] = [:]    // per shape type: off the grid
     var lockRatio: [String: Bool] = [:]   // per shape type: keep proportions
     var lastSize = "letter"               // page size for new notebooks
+    var graph = GraphPrefs()              // how new graphs start: whatever was last chosen
+    var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
+    func dotsOn(_ k: String) -> Bool { dots[k] ?? true }
+}
+
+/// Graph choices carried over to the next graph.
+struct GraphPrefs: Codable, Equatable {
+    var labels: Bool? = nil, arrows: Bool? = nil, angles: Bool? = nil, pia: Bool? = nil, pix: Bool? = nil, rings: Bool? = nil
+    var xstep: Double? = nil, ystep: Double? = nil, tstep: Double? = nil
+    func apply(_ g: inout ShapeGeo, polar: Bool) {
+        if let v = labels { g.labels = v }
+        if !polar, let v = arrows { g.arrows = v }
+        if let v = angles { g.angles = v }
+        if let v = pia { g.pia = v }
+        if !polar, let v = pix { g.pix = v }
+        if let v = rings { g.rings = v }
+        if !polar { if let v = xstep { g.xstep = v }; if let v = ystep { g.ystep = v } }
+        if polar, let v = tstep { g.tstep = v }
+    }
+    mutating func learn(_ g: ShapeGeo) {
+        labels = g.labels; angles = g.angles; pia = g.pia; rings = g.rings
+        if g.polar == true { tstep = g.tstep } else { arrows = g.arrows; pix = g.pix; xstep = g.xstep; ystep = g.ystep }
+    }
 }
 
 @MainActor
