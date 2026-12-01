@@ -107,6 +107,9 @@ struct SettingsDialog: View {
                 Toggle("Keep screen on", isOn: $set.t.awake)
                 Toggle("Haptics", isOn: $set.t.haptics)
             }
+            Section {
+                Toggle("Battery monitor", isOn: $set.t.energy)
+            } footer: { Text("Shows battery drain and the app's processor use in the corner. Tap it for details.") }
         case "writing":
             Section("Apple Pencil") {
                 Toggle("Pressure", isOn: $set.t.pressure)

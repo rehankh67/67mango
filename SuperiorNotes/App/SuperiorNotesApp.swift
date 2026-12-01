@@ -131,6 +131,10 @@ struct RootView: View {
                     .environmentObject(set).environmentObject(ui).environmentObject(lib)
                     .environment(\.pal, pal)
             }
+            if set.t.energy {
+                VStack { Spacer(); HStack { EnergyHUD(); Spacer() } }
+                    .padding(.leading, 16).padding(.bottom, 20)
+            }
             if let t = ui.toast {
                 VStack {
                     Spacer()
@@ -150,6 +154,8 @@ struct RootView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: ui.toast)
+        .onAppear { Energy.shared.set(set.t.energy) }
+        .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
         .foregroundStyle(pal.ink)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
         .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {

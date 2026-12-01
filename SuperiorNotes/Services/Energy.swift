@@ -1,0 +1,176 @@
+import SwiftUI
+import UIKit
+import Darwin
+
+/// Battery monitor: what the iPad's battery is doing, how much processor time the app uses, and where that time goes.
+/// Costs nothing while off (one bool check per measured section). While on, it samples every 5 seconds.
+final class Energy: ObservableObject {
+    static let shared = Energy()
+    static var on = false
+
+    // MARK: timing sections (any thread)
+    private let lock = NSLock()
+    private var cpu: [String: Double] = [:]          // seconds of processor time per section this session
+    private var calls: [String: Int] = [:]
+    @inline(__always) static func threadCPU() -> Double {
+        var ts = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)
+        return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
+    }
+    /// Start timing a section: `let t = Energy.begin(); defer { Energy.end("Saving", t) }`
+    @inline(__always) static func begin() -> Double { on ? threadCPU() : -1 }
+    @inline(__always) static func end(_ k: String, _ t0: Double) {
+        guard t0 >= 0 else { return }
+        let d = threadCPU() - t0
+        shared.lock.lock(); shared.cpu[k, default: 0] += d; shared.calls[k, default: 0] += 1; shared.lock.unlock()
+    }
+    static func processCPU() -> Double {
+        var u = rusage(); getrusage(RUSAGE_SELF, &u)
+        func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1e6 }
+        return s(u.ru_utime) + s(u.ru_stime)
+    }
+
+    // MARK: samples
+    struct Sample { let t: Date; let level: Float; let cpu: Double; let charging: Bool; let bright: CGFloat }
+    @Published private(set) var samples: [Sample] = []
+    @Published private(set) var sections: [(String, Double, Int)] = []
+    @Published private(set) var cpuNow: Double = 0       // % of one core, last 5 s
+    private var timer: Timer?
+    private(set) var started = Date()
+    private var cpu0 = 0.0
+
+    @MainActor func set(_ enabled: Bool) {
+        guard enabled != Self.on else { return }
+        Self.on = enabled
+        UIDevice.current.isBatteryMonitoringEnabled = enabled
+        timer?.invalidate(); timer = nil
+        if enabled {
+            reset()
+            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.sample() }
+            t.tolerance = 1
+            RunLoop.main.add(t, forMode: .common); timer = t
+        }
+    }
+    @MainActor func reset() {
+        lock.lock(); cpu = [:]; calls = [:]; lock.unlock()
+        samples = []; sections = []; cpuNow = 0
+        started = Date(); cpu0 = Self.processCPU()
+        sample()
+    }
+    @MainActor private func sample() {
+        let d = UIDevice.current
+        let s = Sample(t: Date(), level: d.batteryLevel, cpu: Self.processCPU(),
+                       charging: d.batteryState == .charging || d.batteryState == .full, bright: UIScreen.main.brightness)
+        if let last = samples.last { cpuNow = max(0, (s.cpu - last.cpu) / max(0.5, s.t.timeIntervalSince(last.t)) * 100) }
+        samples.append(s)
+        if samples.count > 2000 { samples.removeFirst(samples.count - 2000) }
+        lock.lock(); let c = cpu, n = calls; lock.unlock()
+        let measured = c.values.reduce(0, +), total = s.cpu - cpu0
+        var l = c.map { ($0.key, $0.value, n[$0.key] ?? 0) }
+        l.append(("Everything else", max(0, total - measured), 0))
+        sections = l.sorted { $0.1 > $1.1 }
+        appendLog(s)
+    }
+
+    // MARK: derived numbers
+    var session: TimeInterval { Date().timeIntervalSince(started) }
+    var appCPU: Double { guard let f = samples.first, let l = samples.last, l.t > f.t else { return 0 }; return (l.cpu - f.cpu) / l.t.timeIntervalSince(f.t) * 100 }
+    /// Battery % per hour since the last time it was plugged in or the monitor was reset (needs a few minutes and a 1% drop).
+    var drainPerHour: Double? {
+        let run = samples.reversed().prefix { !$0.charging && $0.level >= 0 }
+        guard let newest = run.first, let oldest = run.last else { return nil }
+        let dt = newest.t.timeIntervalSince(oldest.t), dl = Double(oldest.level - newest.level) * 100
+        guard dt > 300, dl >= 1 else { return nil }
+        return dl / (dt / 3600)
+    }
+    var level: Float { samples.last?.level ?? UIDevice.current.batteryLevel }
+
+    // MARK: log (CSV in a hidden folder, shared from the panel)
+    let logURL: URL = {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(".Energy")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d.appendingPathComponent("battery-log.csv")
+    }()
+    private func appendLog(_ s: Sample) {
+        let f = ISO8601DateFormatter()
+        let line = "\(f.string(from: s.t)),\(Int((s.level * 100).rounded())),\(s.charging ? 1 : 0),\(String(format: "%.1f", cpuNow)),\(String(format: "%.2f", s.bright)),\(ProcessInfo.processInfo.thermalState.rawValue),\(ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0)\n"
+        if !FileManager.default.fileExists(atPath: logURL.path) {
+            try? "time,battery_pct,charging,app_cpu_pct,brightness,thermal,low_power\n".write(to: logURL, atomically: true, encoding: .utf8)
+        }
+        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+    }
+}
+
+/// The small readout in the corner. Tap for the full panel.
+struct EnergyHUD: View {
+    @ObservedObject var e = Energy.shared
+    @State private var open = false
+    var body: some View {
+        Button { open = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: e.samples.last?.charging == true ? "battery.100.bolt" : "battery.75")
+                Text("\(Int((e.level * 100).rounded()))%")
+                if let d = e.drainPerHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
+                Text("CPU \(String(format: "%.0f", e.cpuNow))%").foregroundStyle(.secondary)
+            }
+            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 12).frame(height: 32)
+            .glassEffect(.regular.interactive(), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $open) { EnergySheet().presentationSizing(.form) }
+    }
+}
+
+struct EnergySheet: View {
+    @ObservedObject var e = Energy.shared
+    @Environment(\.dismiss) var dismiss
+    func dur(_ t: TimeInterval) -> String { t < 3600 ? "\(Int(t / 60)) min" : String(format: "%.1f h", t / 3600) }
+    var thermal: String { ["Normal", "Warm", "Hot", "Critical"][min(3, ProcessInfo.processInfo.thermalState.rawValue)] }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Battery") {
+                    LabeledContent("Level", value: "\(Int((e.level * 100).rounded()))%\(e.samples.last?.charging == true ? " (charging)" : "")")
+                    LabeledContent("Drain", value: e.drainPerHour.map { String(format: "%.1f%% per hour", $0) } ?? "Measuring…")
+                    if let d = e.drainPerHour, d > 0, e.samples.last?.charging != true {
+                        LabeledContent("Time left at this rate", value: dur(Double(e.level) * 100 / d * 3600))
+                    }
+                    LabeledContent("Screen brightness", value: "\(Int(((e.samples.last?.bright ?? UIScreen.main.brightness) * 100).rounded()))%")
+                    LabeledContent("Low Power Mode", value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "On" : "Off")
+                    LabeledContent("Temperature", value: thermal)
+                }
+                Section {
+                    LabeledContent("Right now", value: String(format: "%.1f%%", e.cpuNow))
+                    LabeledContent("Average", value: String(format: "%.1f%%", e.appCPU))
+                    LabeledContent("Measured for", value: dur(e.session))
+                } header: { Text("App processor use") } footer: { Text("Percent of one processor core. Idle should sit near 0%.") }
+                Section("Where the time goes") {
+                    let total = max(1e-6, e.sections.reduce(0) { $0 + $1.1 })
+                    ForEach(e.sections, id: \.0) { s in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(s.0)
+                                Spacer()
+                                Text(String(format: "%.2f s", s.1)).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            GeometryReader { g in
+                                Capsule().fill(Color.accentColor.opacity(0.25))
+                                    .overlay(alignment: .leading) { Capsule().fill(Color.accentColor).frame(width: g.size.width * s.1 / total) }
+                            }
+                            .frame(height: 5)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                Section {
+                    Button("Reset") { e.reset() }
+                    Button("Share Log") { Share.present([e.logURL]) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Battery").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}

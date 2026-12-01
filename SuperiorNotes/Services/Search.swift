@@ -31,9 +31,11 @@ enum OCR {
         let nb = NotebookFile.load(u)
         var idx = load(u)
         for p in nb.pages where !p.strokes.isEmpty && idx[p.id]?.sig != sig(p) {
+            let et = Energy.begin()
             let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 1600, background: false)
-            guard let cg = img.cgImage else { continue }
+            guard let cg = img.cgImage else { Energy.end("Handwriting search index", et); continue }
             idx[p.id] = PageOCR(sig: sig(p), lines: recognize(cg, scale: 1600 / Ink.PW))
+            Energy.end("Handwriting search index", et)
         }
         let ids = Set(nb.pages.map(\.id))
         idx = idx.filter { ids.contains($0.key) }

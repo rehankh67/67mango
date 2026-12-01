@@ -9,6 +9,7 @@ enum NotebookFile {
     }
 
     static func save(_ nb: Notebook, at u: URL) {
+        let et = Energy.begin(); defer { Energy.end("Saving", et) }
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         if let d = try? JSONEncoder.sn.encode(nb) { try? d.write(to: u.appendingPathComponent("notebook.json"), options: .atomic) }
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
@@ -74,6 +75,7 @@ enum NotebookFile {
 
     /// Renders the first page into thumb.png for library cards.
     static func writeThumb(_ nb: Notebook, at u: URL) {
+        let et = Energy.begin(); defer { Energy.end("Thumbnails", et) }
         guard let p = nb.pages.first else { return }
         let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 360)
         try? img.pngData()?.write(to: thumbURL(u), options: .atomic)

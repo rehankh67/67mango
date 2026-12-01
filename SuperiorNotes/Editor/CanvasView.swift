@@ -31,6 +31,7 @@ final class PageTiles: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         lock.lock(); let s = _snap, v = _version; lock.unlock()
         defer { let f = onDrawn; DispatchQueue.main.async { f?(v) } }
         let k = bounds.width / Ink.PW
@@ -68,6 +69,7 @@ final class LiveLayer: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        let et = Energy.begin(); defer { Energy.end("Live ink", et) }
         let k = bounds.width / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = k * contentScaleFactor

@@ -67,6 +67,7 @@ enum Exporter {
 
     /// Keeps "Name.pdf" next to the notebook in Files so it's ready to upload anywhere.
     static func writeSibling(_ nb: Notebook, pkg: URL) {
+        let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
         let u = pkg.deletingPathExtension().appendingPathExtension("pdf")
         try? pdf(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: u, options: .atomic)
     }
