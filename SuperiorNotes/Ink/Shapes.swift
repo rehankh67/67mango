@@ -4,7 +4,7 @@ import UIKit
 /// rectangle, sine wave, graph axes (an L) or polygon, snapped to the paper grid.
 enum Shapes {
     struct Grid { var gx: Double; var gy: Double; var ox: Double; var oy: Double }
-    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool }
+    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool; var graphs = true }
 
     static func grid(_ paper: String) -> Grid? { Paper.grid(paper).map { Grid(gx: $0.gx, gy: $0.gy, ox: $0.ox, oy: $0.oy) } }
 
@@ -331,6 +331,13 @@ enum Shapes {
                 let a1 = atan2(p0.1 - p1.1, p0.0 - p1.0), a2 = atan2(p2.1 - p1.1, p2.0 - p1.0)
                 var ang = abs(a1 - a2) * 180 / .pi; if ang > 180 { ang = 360 - ang }
                 func axl(_ p: (Double, Double), _ q: (Double, Double)) -> Bool { let t = abs(atan2(q.1 - p.1, q.0 - p.0) * 180 / .pi).truncatingRemainder(dividingBy: 90); return t < 14 || t > 76 }
+                if ang > 72 && ang < 108 && axl(p0, p1) && axl(p1, p2) && !ctx.graphs {
+                    // graphs turned off: just two straight lines meeting square
+                    let vert = abs(p0.0 - p1.0) < abs(p0.1 - p1.1) ? p0 : p2, hor = (vert == p0) ? p2 : p0, pg = ctx.paperGrid
+                    let o = snapG(p1.0, p1.1, pg), xe = snapG(hor.0, o.1, pg).0, ye = snapG(o.0, vert.1, pg).1
+                    var g = ShapeGeo(); g.v = [[o.0, ye], [o.0, o.1], [xe, o.1]]; g.closed = false
+                    return ("poly", g)
+                }
                 if ang > 72 && ang < 108 && axl(p0, p1) && axl(p1, p2) {
                     let vert = abs(p0.0 - p1.0) < abs(p0.1 - p1.1) ? p0 : p2, hor = (vert == p0) ? p2 : p0, pg = ctx.paperGrid
                     let o = snapG(p1.0, p1.1, pg), xe = snapG(hor.0, o.1, pg).0, ye = snapG(o.0, vert.1, pg).1

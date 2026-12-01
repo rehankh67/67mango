@@ -35,7 +35,7 @@ struct ModalHost: View {
         }
     }
     var isSettings: Bool {
-        switch kind { case .settings, .newNotebook, .folder, .toolbar: return true; default: return false }
+        switch kind { case .settings, .newNotebook, .folder, .toolbar, .trash: return true; default: return false }
     }
 
     @ViewBuilder var content: some View {
@@ -44,8 +44,11 @@ struct ModalHost: View {
         case .folder(let t, let p, let e): FolderDialog(type: t, parent: p, edit: e)
         case .link(let p): LinkDialog(parent: p)
         case .rename(let id): RenameDialog(id: id)
-        case .move(let id): MoveDialog(id: id)
-        case .delete(let id): DeleteDialog(id: id)
+        case .move(let id): MoveDialog(ids: [id])
+        case .delete(let id): DeleteDialog(ids: [id])
+        case .moveMany(let l): MoveDialog(ids: l)
+        case .deleteMany(let l): DeleteDialog(ids: l)
+        case .trash: TrashSheet()
         case .settings: SettingsDialog()
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
@@ -367,6 +370,7 @@ struct FolderDialog: View {
                 if color.isEmpty { color = it.parent.flatMap { lib.items[$0]?.color } ?? "blue" }
             } else {
                 name = ""
+                if type == .group { picked = ui.groupPick; ui.groupPick = [] }
                 color = type == .group ? (parent.flatMap { lib.items[$0]?.color } ?? "blue") : "blue"
                 paper = lib.folderPaper(parent) ?? set.t.lastPaper
             }
@@ -395,6 +399,7 @@ struct FolderDialog: View {
             if type == .group {
                 if picked.isEmpty { lib.newNotebook("My work", in: id, paper: nil) }
                 else { for p in candidates.map(\.id) where picked.contains(p) { lib.move(p, to: id) } }
+                ui.picked = []; ui.picking = false
                 lib.openGroup(id)
             }
         }
@@ -455,32 +460,37 @@ struct RenameDialog: View {
 }
 
 struct MoveDialog: View {
-    let id: String
+    let ids: [String]
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     var body: some View {
-        let it = lib.items[id]
-        let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && $0.id != id && !$0.id.hasPrefix(id + "/") }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        let first = lib.items[ids.first ?? ""]
+        let inside: (String) -> Bool = { t in ids.contains { t == $0 || t.hasPrefix($0 + "/") } }
+        let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        let here = ids.count == 1 ? first?.parent : nil
         VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: "Move \(it?.name ?? "")")
+            DialogTitle(s: ids.count == 1 ? "Move \(first?.name ?? "")" : "Move \(ids.count) items")
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(targets.indices, id: \.self) { i in
                         let t = targets[i]
                         let depth = t.map { $0.id.split(separator: "/").count } ?? 0
-                        Button { lib.move(id, to: t?.id); ui.modal = nil } label: {
+                        Button {
+                            for id in ids { lib.move(id, to: t?.id) }
+                            ui.picked = []; ui.picking = false; ui.modal = nil
+                        } label: {
                             HStack(spacing: 12) {
                                 Ic(name: t?.type == .group ? "group" : t == nil ? "library" : "folder", size: 18).foregroundStyle(Color(hex: t?.type == .group ? lib.groupColor(t) : Folder.hex(t?.color)))
-                                Text(t?.name ?? "Library").font(.system(size: 15))
+                                Text(t?.name ?? "Library").font(.system(size: 15)).foregroundStyle(Color.primary)
                                 Spacer()
                             }
                             .padding(.leading, CGFloat(depth) * 18 + 12).frame(minHeight: 44)
-                            .background(pal.field.opacity(it?.parent == t?.id ? 1 : 0), in: RoundedRectangle(cornerRadius: 12))
+                            .background(pal.field.opacity(here == t?.id && ids.count == 1 ? 1 : 0), in: RoundedRectangle(cornerRadius: 12))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(it?.parent == t?.id)
+                        .disabled(ids.count == 1 && here == t?.id)
                     }
                 }
             }
@@ -491,17 +501,66 @@ struct MoveDialog: View {
 }
 
 struct DeleteDialog: View {
-    let id: String
+    let ids: [String]
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     var body: some View {
-        let it = lib.items[id]
-        let n = lib.items.keys.filter { $0.hasPrefix(id + "/") }.count
-        VStack(alignment: .leading, spacing: 0) {
-            DialogTitle(s: "Delete “\(it?.name ?? "")”?")
-            if n > 0 { Text("Includes \(plural(n, "item")).").foregroundStyle(pal.mut) }
-            DialogActions(ok: "Delete", danger: true) { lib.delete(id); ui.modal = nil }
+        let it = lib.items[ids.first ?? ""]
+        let n = lib.items.keys.filter { k in ids.contains { k.hasPrefix($0 + "/") } }.count
+        VStack(alignment: .leading, spacing: 6) {
+            DialogTitle(s: ids.count == 1 ? "Delete “\(it?.name ?? "")”?" : "Delete \(ids.count) items?")
+            if n > 0 { Text("Includes \(plural(n, "item")) inside.").foregroundStyle(pal.mut) }
+            Text("You can bring it back from Recently Deleted for 30 days.").foregroundStyle(pal.mut)
+            DialogActions(ok: "Delete", danger: true) {
+                for id in ids { lib.trash(id) }
+                ui.picked = []; ui.picking = false; ui.modal = nil
+            }
+        }
+    }
+}
+
+/// Recently Deleted: bring things back, or delete them for good.
+struct TrashSheet: View {
+    @EnvironmentObject var lib: Library
+    @EnvironmentObject var ui: UIState
+    @State private var tick = 0
+    @State private var confirmAll = false
+    var body: some View {
+        let l = lib.trashed()
+        NavigationStack {
+            List {
+                if l.isEmpty {
+                    ContentUnavailableView("Nothing here", systemImage: "trash", description: Text("Deleted items stay here for 30 days."))
+                }
+                ForEach(l) { t in
+                    HStack(spacing: 12) {
+                        Ic(name: t.kind, size: 20).frame(width: 30).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.name).font(.body.weight(.semibold))
+                            Text("\(t.parent.flatMap { lib.items[$0]?.name } ?? "Library") · deleted \(t.deleted.formatted(.relative(presentation: .named)))")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button("Delete", role: .destructive) { lib.purge(t); tick += 1 }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button("Restore") { lib.restore(t); tick += 1 }.tint(.accentColor)
+                    }
+                }
+            }
+            .id(tick)
+            .navigationTitle("Recently Deleted").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Delete All", role: .destructive) { confirmAll = true }.disabled(l.isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) }
+            }
+            .confirmationDialog("Delete everything here for good?", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("Delete All", role: .destructive) { lib.emptyTrash(); tick += 1 }
+            }
         }
     }
 }

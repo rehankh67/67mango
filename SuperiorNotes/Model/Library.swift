@@ -229,9 +229,10 @@ final class Library: ObservableObject {
     func delete(_ id: String) {
         guard let it = items[id] else { return }
         retire(id)
-        try? fm.removeItem(at: it.url)
+        if fm.fileExists(atPath: it.url.path) { try? fm.removeItem(at: it.url) }
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
-        if it.url.pathExtension == "snote" { try? fm.removeItem(at: side) }
+        if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.removeItem(at: side) }
+        Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
         tabs.removeAll { $0 == id || $0.hasPrefix(id + "/") }
         // don't stay inside something that no longer exists
         func inside(_ x: String?) -> Bool { guard let x else { return false }; return x == id || x.hasPrefix(id + "/") }
@@ -258,7 +259,74 @@ final class Library: ObservableObject {
         if let f = lastFolder, f == old || f.hasPrefix(old + "/") { lastFolder = new + f.dropFirst(old.count) }
         if let f = split, f == old || f.hasPrefix(old + "/") { split = new + f.dropFirst(old.count) }
         collapsed = Set(collapsed.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 })
+        let st = Settings.shared.t.starred
+        let ns = st.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + String($0.dropFirst(old.count)) : $0 }
+        if ns != st { Settings.shared.t.starred = ns }
     }
+
+    // MARK: stars
+    func isStarred(_ id: String) -> Bool { Settings.shared.t.starred.contains(id) }
+    func toggleStar(_ id: String) {
+        var s = Settings.shared.t.starred
+        if let i = s.firstIndex(of: id) { s.remove(at: i) } else { s.append(id) }
+        Settings.shared.t.starred = s; rev += 1
+    }
+    var starredItems: [Item] { Settings.shared.t.starred.compactMap { items[$0] } }
+
+    // MARK: recently deleted (a hidden folder; things can come back)
+    struct Trashed: Identifiable, Codable, Hashable {
+        var id: String               // file name inside .Trash
+        var name: String
+        var parent: String?          // where it came from
+        var deleted: Date
+        var kind: String             // folder | group | notebook | pdf | link
+    }
+    var trashDir: URL { root.appendingPathComponent(".Trash", isDirectory: true) }
+    private var trashIndexURL: URL { trashDir.appendingPathComponent("index.json") }
+    func trashed() -> [Trashed] {
+        let l = (try? Data(contentsOf: trashIndexURL)).flatMap { try? JSONDecoder.sn.decode([Trashed].self, from: $0) } ?? []
+        return l.filter { fm.fileExists(atPath: trashDir.appendingPathComponent($0.id).path) }.sorted { $0.deleted > $1.deleted }
+    }
+    private func saveTrash(_ l: [Trashed]) {
+        try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        if let d = try? JSONEncoder.sn.encode(l) { try? d.write(to: trashIndexURL) }
+    }
+    /// Moves to Recently Deleted (kept 30 days).
+    func trash(_ id: String) {
+        guard let it = items[id] else { return }
+        try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        let fname = UID.make() + "-" + it.url.lastPathComponent
+        let dest = trashDir.appendingPathComponent(fname)
+        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
+        release(id); retire(id)       // open editors save first, then stop writing
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }
+        if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        var l = trashed()
+        l.append(Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue))
+        saveTrash(l)
+        Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
+        delete(id)   // drops tabs / views pointing at it (the file is already gone) and rescans
+    }
+    func restore(_ t: Trashed) {
+        let src = trashDir.appendingPathComponent(t.id)
+        let parentURL = t.parent.flatMap { items[$0]?.url } ?? root
+        let ext = src.pathExtension.isEmpty ? nil : src.pathExtension
+        let base = ext == nil ? t.name : t.name
+        let dest = unique(base, ext: ext, in: parentURL)
+        guard (try? fm.moveItem(at: src, to: dest)) != nil else { return }
+        let side = src.deletingPathExtension().appendingPathExtension("pdf")
+        if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        saveTrash(trashed().filter { $0.id != t.id }); scan()
+    }
+    func purge(_ t: Trashed) {
+        let src = trashDir.appendingPathComponent(t.id)
+        try? fm.removeItem(at: src)
+        if src.pathExtension == "snote" { try? fm.removeItem(at: src.deletingPathExtension().appendingPathExtension("pdf")) }
+        saveTrash(trashed().filter { $0.id != t.id }); rev += 1
+    }
+    func emptyTrash() { for t in trashed() { purge(t) } }
+    /// Things deleted more than 30 days ago go for good.
+    func cleanTrash() { for t in trashed() where t.deleted < Date().addingTimeInterval(-30 * 86400) { purge(t) } }
 
     // MARK: navigation + tabs (same rules as the prototype)
     func go(_ v: ViewState) {

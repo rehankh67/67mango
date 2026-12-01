@@ -123,6 +123,7 @@ struct SettingsDialog: View {
                 Picker("Hold time", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
                 Toggle("Snap to grid", isOn: $set.t.gridsnap)
                 Toggle("More shapes", isOn: $set.t.xshapes)
+                Toggle("Graphs from L shapes", isOn: $set.t.graphs)
             }
             Section {
                 Toggle("Shapes", isOn: dots("shape"))

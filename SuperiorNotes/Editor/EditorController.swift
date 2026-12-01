@@ -482,7 +482,7 @@ final class EditorController: ObservableObject {
         let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         let pg = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
         let on = t.gridsnap && !free
-        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: ax, free: free)
+        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: ax, free: free, graphs: t.graphs)
     }
     func axesAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
         nb.pages[i].strokes.last { s in

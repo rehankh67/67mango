@@ -17,8 +17,10 @@ struct LibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(width: geo.size.width)
-                    if !lib.tabs.isEmpty { openRow }
+                    if !lib.tabs.isEmpty && !ui.picking { openRow }
+                    if folder == nil && lib.query.isEmpty && !lib.starredItems.isEmpty { starredRow }
                     grid
+                    if folder == nil && lib.query.isEmpty && !ui.picking { trashLink }
                     if !lib.query.trimmingCharacters(in: .whitespaces).isEmpty { hitList.padding(.top, 28) }
                 }
                 .padding(.top, 26)
@@ -28,7 +30,13 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+            .animation(.snappy(duration: 0.22), value: ui.picking)
         }
+        .onAppear { lib.cleanTrash() }
+        .onChange(of: folder) { ui.picking = false; ui.picked = [] }
+        // renaming something that isn't on screen here (e.g. from Starred): use the dialog
+        .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.modal = .rename(r) } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { for u in urls { _ = lib.importPDF(u, in: folder) } }
         }
@@ -94,6 +102,11 @@ struct LibraryView: View {
                 Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Settings")
             }
             .buttonStyle(.plain)
+            Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
+                Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : pal.ink)
+                    .padding(.horizontal, 14).frame(height: 40).glassRect(12, interactive: true)
+            }
+            .buttonStyle(.plain)
             } }
             // straight into a fresh notebook with your usual paper and size
             Button { quickWrite() } label: {
@@ -129,6 +142,89 @@ struct LibraryView: View {
                 if let img, let u = Capture.pdf([img], name: "Photo \(Capture.stamp())"), let id = lib.importPDF(u, in: folder) { lib.openDoc(id) }
             }.ignoresSafeArea()
         }
+    }
+
+    // MARK: starred, recently deleted, selection
+    var starredRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Starred", systemImage: "star.fill").font(.system(size: 13, weight: .bold)).kerning(0.5).foregroundStyle(.yellow)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(lib.starredItems) { it in
+                        Button { lib.openAny(it.id) } label: {
+                            HStack(spacing: 10) {
+                                Ic(name: it.type == .folder ? "folder" : it.type.rawValue, size: 18)
+                                    .foregroundStyle(it.type == .folder ? Color(hex: Folder.hex(it.color)) : it.type == .group ? Color(hex: lib.groupColor(it)) : pal.ink)
+                                Text(it.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).foregroundStyle(pal.ink)
+                            }
+                            .padding(.horizontal, 14).frame(height: 44)
+                            .glassRect(14, interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { ItemMenu(item: it) }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.bottom, 22)
+    }
+
+    @ViewBuilder var trashLink: some View {
+        let n = lib.trashed().count
+        if n > 0 {
+            Button { ui.modal = .trash } label: {
+                Label("Recently Deleted · \(n)", systemImage: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(pal.mut)
+                    .padding(.horizontal, 14).frame(height: 40).glassRect(12, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        }
+    }
+
+    /// Actions for the picked items.
+    var pickBar: some View {
+        let ids = Array(ui.picked)
+        let all = list.map(\.id)
+        let allStarred = !ids.isEmpty && ids.allSatisfy { lib.isStarred($0) }
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button(ui.picked.count == all.count && !all.isEmpty ? "None" : "All") {
+                    ui.picked = ui.picked.count == all.count ? [] : Set(all)
+                }
+                .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 48)
+                .buttonStyle(.plain).foregroundStyle(Color.primary)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                HStack(spacing: 0) {
+                    Text(ids.isEmpty ? "Pick items" : "\(ids.count) picked").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).foregroundStyle(Color.primary)
+                    act(allStarred ? "star.slash" : "star", allStarred ? "Unstar" : "Star") {
+                        for id in ids where lib.isStarred(id) == allStarred { lib.toggleStar(id) }
+                    }
+                    act("folder", "Move") { ui.modal = .moveMany(ids) }
+                    act("rectangle.stack.badge.plus", "Group") {
+                        ui.groupPick = Set(ids.filter { lib.items[$0]?.type != .folder && lib.items[$0]?.type != .group })
+                        ui.modal = .folder(type: .group, parent: folder, edit: nil)
+                    }
+                    act("plus.square.on.square", "Duplicate") { for id in ids { lib.duplicate(id) }; ui.picked = [] }
+                    act("trash", "Delete", red: true) { ui.modal = .deleteMany(ids) }
+                }
+                .padding(.horizontal, 6)
+                .glassEffect(.regular, in: Capsule())
+                .disabled(ids.isEmpty)
+            }
+        }
+    }
+    func act(_ sf: String, _ l: String, red: Bool = false, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) {
+            VStack(spacing: 2) {
+                Image(systemName: sf).font(.system(size: 17, weight: .semibold))
+                Text(l).font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(red ? Color.red : Color.primary)
+            .frame(width: 64, height: 52).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     func quickWrite() {
@@ -207,18 +303,56 @@ struct Card: View {
         }
     }
 
+    @State private var draft = ""
+    @FocusState private var typing: Bool
+    var picked: Bool { ui.picked.contains(item.id) }
+
     var body: some View {
         VStack(spacing: 0) {
-            Button { lib.openAny(item.id) } label: {
+            Button {
+                if ui.picking { if picked { ui.picked.remove(item.id) } else { ui.picked.insert(item.id) } }
+                else { lib.openAny(item.id) }
+            } label: {
                 VStack(spacing: 0) {
                     thumb.scaleEffect(1.25, anchor: .bottom).frame(height: 188, alignment: .bottom).frame(maxWidth: .infinity)
-                    Text(item.name).font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10).foregroundStyle(pal.ink)
+                        .overlay(alignment: .topTrailing) {
+                            if lib.isStarred(item.id) && !ui.picking {
+                                Image(systemName: "star.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.yellow)
+                                    .padding(6).background(.ultraThinMaterial, in: Circle()).padding(8)
+                            }
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            if ui.picking {
+                                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 26, weight: .semibold))
+                                    .foregroundStyle(picked ? Color.white : Color.white.opacity(0.85), picked ? Color.accentColor : Color.black.opacity(0.35))
+                                    .symbolRenderingMode(.palette)
+                                    .padding(10)
+                            }
+                        }
+                        .opacity(ui.picking && !picked ? 0.75 : 1)
+                    if ui.renaming != item.id {
+                        Text(item.name).font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10).foregroundStyle(pal.ink)
+                    } else { Color.clear.frame(height: 30).padding(.top, 10) }
                 }
                 .padding(.vertical, 6).padding(.horizontal, 4)
                 .contentShape(RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(HitStyle())
-            .contextMenu { ItemMenu(item: item) }
+            .overlay(alignment: .bottom) {
+                // rename right on the tile
+                if ui.renaming == item.id {
+                    TextField("Name", text: $draft).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
+                        .focused($typing).submitLabel(.done)
+                        .padding(.horizontal, 10).frame(height: 34)
+                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.bottom, 4)
+                        .onAppear { draft = item.name; typing = true }
+                        .onSubmit(commitRename)
+                        .onChange(of: typing) { _, f in if !f { commitRename() } }
+                }
+            }
+            .contextMenu { if !ui.picking { ItemMenu(item: item) } }
             .draggable(item.id)
             .dropDestination(for: String.self) { ids, _ in
                 guard item.type == .folder || item.type == .group else { return false }
@@ -233,6 +367,13 @@ struct Card: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    func commitRename() {
+        guard ui.renaming == item.id else { return }
+        let n = draft.trimmingCharacters(in: .whitespaces)
+        ui.renaming = nil
+        if !n.isEmpty && n != item.name { _ = lib.rename(item.id, to: n) }
     }
 
     @ViewBuilder var thumb: some View {
@@ -278,7 +419,9 @@ struct ItemMenu: View {
     @EnvironmentObject var ui: UIState
     var body: some View {
         Button("Open", systemImage: "arrow.up.forward.app") { lib.openAny(item.id) }
-        Button("Rename", systemImage: Icon.sf("rename")) { ui.modal = .rename(item.id) }
+        Button(lib.isStarred(item.id) ? "Unstar" : "Star", systemImage: lib.isStarred(item.id) ? "star.slash" : "star") { lib.toggleStar(item.id) }
+        Button("Rename", systemImage: Icon.sf("rename")) { ui.renaming = item.id }
+        Button("Select", systemImage: "checkmark.circle") { ui.picking = true; ui.picked = [item.id] }
         if item.type == .folder || item.type == .group {
             Button("Customize…", systemImage: Icon.sf("palette")) { ui.modal = .folder(type: item.type, parent: item.parent, edit: item.id) }
             Button("Export as .zip", systemImage: "doc.zipper") { ZipExport.share(root: item.id) }
