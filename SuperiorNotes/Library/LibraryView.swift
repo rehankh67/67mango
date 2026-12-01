@@ -18,9 +18,7 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header(width: geo.size.width)
                     if !lib.tabs.isEmpty && !ui.picking { openRow }
-                    if folder == nil && lib.query.isEmpty && !lib.starredItems.isEmpty { starredRow }
                     grid
-                    if folder == nil && lib.query.isEmpty && !ui.picking { trashLink }
                     if !lib.query.trimmingCharacters(in: .whitespaces).isEmpty { hitList.padding(.top, 28) }
                 }
                 .padding(.top, 26)
@@ -98,13 +96,19 @@ struct LibraryView: View {
             .glassRect(12)
             Menu {
                 Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
+                Toggle(isOn: $set.t.starOnly) { Label("Starred only", systemImage: "star") }
             } label: {
-                HStack(spacing: 6) { Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
+                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
                     .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12, interactive: true)
             }
             .buttonStyle(.plain)
             Button { ui.modal = .settings } label: {
                 Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Settings")
+            }
+            .buttonStyle(.plain)
+            Button { lib.showInFiles(folder) } label: {
+                Image(systemName: "folder").font(.system(size: 18, weight: .medium)).foregroundStyle(pal.ink)
+                    .frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Show in Files")
             }
             .buttonStyle(.plain)
             Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
@@ -257,7 +261,10 @@ struct LibraryView: View {
     var list: [Item] {
         let q = lib.query.trimmingCharacters(in: .whitespaces).lowercased()
         let base = q.isEmpty ? lib.kids(folder) : lib.items.values.filter { $0.name.lowercased().contains(q) }
-        return lib.sorted(Array(base), by: set.t.sort)
+        var l = lib.sorted(Array(base), by: set.t.sort)
+        if set.t.starOnly { l = l.filter { lib.isStarred($0.id) } }
+        // starred things first, otherwise in the chosen order
+        return l.filter { lib.isStarred($0.id) } + l.filter { !lib.isStarred($0.id) }
     }
 
     @ViewBuilder var grid: some View {
@@ -329,27 +336,18 @@ struct Card: View {
             } label: {
                 VStack(spacing: 0) {
                     thumb.scaleEffect(1.25, anchor: .bottom).frame(height: 188, alignment: .bottom).frame(maxWidth: .infinity)
-                        .overlay(alignment: .topTrailing) {
-                            if lib.isStarred(item.id) && !ui.picking {
-                                Image(systemName: "star.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(.yellow)
-                                    .padding(6).background(.ultraThinMaterial, in: Circle()).padding(8)
-                            }
-                        }
-                        .overlay(alignment: .bottomTrailing) {
-                            if ui.picking {
-                                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 26, weight: .semibold))
-                                    .foregroundStyle(picked ? Color.white : Color.white.opacity(0.85), picked ? Color.accentColor : Color.black.opacity(0.35))
-                                    .symbolRenderingMode(.palette)
-                                    .padding(10)
-                            }
-                        }
-                        .opacity(ui.picking && !picked ? 0.75 : 1)
+                        .opacity(ui.picking && !picked ? 0.55 : 1)
                     if ui.renaming != item.id {
-                        Text(item.name).font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10).foregroundStyle(pal.ink)
+                        // a small star before the name for starred things (takes no extra room)
+                        ((lib.isStarred(item.id) ? Text(Image(systemName: "star.fill")).foregroundColor(.yellow) + Text(" ") : Text(""))
+                         + Text(item.name).foregroundColor(pal.ink))
+                            .font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10)
                     } else { Color.clear.frame(height: 30).padding(.top, 10) }
                 }
                 .padding(.vertical, 6).padding(.horizontal, 4)
+                // picked: a soft highlight behind the whole tile (no dots)
+                .background(ui.picking && picked ? AnyShapeStyle(Color.accentColor.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(ui.picking && picked ? Color.accentColor : .clear, lineWidth: 2))
                 .contentShape(RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(HitStyle())
@@ -460,6 +458,7 @@ struct ItemMenu: View {
         if item.type == .notebook {
             Button("Name with Claude", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }
         }
+        Button("Show in Files", systemImage: "folder") { lib.showInFiles(item.id) }
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }
         Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }
         Divider()

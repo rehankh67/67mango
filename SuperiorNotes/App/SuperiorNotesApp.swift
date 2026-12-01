@@ -138,7 +138,11 @@ struct RootView: View {
         .onOpenURL { url in
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
             // a PDF from another app: put it where you are, then ask where it should live
-            else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) { ui.modal = .place(id) }
+            else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) {
+                // the copy iOS put in Documents/Inbox isn't needed once imported
+                if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+                ui.modal = .place(id)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }
     }

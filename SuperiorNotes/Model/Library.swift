@@ -77,7 +77,8 @@ final class Library: ObservableObject {
     private func walk(_ dir: URL, parent: String?, into out: inout [String: Item]) {
         guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey], options: [.skipsHiddenFiles]) else { return }
         for u in urls {
-            if parent == nil && (u.lastPathComponent == "Crash Reports" || u.lastPathComponent == "stress.txt") { continue }
+            // iOS's own Inbox (files opened from other apps land there) and app folders aren't notes
+            if parent == nil && ["Crash Reports", "stress.txt", "Inbox"].contains(u.lastPathComponent) { continue }
             let rv = try? u.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .creationDateKey])
             let mod = rv?.contentModificationDate ?? Date.distantPast
             let cre = rv?.creationDate ?? mod
@@ -104,6 +105,13 @@ final class Library: ObservableObject {
     }
 
     // MARK: queries
+    /// Opens the Files app right at this folder (the app's own folder in On My iPad).
+    func showInFiles(_ id: String?) {
+        var u = id.flatMap { items[$0]?.url } ?? root
+        if let it = id.flatMap({ items[$0] }), it.isDoc { u = it.url.deletingLastPathComponent() }   // a notebook: show the folder it's in
+        let p = u.standardizedFileURL.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? u.path
+        if let link = URL(string: "shareddocuments://" + p) { UIApplication.shared.open(link) }
+    }
     /// The folder on screen now (or the last one visited, from inside a notebook).
     var currentFolder: String? { if case .library(let f) = view { return f }; return lastFolder }
     func kids(_ pid: String?) -> [Item] { items.values.filter { $0.parent == pid } }

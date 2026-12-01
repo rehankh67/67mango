@@ -151,6 +151,9 @@ struct SettingsDialog: View {
             Section("Library") {
                 Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
                 Toggle("PDF copy in Files", isOn: $set.t.keepPDF)
+                Button { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ui.modal = .trash } } label: {
+                    HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
+                }
             }
             Section("Search") {
                 Toggle("Handwriting search", isOn: $set.t.localOcr)
