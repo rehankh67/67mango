@@ -9,6 +9,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: What Xcode / SDKs this runner has
+        run: |
+          ls -d /Applications/Xcode* || true
+          for X in /Applications/Xcode_2*.app; do
+            echo "== $X"; "$X/Contents/Developer/usr/bin/xcodebuild" -showsdks 2>/dev/null | grep -i iphoneos || true
+            F=$(find "$X/Contents/Developer/Platforms/iPhoneOS.platform" -path "*FoundationModels.framework*" -name "*.swiftinterface" 2>/dev/null | head -1)
+            echo "FM interface: $F"; [ -n "$F" ] && grep -cE "Attachment|ImageAttachment" "$F" && grep -oE "(public )?(struct|class|enum) [A-Za-z]*(Attachment|Image)[A-Za-z]*" "$F" | sort -u | head
+          done
       - name: Apple Vision on the crops
         run: cd Tools/hwr-eval && swift vision.swift . | tee vision.txt
   mlkit:
