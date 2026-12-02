@@ -1,0 +1,28 @@
+name: Deploy the Claude connector (Cloudflare)
+on:
+  push:
+    branches: [main]
+    paths: ["cloud/**", ".github/workflows/cloud.yml"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Cloudflare token is set
+        id: tok
+        env: { T: "${{ secrets.CLOUDFLARE_API_TOKEN }}" }
+        run: if [ -n "$T" ]; then echo "ok=1" >> $GITHUB_OUTPUT; else echo "::warning::Add the CLOUDFLARE_API_TOKEN secret to deploy the connector"; fi
+      - uses: actions/setup-node@v4
+        if: steps.tok.outputs.ok == '1'
+        with: { node-version: 22 }
+      - name: Type check
+        if: steps.tok.outputs.ok == '1'
+        run: cd cloud && npm install --no-audit --no-fund --legacy-peer-deps && npx tsc
+      - name: Deploy
+        if: steps.tok.outputs.ok == '1'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: cd cloud && npx wrangler deploy | tee deploy.txt && grep -oE "https://[a-z0-9.-]+workers\.dev" deploy.txt | head -1

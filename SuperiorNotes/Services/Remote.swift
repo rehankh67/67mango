@@ -1,0 +1,103 @@
+import UIKit
+
+/// The Claude connector, iPad side: while the app is on screen it keeps a WebSocket open to the cloud relay
+/// (cloud/ — a Cloudflare Worker), receives Claude's tool calls, runs them here on the real notebooks, and answers.
+@MainActor final class Remote: NSObject, ObservableObject, URLSessionWebSocketDelegate {
+    static let shared = Remote()
+    @Published private(set) var state = "Off"          // Off · Connecting… · Connected · Can't reach the server
+    @Published private(set) var lastCall: String?
+    private var task: URLSessionWebSocketTask?
+    private var session: URLSession?
+    private var retry = 1.0
+    private var pinger: Timer?
+    private var wanted = false
+
+    var settings: ToolState { Settings.shared.t }
+    /// The secret that pairs this iPad with Claude. Made once, kept in settings.
+    var key: String {
+        if Settings.shared.t.remoteKey.isEmpty {
+            let chars = Array("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+            Settings.shared.t.remoteKey = String((0..<40).map { _ in chars.randomElement()! })
+        }
+        return Settings.shared.t.remoteKey
+    }
+    var base: String { settings.remoteURL.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+    var connectorURL: String { base.isEmpty ? "" : "\(base)/mcp/\(key)" }
+
+    func start() {
+        wanted = settings.remoteOn && !base.isEmpty
+        guard wanted, task == nil, let u = URL(string: base.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") + "/ipad/\(key)") else {
+            if !wanted { state = "Off" }
+            return
+        }
+        state = "Connecting…"
+        let s = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        session = s
+        let t = s.webSocketTask(with: u)
+        task = t
+        t.resume()
+        receive()
+        announce()
+        pinger?.invalidate()
+        pinger = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.task?.send(.string(#"{"type":"ping"}"#)) { _ in } }
+        }
+    }
+    func stop() {
+        wanted = false
+        pinger?.invalidate(); pinger = nil
+        task?.cancel(with: .goingAway, reason: nil); task = nil
+        session?.invalidateAndCancel(); session = nil
+        state = "Off"
+    }
+    func restart() { stop(); start() }
+
+    /// Tells the relay which tools exist (built-in + add-ons), so Claude sees them even while the iPad is away.
+    func announce() {
+        guard let t = task else { return }
+        let msg: [String: Any] = ["type": "hello", "tools": Tools.everything.map(\.schema)]
+        if let d = try? JSONSerialization.data(withJSONObject: msg), let s = String(data: d, encoding: .utf8) { t.send(.string(s)) { _ in } }
+    }
+
+    private func receive() {
+        task?.receive { [weak self] r in
+            Task { @MainActor in
+                guard let self else { return }
+                switch r {
+                case .failure: self.dropped()
+                case .success(let m):
+                    self.state = "Connected"; self.retry = 1
+                    if case .string(let s) = m { self.handle(s) }
+                    self.receive()
+                }
+            }
+        }
+    }
+    private func handle(_ s: String) {
+        guard let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let id = o["id"] as? String, let name = o["name"] as? String else { return }
+        let args = o["args"] as? [String: Any] ?? [:]
+        lastCall = name
+        let r = Tools.run(name, args)
+        let reply: [String: Any] = ["id": id, "result": ["content": r.content, "isError": r.isError]]
+        if let d = try? JSONSerialization.data(withJSONObject: reply), let t = String(data: d, encoding: .utf8) { task?.send(.string(t)) { _ in } }
+    }
+    private func dropped() {
+        task = nil
+        pinger?.invalidate(); pinger = nil
+        guard wanted else { state = "Off"; return }
+        state = "Can't reach the server"
+        let wait = retry
+        retry = min(30, retry * 2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.wanted, self.task == nil, UIApplication.shared.applicationState == .active else { return }
+            self.start()
+        }
+    }
+    nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        Task { @MainActor in self.state = "Connected"; self.retry = 1; self.announce() }
+    }
+    nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        Task { @MainActor in self.dropped() }
+    }
+}

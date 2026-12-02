@@ -76,7 +76,7 @@ struct SettingsDialog: View {
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
-                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("claude", "Claude", "sparkle")]
+                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("addons", "Add-ons", "puzzlepiece.extension"), ("claude", "Claude", "sparkle")]
 
     var body: some View {
         NavigationSplitView {
@@ -163,12 +163,15 @@ struct SettingsDialog: View {
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
         case "hw":
             HandwritingSettings()
+        case "addons":
+            AddonSettings()
         default:
             Section("Claude") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Picker("Model", selection: $set.t.claudeModel) { if Brain.status.ok { Text("Apple Intelligence (on this iPad)").tag("apple") }; Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
+                Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
                 Toggle("Name new notebooks", isOn: $set.t.autoName)
             }
+            ConnectorSettings()
         }
     }
 }
@@ -385,5 +388,62 @@ struct HandwritingSettings: View {
         .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
         .onChange(of: set.t.hwLang) { _, _ in google = HW.googleReady(); HW.prepare() }
         .onChange(of: set.t.localOcr) { _, _ in HW.prepare() }
+    }
+}
+
+/// Claude connector: Claude on your phone (or anywhere) can read and write your notebooks through a small cloud relay.
+struct ConnectorSettings: View {
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @ObservedObject var remote = Remote.shared
+    var body: some View {
+        Section {
+            Toggle("Connect to Claude", isOn: $set.t.remoteOn)
+            TextField("Server (https://…workers.dev)", text: $set.t.remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            HStack { Text("Status"); Spacer(); Text(remote.state).foregroundStyle(remote.state == "Connected" ? Color.green : .secondary) }
+            if let c = remote.lastCall { HStack { Text("Last request"); Spacer(); Text(c).foregroundStyle(.secondary) } }
+            if !remote.connectorURL.isEmpty {
+                Button("Copy connector URL", systemImage: "doc.on.doc") { UIPasteboard.general.string = remote.connectorURL; ui.say("Copied — add it in Claude as a custom connector") }
+                Button("New secret key", systemImage: "key", role: .destructive) { set.t.remoteKey = ""; _ = remote.key; remote.restart(); ui.say("New key — update the connector in Claude") }
+            }
+        } header: { Text("Claude connector") } footer: {
+            Text("Lets Claude read, search, organize and write on your notebooks with the same tools you use (pen, highlighter, text, shapes, eraser). In Claude: Settings → Connectors → Add custom connector, and paste the connector URL. The app must be open on the iPad while Claude works. The URL contains a secret key; don't share it.")
+        }
+        .onChange(of: set.t.remoteOn) { _, _ in remote.restart() }
+        .onChange(of: set.t.remoteURL) { _, _ in if set.t.remoteOn { remote.restart() } }
+    }
+}
+
+/// Add-ons: little programs (yours or Claude's) that use the same tools; they show up in the More menu.
+struct AddonSettings: View {
+    @ObservedObject var adds = Addons.shared
+    @State private var open: Addon?
+    var body: some View {
+        Section {
+            if adds.list.isEmpty { Text("No add-ons yet").foregroundStyle(.secondary) }
+            ForEach(adds.list) { a in
+                HStack(spacing: 12) {
+                    Image(systemName: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.name)
+                        if !a.about.isEmpty { Text(a.about).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { a.on }, set: { _ in adds.toggle(a.id) })).labelsHidden()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { open = a }
+                .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
+            }
+        } header: { Text("Add-ons") } footer: {
+            Text("Add-ons are small JavaScript programs that use the same tools Claude does. Ask Claude (with the connector on) to make one — for example “make an add-on button that boxes every heading on the page”. Buttons appear in the More menu in a notebook.")
+        }
+        .sheet(item: $open) { a in
+            NavigationStack {
+                ScrollView { Text(a.script).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+                    .navigationTitle(a.name).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = nil } } }
+            }
+        }
     }
 }

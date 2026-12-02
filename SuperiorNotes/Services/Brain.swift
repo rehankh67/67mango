@@ -41,7 +41,7 @@ import FoundationModels
 }
 
 struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil; var summary: String? = nil }
-struct AIHeading: Codable, Hashable { var level: Int; var title: String; var page: Int; var y: Double }
+struct AIHeading: Codable, Hashable { var level: Int; var title: String; var page: Int; var y: Double; var box: [Double]? = nil }
 struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil; var others: [String]? = nil
     var outline: [AIHeading]? = nil; var better: Bool? = nil; var offered: String? = nil }
 
@@ -110,10 +110,10 @@ enum Brain {
         }
         // contents (an index with levels), rebuilt as the notes grow
         if t.aiOutline, a.sig == sig, a.outline == nil || changed, all.count >= 60 {
-            var refs: [String: (Int, Double)] = [:], listing = ""
+            var refs: [String: (Int, [Double])] = [:], listing = ""
             for (pi, p) in nb.pages.enumerated() {
                 for (li, l) in (ocr[p.id]?.lines ?? []).enumerated() where listing.count < 3200 {
-                    let r = "p\(pi + 1).L\(li + 1)"; refs[r] = (pi, l.box[1]); listing += "\(r) \(l.text)\n"
+                    let r = "p\(pi + 1).L\(li + 1)"; refs[r] = (pi, l.box); listing += "\(r) \(l.text)\n"
                 }
             }
             if let c = await ask(Contents.self, "Make a table of contents (headings only, not every line) for these lines from handwritten notes, each with its reference:\n\(listing)") {
@@ -122,7 +122,7 @@ enum Brain {
                     guard let at = refs[h.line.trimmingCharacters(in: .whitespaces)] else { return nil }
                     let t = Brain.clean(h.title)
                     guard t.filter(\.isLetter).count >= 3, seen.insert("\(at.0)|\(t.lowercased())").inserted else { return nil }
-                    return AIHeading(level: max(1, min(3, h.level)), title: t, page: at.0, y: at.1)
+                    return AIHeading(level: max(1, min(3, h.level)), title: t, page: at.0, y: at.1[1], box: at.1)
                 }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
                 // a contents is a few headings per page, not the notes again
                 let perPage = Dictionary(grouping: hs, by: \.page)
@@ -155,28 +155,6 @@ enum Brain {
                 if !c.isEmpty { _ = lib.rename(it.id, to: c) }
             }
         }
-    }
-
-    /// Talk to the on-device model about your notes. On iPadOS 27 it also sees the page itself.
-    static func chat(_ q: String, history: [TutorMsg], page: String, notes: String, image: CGImage?) async throws -> String {
-        let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
-        let s = LanguageModelSession(instructions: """
-            You are a study helper inside a handwriting notes app, running on the student's iPad. Answer clearly and briefly. \
-            The notes were read from handwriting and may contain recognition mistakes; read past them. If you aren't sure, say so.
-            THIS PAGE:
-            \(page.prefix(1800))
-            OTHER PAGES:
-            \(notes.prefix(1200))
-            """)
-        let past = history.suffix(6).map { ($0.role == "assistant" ? "You: " : "Student: ") + $0.text.prefix(400) }.joined(separator: "\n")
-        let prompt = (past.isEmpty ? "" : "Earlier:\n\(past)\n\n") + "Student: \(q)"
-        if #available(iOS 27.0, *), let image {
-            return try await s.respond(options: GenerationOptions()) {
-                prompt
-                Attachment(image)
-            }.content
-        }
-        return try await s.respond(to: prompt).content
     }
 
     /// Names the app (or you) gave without thinking: "Untitled", "Notes Dec 1", "Quick Note 3", "New Notebook"…

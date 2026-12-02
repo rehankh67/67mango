@@ -162,6 +162,8 @@ struct RootView: View {
             AICache.shared.reloadAll()
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Remote.shared.start() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Remote.shared.stop() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }

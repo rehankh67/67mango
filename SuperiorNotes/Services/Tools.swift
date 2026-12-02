@@ -1,0 +1,323 @@
+import UIKit
+
+/// Everything Claude (through the connector) and add-ons can do in the app. One list, used by both.
+/// Pages are 800 units wide; x grows right, y grows down. Page numbers are 1-based.
+struct ToolResult {
+    var text: String
+    var image: UIImage? = nil
+    var isError = false
+    static func fail(_ s: String) -> ToolResult { ToolResult(text: s, isError: true) }
+    /// MCP "content" for this result.
+    var content: [[String: Any]] {
+        var c: [[String: Any]] = [["type": "text", "text": text]]
+        if let im = image, let d = im.jpegData(compressionQuality: 0.6) { c.append(["type": "image", "data": d.base64EncodedString(), "mimeType": "image/jpeg"]) }
+        return c
+    }
+}
+
+struct ToolDef {
+    let name: String
+    let about: String
+    let params: [String: [String: Any]]      // JSON-schema properties
+    let required: [String]
+    let run: @MainActor ([String: Any]) -> ToolResult
+    var schema: [String: Any] {
+        ["name": name, "description": about, "inputSchema": ["type": "object", "properties": params, "required": required]]
+    }
+}
+
+@MainActor enum Tools {
+    // MARK: helpers
+    static var lib: Library { Library.shared }
+    static func str(_ a: [String: Any], _ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+    static func num(_ a: [String: Any], _ k: String) -> Double? { (a[k] as? NSNumber)?.doubleValue ?? (a[k] as? String).flatMap(Double.init) }
+    static func int(_ a: [String: Any], _ k: String) -> Int? { num(a, k).map { Int($0) } }
+
+    /// A notebook by id, exact name, or the closest name. Falls back to the one open on screen.
+    static func doc(_ a: [String: Any]) -> Item? {
+        let docs = lib.allDocs
+        guard let q = str(a, "notebook") else {
+            if case .doc(let id) = lib.view { return lib.items[id] }
+            return nil
+        }
+        if let it = lib.items[q], it.isDoc { return it }
+        let l = q.lowercased()
+        return docs.first { $0.name.lowercased() == l } ?? docs.first { $0.name.lowercased().contains(l) } ?? docs.first { $0.id.lowercased().contains(l) }
+    }
+    static func editor(_ id: String) -> EditorController? { UIState.shared.editors.allObjects.first { $0.itemID == id && !$0.gone } }
+
+    /// Read a notebook (live copy if it's open).
+    static func notebook(_ it: Item) -> Notebook { editor(it.id)?.nb ?? NotebookFile.load(it.url) }
+    /// Change one page, with undo when the notebook is open, saved either way.
+    @discardableResult
+    static func edit(_ it: Item, page i: Int, _ label: String, _ f: (inout Page) -> Void) -> Bool {
+        if let ed = editor(it.id) {
+            guard i >= 0, i < ed.nb.pages.count else { return false }
+            let before = ed.snap(i)
+            f(&ed.nb.pages[i])
+            ed.push(i, before, label)
+            ed.changed()
+            ed.canvas?.refresh(i)
+        } else {
+            var nb = NotebookFile.load(it.url)
+            guard i >= 0, i < nb.pages.count else { return false }
+            f(&nb.pages[i])
+            NotebookFile.save(nb, at: it.url)
+            let u = it.url
+            Task.detached(priority: .utility) { await OCR.index(u) }
+        }
+        return true
+    }
+    static func pageIndex(_ a: [String: Any], _ nb: Notebook) -> Int? {
+        let p = (int(a, "page") ?? 1) - 1
+        return p >= 0 && p < nb.pages.count ? p : nil
+    }
+    static func color(_ a: [String: Any], _ def: String) -> String {
+        guard var c = str(a, "color") else { return def }
+        let named = ["black": "#1d1d1f", "blue": "#0a84ff", "red": "#ff3b30", "green": "#34c759", "orange": "#ff9500", "purple": "#af52de",
+                     "yellow": "#ffd60a", "pink": "#ff2d55", "gray": "#8e8e93", "white": "#ffffff"]
+        if let n = named[c.lowercased()] { return n }
+        if !c.hasPrefix("#") { c = "#" + c }
+        return c
+    }
+    /// Points as [[x,y], …] (or a flat [x,y,x,y]) → stroke data, filled in so lines are smooth.
+    static func points(_ any: Any?) -> [Double] {
+        var xy: [(Double, Double)] = []
+        if let arr = any as? [Any] {
+            if let pairs = arr as? [[Any]] {
+                for p in pairs where p.count >= 2 { if let x = (p[0] as? NSNumber)?.doubleValue, let y = (p[1] as? NSNumber)?.doubleValue { xy.append((x, y)) } }
+            } else {
+                let f = arr.compactMap { ($0 as? NSNumber)?.doubleValue }
+                var i = 0; while i + 1 < f.count { xy.append((f[i], f[i + 1])); i += 2 }
+            }
+        }
+        guard !xy.isEmpty else { return [] }
+        var P: [Double] = []
+        for (x, y) in xy { P += [x, y, 0.5] }
+        return Geo.resample(P, 2)
+    }
+    static func pageText(_ it: Item, _ nb: Notebook, _ i: Int) -> String {
+        let p = nb.pages[i]
+        var out = "Page \(i + 1) of \(nb.pages.count) — 800 × \(Int(p.height)) units\n"
+        if let ai = Brain.load(it.url)?.pages[p.id], !ai.title.isEmpty { out += "Title: \(ai.title)\n"; if let s = ai.summary { out += "About: \(s)\n" } }
+        let ocr = OCR.load(it.url)[p.id]?.lines ?? []
+        if !ocr.isEmpty {
+            out += "Handwriting (x0,y0,x1,y1: text):\n"
+            for l in ocr { out += "  \(l.box.map { String(Int($0)) }.joined(separator: ",")): \(l.text)\n" }
+        }
+        let texts = p.images.filter { $0.kind == "text" }
+        if !texts.isEmpty {
+            out += "Typed text boxes:\n"
+            for o in texts { out += "  \(Int(o.x)),\(Int(o.y)),\(Int(o.x + o.w)),\(Int(o.y + o.h)): \(o.text ?? "")\n" }
+        }
+        let pics = p.images.filter { $0.kind != "text" }.count
+        out += "Ink strokes: \(p.strokes.count)" + (pics > 0 ? ", pictures: \(pics)" : "") + "\n"
+        if ocr.isEmpty && !p.strokes.isEmpty { out += "(Handwriting not read yet — look at the image.)\n" }
+        let used = p.strokes.map { Geo.ptsBox($0.pts) } + p.images.map { [$0.x, $0.y, $0.x + $0.w, $0.y + $0.h] }
+        if let lowest = used.map({ $0[3] }).max() { out += "Lowest used y: \(Int(lowest)) — free space below that.\n" } else { out += "The page is empty.\n" }
+        return out
+    }
+
+    // MARK: the tools
+    static let all: [ToolDef] = [
+        ToolDef(name: "list_notebooks", about: "List notebooks and folders (with descriptions and topics). Optional folder to look inside.",
+                params: ["folder": ["type": "string", "description": "Folder name (optional)"]], required: []) { a in
+            var lines: [String] = []
+            for it in lib.items.values.sorted(by: { $0.id.localizedStandardCompare($1.id) == .orderedAscending }) {
+                if let f = str(a, "folder"), !(it.id.lowercased().hasPrefix(f.lowercased() + "/") || it.parent.flatMap { lib.items[$0]?.name.lowercased() } == f.lowercased()) { continue }
+                var s = "- [\(it.type.rawValue)] \(it.id)"
+                if it.isDoc {
+                    let n = NotebookFile.load(it.url).pages.count
+                    s += " (\(n) page\(n == 1 ? "" : "s"))"
+                    if let ai = AICache.shared.info[it.id] { if !ai.summary.isEmpty { s += " — \(ai.summary)" }; if !ai.tags.isEmpty { s += " #" + ai.tags.joined(separator: " #") } }
+                }
+                lines.append(s)
+            }
+            if case .doc(let id) = lib.view { lines.insert("Open on screen: \(id)", at: 0) }
+            return ToolResult(text: lines.isEmpty ? "No notebooks." : lines.joined(separator: "\n"))
+        },
+        ToolDef(name: "search", about: "Search all notes: handwriting (read on the iPad), typed text, PDF text, titles, comments.",
+                params: ["query": ["type": "string"]], required: ["query"]) { a in
+            guard let q = str(a, "query") else { return .fail("Give a query.") }
+            let hits = Search.run(q, docs: lib.allDocs)
+            if hits.isEmpty { return ToolResult(text: "Nothing found for “\(q)”.") }
+            return ToolResult(text: hits.prefix(40).map { "- \($0.doc), page \(($0.page ?? 0) + 1) [\($0.kind)]: \($0.snippet)" }.joined(separator: "\n"))
+        },
+        ToolDef(name: "read_page", about: "Read one page: its recognized handwriting with positions, typed text, free space, and a picture of the page.",
+                params: ["notebook": ["type": "string", "description": "Name or id; omit for the one on screen"], "page": ["type": "integer", "description": "1-based"]], required: []) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found. Use list_notebooks.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb) else { return .fail("That page doesn't exist (it has \(nb.pages.count)).") }
+            let img = PageRenderer.image(page: nb.pages[i], nb: nb, pkg: it.url, width: 800)
+            return ToolResult(text: "\(it.id)\n" + pageText(it, nb, i), image: img)
+        },
+        ToolDef(name: "read_notebook", about: "Read a whole notebook as text: contents, summary and every page's handwriting.",
+                params: ["notebook": ["type": "string"]], required: []) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            var s = "\(it.id) — \(nb.pages.count) pages\n"
+            if let ai = Brain.load(it.url) {
+                if !ai.summary.isEmpty { s += "Summary: \(ai.summary)\n" }
+                if let o = ai.outline, !o.isEmpty { s += "Contents:\n" + o.map { String(repeating: "  ", count: $0.level - 1) + "- \($0.title) (p\($0.page + 1))" }.joined(separator: "\n") + "\n" }
+            }
+            let ocr = OCR.load(it.url)
+            for (i, p) in nb.pages.enumerated() {
+                let t = (ocr[p.id]?.lines.map(\.text) ?? []) + p.images.filter { $0.kind == "text" }.compactMap(\.text)
+                s += "\n--- Page \(i + 1) ---\n" + (t.isEmpty ? (p.strokes.isEmpty ? "(blank)" : "(drawing or not read yet)") : t.joined(separator: "\n"))
+                if s.count > 30000 { s += "\n…"; break }
+            }
+            return ToolResult(text: s)
+        },
+        ToolDef(name: "open_notebook", about: "Show a notebook (and page) on the iPad's screen.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"]], required: ["notebook"]) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            lib.openDoc(it.id)
+            if let p = int(a, "page") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { editor(it.id)?.canvas?.jump(page: max(0, p - 1), y: nil) }
+            }
+            return ToolResult(text: "Opened \(it.id).")
+        },
+        ToolDef(name: "write_text", about: "Type text onto a page at x,y (top-left of the text box). Supports several lines.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "x": ["type": "number"], "y": ["type": "number"], "text": ["type": "string"],
+                         "size": ["type": "number", "description": "Font size, default 18"], "color": ["type": "string"], "width": ["type": "number", "description": "Box width, default to the right margin"]],
+                required: ["text", "x", "y"]) { a in
+            guard let it = doc(a), let text = str(a, "text") else { return .fail("Need a notebook and text.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb) else { return .fail("No such page.") }
+            let x = num(a, "x") ?? 60, y = num(a, "y") ?? 60, size = num(a, "size") ?? 18
+            let w = num(a, "width") ?? max(80, Double(Ink.PW) - 40 - x)
+            let lines = Double(text.split(separator: "\n", omittingEmptySubsequences: false).count)
+            let o = PageObject(kind: "text", x: x, y: y, w: w, h: max(size * 1.3, lines * size * 1.35), text: text, size: size, color: color(a, "#1d1d1f"))
+            edit(it, page: i, "Claude wrote") { $0.images.append(o) }
+            return ToolResult(text: "Wrote on page \(i + 1) at \(Int(x)),\(Int(y)).")
+        },
+        ToolDef(name: "draw", about: "Draw ink strokes with the pen, pencil or highlighter. strokes = list of strokes, each a list of [x,y] points.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"],
+                         "strokes": ["type": "array", "items": ["type": "array", "items": ["type": "array", "items": ["type": "number"]]]],
+                         "color": ["type": "string"], "width": ["type": "number", "description": "Pen width, default 2.2"],
+                         "tool": ["type": "string", "enum": ["pen", "pencil", "highlighter"]]], required: ["strokes"]) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb) else { return .fail("No such page.") }
+            let tool = str(a, "tool") ?? "pen"
+            var made: [Stroke] = []
+            for s in (a["strokes"] as? [Any]) ?? [] {
+                let P = points(s)
+                guard !P.isEmpty else { continue }
+                var st = Stroke()
+                st.tool = tool == "highlighter" ? "hl" : tool == "pencil" ? "pencil" : "pen"
+                st.color = color(a, st.tool == "hl" ? "#ffd60a" : "#1d1d1f")
+                st.w = num(a, "width") ?? (st.tool == "hl" ? 22 : st.tool == "pencil" ? 1.6 : 2.2)
+                if st.tool == "pencil" { st.grade = "HB"; st.seed = Int.random(in: 1..<99999); st.color = "#55575c" }
+                st.pts = P
+                made.append(st)
+            }
+            guard !made.isEmpty else { return .fail("No points to draw.") }
+            edit(it, page: i, "Claude drew") { $0.strokes += made }
+            return ToolResult(text: "Drew \(made.count) stroke\(made.count == 1 ? "" : "s") on page \(i + 1).")
+        },
+        ToolDef(name: "draw_shape", about: "Draw a clean shape: line, arrow, rect, ellipse (x1,y1 to x2,y2 is the line or the bounding box).",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "shape": ["type": "string", "enum": ["line", "arrow", "rect", "ellipse"]],
+                         "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"],
+                         "color": ["type": "string"], "width": ["type": "number"]], required: ["shape", "x1", "y1", "x2", "y2"]) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Need page and coordinates.") }
+            var polys: [[(Double, Double)]] = []
+            switch str(a, "shape") ?? "line" {
+            case "rect": polys = [[(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]]
+            case "ellipse":
+                let cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, rx = abs(x2 - x1) / 2, ry = abs(y2 - y1) / 2
+                polys = [(0...72).map { k in let t = Double(k) / 72 * 2 * .pi; return (cx + rx * cos(t), cy + ry * sin(t)) }]
+            case "arrow":
+                let ang = atan2(y2 - y1, x2 - x1), h = max(10, min(22, hypot(x2 - x1, y2 - y1) * 0.18))
+                polys = [[(x1, y1), (x2, y2)], [(x2 - h * cos(ang - 0.45), y2 - h * sin(ang - 0.45)), (x2, y2), (x2 - h * cos(ang + 0.45), y2 - h * sin(ang + 0.45))]]
+            default: polys = [[(x1, y1), (x2, y2)]]
+            }
+            let made: [Stroke] = polys.map { pts in
+                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? 2.2; st.shape = true
+                st.pts = Geo.resample(pts.flatMap { [$0.0, $0.1, 0.5] }, 2)
+                return st
+            }
+            edit(it, page: i, "Claude drew a shape") { $0.strokes += made }
+            return ToolResult(text: "Drew a \(str(a, "shape") ?? "line") on page \(i + 1).")
+        },
+        ToolDef(name: "highlight", about: "Highlight an area of a page (e.g. a line of handwriting from read_page).",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"], "color": ["type": "string"]],
+                required: ["x1", "y1", "x2", "y2"]) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Need page and box.") }
+            var st = Stroke(); st.tool = "hl"; st.color = color(a, "#ffd60a"); st.w = max(8, abs(y2 - y1)); st.cap = "flat"
+            let cy = (y1 + y2) / 2
+            st.pts = Geo.resample([min(x1, x2), cy, 0.5, max(x1, x2), cy, 0.5], 2)
+            edit(it, page: i, "Claude highlighted") { $0.strokes.insert(st, at: 0) }
+            return ToolResult(text: "Highlighted on page \(i + 1).")
+        },
+        ToolDef(name: "erase", about: "Erase ink and text boxes that lie inside a box on a page.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"]],
+                required: ["x1", "y1", "x2", "y2"]) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Need page and box.") }
+            let r = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
+            func inside(_ b: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
+            var n = 0
+            edit(it, page: i, "Claude erased") { p in
+                let before = p.strokes.count + p.images.count
+                p.strokes.removeAll { inside(Geo.ptsBox($0.pts)) }
+                p.images.removeAll { inside([$0.x, $0.y, $0.x + $0.w, $0.y + $0.h]) }
+                n = before - p.strokes.count - p.images.count
+            }
+            return ToolResult(text: "Erased \(n) item\(n == 1 ? "" : "s") (undo on the iPad brings them back).")
+        },
+        ToolDef(name: "add_page", about: "Add a blank page (after the given page, or at the end).",
+                params: ["notebook": ["type": "string"], "after": ["type": "integer"]], required: []) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            if let ed = editor(it.id) { ed.addPage(after: int(a, "after").map { $0 - 1 }); return ToolResult(text: "Added page \(ed.nb.pages.count > 0 ? (int(a, "after") ?? ed.nb.pages.count - 1) + 1 : 1).") }
+            var nb = NotebookFile.load(it.url)
+            var p = Page(); p.h = nb.pageH
+            let at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
+            nb.pages.insert(p, at: at)
+            NotebookFile.save(nb, at: it.url)
+            return ToolResult(text: "Added page \(at + 1).")
+        },
+        ToolDef(name: "create_notebook", about: "Make a new notebook (optionally in a folder).",
+                params: ["name": ["type": "string"], "folder": ["type": "string"], "open": ["type": "boolean"]], required: ["name"]) { a in
+            guard let name = str(a, "name") else { return .fail("Need a name.") }
+            let pid = str(a, "folder").flatMap { f in lib.items.values.first { ($0.type == .folder || $0.type == .group) && ($0.name.lowercased() == f.lowercased() || $0.id == f) }?.id }
+            guard let id = lib.newNotebook(name, in: pid, paper: nil) else { return .fail("Couldn't make it.") }
+            if (a["open"] as? Bool) == true { lib.openDoc(id) }
+            return ToolResult(text: "Made \(id).")
+        },
+        ToolDef(name: "rename", about: "Rename a notebook or folder.", params: ["notebook": ["type": "string"], "name": ["type": "string"]], required: ["notebook", "name"]) { a in
+            guard let it = doc(a) ?? str(a, "notebook").flatMap({ q in lib.items.values.first { $0.name.lowercased() == q.lowercased() } }), let n = str(a, "name") else { return .fail("Not found.") }
+            return lib.rename(it.id, to: n).map { ToolResult(text: "Renamed to \($0).") } ?? .fail("Couldn't rename.")
+        },
+        ToolDef(name: "move", about: "Move a notebook into a folder (folder empty = top of the library).", params: ["notebook": ["type": "string"], "folder": ["type": "string"]], required: ["notebook"]) { a in
+            guard let it = doc(a) else { return .fail("Not found.") }
+            let pid = str(a, "folder").flatMap { f in lib.items.values.first { ($0.type == .folder || $0.type == .group) && ($0.name.lowercased() == f.lowercased() || $0.id == f) }?.id }
+            lib.move(it.id, to: pid)
+            return ToolResult(text: "Moved.")
+        },
+        ToolDef(name: "add_comment", about: "Pin a comment in the margin of a page at height y.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "y": ["type": "number"], "text": ["type": "string"]], required: ["text"]) { a in
+            guard let it = doc(a), let text = str(a, "text") else { return .fail("Need a notebook and text.") }
+            let c = Comment(page: max(0, (int(a, "page") ?? 1) - 1), y: num(a, "y") ?? 100, text: text)
+            if let ed = editor(it.id) { ed.nb.comments.append(c); ed.changed(); ed.canvas?.refreshMarks() }
+            else { var nb = NotebookFile.load(it.url); nb.comments.append(c); NotebookFile.save(nb, at: it.url) }
+            return ToolResult(text: "Comment added.")
+        },
+        ToolDef(name: "undo", about: "Undo the last change in the notebook open on screen.", params: [:], required: []) { _ in
+            guard case .doc(let id) = lib.view, let ed = editor(id) else { return .fail("No notebook open.") }
+            ed.undo(); return ToolResult(text: "Undone.")
+        },
+    ]
+
+    /// Built-in tools plus the add-ons' tools.
+    static var everything: [ToolDef] { all + Addons.manage + Addons.shared.tools }
+    static func run(_ name: String, _ args: [String: Any]) -> ToolResult {
+        guard let t = everything.first(where: { $0.name == name }) else { return .fail("Unknown tool \(name).") }
+        return t.run(args)
+    }
+}

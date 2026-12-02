@@ -491,6 +491,12 @@ struct Rail: View {
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
+            let adds = Addons.shared.list.filter { $0.on && $0.button }
+            if !adds.isEmpty {
+                Menu("Add-ons", systemImage: "puzzlepiece.extension") {
+                    ForEach(adds) { a in Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
+                }
+            }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
@@ -1113,7 +1119,7 @@ struct IndexFly: View {
             if let o = ai?.outline, !o.isEmpty {
                 Text("Contents").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 6)
                 ForEach(o, id: \.self) { h in
-                    Button { ed.canvas?.jump(page: h.page, y: max(0, h.y - 60)); ed.fly = nil } label: {
+                    Button { if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: max(0, h.y - 60)) } } label: {
                         HStack(spacing: 8) {
                             Text(h.title).font(.system(size: h.level == 1 ? 15 : 14, weight: h.level == 1 ? .semibold : .regular))
                                 .foregroundStyle(h.level == 3 ? pal.mut : pal.ink).lineLimit(1)
