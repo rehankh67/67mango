@@ -118,15 +118,17 @@ function onStroke(s) {
 }
 
 // ---------- clean, labelled symbols in free space ----------
+function rot(q, deg) { var a = (deg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; }
 function spot(ctx, prefix) {
+  var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string';
   var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
   var m = /Lowest used y: (\d+)/.exec(r.text), n = 0, re = new RegExp(': ' + prefix + '(\\d+)', 'g'), k;
   while ((k = re.exec(r.text))) n = Math.max(n, +k[1]);
-  return { x: 90, y: m ? +m[1] + 60 : 120, n: n + 1 };
+  return { x: fixed ? +ctx.x : 90, y: fixed ? +ctx.y : (m ? +m[1] + 60 : 120), n: n + 1 };
 }
 function place(ctx, name, prefix, parts) {
   var p = spot(ctx, prefix), strokes = [];
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
   if (prefix) app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + 44, y: p.y - 46, text: prefix + p.n, size: 14, width: 60 });
   app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed — move it with the lasso');
@@ -147,7 +149,16 @@ function sw(ctx)        { place(ctx, 'Switch', 'S', [[[0, 0], [40, 0]], circle(4
 function opamp(ctx)     { place(ctx, 'Op-amp', 'U', [[[30, -40], [30, 40], [100, 0], [30, -40]], [[0, -20], [30, -20]], [[0, 20], [30, 20]], [[100, 0], [130, 0]], [[36, -24], [46, -24]], [[36, 20], [46, 20]], [[41, 15], [41, 25]]]); }
 function npn(ctx)       { place(ctx, 'NPN transistor', 'Q', [circle(60, 0, 28), [[20, 0], [48, 0]], [[48, -18], [48, 18]], [[48, -8], [72, -26]], [[48, 8], [72, 26]], [[64, 24], [72, 26], [68, 18]], [[72, -26], [72, -44]], [[72, 26], [72, 44]]]); }
 function vcc(ctx)       { place(ctx, 'Supply rail', '', [[[60, 30], [60, 0]], [[45, 0], [75, 0]]]); }
-"""#, button: true, tools: nil, on: true, buttons: [
+
+// for Claude and other add-ons: place any part at x,y (left lead end), rotated 0/90/180/270
+function place_part(a) {
+  var fns = { resistor: resistor, capacitor: capacitor, inductor: inductor, battery: battery, source: source, voltage_source: source,
+    current_source: isource, isource: isource, ground: ground, diode: diode, led: led, switch: sw, opamp: opamp, npn: npn, vcc: vcc };
+  var f = fns[(a.part || '').toLowerCase()];
+  if (!f) return 'Unknown part. Parts: ' + Object.keys(fns).join(', ');
+  f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '. Parts are 120 long (leads at x and x+120 along the direction), drawn with rotation ' + (a.rotate || 0) + '.';
+}
+"""#, button: true, tools: [.init(name: "place_part", about: "Place a clean circuit part at x,y (start of its left lead), rotate 0/90/180/270. Parts: resistor, capacitor, inductor, battery, voltage_source, current_source, ground, diode, led, switch, opamp, npn, vcc. Parts are 120 long; connect them with draw_shape lines.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
             .init(name: "Resistor", symbol: "alternatingcurrent", function: "resistor"),
             .init(name: "Capacitor", symbol: "pause", function: "capacitor"),
             .init(name: "Inductor", symbol: "point.3.connected.trianglepath.dotted", function: "inductor"),
@@ -167,14 +178,16 @@ function vcc(ctx)       { place(ctx, 'Supply rail', '', [[[60, 30], [60, 0]], [[
               script: #"""
 // Mechanics — free body diagrams and statics sketches. Each button places clean ink in free space
 // (move it with the lasso, resize with the corner handle).
+function rot(q, deg) { var a = (deg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; }
 function spot(ctx) {
+  var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string';
   var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
   var m = /Lowest used y: (\d+)/.exec(r.text);
-  return { x: 120, y: m ? +m[1] + 70 : 140 };
+  return { x: fixed ? +ctx.x : 120, y: fixed ? +ctx.y : (m ? +m[1] + 70 : 140) };
 }
 function place(ctx, name, parts, labels) {
   var p = spot(ctx), strokes = [];
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, color: arguments[4] || 'black' });
   (labels || []).forEach(function (l) { app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + l[0], y: p.y + l[1], text: l[2], size: 15, width: 60, color: l[3] || 'black' }); });
   app.say(name + ' placed — move it with the lasso');
@@ -203,7 +216,14 @@ function dimension(ctx) {
 function spring(ctx) { var o = [[0, 0], [20, 0]]; for (var k = 0; k < 8; k++) o.push([28 + k * 10, k % 2 ? 12 : -12]); o.push([108, 0]); o.push([128, 0]); place(ctx, 'Spring', [o], [[54, -34, 'k']]); }
 function pulley(ctx) { place(ctx, 'Pulley', [arc(40, 0, 28, 0, 2 * Math.PI, 40), arc(40, 0, 4, 0, 2 * Math.PI, 12), [[40, 0], [40, -60]], [[12, 0], [12, 90]], [[68, 0], [68, 90]]]); }
 function weight(ctx) { place(ctx, 'Weight', arrow(40, 0, 40, 80, 14), [[48, 70, 'W = mg']]); }
-"""#, button: false, tools: nil, on: true, buttons: [
+
+function place_part(a) {
+  var fns = { force: force, force_down: forceDown, weight: weight, moment: moment, pin: pin, roller: roller, fixed: fixed, beam: beam, spring: spring, pulley: pulley, axes: axes, dimension: dimension };
+  var f = fns[(a.part || '').toLowerCase()];
+  if (!f) return 'Unknown part. Parts: ' + Object.keys(fns).join(', ');
+  f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '.';
+}
+"""#, button: false, tools: [.init(name: "place_part", about: "Place a statics/FBD part at x,y, rotate in degrees. Parts: force, force_down, weight, moment, pin, roller, fixed, beam, spring, pulley, axes, dimension.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
             .init(name: "Force →", symbol: "arrow.right", function: "force"),
             .init(name: "Force ↓", symbol: "arrow.down", function: "forceDown"),
             .init(name: "Weight", symbol: "arrow.down.to.line.compact", function: "weight"),
@@ -221,14 +241,16 @@ function weight(ctx) { place(ctx, 'Weight', arrow(40, 0, 40, 80, 14), [[48, 70, 
               about: "Digital logic: AND, NAND, OR, NOR, XOR, NOT and buffer gates with leads.",
               script: #"""
 // Logic gates — clean gate symbols with input and output leads, placed in free space.
+function rot(q, deg) { var a = (deg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; }
 function spot(ctx) {
+  var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string';
   var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
   var m = /Lowest used y: (\d+)/.exec(r.text);
-  return { x: 120, y: m ? +m[1] + 60 : 140 };
+  return { x: fixed ? +ctx.x : 120, y: fixed ? +ctx.y : (m ? +m[1] + 60 : 140) };
 }
 function place(ctx, name, parts) {
   var p = spot(ctx), strokes = [];
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
   app.say(name + ' gate placed — move it with the lasso');
 }
@@ -245,7 +267,14 @@ function NOR(ctx)  { place(ctx, 'NOR', [[[0, -12], [36, -12]], [[0, 12], [36, 12
 function XOR(ctx)  { place(ctx, 'XOR', [[[0, -12], [38, -12]], [[0, 12], [38, 12]], bez([22, -24], [36, 0], [22, 24])].concat(orBody(6)).concat([[[92, 0], [118, 0]]])); }
 function NOT(ctx)  { place(ctx, 'NOT', [[[0, 0], [30, 0]], [[30, -20], [30, 20], [66, 0], [30, -20]]].concat(bubble(66)).concat([[[76, 0], [102, 0]]])); }
 function BUF(ctx)  { place(ctx, 'Buffer', [[[0, 0], [30, 0]], [[30, -20], [30, 20], [66, 0], [30, -20]], [[66, 0], [96, 0]]]); }
-"""#, button: false, tools: nil, on: true, buttons: [
+
+function place_part(a) {
+  var fns = { and: AND, nand: NAND, or: OR, nor: NOR, xor: XOR, not: NOT, buffer: BUF };
+  var f = fns[(a.part || '').toLowerCase()];
+  if (!f) return 'Unknown gate. Gates: ' + Object.keys(fns).join(', ');
+  f(a); return 'Placed ' + a.part + ' gate at ' + a.x + ',' + a.y + ' (inputs on the left at y±12, output on the right).';
+}
+"""#, button: false, tools: [.init(name: "place_part", about: "Place a logic gate at x,y (left end of the inputs), rotate in degrees. Gates: and, nand, or, nor, xor, not, buffer.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Gate name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
             .init(name: "AND", symbol: "circle.lefthalf.filled", function: "AND"),
             .init(name: "NAND", symbol: "circle.lefthalf.filled", function: "NAND"),
             .init(name: "OR", symbol: "moon", function: "OR"),

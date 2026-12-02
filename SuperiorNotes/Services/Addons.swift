@@ -169,7 +169,9 @@ struct Addon: Codable, Identifiable, Hashable {
         list.filter(\.on).flatMap { a in (a.tools ?? []).map { t in
             ToolDef(name: "addon_" + Addons.slug(t.name), about: "[\(a.name) add-on] " + t.about,
                     params: (t.params ?? [:]).mapValues { ["type": "string", "description": $0] as [String: Any] }, required: []) { args in
-                Addons.shared.run(a, function: t.name, args: args)
+                var args = args
+                if args["notebook"] == nil, case .doc(let id) = Library.shared.view { args["notebook"] = id; args["page"] = args["page"] ?? (Tools.editor(id)?.curPage ?? 0) + 1 }
+                return Addons.shared.run(a, function: t.name, args: args)
             }
         } }
     }
