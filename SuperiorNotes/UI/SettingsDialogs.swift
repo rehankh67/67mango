@@ -177,6 +177,14 @@ struct SettingsDialog: View {
                 }
                 Toggle("Name new notebooks", isOn: $set.t.autoName)
             } header: { Text("Tutor") } footer: { Text("The tutor checks your work in the ✦ panel. The Assistant there always uses the AI service.") }
+            Section {
+                Toggle(isOn: $set.t.aiFloat) {
+                    VStack(alignment: .leading, spacing: 2) { Text("Float until I keep it"); Text("Claude's writing hovers above the page with Keep and ✕").font(.caption).foregroundStyle(.secondary) }
+                }
+                Toggle(isOn: $set.t.aiNatural) {
+                    VStack(alignment: .leading, spacing: 2) { Text("Natural handwriting"); Text("Uneven letters and hand-drawn shapes instead of a font and a ruler").font(.caption).foregroundStyle(.secondary) }
+                }
+            } header: { Text("When Claude writes on your pages") }
             ConnectorSettings()
         }
     }

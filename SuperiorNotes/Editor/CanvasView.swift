@@ -40,8 +40,9 @@ final class PageTiles: UIView {
         let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
         ctx.clip(to: clip)
         PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
-        ObjectDraw.draw(s.page.images.filter { $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
-        StrokeDraw.drawInk(s.hideStrokes.isEmpty ? s.page.strokes : s.page.strokes.filter { !s.hideStrokes.contains($0.id) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+        // Claude's marks that you haven't kept float on the live layer, not on the paper
+        ObjectDraw.draw(s.page.images.filter { $0.ai == nil && $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
+        StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
     }
 }
 
@@ -64,6 +65,8 @@ final class LiveLayer: UIView {
     var moveHandle: CGPoint?             // the move handle in the middle
     var handleColor = UIColor.white
     var flash: CGRect?                   // a found word, briefly highlighted
+    var floating: [Stroke] = []          // Claude's ink not kept yet: drawn lifted off the paper
+    var floatObjs: [PageObject] = []
 
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
@@ -74,6 +77,16 @@ final class LiveLayer: UIView {
         let k = bounds.width / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = k * contentScaleFactor
+        if !floating.isEmpty || !floatObjs.isEmpty {
+            // a soft shadow lifts it off the page, like a sheet of tracing paper on top
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 5, color: UIColor(red: 0.35, green: 0.1, blue: 0.75, alpha: 0.35).cgColor)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            if let pkg, !floatObjs.isEmpty { ObjectDraw.draw(floatObjs, pkg: pkg, ctx: ctx) }
+            for s in floating { drawOne(s, ctx, dev) }
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
         if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
         if let f = flash {
             ctx.setFillColor(UIColor.systemYellow.withAlphaComponent(0.32).cgColor)
@@ -152,6 +165,50 @@ final class LiveLayer: UIView {
     }
 }
 
+/// Keep or remove a group of Claude's floating marks.
+final class FloatChip: UIView {
+    var batch = ""
+    var onKeep: (() -> Void)?, onRemove: (() -> Void)?
+    private let label = UILabel(), keep = UIButton(type: .system), remove = UIButton(type: .system)
+    private let bg = UIVisualEffectView(effect: UIGlassEffect())
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        bg.isUserInteractionEnabled = false
+        addSubview(bg)
+        label.font = .systemFont(ofSize: 12, weight: .semibold); label.textColor = UIColor(hex: "#7b3fe4")
+        var kc = UIButton.Configuration.plain(); kc.title = "Keep"; kc.image = UIImage(systemName: "checkmark"); kc.imagePadding = 3
+        kc.contentInsets = .init(top: 4, leading: 8, bottom: 4, trailing: 8); kc.baseForegroundColor = .systemBlue
+        kc.titleTextAttributesTransformer = .init { var a = $0; a.font = .systemFont(ofSize: 13, weight: .bold); return a }
+        kc.preferredSymbolConfigurationForImage = .init(pointSize: 11, weight: .bold)
+        keep.configuration = kc
+        var rc = UIButton.Configuration.plain(); rc.image = UIImage(systemName: "xmark"); rc.contentInsets = .init(top: 4, leading: 8, bottom: 4, trailing: 8)
+        rc.baseForegroundColor = .secondaryLabel; rc.preferredSymbolConfigurationForImage = .init(pointSize: 11, weight: .bold)
+        remove.configuration = rc
+        keep.addAction(UIAction { [weak self] _ in self?.onKeep?() }, for: .touchUpInside)
+        remove.addAction(UIAction { [weak self] _ in self?.onRemove?() }, for: .touchUpInside)
+        keep.accessibilityLabel = "Keep on the page"; remove.accessibilityLabel = "Remove"
+        addSubview(label); addSubview(keep); addSubview(remove)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ id: String) {
+        batch = id
+        label.text = "✦ " + (id.split(separator: ":").first.map(String.init) ?? "Claude")
+        setNeedsLayout()
+    }
+    override var intrinsicContentSize: CGSize {
+        let l = label.intrinsicContentSize.width, k = keep.intrinsicContentSize.width, r = remove.intrinsicContentSize.width
+        return CGSize(width: 12 + l + 4 + k + r + 2, height: 32)
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        bg.frame = bounds; bg.layer.cornerRadius = bounds.height / 2; bg.clipsToBounds = true
+        let l = label.intrinsicContentSize.width, k = keep.intrinsicContentSize.width, r = remove.intrinsicContentSize.width
+        label.frame = CGRect(x: 12, y: 0, width: l, height: bounds.height)
+        keep.frame = CGRect(x: 12 + l + 4, y: 0, width: k, height: bounds.height)
+        remove.frame = CGRect(x: 12 + l + 4 + k, y: 0, width: r, height: bounds.height)
+    }
+}
+
 /// A comment marker in the page margin. Lives inside the page so it scrolls and zooms with the ink, with a 44pt tap area.
 final class PinButton: UIControl {
     var cid = ""
@@ -226,7 +283,33 @@ final class PageView: UIView {
         }
         for b in have.dropFirst(list.count) { b.removeFromSuperview() }
     }
+    let chips = UIView()
+    var onFloat: ((String, Bool) -> Void)?        // batch id, keep (true) or remove (false)
+    /// A small "✦ Claude  Keep  ✕" capsule at the top right of each group of Claude's floating marks.
+    func setFloatChips(_ groups: [(String, [Double])], zoom: CGFloat) {
+        let have = chips.subviews.compactMap { $0 as? FloatChip }
+        let s = 1 / max(zoom, 0.01)
+        let k = bounds.width / Ink.PW
+        for (j, g) in groups.enumerated() {
+            let c: FloatChip
+            if j < have.count { c = have[j] } else {
+                c = FloatChip(); chips.addSubview(c)
+                c.onKeep = { [weak self, weak c] in if let id = c?.batch { self?.onFloat?(id, true) } }
+                c.onRemove = { [weak self, weak c] in if let id = c?.batch { self?.onFloat?(id, false) } }
+            }
+            c.set(g.0)
+            c.transform = .identity
+            c.bounds = CGRect(origin: .zero, size: c.intrinsicContentSize)
+            c.transform = CGAffineTransform(scaleX: s, y: s)
+            let w = c.bounds.width * s, h = c.bounds.height * s
+            let x = min(max(CGFloat(g.1[2]) * k - w / 2, w / 2 + 4), bounds.width - w / 2 - 4)
+            let y = max(CGFloat(g.1[1]) * k - h / 2 - 6 * s, h / 2 + 2)
+            c.center = CGPoint(x: x, y: y)
+        }
+        for c in have.dropFirst(groups.count) { c.removeFromSuperview() }
+    }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        for c in chips.subviews.reversed() where c.frame.contains(point) { return c.hitTest(convert(point, to: c), with: event) ?? c }
         for b in pins.subviews.reversed() where b.frame.contains(point) { return b }
         return super.hitTest(point, with: event)
     }
@@ -234,7 +317,7 @@ final class PageView: UIView {
         self.index = index; self.tiles = tiles
         super.init(frame: .zero)
         tiles.onDrawn = { [weak self] v in self?.tilesDrew(v) }
-        addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins)
+        addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins); addSubview(chips)
         layer.cornerRadius = 3
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
         tiles.layer.cornerRadius = 3; tiles.clipsToBounds = true
@@ -245,7 +328,7 @@ final class PageView: UIView {
         super.layoutSubviews()
         // a new page size (split view, rail, comment margin) needs fresh tiles, not the old ones stretched
         let resized = tiles.bounds.size != bounds.size
-        tiles.frame = bounds; live.frame = bounds; pins.frame = bounds
+        tiles.frame = bounds; live.frame = bounds; pins.frame = bounds; chips.frame = bounds
         if resized { tiles.setNeedsDisplay(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
@@ -441,6 +524,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             p.live.marks = c.nb.marks.filter { $0.page == i && !$0.hidden && (all || $0.kept) }
             p.live.notes = c.nb.draw.filter { $0.page == i && (all || $0.kept) }
             p.live.setNeedsDisplay()
+            refreshFloat(i)
         }
     }
 
@@ -475,9 +559,23 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // keep the live copy until the tiles have drawn the real thing
         pv.handOff(had, objs: hadO)
     }
+    /// Claude's marks you haven't kept: drawn floating on the live layer, with Keep / Remove beside each group.
+    func refreshFloat(_ i: Int) {
+        guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
+        let pv = pages[i], pg = c.nb.pages[i]
+        let fs = pg.strokes.filter { $0.ai != nil }, fo = pg.images.filter { $0.ai != nil }
+        if fs.map(\.id) != pv.live.floating.map(\.id) || fo.map(\.id) != pv.live.floatObjs.map(\.id) || fs != pv.live.floating {
+            pv.live.floating = fs; pv.live.floatObjs = fo; pv.live.pkg = c.pkg; pv.live.setNeedsDisplay()
+        }
+        var groups: [String: [Double]] = [:], order: [String] = []
+        for s in fs { let b = Geo.ptsBox(s.pts); if let g = groups[s.ai!] { groups[s.ai!] = [min(g[0], b[0]), min(g[1], b[1]), max(g[2], b[2]), max(g[3], b[3])] } else { groups[s.ai!] = b; order.append(s.ai!) } }
+        for o in fo { let b = [o.x, o.y, o.x + o.w, o.y + o.h]; if let g = groups[o.ai!] { groups[o.ai!] = [min(g[0], b[0]), min(g[1], b[1]), max(g[2], b[2]), max(g[3], b[3])] } else { groups[o.ai!] = b; order.append(o.ai!) } }
+        pv.setFloatChips(order.compactMap { id in groups[id].map { (id, $0) } }, zoom: zoomScale)
+    }
     func refresh(_ i: Int, rect: [Double]? = nil, keepHidden: Bool = false) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
         let pv = pages[i]
+        defer { refreshFloat(i) }
         // things mid-drag stay hidden from the tiles (they're on the live layer) whatever else refreshes
         pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
                               hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs)
@@ -1044,6 +1142,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let k = pv.bounds.width / Ink.PW
             var lastY: CGFloat = -99, list: [(String, CGFloat, String, Bool)] = []
             if pv.onPin == nil { pv.onPin = { [weak self] id in guard let c = self?.ctrl else { return }; c.cmToggle(id); self?.refreshPins() } }   // tapping a marker again closes it
+            if pv.onFloat == nil { pv.onFloat = { [weak self] id, keep in guard let c = self?.ctrl else { return }; if keep { c.keepFloat(page: i, id) } else { c.removeFloat(page: i, id) } } }
+            if !pv.chips.subviews.isEmpty { refreshFloat(i) }
             if show {
                 for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
                     let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30 / max(zoomScale, 0.01)); lastY = y
@@ -1131,6 +1231,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             items.append(UIAction(title: "Paste picture", image: UIImage(systemName: "photo.badge.plus")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
         } else if UIPasteboard.general.hasStrings {
             items.append(UIAction(title: EditorController.clips.first == nil ? "Paste text" : "Paste text from other apps", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
+        }
+        if i < c.nb.pages.count, c.nb.pages[i].strokes.contains(where: { $0.ai != nil }) || c.nb.pages[i].images.contains(where: { $0.ai != nil }) {
+            items.append(UIMenu(title: "Claude's marks", image: UIImage(systemName: "sparkle"), children: [
+                UIAction(title: "Keep on this page", image: UIImage(systemName: "checkmark")) { _ in c.keepFloat(page: i) },
+                UIAction(title: "Remove from this page", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in c.removeFloat(page: i) },
+            ]))
         }
         items.append(UIAction(title: "Select all", image: UIImage(systemName: "checkmark.circle")) { _ in c.selectAllOnPage(i) })
         items.append(UIAction(title: "Text", image: UIImage(systemName: "textformat")) { _ in c.beginText(i, x: Double(p.x), y: Double(p.y)) })

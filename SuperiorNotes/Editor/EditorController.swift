@@ -194,6 +194,27 @@ final class EditorController: ObservableObject {
         changed()
     }
     func undo() { Counters.add("undo"); restore(redo: false) }
+    // MARK: Claude's floating marks
+    var floatCount: Int { nb.pages.reduce(0) { $0 + $1.strokes.filter { $0.ai != nil }.count + $1.images.filter { $0.ai != nil }.count } }
+    /// Put Claude's marks down on the paper for good (they become ordinary ink you can select, erase, export).
+    func keepFloat(page i: Int, _ batch: String? = nil) {
+        guard i < nb.pages.count else { return }
+        let before = snap(i)
+        for k in nb.pages[i].strokes.indices where nb.pages[i].strokes[k].ai != nil && (batch == nil || nb.pages[i].strokes[k].ai == batch) { nb.pages[i].strokes[k].ai = nil }
+        for k in nb.pages[i].images.indices where nb.pages[i].images[k].ai != nil && (batch == nil || nb.pages[i].images[k].ai == batch) { nb.pages[i].images[k].ai = nil }
+        push(i, before, "Keep Claude's writing"); changed(); canvas?.refresh(i)
+        if t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
+    func removeFloat(page i: Int, _ batch: String? = nil) {
+        guard i < nb.pages.count else { return }
+        let before = snap(i)
+        nb.pages[i].strokes.removeAll { $0.ai != nil && (batch == nil || $0.ai == batch) }
+        nb.pages[i].images.removeAll { $0.ai != nil && (batch == nil || $0.ai == batch) }
+        push(i, before, "Remove Claude's writing"); changed(); canvas?.refresh(i)
+        UIState.shared.say("Removed", action: ("Undo", { [weak self] in self?.undo() }))
+    }
+    func keepAllFloat() { for i in nb.pages.indices where nb.pages[i].strokes.contains(where: { $0.ai != nil }) || nb.pages[i].images.contains(where: { $0.ai != nil }) { keepFloat(page: i) } }
+    func removeAllFloat() { for i in nb.pages.indices where nb.pages[i].strokes.contains(where: { $0.ai != nil }) || nb.pages[i].images.contains(where: { $0.ai != nil }) { removeFloat(page: i) } }
     func redo() { restore(redo: true) }
     func jumpHistory(_ idx: Int) {
         // idx counts back from the newest undo step; 0 = latest state

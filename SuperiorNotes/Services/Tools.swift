@@ -51,25 +51,49 @@ struct ToolDef {
     /// Change one page, with undo when the notebook is open, saved either way.
     @discardableResult
     static func edit(_ it: Item, page i: Int, _ label: String, _ f: (inout Page) -> Void) -> Bool {
+        // whatever Claude or the Assistant adds floats above the page until you keep it
+        let g: (inout Page) -> Void = { p in
+            let had = Set(p.strokes.map(\.id)), hadO = Set(p.images.map(\.id))
+            f(&p)
+            guard let b = floatBatch(it.id, i) else { return }
+            for k in p.strokes.indices where !had.contains(p.strokes[k].id) { p.strokes[k].ai = b }
+            for k in p.images.indices where !hadO.contains(p.images[k].id) { p.images[k].ai = b }
+        }
         if let ed = editor(it.id) {
             guard i >= 0, i < ed.nb.pages.count else { return false }
             let before = ed.snap(i)
-            f(&ed.nb.pages[i])
+            g(&ed.nb.pages[i])
             ed.push(i, before, label)
             ed.changed()
             ed.canvas?.refresh(i)
         } else {
             var nb = NotebookFile.load(it.url)
             guard i >= 0, i < nb.pages.count else { return false }
-            f(&nb.pages[i])
+            g(&nb.pages[i])
             NotebookFile.save(nb, at: it.url)
             let u = it.url
             Task.detached(priority: .utility) { await OCR.index(u) }
         }
         return true
     }
+    /// Who is using the tools right now: "Claude" (connector), "Assistant", or nil (you / an add-on button).
+    static var source: String?
+    private static var batches: [String: (id: String, t: Date)] = [:]
+    /// One batch per page per burst of work (marks made within two minutes are kept or removed together).
+    static func floatBatch(_ doc: String, _ page: Int) -> String? {
+        guard let src = source, Settings.shared.t.aiFloat else { return nil }
+        let k = "\(doc)#\(page)"
+        if let b = batches[k], Date().timeIntervalSince(b.t) < 120 { batches[k] = (b.id, Date()); return b.id }
+        let id = src + ":" + UID.make()
+        batches[k] = (id, Date())
+        return id
+    }
+    static var natural: Bool { Settings.shared.t.aiNatural }
     static func pageIndex(_ a: [String: Any], _ nb: Notebook) -> Int? {
-        let p = (int(a, "page") ?? 1) - 1
+        // no page given: the page the user is looking at (when it's this notebook on screen), else the first
+        var cur = 0
+        if int(a, "page") == nil, case .doc(let id) = lib.view, let e = editor(id), e.nb.pages.count == nb.pages.count, (str(a, "notebook") == nil || doc(a)?.id == id) { cur = e.curPage }
+        let p = (int(a, "page") ?? cur + 1) - 1
         return p >= 0 && p < nb.pages.count ? p : nil
     }
     static func color(_ a: [String: Any], _ def: String) -> String {
@@ -149,7 +173,8 @@ struct ToolDef {
             let nb = notebook(it)
             guard let i = pageIndex(a, nb) else { return .fail("That page doesn't exist (it has \(nb.pages.count)).") }
             let img = PageRenderer.image(page: nb.pages[i], nb: nb, pkg: it.url, width: 800)
-            return ToolResult(text: "\(it.id)\n" + pageText(it, nb, i), image: img)
+            let fl = nb.pages[i].strokes.filter { $0.ai != nil }.count + nb.pages[i].images.filter { $0.ai != nil }.count
+            return ToolResult(text: "\(it.id)\n" + pageText(it, nb, i) + (fl > 0 ? "\nYour earlier marks on this page are still floating (not kept yet by the user): \(fl) item\(fl == 1 ? "" : "s"). They're in the picture." : ""), image: img)
         },
         ToolDef(name: "read_notebook", about: "Read a whole notebook as text: contents, summary and every page's handwriting.",
                 params: ["notebook": ["type": "string"]], required: []) { a in
@@ -191,22 +216,27 @@ struct ToolDef {
             edit(it, page: i, "Claude wrote") { $0.images.append(o) }
             return ToolResult(text: "Wrote on page \(i + 1) at \(Int(x)),\(Int(y)).")
         },
-        ToolDef(name: "handwrite", about: "Write text in ink (a clean handwriting-style pen), like the user's own writing, at x,y (top-left). Prefer this over write_text in handwritten notes.",
+        ToolDef(name: "handwrite", about: "Write text in ink at x,y (top-left), in natural-looking handwriting (uneven, slanted, pressure). Prefer this over write_text in handwritten notes. What you write floats above the page until the user keeps it.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"], "x": ["type": "number"], "y": ["type": "number"], "text": ["type": "string"],
                          "size": ["type": "number", "description": "Capital letter height, default 18"], "color": ["type": "string"], "width": ["type": "number", "description": "Pen width, default 2"],
-                         "max_width": ["type": "number", "description": "Wrap after this width, default to the right margin"]], required: ["text", "x", "y"]) { a in
+                         "max_width": ["type": "number", "description": "Wrap after this width, default to the right margin"],
+                         "neat": ["type": "boolean", "description": "Font-perfect letters instead of natural handwriting (default false)"]], required: ["text", "x", "y"]) { a in
             guard let it = doc(a), let text = str(a, "text") else { return .fail("Need a notebook and text.") }
             let nb = notebook(it)
             guard let i = pageIndex(a, nb) else { return .fail("No such page.") }
             let x = num(a, "x") ?? 60, y = num(a, "y") ?? 60, size = num(a, "size") ?? 18
-            let lines = InkFont.strokes(text, x: x, y: y, size: size, maxWidth: num(a, "max_width") ?? max(60, Double(Ink.PW) - 40 - x))
-            let made: [Stroke] = lines.map { pts in
-                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? max(1.4, size / 9); st.shape = true
-                st.pts = Geo.resample(pts.flatMap { [$0.0, $0.1, 0.5] }, 1.5)
+            let maxW = num(a, "max_width") ?? max(60, Double(Ink.PW) - 40 - x)
+            let neat = (a["neat"] as? Bool) == true || !natural
+            let flat: [[Double]] = neat ? InkFont.strokes(text, x: x, y: y, size: size, maxWidth: maxW).map { Geo.resample($0.flatMap { [$0.0, $0.1, 0.5] }, 1.5) }
+                                        : Hand.write(text, x: x, y: y, size: size, maxWidth: maxW)
+            let made: [Stroke] = flat.filter { $0.count >= 6 }.map { pts in
+                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? max(1.4, size / 9)
+                if neat { st.shape = true }
+                st.pts = pts
                 return st
             }
             edit(it, page: i, "Claude wrote") { $0.strokes += made }
-            let bottom = lines.flatMap { $0 }.map(\.1).max() ?? y
+            let bottom = made.map { Geo.ptsBox($0.pts)[3] }.max() ?? y
             return ToolResult(text: "Wrote in ink on page \(i + 1) (\(Int(x)),\(Int(y)) to y \(Int(bottom))).")
         },
         ToolDef(name: "draw", about: "Draw ink strokes with the pen, pencil or highlighter. strokes = list of strokes, each a list of [x,y] points.",
@@ -234,10 +264,11 @@ struct ToolDef {
             edit(it, page: i, "Claude drew") { $0.strokes += made }
             return ToolResult(text: "Drew \(made.count) stroke\(made.count == 1 ? "" : "s") on page \(i + 1).")
         },
-        ToolDef(name: "draw_shape", about: "Draw a clean shape: line, arrow, rect, ellipse (x1,y1 to x2,y2 is the line or the bounding box).",
+        ToolDef(name: "draw_shape", about: "Draw a shape by hand: line, arrow, rect, ellipse (x1,y1 to x2,y2 is the line or the bounding box). Looks hand-drawn (slight wobble, overshoot, loops that don't quite close) unless neat is true. Good for circling work, underlining, boxing an answer, arrows to a margin note.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"], "shape": ["type": "string", "enum": ["line", "arrow", "rect", "ellipse"]],
                          "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"],
-                         "color": ["type": "string"], "width": ["type": "number"]], required: ["shape", "x1", "y1", "x2", "y2"]) { a in
+                         "color": ["type": "string"], "width": ["type": "number"],
+                         "neat": ["type": "boolean", "description": "Ruler-perfect instead of hand-drawn (default false)"]], required: ["shape", "x1", "y1", "x2", "y2"]) { a in
             guard let it = doc(a) else { return .fail("Notebook not found.") }
             let nb = notebook(it)
             guard let i = pageIndex(a, nb), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Need page and coordinates.") }
@@ -252,9 +283,13 @@ struct ToolDef {
                 polys = [[(x1, y1), (x2, y2)], [(x2 - h * cos(ang - 0.45), y2 - h * sin(ang - 0.45)), (x2, y2), (x2 - h * cos(ang + 0.45), y2 - h * sin(ang + 0.45))]]
             default: polys = [[(x1, y1), (x2, y2)]]
             }
-            let made: [Stroke] = polys.map { pts in
-                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? 2.2; st.shape = true
-                st.pts = Geo.resample(pts.flatMap { [$0.0, $0.1, 0.5] }, 2)
+            let neat = (a["neat"] as? Bool) == true || !natural
+            let flat: [[Double]] = neat ? polys.map { Geo.resample($0.flatMap { [$0.0, $0.1, 0.5] }, 2) }
+                                        : Hand.shape(str(a, "shape") ?? "line", x1, y1, x2, y2)
+            let made: [Stroke] = flat.map { pts in
+                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? 2.2
+                st.shape = true
+                st.pts = pts
                 return st
             }
             edit(it, page: i, "Claude drew a shape") { $0.strokes += made }

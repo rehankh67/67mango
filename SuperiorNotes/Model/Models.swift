@@ -26,6 +26,7 @@ struct Stroke: Codable, Equatable {
     var cm: String? = nil               // comment id for comment-highlights
     var ps: Double? = nil               // pen: pressure sensitivity (nil = 1)
     var op: Double? = nil               // pen: opacity (nil = 1)
+    var ai: String? = nil               // written by Claude/the Assistant and not kept yet: floats above the page (batch id)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -96,6 +97,7 @@ struct PageObject: Codable, Equatable {
     var runs: [TextRun]? = nil
     var autoW: Bool? = nil              // box widens as you type until the margin
     var crop: [Double]? = nil           // picture: shown part of the image, as fractions [x0, y0, x1, y1]
+    var ai: String? = nil               // added by Claude and not kept yet (floats above the page)
 }
 
 /// Bold / italic / underline / colour on part of a text box (UTF-16 offsets).

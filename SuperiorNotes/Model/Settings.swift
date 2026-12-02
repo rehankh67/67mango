@@ -95,7 +95,7 @@ struct ToolState: Codable, Equatable {
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
-        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural)
         hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
@@ -118,6 +118,8 @@ struct ToolState: Codable, Equatable {
     var graphs = true
     var starOnly = false
     var energy = false                    // battery monitor readout
+    var aiFloat = true                    // Claude's writing floats above the page until you keep it
+    var aiNatural = true                  // Claude writes and draws like a hand, not a font
     var fullScreen = true                 // hide the status bar; the corner readout shows the time and battery instead
     var hwEngine = "both"                 // both (Google + Apple) | apple
     var hwWhen = "idle"                   // idle (after writing) | close | charging

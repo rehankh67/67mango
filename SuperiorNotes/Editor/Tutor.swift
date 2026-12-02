@@ -287,17 +287,14 @@ enum MarkDraw {
                 let size: CGFloat = d.size == "l" ? 20 : d.size == "m" ? 17 : 15
                 let a: [NSAttributedString.Key: Any] = [.font: UIFont(name: "Noteworthy-Bold", size: size) ?? .systemFont(ofSize: size, weight: .medium), .foregroundColor: col]
                 TeX.plain(d.s ?? "").draw(with: CGRect(x: p[0], y: p[1], width: d.w ?? 260, height: 400), options: [.usesLineFragmentOrigin], attributes: a, context: nil)
+            // drawn by hand: wobbly, overshooting, loops that don't quite close — a tutor's pen, not a ruler
             case "arrow", "line":
                 guard p.count >= 4 else { continue }
-                ctx.move(to: CGPoint(x: p[0], y: p[1])); ctx.addLine(to: CGPoint(x: p[2], y: p[3])); ctx.strokePath()
-                if d.t == "arrow" {
-                    let ang = atan2(p[3] - p[1], p[2] - p[0]), L = 11.0
-                    ctx.setLineDash(phase: 0, lengths: [])
-                    ctx.move(to: CGPoint(x: p[2] - L * cos(ang - 0.45), y: p[3] - L * sin(ang - 0.45))); ctx.addLine(to: CGPoint(x: p[2], y: p[3]))
-                    ctx.addLine(to: CGPoint(x: p[2] - L * cos(ang + 0.45), y: p[3] - L * sin(ang + 0.45))); ctx.strokePath()
-                }
-            case "rect": if p.count >= 4 { ctx.stroke(CGRect(x: p[0], y: p[1], width: p[2] - p[0], height: p[3] - p[1])) }
-            case "circle": if p.count >= 3 { ctx.strokeEllipse(in: CGRect(x: p[0] - p[2], y: p[1] - p[2], width: p[2] * 2, height: p[2] * 2)) }
+                if d.dash == true {
+                    ctx.move(to: CGPoint(x: p[0], y: p[1])); ctx.addLine(to: CGPoint(x: p[2], y: p[3])); ctx.strokePath()
+                } else { Hand.stroke(Hand.shape(d.t, p[0], p[1], p[2], p[3], seed: Hand.seed(d.id)), ctx: ctx, width: 2) }
+            case "rect": if p.count >= 4 { Hand.stroke(Hand.shape("rect", p[0], p[1], p[2], p[3], seed: Hand.seed(d.id)), ctx: ctx, width: 2) }
+            case "circle": if p.count >= 3 { Hand.stroke(Hand.shape("ellipse", p[0] - p[2], p[1] - p[2], p[0] + p[2], p[1] + p[2], seed: Hand.seed(d.id)), ctx: ctx, width: 2) }
             case "poly":
                 guard p.count >= 4 else { continue }
                 ctx.move(to: CGPoint(x: p[0], y: p[1]))
@@ -312,7 +309,7 @@ enum MarkDraw {
             let col = UIColor(hex: Claude.kindColor[m.kind] ?? "#0a7cff")
             let b = m.box, r = CGRect(x: b[0] - 5, y: b[1] - 5, width: b[2] - b[0] + 10, height: b[3] - b[1] + 10)
             ctx.setStrokeColor(col.cgColor); ctx.setLineWidth(2.4)
-            if m.shape == "circle" { ctx.strokeEllipse(in: r) } else { ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: 6).cgPath); ctx.strokePath() }
+            Hand.stroke(Hand.shape(m.shape == "circle" ? "ellipse" : "rect", r.minX, r.minY, r.maxX, r.maxY, seed: Hand.seed(m.id)), ctx: ctx, width: 2.2)
             let bc = CGRect(x: r.maxX - 4, y: r.minY - 18, width: 22, height: 22)
             ctx.setFillColor(col.cgColor); ctx.fillEllipse(in: bc)
             let s = NSAttributedString(string: "\(m.n)", attributes: [.font: UIFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: UIColor.white])

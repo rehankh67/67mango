@@ -25,7 +25,9 @@ struct PageOCR: Codable { var sig: String; var lines: [OCRLine]; var v: Int? = n
 
 /// Free on-device handwriting index (Apple Vision). Re-reads only pages whose ink changed.
 enum OCR {
-    static func sig(_ p: Page) -> String { "\(p.strokes.count):\(p.strokes.reduce(0) { $0 + $1.pts.count }):\(p.images.count)" }
+    static func sig(_ p: Page) -> String { let s = p.strokes.filter { $0.ai == nil }; return "\(s.count):\(s.reduce(0) { $0 + $1.pts.count }):\(p.images.filter { $0.ai == nil }.count)" }
+    /// The page as you wrote it (Claude's floating marks aren't read into your index until you keep them).
+    static func own(_ p: Page) -> Page { var q = p; q.strokes.removeAll { $0.ai != nil }; q.images.removeAll { $0.ai != nil }; return q }
     static func load(_ u: URL) -> [String: PageOCR] {
         (try? Data(contentsOf: u.appendingPathComponent("ocr.json"))).flatMap { try? JSONDecoder().decode([String: PageOCR].self, from: $0) } ?? [:]
     }
@@ -34,7 +36,7 @@ enum OCR {
         return nb.pages.filter { stale($0, idx) }.count
     }
     static let version = 6      // bump to re-read every page (6: per-page contents)
-    static func stale(_ p: Page, _ idx: [String: PageOCR]) -> Bool { !p.strokes.isEmpty && (idx[p.id]?.sig != sig(p) || idx[p.id]?.v != version) }
+    static func stale(_ p: Page, _ idx: [String: PageOCR]) -> Bool { p.strokes.contains { $0.ai == nil } && (idx[p.id]?.sig != sig(p) || idx[p.id]?.v != version) }
     static func index(_ u: URL) async { await IndexQueue.shared.run(u) }
     /// Reads every changed page of one notebook (called through IndexQueue, so only one runs at a time).
     static func indexNow(_ u: URL) async {
@@ -42,7 +44,8 @@ enum OCR {
         let nb = NotebookFile.load(u)
         var idx = load(u)
         var changed = false
-        for p in nb.pages where stale(p, idx) {
+        for p0 in nb.pages where stale(p0, idx) {
+            let p = own(p0)
             var lines = await Fixer.fix(await HW.read(p, nb: nb, pkg: u))
             if await MainActor.run(body: { Settings.shared.t.cloudRead && AI.ready }) { lines = await CloudRead.check(p, nb: nb, pkg: u, lines) }
             idx[p.id] = PageOCR(sig: sig(p), lines: lines, v: version)

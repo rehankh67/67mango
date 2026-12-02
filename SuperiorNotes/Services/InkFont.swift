@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// A simple single-line handwriting font, so add-ons and Claude can write in ink instead of typed text.
 /// Each glyph is drawn on a grid: x 0…4, y 0 (cap top) … 6 (baseline) … 8 (descender). Strokes split by "|".
@@ -64,5 +65,157 @@ enum InkFont {
             cx = x; cy += lineH
         }
         return out
+    }
+}
+
+/// Handwriting and hand-drawn shapes for Claude: the same letters, but uneven like a person's — a slant that
+/// drifts, a wandering baseline, letters of slightly different size and spacing, soft corners, a pen that
+/// presses harder mid-stroke and lifts at the ends. Output: strokes as flat [x, y, pressure] lists.
+enum Hand {
+    struct RNG {
+        var s: UInt64
+        init(_ seed: UInt64) { s = seed &* 0x9E3779B97F4A7C15 | 1 }
+        mutating func u() -> Double { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return Double(s % 1_000_000) / 1_000_000 }
+        mutating func n() -> Double { u() * 2 - 1 }
+    }
+    static func glyphWidth(_ g: String) -> (min: Double, max: Double) {
+        var lo = 9.0, hi = -9.0
+        for part in g.split(separator: "|") { for p in part.split(separator: " ") { if let v = Double(p.split(separator: ",").first ?? "") { lo = min(lo, v); hi = max(hi, v) } } }
+        return lo > hi ? (0, 4) : (lo, hi)
+    }
+    /// Densify, round the corners a little, wobble gently, and give the stroke a pen pressure profile.
+    static func ink(_ P: [(Double, Double)], k: Double, _ r: inout RNG, wobble: Double = 0.1) -> [Double] {
+        guard let f = P.first else { return [] }
+        if P.count == 1 {      // a dot: a tiny curl
+            let a = r.u() * 6.28
+            return [f.0, f.1, 0.5, f.0 + 0.5 * k * cos(a), f.1 + 0.5 * k * sin(a), 0.6, f.0 + 0.2 * k, f.1 + 0.6 * k, 0.4]
+        }
+        // round the corners the way a moving pen does (two passes of corner cutting)
+        var P = P
+        for _ in 0..<2 where P.count >= 3 {
+            var Q = [P[0]]
+            for i in 1..<P.count { let a = P[i - 1], b = P[i]; Q.append((0.75 * a.0 + 0.25 * b.0, 0.75 * a.1 + 0.25 * b.1)); Q.append((0.25 * a.0 + 0.75 * b.0, 0.25 * a.1 + 0.75 * b.1)) }
+            Q.append(P[P.count - 1]); P = Q
+        }
+        var D: [(Double, Double)] = [P[0]]
+        let step = max(0.5, 0.45 * k)
+        for i in 1..<P.count {
+            let a = P[i - 1], b = P[i], d = hypot(b.0 - a.0, b.1 - a.1), n = max(1, Int(d / step))
+            for j in 1...n { let t = Double(j) / Double(n); D.append((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)) }
+        }
+        // slow hand tremor
+        var wx = 0.0, wy = 0.0
+        var out: [Double] = []
+        out.reserveCapacity(D.count * 3)
+        let L = Double(D.count - 1)
+        for (i, q) in D.enumerated() {
+            wx = wx * 0.9 + wobble * k * r.n() * 0.35; wy = wy * 0.9 + wobble * k * r.n() * 0.35
+            let t = L > 0 ? Double(i) / L : 0.5
+            let p = 0.32 + 0.38 * pow(sin(.pi * min(1, max(0, t * 1.08 - 0.02))), 0.55) + 0.04 * r.n()
+            out += [q.0 + wx, q.1 + wy, max(0.15, min(0.95, p))]
+        }
+        return out
+    }
+
+    static func write(_ text: String, x: Double, y: Double, size: Double, maxWidth: Double = 700, seed: UInt64? = nil) -> [[Double]] {
+        var r = RNG(seed ?? UInt64.random(in: 1...UInt64.max >> 2))
+        let k = size / 6
+        let slant = 0.16 + 0.05 * r.n()                 // a right lean, the same for this note
+        let lineH = 10.8 * k
+        let amp = (0.25 + 0.15 * r.u()) * k, wave = (55 + 25 * r.u()) * k, phase = r.u() * 6.28
+        var out: [[Double]] = []
+        var cy = y
+        for line in text.components(separatedBy: "\n") {
+            var cx = x
+            let tilt = 0.012 * r.n()                     // each line climbs or sinks a touch
+            let words = line.split(separator: " ", omittingEmptySubsequences: false)
+            for word in words {
+                // measure, to wrap whole words
+                var ww = 0.0
+                for ch in word { if let g = InkFont.glyphs[ch] ?? InkFont.glyphs[Character(ch.uppercased())] { let w = glyphWidth(g); ww += (w.max - w.min + 1.3) * k } else { ww += 3 * k } }
+                if cx > x, cx + ww > x + maxWidth { cx = x; cy += lineH }
+                for ch in word {
+                    guard let g = InkFont.glyphs[ch] ?? InkFont.glyphs[Character(ch.uppercased())] else { cx += 3 * k; continue }
+                    let gw = glyphWidth(g)
+                    let sc = 1 + 0.07 * r.n(), sx = 1 - 0.08 * r.u()      // a little taller or narrower each time
+                    let base = cy + amp * sin((cx - x) / wave + phase) + (cx - x) * tilt + 0.2 * k * r.n()
+                    let lean = slant + 0.04 * r.n()
+                    let ox = cx - gw.min * k * sc * sx
+                    for part in g.split(separator: "|") {
+                        let pts: [(Double, Double)] = part.split(separator: " ").compactMap { p in
+                            let v = p.split(separator: ",").compactMap { Double($0) }
+                            guard v.count == 2 else { return nil }
+                            let gx = v[0] * k * sc * sx, gy = (v[1] - 6) * k * sc        // from the baseline
+                            return (ox + gx - gy * lean, base + 6 * k + gy)
+                        }
+                        let s = ink(pts, k: k, &r)
+                        if !s.isEmpty { out.append(s) }
+                    }
+                    cx += ((gw.max - gw.min) * sx + 1.3 + 0.3 * r.n()) * k * sc
+                }
+                cx += (3.2 + 0.6 * r.n()) * k
+            }
+            cy += lineH * (1 + 0.04 * r.n())
+        }
+        return out
+    }
+
+    /// A line as a hand draws it: a slight bow, a little overshoot, faster in the middle.
+    static func line(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ r: inout RNG, bow: Double = 1) -> [(Double, Double)] {
+        let L = hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / max(L, 1e-6), uy = (y2 - y1) / max(L, 1e-6)
+        let b = L * 0.012 * bow * r.n(), o0 = L * 0.012 * r.u(), o1 = L * 0.02 * r.u()
+        let n = max(8, Int(L / 3))
+        return (0...n).map { j in
+            let t = Double(j) / Double(n)
+            let along = -o0 + (L + o0 + o1) * t, off = b * sin(.pi * t)
+            return (x1 + ux * along - uy * off, y1 + uy * along + ux * off)
+        }
+    }
+    /// The same id always gives the same wobble (so a mark doesn't shimmer when the page redraws).
+    static func seed(_ id: String) -> UInt64 { var h: UInt64 = 1469598103934665603; for b in id.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }; return h }
+    /// Strokes a hand-drawn shape into a context (pressure shown as a slightly thicker middle).
+    static func stroke(_ flat: [[Double]], ctx: CGContext, width: CGFloat) {
+        ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        for s in flat where s.count >= 6 {
+            let n = s.count / 3
+            for i in 1..<n {
+                ctx.setLineWidth(width * CGFloat(0.65 + 0.7 * s[i * 3 + 2]))
+                ctx.move(to: CGPoint(x: s[i * 3 - 3], y: s[i * 3 - 2])); ctx.addLine(to: CGPoint(x: s[i * 3], y: s[i * 3 + 1])); ctx.strokePath()
+            }
+        }
+    }
+    static func shape(_ kind: String, _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, seed: UInt64? = nil) -> [[Double]] {
+        var r = RNG(seed ?? UInt64.random(in: 1...UInt64.max >> 2))
+        let k = 3.0
+        switch kind {
+        case "rect":
+            // four sides, each starting a hair before the corner and running past it
+            let c = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+            return (0..<4).map { s in
+                let a = c[s], b = c[(s + 1) % 4]
+                return ink(line(a.0 + r.n() * 1.5, a.1 + r.n() * 1.5, b.0 + r.n() * 1.5, b.1 + r.n() * 1.5, &r, bow: 0.6), k: k, &r, wobble: 0.06)
+            }
+        case "ellipse":
+            // one loop that doesn't quite meet itself: starts top-left-ish, goes round once and a bit
+            let cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, rx = abs(x2 - x1) / 2, ry = abs(y2 - y1) / 2
+            let start = -2.3 + 0.3 * r.n(), sweep = 2 * Double.pi + 0.3 + 0.25 * r.u(), rot = 0.06 * r.n()
+            let n = max(40, Int((rx + ry) * 0.9))
+            let pts: [(Double, Double)] = (0...n).map { j in
+                let t = Double(j) / Double(n), a = start + sweep * t
+                let grow = 1 + 0.07 * (t - 0.5) + 0.025 * sin(a * 2 + 1.3)
+                let px = rx * grow * cos(a), py = ry * grow * sin(a)
+                return (cx + px * cos(rot) - py * sin(rot), cy + px * sin(rot) + py * cos(rot))
+            }
+            return [ink(pts, k: k, &r, wobble: 0.08)]
+        case "arrow":
+            let ang = atan2(y2 - y1, x2 - x1), h = max(10, min(22, hypot(x2 - x1, y2 - y1) * 0.18))
+            let shaft = ink(line(x1, y1, x2, y2, &r), k: k, &r, wobble: 0.06)
+            let a1 = ang - 0.45 + 0.08 * r.n(), a2 = ang + 0.45 + 0.08 * r.n(), h1 = h * (1 + 0.12 * r.n()), h2 = h * (1 + 0.12 * r.n())
+            // the head in one go: down one side to the tip and back up the other
+            let head = ink([(x2 - h1 * cos(a1), y2 - h1 * sin(a1)), (x2 + r.n(), y2 + r.n()), (x2 - h2 * cos(a2), y2 - h2 * sin(a2))], k: k, &r, wobble: 0.04)
+            return [shaft, head]
+        default:
+            return [ink(line(x1, y1, x2, y2, &r), k: k, &r, wobble: 0.06)]
+        }
     }
 }

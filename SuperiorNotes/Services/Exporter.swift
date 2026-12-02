@@ -59,8 +59,9 @@ enum Exporter {
                 } else if o.paper {
                     Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2)
                 }
-                if o.media { ObjectDraw.draw(p.images, pkg: pkg, ctx: cg) }
-                let st = p.strokes.filter { ($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink) }
+                if o.media { ObjectDraw.draw(p.images.filter { $0.ai == nil }, pkg: pkg, ctx: cg) }
+                // Claude's marks you haven't kept aren't part of the page
+                let st = p.strokes.filter { $0.ai == nil && (($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink)) }
                 StrokeDraw.drawInk(st, ctx: cg, k: scale * 2)
                 // the recognized handwriting as invisible text, so Files, Spotlight and any PDF app can search it
                 if let lines = ocr[p.id]?.lines, !lines.isEmpty { textLayer(lines, cg) }
