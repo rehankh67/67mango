@@ -983,6 +983,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
+            if s.tool == "pen", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
+                pv.live.committed.removeAll { $0.id == s.id }
+                loopCand = nil; pv.live.setNeedsDisplay(); return
+            }
             loopCand = c.t.loopSel && (s.tool == "pen" || s.tool == "pencil") && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
             pv.handOff([s.id])
             pv.live.setNeedsDisplay()

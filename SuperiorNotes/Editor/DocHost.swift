@@ -491,10 +491,18 @@ struct Rail: View {
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
-            let adds = Addons.shared.list.filter { $0.on && $0.button }
+            let adds = Addons.shared.list.filter { $0.on && ($0.button || !($0.buttons ?? []).isEmpty) }
             if !adds.isEmpty {
                 Menu("Add-ons", systemImage: "puzzlepiece.extension") {
-                    ForEach(adds) { a in Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
+                    ForEach(adds) { a in
+                        if (a.buttons ?? []).isEmpty { Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
+                        else {
+                            Menu(a.name, systemImage: a.symbol) {
+                                if a.button { Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
+                                ForEach(a.buttons ?? [], id: \.self) { b in Button(b.name, systemImage: b.symbol) { Addons.shared.press(a, b.function) } }
+                            }
+                        }
+                    }
                 }
             }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
