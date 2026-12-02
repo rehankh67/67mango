@@ -23,7 +23,7 @@ import FoundationModels
 }
 
 struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil }
-struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:] }
+struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil }
 
 enum Brain {
     static func load(_ u: URL) -> AINote? {
@@ -51,6 +51,7 @@ enum Brain {
         guard t.ai, status.ok, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings else { return }
         let nb = NotebookFile.load(u), ocr = OCR.load(u)
         var a = load(u) ?? AINote()
+        if a.v != OCR.version { a = AINote(); a.v = OCR.version }   // made from an older reading: start over
         var changed = false
         // pages
         for p in nb.pages {
