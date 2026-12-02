@@ -1,6 +1,6 @@
 import UIKit
 
-struct AgentLine: Identifiable { let id = UUID(); var role: String; var text: String }   // user · assistant · tool · error
+struct AgentLine: Identifiable { let id = UUID(); var role: String; var text: String; var img: UIImage? = nil }   // user · assistant · tool · error · seen
 
 /// The Assistant: a cloud model (Settings → AI service) that can use every tool the app has — the same ones the
 /// Claude connector offers — reading pages, writing in ink, drawing, organizing, running add-ons.
