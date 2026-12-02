@@ -67,7 +67,7 @@ final class Library: ObservableObject {
         if case .doc(let id) = view, out[id] == nil { view = .library(nil) }
         if case .library(let f) = view, let f, out[f] == nil { view = .library(nil) }
         rev += 1
-        AICache.shared.reloadAll()
+        AICache.shared.reloadAll(out)
     }
 
     private func rel(_ u: URL) -> String {

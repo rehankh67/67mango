@@ -148,9 +148,9 @@ enum Brain {
         info[it.id] = Brain.load(u)
     }
     /// Small files (ai.json); called after each library scan so renames and moves keep their info.
-    func reloadAll() {
+    func reloadAll(_ items: [String: Item]? = nil) {
         var d: [String: AINote] = [:]
-        for it in Library.shared.items.values where it.type == .notebook || it.type == .pdf {
+        for it in (items ?? Library.shared.items).values where it.type == .notebook || it.type == .pdf {
             if let a = Brain.load(it.url) { d[it.id] = a }
         }
         info = d
