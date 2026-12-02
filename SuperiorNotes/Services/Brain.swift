@@ -157,3 +157,85 @@ enum Brain {
     }
     var allTags: [String] { Array(Set(info.values.flatMap(\.tags))).sorted() }
 }
+
+@Generable struct FixedLines {
+    @Guide(description: "The corrected lines: exactly as many as given, in the same order, one per input line.")
+    var lines: [String]
+}
+
+/// Fixes misreadings like "put in foo 40 minutes" → "put in for 40 minutes".
+/// 1. Every device: of all the guesses for a line, prefer the one whose words are real words.
+/// 2. With Apple Intelligence: the model reads the page's lines together and corrects words from context —
+///    but a change is only kept if the new word is one of the other guesses, or one letter away from what was read,
+///    so it can't invent things. The original reading stays searchable.
+enum Fixer {
+    static func fix(_ lines: [OCRLine]) async -> [OCRLine] {
+        guard !lines.isEmpty else { return lines }
+        var out = lines
+        // 1. real words win
+        for k in out.indices {
+            let cands = [out[k].text] + (out[k].alts ?? []).filter { $0.contains(" ") == out[k].text.contains(" ") }
+            var best = out[k].text, bestScore = await score(best)
+            for c in cands.dropFirst().prefix(8) where c.count >= out[k].text.count / 2 {
+                let sc = await score(c)
+                if sc > bestScore + 0.15 { best = c; bestScore = sc }
+            }
+            if best != out[k].text { out[k].alts = (out[k].alts ?? []) + [out[k].text]; out[k].text = best }
+        }
+        // 2. the sentence makes sense
+        let t = await Settings.shared.t
+        guard t.ai, t.aiFix, Brain.status.ok else { return out }
+        let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
+        let numbered = out.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+        let s = LanguageModelSession(instructions: """
+            These lines were read from a student's handwriting by a recognizer that sometimes misreads letters \
+            ("foo" for "for", "Z" for "2", "boown" for "brown", "rn" for "m"). Correct only clear misreadings so each \
+            line says what was most likely written. Keep the wording, numbers, symbols and line count. Don't add or \
+            remove words, don't rephrase, don't complete sentences.
+            """)
+        guard let r = try? await s.respond(to: numbered, generating: FixedLines.self).content, r.lines.count == out.count else { return out }
+        for k in out.indices {
+            let fixed = r.lines[k].replacingOccurrences(of: #"^\s*\d+[.)]\s*"#, with: "", options: .regularExpression)
+            if fixed != out[k].text, allowed(from: out[k], to: fixed) {
+                out[k].alts = (out[k].alts ?? []) + [out[k].text]
+                out[k].text = fixed
+                out[k].src = (out[k].src ?? "") + "+fixed"
+            }
+        }
+        return out
+    }
+    /// Same number of words, and each changed word is another guess or one letter away.
+    static func allowed(from l: OCRLine, to new: String) -> Bool {
+        let a = l.text.split(separator: " ").map(String.init), b = new.split(separator: " ").map(String.init)
+        guard a.count == b.count, !b.isEmpty else { return false }
+        let pool = l.words
+        for (x, y) in zip(a, b) where x != y {
+            let wx = Words.split(x).joined(), wy = Words.split(y).joined()
+            if wx == wy { continue }                                   // only case or punctuation changed
+            if pool.contains(wy) { continue }                           // another engine read it that way
+            if lev(wx, wy) > 1 || wy.count < 2 { return false }
+        }
+        return true
+    }
+    static func lev(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }; if y.isEmpty { return x.count }
+        var prev = Array(0...y.count)
+        for i in 1...x.count {
+            var cur = [i] + Array(repeating: 0, count: y.count)
+            for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
+            prev = cur
+        }
+        return prev[y.count]
+    }
+    /// Share of a line's words that are real words (numbers count as fine).
+    @MainActor static func score(_ s: String) -> Double {
+        let ws = Words.split(s).filter { !$0.allSatisfy(\.isNumber) }
+        guard !ws.isEmpty else { return 1 }
+        let tc = UITextChecker(), lang = HW.lang.replacingOccurrences(of: "-", with: "_")
+        let ok = ws.filter { w in
+            tc.rangeOfMisspelledWord(in: w, range: NSRange(location: 0, length: (w as NSString).length), startingAt: 0, wrap: false, language: lang).location == NSNotFound
+        }
+        return Double(ok.count) / Double(ws.count)
+    }
+}
