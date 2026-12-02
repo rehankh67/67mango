@@ -196,6 +196,15 @@ struct RootView: View {
                 if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
                 ui.modal = .place(id)
             }
+            else if ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"].contains(url.pathExtension.lowercased()) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                if let d = try? Data(contentsOf: url), let id = try? Importer.file(d, name: url.deletingPathExtension().lastPathComponent, ext: url.pathExtension, folder: lib.currentFolder) {
+                    if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+                    ui.modal = .place(id)
+                }
+            }
+            else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }
     }

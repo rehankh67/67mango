@@ -343,6 +343,34 @@ struct ToolDef {
             if (a["open"] as? Bool) == true { lib.openDoc(id) }
             return ToolResult(text: "Made \(id).")
         },
+        ToolDef(name: "import_file", about: "Import a PDF or picture as a new notebook. Either give url (the app downloads it; Google Drive/Dropbox/OneDrive share links work) or send the file as data_base64. Big files: split the base64 into pieces under 700 KB and send them with the same name, part 1..parts.",
+                params: ["name": ["type": "string"], "folder": ["type": "string", "description": "Folder or group name or id"],
+                         "url": ["type": "string"], "data_base64": ["type": "string"],
+                         "part": ["type": "integer"], "parts": ["type": "integer"], "open": ["type": "boolean"]], required: ["name"]) { a in
+            guard let name = str(a, "name") else { return .fail("Need a name.") }
+            var pid: String? = nil
+            if let f = str(a, "folder") {
+                let q = f.lowercased()
+                let fs = lib.items.values.filter { $0.type == .folder || $0.type == .group }
+                pid = (fs.first { $0.id == f || $0.name.lowercased() == q } ?? fs.first { $0.name.lowercased().hasPrefix(q) } ?? fs.first { $0.name.lowercased().contains(q) })?.id
+                if pid == nil { return .fail("No folder called \(f).") }
+            }
+            let open = (a["open"] as? Bool) == true
+            if let u = str(a, "url") {
+                Importer.link(u, name: name, folder: pid, open: open)
+                return ToolResult(text: "Downloading \(name) into \(pid.flatMap { lib.items[$0]?.name } ?? "the library"). Check list_notebooks in a few seconds.")
+            }
+            guard let b = str(a, "data_base64"), let data = Data(base64Encoded: b, options: .ignoreUnknownCharacters) else { return .fail("Give url or data_base64.") }
+            let total = max(1, (a["parts"] as? Int) ?? 1), part = max(1, (a["part"] as? Int) ?? 1)
+            do {
+                guard let id = try Importer.piece(name + "|" + (pid ?? ""), part: part, of: total, data, name: name, folder: pid) else {
+                    return ToolResult(text: "Got part \(part) of \(total).")
+                }
+                if open { lib.openDoc(id) }
+                UIState.shared.say("Imported \(lib.items[id]?.name ?? name)")
+                return ToolResult(text: "Imported as \(id).")
+            } catch { return .fail((error as? Importer.Fail)?.text ?? "Import failed.") }
+        },
         ToolDef(name: "rename", about: "Rename a notebook or folder.", params: ["notebook": ["type": "string"], "name": ["type": "string"]], required: ["notebook", "name"]) { a in
             guard let it = doc(a) ?? str(a, "notebook").flatMap({ q in lib.items.values.first { $0.name.lowercased() == q.lowercased() } }), let n = str(a, "name") else { return .fail("Not found.") }
             return lib.rename(it.id, to: n).map { ToolResult(text: "Renamed to \($0).") } ?? .fail("Couldn't rename.")

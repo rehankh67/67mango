@@ -10,6 +10,8 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var scanning = false
     @State private var shooting = false
+    @State private var linking = false
+    @State private var linkText = ""
     @ObservedObject var ai = AICache.shared
     @State private var showStore = false
     @State private var hits: [SearchHit] = []
@@ -155,6 +157,10 @@ struct LibraryView: View {
                 Button("New folder", systemImage: Icon.sf("folder")) { ui.modal = .folder(type: .folder, parent: folder, edit: nil) }
                 Divider()
                 Button("Import PDF", systemImage: Icon.sf("pdf")) { importing = true }
+                Button("Import from link", systemImage: "arrow.down.doc") {
+                    linkText = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string.flatMap { $0.hasPrefix("http") ? $0 : nil } ?? ""
+                    linking = true
+                }
                 Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: folder) }
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
@@ -162,6 +168,11 @@ struct LibraryView: View {
             .buttonStyle(.glass).buttonBorderShape(.circle)
         }
         .padding(.bottom, 26)
+        .alert("Import from link", isPresented: $linking) {
+            TextField("https://…", text: $linkText).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            Button("Cancel", role: .cancel) {}
+            Button("Import") { Importer.link(linkText, folder: lib.currentFolder, open: true) }
+        } message: { Text("A link to a PDF or picture. Google Drive, Dropbox and OneDrive share links work too.") }
         .fullScreenCover(isPresented: $scanning) {
             ScannerView { imgs in
                 scanning = false
