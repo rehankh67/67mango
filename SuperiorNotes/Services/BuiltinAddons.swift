@@ -1,0 +1,258 @@
+import Foundation
+
+/// Add-ons that come with the app. Kept up to date on launch (your on/off choice is kept).
+extension Addons {
+    static let builtins: [Addon] = [
+        Addon(id: "circuits", name: "Circuits", symbol: "bolt.horizontal",
+              about: "Circuit drawing: zigzag → resistor, loops → inductor, two short lines → capacitor or battery, three stacked lines → ground, straight lines → clean wires joined to nearby ends. Buttons place labelled symbols (R1, C1…).",
+              script: #"""
+// Circuits — electrical engineering drawing.
+// "Circuit drawing" (the Circuits button) on:
+//   zigzag → resistor · row of loops → inductor · two short parallel lines → capacitor
+//   (one shorter → battery) · three stacked lines getting shorter → ground
+//   a straight line → a clean wire, straightened to horizontal/vertical and joined to nearby ends.
+// The other buttons place clean, labelled symbols (R1, C1, …) in free space; move them with the lasso.
+var drawing = false;
+
+function run(ctx) {
+  drawing = !drawing;
+  app.say(drawing ? 'Circuit drawing on' : 'Circuit drawing off');
+}
+
+// ---------- geometry ----------
+function frame(P) {
+  var a = P[0], b = P[P.length - 1], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
+  return { a: a, b: b, ux: dx / L, uy: dy / L, nx: -dy / L, ny: dx / L, L: L };
+}
+function length(P) { var s = 0; for (var i = 1; i < P.length; i++) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return s; }
+function analyze(P) {
+  var f = frame(P), along = [], across = [], amp = 0, back = 0, i;
+  for (i = 0; i < P.length; i++) {
+    var vx = P[i][0] - f.a[0], vy = P[i][1] - f.a[1];
+    along.push(vx * f.ux + vy * f.uy); across.push(vx * f.nx + vy * f.ny);
+    amp = Math.max(amp, Math.abs(across[i]));
+    if (i && along[i] < along[i - 1]) back += along[i - 1] - along[i];
+  }
+  var h = amp * 0.5, dir = 0, ext = across[0], rev = 0;
+  for (i = 1; i < across.length; i++) {
+    var v = across[i];
+    if (dir === 0) { if (Math.abs(v - ext) > h) { dir = v > ext ? 1 : -1; ext = v; } continue; }
+    if ((v - ext) * dir > 0) ext = v; else if (Math.abs(v - ext) > h) { rev++; dir = -dir; ext = v; }
+  }
+  return { f: f, amp: amp, len: length(P), back: back, rev: rev };
+}
+function straight(P) { var f = frame(P); return f.L > 8 && length(P) < f.L * 1.12 ? f : null; }
+function at(f, t, o) { return [f.a[0] + f.ux * t + f.nx * o, f.a[1] + f.uy * t + f.ny * o]; }
+function zig(f, n, amp) {
+  var lead = f.L * 0.15, body = f.L - 2 * lead, out = [at(f, 0, 0), at(f, lead, 0)];
+  for (var k = 0; k < n; k++) out.push(at(f, lead + body * (k + 0.5) / n, (k % 2 ? -1 : 1) * amp));
+  out.push(at(f, lead + body, 0)); out.push(at(f, f.L, 0));
+  return out;
+}
+function coil(f, n, amp) {
+  var lead = f.L * 0.12, body = f.L - 2 * lead, r = body / n / 2, out = [at(f, 0, 0), at(f, lead, 0)];
+  for (var k = 0; k < n; k++) {
+    var c = lead + r * (2 * k + 1);
+    for (var j = 0; j <= 12; j++) { var th = Math.PI - Math.PI * j / 12; out.push(at(f, c + r * Math.cos(th), -Math.min(amp, r * 1.3) * Math.sin(th))); }
+  }
+  out.push(at(f, f.L, 0));
+  return out;
+}
+function mid(f) { return [(f.a[0] + f.b[0]) / 2, (f.a[1] + f.b[1]) / 2]; }
+function parallel(f, g) { return Math.abs(f.ux * g.ux + f.uy * g.uy) > 0.94; }
+function snapDir(f) {   // horizontal / vertical when close
+  var ang = Math.atan2(f.uy, f.ux), d = Math.PI / 2, s = Math.round(ang / d) * d;
+  return Math.abs(ang - s) < 0.21 ? s : ang;
+}
+function line(c, ang, half) { return [[c[0] - Math.cos(ang) * half, c[1] - Math.sin(ang) * half], [c[0] + Math.cos(ang) * half, c[1] + Math.sin(ang) * half]]; }
+
+// ---------- drawing ----------
+function onStroke(s) {
+  if (!drawing || s.points.length < 2) return;
+  var P = s.points, f = straight(P), rec = s.recent || [];
+  if (f) {
+    // several short straight strokes in a row → capacitor, battery, ground
+    var mine = { id: null, f: f };
+    var lines = [mine];
+    for (var i = rec.length - 1; i >= 0 && lines.length < 3; i--) {
+      var g = straight(rec[i].points);
+      if (!g || g.L > 70 || !parallel(f, g)) break;
+      var dm = Math.hypot(mid(f)[0] - mid(g)[0], mid(f)[1] - mid(g)[1]);
+      if (dm > Math.max(f.L, g.L) * 0.9) break;
+      lines.push({ id: rec[i].id, f: g });
+    }
+    if (f.L <= 70 && lines.length === 3) {
+      var ord = lines.slice().sort(function (a, b) { return b.f.L - a.f.L; });
+      var A = ord[0].f, ang = snapDir(A), c0 = mid(A), gap = Math.max(5, A.L * 0.2);
+      var dirx = -Math.sin(ang), diry = Math.cos(ang);
+      // stack direction: from the longest towards the shortest
+      var c2 = mid(ord[2].f); if ((c2[0] - c0[0]) * dirx + (c2[1] - c0[1]) * diry < 0) { dirx = -dirx; diry = -diry; }
+      var out = [0, 1, 2].map(function (k) { return { points: line([c0[0] + dirx * gap * k, c0[1] + diry * gap * k], ang, A.L / 2 * (1 - 0.33 * k)) }; });
+      return { replace: out, remove: [lines[1].id, lines[2].id], label: 'Ground' };
+    }
+    if (f.L <= 70 && lines.length >= 2) {
+      var g2 = lines[1].f, ang2 = snapDir(f), m1 = mid(f), m2 = mid(g2);
+      var half = Math.max(f.L, g2.L) / 2, battery = Math.min(f.L, g2.L) / Math.max(f.L, g2.L) < 0.7;
+      var c = [(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2], nx = -Math.sin(ang2), ny = Math.cos(ang2);
+      var sep = Math.max(8, Math.abs((m2[0] - m1[0]) * nx + (m2[1] - m1[1]) * ny)) / 2;
+      var longFirst = f.L >= g2.L ? m1 : m2, sgn = ((longFirst[0] - c[0]) * nx + (longFirst[1] - c[1]) * ny) >= 0 ? 1 : -1;
+      var p1 = line([c[0] + nx * sep * sgn, c[1] + ny * sep * sgn], ang2, half);
+      var p2 = line([c[0] - nx * sep * sgn, c[1] - ny * sep * sgn], ang2, battery ? half * 0.5 : half);
+      return { replace: [{ points: p1 }, { points: p2 }], remove: [lines[1].id], label: battery ? 'Battery' : 'Capacitor' };
+    }
+    if (f.L > 70) {
+      // a wire: straighten, square up, join to ends nearby
+      var a = f.a.slice(), b = f.b.slice(), ang3 = snapDir(f);
+      if (Math.abs(ang3 - Math.atan2(f.uy, f.ux)) > 1e-6) { var cm = mid(f); var w = line(cm, ang3, f.L / 2); a = w[0]; b = w[1]; }
+      var ends = s.ends || [];
+      function join(p) { var best = null, bd = 14; for (var k = 0; k < ends.length; k++) { var d = Math.hypot(ends[k][0] - p[0], ends[k][1] - p[1]); if (d < bd) { bd = d; best = ends[k]; } } return best || p; }
+      a = join(a); b = join(b);
+      return { replace: [{ points: [a, b] }], label: 'Wire' };
+    }
+    return;
+  }
+  var m = analyze(P), F = m.f;
+  if (F.L < 30 || m.amp < 4 || m.amp > F.L * 0.45) return;
+  if (m.rev >= 4 && m.back > F.L * 0.5) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
+  if (m.rev >= 4 && m.back < F.L * 0.2 && m.len > F.L * 1.6) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+}
+
+// ---------- clean, labelled symbols in free space ----------
+function spot(ctx, prefix) {
+  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
+  var m = /Lowest used y: (\d+)/.exec(r.text), n = 0, re = new RegExp(': ' + prefix + '(\\d+)', 'g'), k;
+  while ((k = re.exec(r.text))) n = Math.max(n, +k[1]);
+  return { x: 90, y: m ? +m[1] + 60 : 120, n: n + 1 };
+}
+function place(ctx, name, prefix, parts) {
+  var p = spot(ctx, prefix), strokes = [];
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
+  if (prefix) app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + 44, y: p.y - 46, text: prefix + p.n, size: 14, width: 60 });
+  app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed — move it with the lasso');
+}
+function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
+var H = { a: [0, 0], b: [120, 0], ux: 1, uy: 0, nx: 0, ny: 1, L: 120 };
+
+function resistor(ctx)  { place(ctx, 'Resistor', 'R', [zig(H, 6, 12)]); }
+function inductor(ctx)  { place(ctx, 'Inductor', 'L', [coil(H, 4, 14)]); }
+function capacitor(ctx) { place(ctx, 'Capacitor', 'C', [[[0, 0], [52, 0]], [[52, -18], [52, 18]], [[68, -18], [68, 18]], [[68, 0], [120, 0]]]); }
+function battery(ctx)   { place(ctx, 'Battery', 'V', [[[0, 0], [55, 0]], [[55, -22], [55, 22]], [[65, -11], [65, 11]], [[65, 0], [120, 0]], [[40, -26], [48, -26]], [[44, -30], [44, -22]]]); }
+function source(ctx)    { place(ctx, 'Voltage source', 'V', [[[0, 0], [38, 0]], circle(60, 0, 22), [[82, 0], [120, 0]], [[54, -9], [66, -9]], [[60, -15], [60, -3]], [[54, 10], [66, 10]]]); }
+function isource(ctx)   { place(ctx, 'Current source', 'I', [[[0, 0], [38, 0]], circle(60, 0, 22), [[82, 0], [120, 0]], [[48, 0], [72, 0]], [[64, -7], [72, 0], [64, 7]]]); }
+function ground(ctx)    { place(ctx, 'Ground', '', [[[60, -30], [60, 0]], [[38, 0], [82, 0]], [[46, 8], [74, 8]], [[54, 16], [66, 16]]]); }
+function diode(ctx)     { place(ctx, 'Diode', 'D', [[[0, 0], [45, 0]], [[45, -16], [45, 16], [75, 0], [45, -16]], [[75, -16], [75, 16]], [[75, 0], [120, 0]]]); }
+function led(ctx)       { place(ctx, 'LED', 'D', [[[0, 0], [45, 0]], [[45, -16], [45, 16], [75, 0], [45, -16]], [[75, -16], [75, 16]], [[75, 0], [120, 0]], [[62, -20], [74, -32]], [[70, -32], [74, -32], [74, -28]], [[70, -16], [82, -28]], [[78, -28], [82, -28], [82, -24]]]); }
+function sw(ctx)        { place(ctx, 'Switch', 'S', [[[0, 0], [40, 0]], circle(42, 0, 2.5), [[42, 0], [78, -22]], circle(80, 0, 2.5), [[82, 0], [120, 0]]]); }
+function opamp(ctx)     { place(ctx, 'Op-amp', 'U', [[[30, -40], [30, 40], [100, 0], [30, -40]], [[0, -20], [30, -20]], [[0, 20], [30, 20]], [[100, 0], [130, 0]], [[36, -24], [46, -24]], [[36, 20], [46, 20]], [[41, 15], [41, 25]]]); }
+function npn(ctx)       { place(ctx, 'NPN transistor', 'Q', [circle(60, 0, 28), [[20, 0], [48, 0]], [[48, -18], [48, 18]], [[48, -8], [72, -26]], [[48, 8], [72, 26]], [[64, 24], [72, 26], [68, 18]], [[72, -26], [72, -44]], [[72, 26], [72, 44]]]); }
+function vcc(ctx)       { place(ctx, 'Supply rail', '', [[[60, 30], [60, 0]], [[45, 0], [75, 0]]]); }
+"""#, button: true, tools: nil, on: true, buttons: [
+            .init(name: "Resistor", symbol: "alternatingcurrent", function: "resistor"),
+            .init(name: "Capacitor", symbol: "pause", function: "capacitor"),
+            .init(name: "Inductor", symbol: "point.3.connected.trianglepath.dotted", function: "inductor"),
+            .init(name: "Battery", symbol: "minus.plus.batteryblock", function: "battery"),
+            .init(name: "Voltage source", symbol: "plus.forwardslash.minus", function: "source"),
+            .init(name: "Current source", symbol: "arrow.right.circle", function: "isource"),
+            .init(name: "Diode", symbol: "play", function: "diode"),
+            .init(name: "LED", symbol: "lightbulb", function: "led"),
+            .init(name: "Switch", symbol: "switch.2", function: "sw"),
+            .init(name: "Op-amp", symbol: "triangle", function: "opamp"),
+            .init(name: "NPN transistor", symbol: "circle.circle", function: "npn"),
+            .init(name: "Ground", symbol: "arrow.down.to.line", function: "ground"),
+            .init(name: "Supply rail", symbol: "arrow.up.to.line", function: "vcc"),
+        ], builtin: true),
+        Addon(id: "mechanics", name: "Mechanics", symbol: "scalemass",
+              about: "Free body diagrams and statics: forces, moments, supports (pin, roller, fixed), beams, springs, pulleys, axes and dimension lines.",
+              script: #"""
+// Mechanics — free body diagrams and statics sketches. Each button places clean ink in free space
+// (move it with the lasso, resize with the corner handle).
+function spot(ctx) {
+  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
+  var m = /Lowest used y: (\d+)/.exec(r.text);
+  return { x: 120, y: m ? +m[1] + 70 : 140 };
+}
+function place(ctx, name, parts, labels) {
+  var p = spot(ctx), strokes = [];
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, color: arguments[4] || 'black' });
+  (labels || []).forEach(function (l) { app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + l[0], y: p.y + l[1], text: l[2], size: 15, width: 60, color: l[3] || 'black' }); });
+  app.say(name + ' placed — move it with the lasso');
+}
+function arrow(x1, y1, x2, y2, h) {
+  var a = Math.atan2(y2 - y1, x2 - x1); h = h || 12;
+  return [[[x1, y1], [x2, y2]], [[x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)], [x2, y2], [x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)]]];
+}
+function arc(cx, cy, r, a0, a1, n) { var o = []; n = n || 24; for (var k = 0; k <= n; k++) { var t = a0 + (a1 - a0) * k / n; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
+function hatch(x0, x1, y, down) { var o = []; for (var x = x0; x <= x1; x += 10) o.push([[x, y], [x - 8, y + (down ? 10 : -10)]]); return o; }
+
+function force(ctx)  { place(ctx, 'Force', arrow(0, 0, 90, 0, 14), [[96, -12, 'F']]); }
+function forceDown(ctx) { place(ctx, 'Force', arrow(40, -80, 40, 0, 14), [[48, -82, 'F']]); }
+function moment(ctx) {
+  var a = arc(40, 0, 32, -Math.PI * 0.85, Math.PI * 0.6), e = a[a.length - 1], b = a[a.length - 2], an = Math.atan2(e[1] - b[1], e[0] - b[0]);
+  place(ctx, 'Moment', [a, [[e[0] - 12 * Math.cos(an - 0.45), e[1] - 12 * Math.sin(an - 0.45)], e, [e[0] - 12 * Math.cos(an + 0.45), e[1] - 12 * Math.sin(an + 0.45)]], [[37, -3], [43, 3]], [[43, -3], [37, 3]]], [[78, -30, 'M']]);
+}
+function pin(ctx)    { place(ctx, 'Pin support', [[[40, 0], [20, 34], [60, 34], [40, 0]], [[10, 34], [70, 34]]].concat(hatch(16, 70, 34, true)).concat([arc(40, 0, 4, 0, 2 * Math.PI, 16)])); }
+function roller(ctx) { place(ctx, 'Roller', [[[40, 0], [22, 26], [58, 26], [40, 0]], arc(28, 32, 6, 0, 2 * Math.PI, 16), arc(52, 32, 6, 0, 2 * Math.PI, 16), [[10, 38], [70, 38]]].concat(hatch(16, 70, 38, true))); }
+function fixed(ctx)  { var s = [[[0, -50], [0, 50]]]; for (var y = -45; y <= 50; y += 10) s.push([[0, y], [-10, y + 8]]); place(ctx, 'Fixed support', s); }
+function beam(ctx)   { place(ctx, 'Beam', [[[0, 0], [300, 0], [300, 16], [0, 16], [0, 0]]]); }
+function axes(ctx)   { place(ctx, 'Axes', arrow(0, 0, 70, 0, 10).concat(arrow(0, 0, 0, -70, 10)), [[74, -8, 'x'], [6, -86, 'y']]); }
+function dimension(ctx) {
+  place(ctx, 'Dimension', [[[0, -12], [0, 12]], [[200, -12], [200, 12]]].concat(arrow(100, 0, 0, 0, 10)).concat(arrow(100, 0, 200, 0, 10)), [[94, -26, 'L']]);
+}
+function spring(ctx) { var o = [[0, 0], [20, 0]]; for (var k = 0; k < 8; k++) o.push([28 + k * 10, k % 2 ? 12 : -12]); o.push([108, 0]); o.push([128, 0]); place(ctx, 'Spring', [o], [[54, -34, 'k']]); }
+function pulley(ctx) { place(ctx, 'Pulley', [arc(40, 0, 28, 0, 2 * Math.PI, 40), arc(40, 0, 4, 0, 2 * Math.PI, 12), [[40, 0], [40, -60]], [[12, 0], [12, 90]], [[68, 0], [68, 90]]]); }
+function weight(ctx) { place(ctx, 'Weight', arrow(40, 0, 40, 80, 14), [[48, 70, 'W = mg']]); }
+"""#, button: false, tools: nil, on: true, buttons: [
+            .init(name: "Force →", symbol: "arrow.right", function: "force"),
+            .init(name: "Force ↓", symbol: "arrow.down", function: "forceDown"),
+            .init(name: "Weight", symbol: "arrow.down.to.line.compact", function: "weight"),
+            .init(name: "Moment", symbol: "arrow.clockwise", function: "moment"),
+            .init(name: "Pin support", symbol: "triangle", function: "pin"),
+            .init(name: "Roller", symbol: "circle.bottomhalf.filled", function: "roller"),
+            .init(name: "Fixed support", symbol: "rectangle.portrait.lefthalf.filled", function: "fixed"),
+            .init(name: "Beam", symbol: "rectangle", function: "beam"),
+            .init(name: "Spring", symbol: "water.waves", function: "spring"),
+            .init(name: "Pulley", symbol: "circle.circle", function: "pulley"),
+            .init(name: "Axes", symbol: "arrow.up.right", function: "axes"),
+            .init(name: "Dimension", symbol: "arrow.left.and.right", function: "dimension"),
+        ], builtin: true),
+        Addon(id: "logic", name: "Logic gates", symbol: "cpu",
+              about: "Digital logic: AND, NAND, OR, NOR, XOR, NOT and buffer gates with leads.",
+              script: #"""
+// Logic gates — clean gate symbols with input and output leads, placed in free space.
+function spot(ctx) {
+  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
+  var m = /Lowest used y: (\d+)/.exec(r.text);
+  return { x: 120, y: m ? +m[1] + 60 : 140 };
+}
+function place(ctx, name, parts) {
+  var p = spot(ctx), strokes = [];
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
+  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
+  app.say(name + ' gate placed — move it with the lasso');
+}
+function arc(cx, cy, r, a0, a1, n) { var o = []; n = n || 24; for (var k = 0; k <= n; k++) { var t = a0 + (a1 - a0) * k / n; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
+function bez(p0, p1, p2, n) { var o = []; n = n || 20; for (var k = 0; k <= n; k++) { var t = k / n, u = 1 - t; o.push([u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]]); } return o; }
+var IN = [[[0, -12], [30, -12]], [[0, 12], [30, 12]]];
+function andBody() { return [[[30, -24], [50, -24]].concat(arc(50, 0, 24, -Math.PI / 2, Math.PI / 2)).concat([[30, 24], [30, -24]])]; }
+function orBody(x) { x = x || 0; return [bez([30 + x, -24], [44 + x, 0], [30 + x, 24]), bez([30 + x, -24], [70 + x, -24], [86 + x, 0]), bez([30 + x, 24], [70 + x, 24], [86 + x, 0])]; }
+function bubble(x) { return [arc(x + 5, 0, 5, 0, 2 * Math.PI, 14)]; }
+function AND(ctx)  { place(ctx, 'AND', IN.concat(andBody()).concat([[[74, 0], [104, 0]]])); }
+function NAND(ctx) { place(ctx, 'NAND', IN.concat(andBody()).concat(bubble(74)).concat([[[84, 0], [110, 0]]])); }
+function OR(ctx)   { place(ctx, 'OR', [[[0, -12], [36, -12]], [[0, 12], [36, 12]]].concat(orBody()).concat([[[86, 0], [112, 0]]])); }
+function NOR(ctx)  { place(ctx, 'NOR', [[[0, -12], [36, -12]], [[0, 12], [36, 12]]].concat(orBody()).concat(bubble(86)).concat([[[96, 0], [120, 0]]])); }
+function XOR(ctx)  { place(ctx, 'XOR', [[[0, -12], [38, -12]], [[0, 12], [38, 12]], bez([22, -24], [36, 0], [22, 24])].concat(orBody(6)).concat([[[92, 0], [118, 0]]])); }
+function NOT(ctx)  { place(ctx, 'NOT', [[[0, 0], [30, 0]], [[30, -20], [30, 20], [66, 0], [30, -20]]].concat(bubble(66)).concat([[[76, 0], [102, 0]]])); }
+function BUF(ctx)  { place(ctx, 'Buffer', [[[0, 0], [30, 0]], [[30, -20], [30, 20], [66, 0], [30, -20]], [[66, 0], [96, 0]]]); }
+"""#, button: false, tools: nil, on: true, buttons: [
+            .init(name: "AND", symbol: "circle.lefthalf.filled", function: "AND"),
+            .init(name: "NAND", symbol: "circle.lefthalf.filled", function: "NAND"),
+            .init(name: "OR", symbol: "moon", function: "OR"),
+            .init(name: "NOR", symbol: "moon", function: "NOR"),
+            .init(name: "XOR", symbol: "moon.stars", function: "XOR"),
+            .init(name: "NOT", symbol: "play", function: "NOT"),
+            .init(name: "Buffer", symbol: "play", function: "BUF"),
+        ], builtin: true),
+    ]
+}

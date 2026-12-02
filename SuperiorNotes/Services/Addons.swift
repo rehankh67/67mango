@@ -22,6 +22,7 @@ struct Addon: Codable, Identifiable, Hashable {
     var tools: [Tool]? = nil
     var on: Bool = true
     var buttons: [Button]? = nil
+    var builtin: Bool? = nil
     /// The script defines onStroke(s): called after each pen stroke; return {replace: [...]} to swap it for clean ink.
     var watchesStrokes: Bool { script.contains("function onStroke") }
 }
@@ -37,104 +38,12 @@ struct Addon: Codable, Identifiable, Hashable {
     init() {
         load()
         if list.isEmpty { seed() }
-        if !list.contains(where: { $0.id == "circuits" }) { save(Addons.circuits) }
+        // the add-ons that come with the app: install new ones, update changed ones (keeping on/off)
+        for b in Addons.builtins {
+            let have = list.first { $0.id == b.id }
+            if have == nil || (have?.builtin != false && have?.script != b.script && (have?.builtin == true || b.id == "circuits")) { var x = b; x.on = have?.on ?? true; save(x) }
+        }
     }
-    static let circuits = Addon(id: "circuits", name: "Circuits", symbol: "bolt.horizontal",
-        about: "Electrical engineering: turn on circuit drawing to make zigzags into resistors and loops into inductors, or place clean symbols.",
-        script: #"""
-// Circuits — electrical engineering drawing.
-// "Circuit drawing" on: a zigzag you draw becomes a clean resistor, a row of loops an inductor.
-// The other buttons place clean symbols in free space on the page (move them with the lasso).
-var drawing = false;
-
-function run(ctx) {
-  drawing = !drawing;
-  app.say(drawing ? 'Circuit drawing on: zigzag = resistor, loops = inductor' : 'Circuit drawing off');
-}
-
-function frame(P) {
-  var a = P[0], b = P[P.length - 1], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1;
-  return { a: a, ux: dx / L, uy: dy / L, nx: -dy / L, ny: dx / L, L: L };
-}
-function analyze(P) {
-  var f = frame(P), along = [], across = [], amp = 0, len = 0, back = 0, i;
-  for (i = 0; i < P.length; i++) {
-    var vx = P[i][0] - f.a[0], vy = P[i][1] - f.a[1];
-    along.push(vx * f.ux + vy * f.uy); across.push(vx * f.nx + vy * f.ny);
-    amp = Math.max(amp, Math.abs(across[i]));
-    if (i) { len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (along[i] < along[i - 1]) back += along[i - 1] - along[i]; }
-  }
-  var h = amp * 0.5, dir = 0, ext = across[0], rev = 0;
-  for (i = 1; i < across.length; i++) {
-    var v = across[i];
-    if (dir === 0) { if (Math.abs(v - ext) > h) { dir = v > ext ? 1 : -1; ext = v; } continue; }
-    if ((v - ext) * dir > 0) ext = v; else if (Math.abs(v - ext) > h) { rev++; dir = -dir; ext = v; }
-  }
-  return { f: f, amp: amp, len: len, back: back, rev: rev };
-}
-function at(f, t, o) { return [f.a[0] + f.ux * t + f.nx * o, f.a[1] + f.uy * t + f.ny * o]; }
-function zig(f, n, amp) {
-  var lead = f.L * 0.15, body = f.L - 2 * lead, out = [at(f, 0, 0), at(f, lead, 0)];
-  for (var k = 0; k < n; k++) out.push(at(f, lead + body * (k + 0.5) / n, (k % 2 ? -1 : 1) * amp));
-  out.push(at(f, lead + body, 0)); out.push(at(f, f.L, 0));
-  return out;
-}
-function coil(f, n, amp) {
-  var lead = f.L * 0.12, body = f.L - 2 * lead, r = body / n / 2, out = [at(f, 0, 0), at(f, lead, 0)];
-  for (var k = 0; k < n; k++) {
-    var c = lead + r * (2 * k + 1);
-    for (var j = 0; j <= 12; j++) { var th = Math.PI - Math.PI * j / 12; out.push(at(f, c + r * Math.cos(th), -Math.min(amp, r * 1.3) * Math.sin(th))); }
-  }
-  out.push(at(f, f.L, 0));
-  return out;
-}
-
-function onStroke(s) {
-  if (!drawing || s.points.length < 10) return;
-  var m = analyze(s.points), f = m.f;
-  if (f.L < 30 || m.amp < 4 || m.amp > f.L * 0.45) return;
-  if (m.rev >= 4 && m.back > f.L * 0.5) return { replace: [{ points: coil(f, 4, m.amp) }], label: 'Inductor' };
-  if (m.rev >= 4 && m.back < f.L * 0.2 && m.len > f.L * 1.6) return { replace: [{ points: zig(f, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
-}
-
-// ---- clean symbols, placed in free space ----
-function spot(ctx) {
-  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
-  var m = /Lowest used y: (\d+)/.exec(r.text);
-  return { x: 90, y: m ? +m[1] + 60 : 120 };
-}
-function place(ctx, name, parts) {
-  var p = spot(ctx), strokes = [];
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { return [p.x + q[0], p.y + q[1]]; }));
-  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
-  app.say(name + ' placed — move it with the lasso');
-}
-function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
-var F = { a: [0, 0], ux: 1, uy: 0, nx: 0, ny: 1, L: 120 };
-
-function resistor(ctx)  { place(ctx, 'Resistor', [zig(F, 6, 12)]); }
-function inductor(ctx)  { place(ctx, 'Inductor', [coil(F, 4, 14)]); }
-function capacitor(ctx) { place(ctx, 'Capacitor', [[[0, 0], [52, 0]], [[52, -18], [52, 18]], [[68, -18], [68, 18]], [[68, 0], [120, 0]]]); }
-function battery(ctx)   { place(ctx, 'Battery', [[[0, 0], [55, 0]], [[55, -22], [55, 22]], [[65, -11], [65, 11]], [[65, 0], [120, 0]], [[40, -26], [48, -26]], [[44, -30], [44, -22]]]); }
-function source(ctx)    { place(ctx, 'Voltage source', [[[0, 0], [38, 0]], circle(60, 0, 22), [[82, 0], [120, 0]], [[54, -9], [66, -9]], [[60, -15], [60, -3]], [[54, 10], [66, 10]]]); }
-function isource(ctx)   { place(ctx, 'Current source', [[[0, 0], [38, 0]], circle(60, 0, 22), [[82, 0], [120, 0]], [[48, 0], [72, 0]], [[64, -7], [72, 0], [64, 7]]]); }
-function ground(ctx)    { place(ctx, 'Ground', [[[60, -30], [60, 0]], [[38, 0], [82, 0]], [[46, 8], [74, 8]], [[54, 16], [66, 16]]]); }
-function diode(ctx)     { place(ctx, 'Diode', [[[0, 0], [45, 0]], [[45, -16], [45, 16], [75, 0], [45, -16]], [[75, -16], [75, 16]], [[75, 0], [120, 0]]]); }
-function led(ctx)       { place(ctx, 'LED', [[[0, 0], [45, 0]], [[45, -16], [45, 16], [75, 0], [45, -16]], [[75, -16], [75, 16]], [[75, 0], [120, 0]], [[62, -20], [74, -32]], [[70, -32], [74, -32], [74, -28]], [[70, -16], [82, -28]], [[78, -28], [82, -28], [82, -24]]]); }
-function sw(ctx)        { place(ctx, 'Switch', [[[0, 0], [40, 0]], circle(42, 0, 2.5), [[42, 0], [78, -22]], circle(80, 0, 2.5), [[82, 0], [120, 0]]]); }
-
-"""#, button: true, tools: nil, on: true, buttons: [
-            .init(name: "Resistor", symbol: "alternatingcurrent", function: "resistor"),
-            .init(name: "Capacitor", symbol: "pause", function: "capacitor"),
-            .init(name: "Inductor", symbol: "point.3.connected.trianglepath.dotted", function: "inductor"),
-            .init(name: "Battery", symbol: "minus.plus.batteryblock", function: "battery"),
-            .init(name: "Voltage source", symbol: "plus.forwardslash.minus", function: "source"),
-            .init(name: "Current source", symbol: "arrow.right.circle", function: "isource"),
-            .init(name: "Diode", symbol: "play", function: "diode"),
-            .init(name: "LED", symbol: "lightbulb", function: "led"),
-            .init(name: "Switch", symbol: "switch.2", function: "sw"),
-            .init(name: "Ground", symbol: "arrow.down.to.line", function: "ground"),
-        ])
     func load() {
         let fs = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         list = fs.filter { $0.pathExtension == "json" }.compactMap { (try? Data(contentsOf: $0)).flatMap { try? JSONDecoder().decode(Addon.self, from: $0) } }
@@ -181,18 +90,34 @@ function sw(ctx)        { place(ctx, 'Switch', [[[0, 0], [40, 0]], circle(42, 0,
     }
     /// Calls an add-on's onStroke for a pen stroke just drawn. If one returns {replace: [...]}, the stroke is
     /// swapped for that ink (one undo step). Returns true when the stroke was replaced.
+    private var recent: [(id: String, doc: String, page: Int, t: Date)] = []
     func onStroke(_ st: Stroke, page i: Int, editor ed: EditorController) -> Bool {
         let n = st.pts.count / 3
-        guard n >= 4 else { return false }
-        let pts = (0..<n).map { [st.pts[$0 * 3], st.pts[$0 * 3 + 1]] }
+        guard n >= 2, i < ed.nb.pages.count else { return false }
+        func xy(_ s: Stroke) -> [[Double]] { (0..<(s.pts.count / 3)).map { [s.pts[$0 * 3], s.pts[$0 * 3 + 1]] } }
+        let pts = xy(st)
         let b = Geo.ptsBox(st.pts)
-        let ev: [String: Any] = ["points": pts, "box": b, "page": i + 1, "notebook": ed.itemID, "color": st.color, "width": st.w]
+        // strokes you drew just before this one (for symbols made of several strokes)
+        recent = recent.filter { Date().timeIntervalSince($0.t) < 6 && $0.doc == ed.itemID && $0.page == i }
+        let pageStrokes = ed.nb.pages[i].strokes
+        let rec: [[String: Any]] = recent.suffix(6).compactMap { r in
+            pageStrokes.first { $0.id == r.id }.map { s in ["id": s.id, "points": xy(s), "box": Geo.ptsBox(s.pts)] }
+        }
+        // ends of clean ink nearby (to connect wires)
+        let near = pageStrokes.filter { $0.id != st.id && $0.shape == true }.filter { s in
+            let q = Geo.ptsBox(s.pts); return q[2] > b[0] - 40 && q[0] < b[2] + 40 && q[3] > b[1] - 40 && q[1] < b[3] + 40
+        }
+        let ends: [[Double]] = near.flatMap { s -> [[Double]] in let p = xy(s); return p.isEmpty ? [] : [p[0], p[p.count - 1]] }
+        recent.append((st.id, ed.itemID, i, Date()))
+        let ev: [String: Any] = ["points": pts, "box": b, "page": i + 1, "notebook": ed.itemID, "color": st.color, "width": st.w,
+                                 "recent": rec, "ends": ends]
         for a in list where a.on && a.watchesStrokes {
             let et = Energy.begin(); defer { Energy.end("Add-ons", et) }
             guard let ctx = context(a), let f = ctx.objectForKeyedSubscript("onStroke"), !f.isUndefined else { continue }
             failure = nil
             guard let r = f.call(withArguments: [ev]), r.isObject, let d = r.toDictionary() as? [String: Any],
                   let rep = d["replace"] as? [[String: Any]], !rep.isEmpty, failure == nil else { continue }
+            let gone = Set((d["remove"] as? [String]) ?? [])
             var made: [Stroke] = []
             for x in rep {
                 let P = Tools.points(x["points"])
@@ -204,8 +129,9 @@ function sw(ctx)        { place(ctx, 'Switch', [[[0, 0], [40, 0]], circle(42, 0,
             }
             guard !made.isEmpty, i < ed.nb.pages.count else { continue }
             let before = ed.snap(i)
-            ed.nb.pages[i].strokes.removeAll { $0.id == st.id }
+            ed.nb.pages[i].strokes.removeAll { $0.id == st.id || gone.contains($0.id) }
             ed.nb.pages[i].strokes += made
+            recent.removeAll { gone.contains($0.id) || $0.id == st.id }
             ed.push(i, before, (d["label"] as? String) ?? a.name)
             ed.changed()
             ed.canvas?.refresh(i)
@@ -261,7 +187,8 @@ function sw(ctx)        { place(ctx, 'Switch', [[[0, 0], [40, 0]], circle(42, 0,
         ToolDef(name: "install_addon", about: """
             Install or update an add-on. script is JavaScript. Define run(ctx) for its button (ctx.notebook, ctx.page = what's on screen), \
             more buttons via buttons [{name, symbol, function}], and optionally onStroke(s) — called after every pen stroke with \
-            {points:[[x,y]…], box:[x0,y0,x1,y1], page, notebook, color, width}; return {replace:[{points, width?, color?, closed?}], label?, say?} \
+            {points:[[x,y]…], box:[x0,y0,x1,y1], page, notebook, color, width, recent:[{id, points, box}] (strokes drawn in the last few \
+            seconds), ends:[[x,y]] (ends of clean ink nearby)}; return {replace:[{points, width?, color?, closed?}], remove?:[ids of recent], label?, say?} \
             to swap the stroke for clean ink, or nothing to leave it. Keep onStroke fast. \
             and one function per entry in tools (called with an args object). Inside, app.call(toolName, args) runs any built-in tool \
             (read_page, write_text, draw, draw_shape, highlight, search, …) and returns {text, isError}; app.say(text) shows a message; \
