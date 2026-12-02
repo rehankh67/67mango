@@ -185,7 +185,7 @@ struct FlyPlace: ViewModifier {
     let anchor: CGRect
     @EnvironmentObject var set: Settings
     /// the toolbar this panel opened from: the writing toolbar for pen/brush settings, the other one for the rest
-    var edge: String { set.t.dockPos(kind == "tool" || kind == "pre" ? "rail0" : "rail1").edge }
+    var edge: String { self.set.t.dockPos(kind == "tool" || kind == "pre" ? "rail0" : "rail1").edge }
     /// Opens right beside the button that opened it, on the page side of its toolbar, kept on screen.
     func body(content: Content) -> some View {
         let w: CGFloat = kind == "tool" ? 262 : 300
