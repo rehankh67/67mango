@@ -1588,7 +1588,7 @@ struct QuickMenu: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var shown = false
-    var items: [String] { set.t.quickList.filter { valid($0) } }
+    var items: [String] { self.set.t.quickList.filter { valid($0) } }
     var body: some View {
         let list = items, n = list.count
         let R: CGFloat = n <= 8 ? 78 : n <= 12 ? 96 : 112
