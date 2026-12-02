@@ -66,7 +66,7 @@ struct ToolState: Codable, Equatable {
     var keepPDF = true
     var claudeModel = "claude-sonnet-5-5"
     var remoteOn = false                  // Claude connector (MCP through the cloud relay)
-    var remoteURL = ""
+    var remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev"
     var remoteKey = ""
 
     init() {}
@@ -82,7 +82,7 @@ struct ToolState: Codable, Equatable {
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
-        remoteOn = v(.remoteOn, z.remoteOn); remoteURL = v(.remoteURL, z.remoteURL); remoteKey = v(.remoteKey, z.remoteKey)
+        remoteOn = v(.remoteOn, z.remoteOn); remoteURL = v(.remoteURL, z.remoteURL); if remoteURL.isEmpty { remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev" }; remoteKey = v(.remoteKey, z.remoteKey)
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
