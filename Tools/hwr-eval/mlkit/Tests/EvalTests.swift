@@ -15,9 +15,17 @@ final class EvalTests: XCTestCase {
         let model = DigitalInkRecognitionModel(modelIdentifier: id)
         let mm = ModelManager.modelManager()
         if !mm.isModelDownloaded(model) {
-            _ = mm.download(model, conditions: ModelDownloadConditions(allowsCellularAccess: true, allowsBackgroundDownloading: true))
+            for n in [NSNotification.Name.mlkitModelDownloadDidSucceed, .mlkitModelDownloadDidFail] {
+                NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { note in
+                    print("MLKIT-DL|\(n.rawValue)|\(note.userInfo ?? [:])")
+                }
+            }
+            let prog = mm.download(model, conditions: ModelDownloadConditions(allowsCellularAccess: true, allowsBackgroundDownloading: false))
             let start = Date()
-            while !mm.isModelDownloaded(model) && Date().timeIntervalSince(start) < 300 { RunLoop.current.run(until: Date().addingTimeInterval(1)) }
+            while !mm.isModelDownloaded(model) && Date().timeIntervalSince(start) < 400 {
+                RunLoop.current.run(until: Date().addingTimeInterval(5))
+                print("MLKIT-DL|progress|\(prog.fractionCompleted)|\(Int(Date().timeIntervalSince(start)))s")
+            }
         }
         XCTAssertTrue(mm.isModelDownloaded(model), "model download")
         let rec = DigitalInkRecognizer.digitalInkRecognizer(options: DigitalInkRecognizerOptions(model: model))
