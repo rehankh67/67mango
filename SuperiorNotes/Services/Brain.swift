@@ -10,6 +10,8 @@ import FoundationModels
     var summary: String
     @Guide(description: "Up to four short lowercase topic tags.")
     var tags: [String]
+    @Guide(description: "Two other good titles, different in wording from the first.")
+    var others: [String]
 }
 @Generable struct PageInfo {
     @Guide(description: "A descriptive 2 to 5 word title naming what this page is about, in Title Case — not its first words. No quotes or trailing period.")
@@ -23,7 +25,7 @@ import FoundationModels
 }
 
 struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil }
-struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil }
+struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil; var others: [String]? = nil }
 
 enum Brain {
     static func load(_ u: URL) -> AINote? {
@@ -81,6 +83,7 @@ enum Brain {
             if let info = await ask(NoteInfo.self, "Handwritten notes (may contain recognition mistakes):\n\(all.prefix(3000))") {
                 a.title = info.title; a.summary = info.summary
                 a.tags = Array(info.tags.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
+                a.others = info.others.map(Brain.clean).filter { !$0.isEmpty }
                 a.sig = sig; changed = true
             }
         }
@@ -101,10 +104,39 @@ enum Brain {
         }
     }
 
+    /// Talk to the on-device model about your notes. On iPadOS 27 it also sees the page itself.
+    static func chat(_ q: String, history: [TutorMsg], page: String, notes: String, image: CGImage?) async throws -> String {
+        let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
+        let s = LanguageModelSession(instructions: """
+            You are a study helper inside a handwriting notes app, running on the student's iPad. Answer clearly and briefly. \
+            The notes were read from handwriting and may contain recognition mistakes; read past them. If you aren't sure, say so.
+            THIS PAGE:
+            \(page.prefix(1800))
+            OTHER PAGES:
+            \(notes.prefix(1200))
+            """)
+        let past = history.suffix(6).map { ($0.role == "assistant" ? "You: " : "Student: ") + $0.text.prefix(400) }.joined(separator: "\n")
+        let prompt = (past.isEmpty ? "" : "Earlier:\n\(past)\n\n") + "Student: \(q)"
+        if #available(iOS 27.0, *), let image {
+            return try await s.respond(options: GenerationOptions()) {
+                prompt
+                Attachment(image)
+            }.content
+        }
+        return try await s.respond(to: prompt).content
+    }
+
     /// Names the app (or you) gave without thinking: "Untitled", "Notes Dec 1", "Quick Note 3", "New Notebook"…
     static func isDefault(_ name: String) -> Bool {
         name.trimmingCharacters(in: .whitespaces).range(of: #"^(untitled|new notebook|quick ?notes?|notes|notebook|my work)( notebook| pdf)?( [a-z]{3,9}\.? \d{1,2})?( \d+)?$"#,
                                                          options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// Every name the model suggested for this notebook (best first), minus the one it already has.
+    @MainActor static func names(_ it: Item) -> [String] {
+        guard let a = AICache.shared.info[it.id] else { return [] }
+        var seen = Set([it.name.lowercased()]), out: [String] = []
+        for n in [a.title] + (a.others ?? []) { let c = clean(n); if !c.isEmpty, seen.insert(c.lowercased()).inserted { out.append(c) } }
+        return out
     }
     /// The suggested name for a notebook, if it has a default name and the model came up with something.
     @MainActor static func suggestion(_ it: Item) -> String? {

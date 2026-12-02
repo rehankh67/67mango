@@ -11,7 +11,6 @@ struct LibraryView: View {
     @State private var scanning = false
     @State private var shooting = false
     @ObservedObject var ai = AICache.shared
-    @State private var tag: String?
     @State private var hits: [SearchHit] = []
 
     var body: some View {
@@ -100,14 +99,14 @@ struct LibraryView: View {
                 Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
                 Toggle(isOn: $set.t.starOnly) { Label("Starred only", systemImage: "star") }
                 if !ai.allTags.isEmpty {
-                    Picker(selection: $tag) {
+                    Picker(selection: $ui.topic) {
                         Text("All topics").tag(String?.none)
                         ForEach(ai.allTags, id: \.self) { Text($0).tag(String?.some($0)) }
                     } label: { Label("Topic", systemImage: "tag") }
                     .pickerStyle(.menu)
                 }
             } label: {
-                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; if let tg = tag { Text("#" + tg).font(.system(size: 13)).foregroundStyle(Color.accentColor) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
+                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; if let tg = ui.topic { Text("#" + tg).font(.system(size: 13)).foregroundStyle(Color.accentColor) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
                     .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12, interactive: true)
             }
             .buttonStyle(.plain)
@@ -272,7 +271,9 @@ struct LibraryView: View {
         let base = q.isEmpty ? lib.kids(folder) : lib.items.values.filter { $0.name.lowercased().contains(q) }
         var l = lib.sorted(Array(base), by: set.t.sort)
         if set.t.starOnly { l = l.filter { lib.isStarred($0.id) } }
-        if let tg = tag { l = l.filter { ai.info[$0.id]?.tags.contains(tg) == true } }
+        if let tg = ui.topic { l = (q.isEmpty ? Array(lib.items.values) : l).filter { ai.info[$0.id]?.tags.contains(tg) == true }; l = lib.sorted(l, by: set.t.sort) }
+        // "#topic" in the search box
+        if q.hasPrefix("#"), q.count > 1 { let tg = String(q.dropFirst()); l = lib.sorted(lib.items.values.filter { ai.info[$0.id]?.tags.contains { $0.hasPrefix(tg) } == true }, by: set.t.sort) }
         // starred things first, otherwise in the chosen order
         return l.filter { lib.isStarred($0.id) } + l.filter { !lib.isStarred($0.id) }
     }
@@ -512,15 +513,29 @@ struct HitRow: View {
 struct AIMenu: View {
     let item: Item
     @EnvironmentObject var lib: Library
+    @EnvironmentObject var ui: UIState
     @ObservedObject var ai = AICache.shared
     var body: some View {
+        let names = Brain.names(item)
         if let a = ai.info[item.id], !(a.summary.isEmpty && a.title.isEmpty) {
             Section(a.summary.isEmpty ? a.title : a.summary) {
-                if let s = Brain.suggestion(item) {
-                    Button("Rename to “\(s)”", systemImage: "sparkles") { _ = lib.rename(item.id, to: s) }
+                if !names.isEmpty {
+                    Menu {
+                        ForEach(names, id: \.self) { n in Button(n) { _ = lib.rename(item.id, to: n) } }
+                        Divider()
+                        Button("Type a name…", systemImage: "pencil") { ui.renameText = names.first ?? item.name; ui.renameAsk = item.id }
+                    } label: { Label("Rename", systemImage: "sparkles") }
                 }
-                if !a.tags.isEmpty { Text(a.tags.map { "#" + $0 }.joined(separator: "  ")) }
+                if !a.tags.isEmpty {
+                    Menu {
+                        ForEach(a.tags, id: \.self) { tg in
+                            Button("#" + tg) { ui.topic = tg; lib.query = ""; lib.go(.library(nil)) }
+                        }
+                    } label: { Label(a.tags.map { "#" + $0 }.joined(separator: " "), systemImage: "tag") }
+                }
             }
+        } else {
+            Button("Rename…", systemImage: "pencil") { ui.renameText = item.name; ui.renameAsk = item.id }
         }
     }
 }

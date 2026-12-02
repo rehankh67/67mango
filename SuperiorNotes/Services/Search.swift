@@ -140,7 +140,12 @@ enum Search {
             for m in nb.chat where m.role == "assistant" && m.text.lowercased().contains(n) { add(nil, nil, "Claude", m.text) }
             if out.count >= 300 { break }
         }
-        return out
+        // one result per page: several matching lines, its title and its drawing note all point at the same place
+        var seen = Set<String>()
+        return out.filter { h in
+            let g = ["Handwriting", "Page title", "Drawing"].contains(h.kind) ? "page" : h.kind
+            return seen.insert("\(h.doc)|\(h.page ?? -1)|\(g)").inserted
+        }
     }
     static func snip(_ t: String, _ n: String) -> String {
         let flat = t.replacingOccurrences(of: "\n", with: " ")

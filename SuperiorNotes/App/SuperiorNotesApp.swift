@@ -62,6 +62,7 @@ final class UIState: ObservableObject {
     var toastAction: (String, () -> Void)?
     var renameText = ""
     @Published var renameAsk: String?                    // rename through Apple's own alert
+    @Published var topic: String?                        // library filtered to one #topic
     func say(_ s: String, action: (String, () -> Void)? = nil) {
         toastAction = action
         toast = s

@@ -166,7 +166,7 @@ struct SettingsDialog: View {
         default:
             Section("Claude") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
+                Picker("Model", selection: $set.t.claudeModel) { if Brain.status.ok { Text("Apple Intelligence (on this iPad)").tag("apple") }; Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
                 Toggle("Name new notebooks", isOn: $set.t.autoName)
             }
         }

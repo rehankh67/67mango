@@ -998,7 +998,19 @@ struct IndexFly: View {
                 out.append(Found(page: i, box: nil, y: nil, text: pg.drawing ?? pg.title, kind: pg.drawing == nil ? "Page title" : "Drawing"))
             }
         }
-        return out
+        // one row per page (the first match); the page's other matches are counted on it
+        var seen = Set<Int>(), first: [Found] = []
+        for f in out where seen.insert(f.page).inserted { first.append(f) }
+        return first
+    }
+    func more(_ page: Int) -> Int { max(0, allCount[page, default: 1] - 1) }
+    var allCount: [Int: Int] {
+        let n = q.lowercased().trimmingCharacters(in: .whitespaces), qw = Words.split(n)
+        var c: [Int: Int] = [:]
+        for (i, p) in ed.nb.pages.enumerated() {
+            c[i] = (ocr[p.id]?.lines ?? []).filter { $0.text.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: $0.words)) }.count
+        }
+        return c
     }
     func title(_ j: Int) -> String? {
         let p = ed.nb.pages[j]
@@ -1034,7 +1046,7 @@ struct IndexFly: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(h.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                            Text("Page \(h.page + 1) · \(h.kind)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                            Text("Page \(h.page + 1)" + (more(h.page) > 0 ? " · \(more(h.page) + 1) matches" : "")).font(.system(size: 12)).foregroundStyle(pal.mut)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
                     }.buttonStyle(.plain)

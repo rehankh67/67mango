@@ -42,6 +42,18 @@ extension EditorController {
         aiBusy = true; aiError = nil; rev += 1
         defer { aiBusy = false; rev += 1 }
         do {
+            // on this iPad (Apple Intelligence): chosen in Settings, or used when there's no Claude key
+            if set.t.claudeModel == "apple" || (set.apiKey.isEmpty && Brain.status.ok) {
+                let ocr = OCR.load(pkg)
+                let here = (ocr[page.id]?.lines.map(\.text) ?? []).joined(separator: "\n")
+                let rest = nb.pages.enumerated().filter { $0.offset != i }.map { (ocr[$0.element.id]?.lines.map(\.text) ?? []).joined(separator: " ") }.joined(separator: "\n")
+                let reply = try await Brain.chat(text.isEmpty ? shown : text, history: history, page: here, notes: rest, image: img.cgImage)
+                objectWillChange.send()
+                nb.chat.append(TutorMsg(role: "assistant", text: reply))
+                aiScope = nil
+                changed()
+                return
+            }
             let r = try await Claude.tutor(images: [("YOUR WORK, \(scopeLabel)", img, units)], history: history, prompt: prompt)
             let msgID = UID.make()
             let tr: ([Double]) -> [Double] = { v in v.enumerated().map { $0.offset % 2 == 0 ? ox + $0.element * scale : oy + $0.element * scale } }
