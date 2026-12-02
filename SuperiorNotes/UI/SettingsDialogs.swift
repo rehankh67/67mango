@@ -164,11 +164,18 @@ struct SettingsDialog: View {
         case "hw":
             HandwritingSettings()
         default:
-            Section("Claude") {
+            Section("AI tutor") {
+                Picker("Provider", selection: $set.t.aiProvider) { Text("Anthropic").tag("anthropic"); Text("OpenRouter").tag("openrouter") }
+            }
+            if set.t.aiProvider == "openrouter" {
+                OpenRouterSettings()
+            } else {
+            Section("Anthropic") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
-                Toggle("Name new notebooks", isOn: $set.t.autoName)
             }
+            }
+            Section { Toggle("Name new notebooks", isOn: $set.t.autoName) }
             ConnectorSettings()
         }
     }
@@ -443,5 +450,55 @@ struct AddonSettings: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = nil } } }
             }
         }
+    }
+}
+
+/// OpenRouter: one key, any model (Claude, GPT, Gemini, Llama, …) for the tutor panel and naming.
+struct OpenRouterSettings: View {
+    @EnvironmentObject var set: Settings
+    @State private var key = ""
+    @State private var models: [(id: String, name: String, price: String)] = []
+    @State private var q = ""
+    @State private var loading = false
+    var body: some View {
+        Section {
+            SecureField("OpenRouter key (sk-or-…)", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onChange(of: key) { _, v in set.openRouterKey = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            NavigationLink {
+                List {
+                    if loading { ProgressView() }
+                    let l = models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+                    Button { set.t.orModel = "openrouter/auto" } label: { row("openrouter/auto", "Auto (OpenRouter picks)", "") }
+                    ForEach(l, id: \.id) { m in Button { set.t.orModel = m.id } label: { row(m.id, m.name, m.price) } }
+                }
+                .searchable(text: $q)
+                .navigationTitle("Models that can see pages")
+                .task { await load() }
+            } label: { HStack { Text("Model"); Spacer(); Text(set.t.orModel).foregroundStyle(.secondary).lineLimit(1) } }
+        } header: { Text("OpenRouter") } footer: {
+            Text("Get a key at openrouter.ai/keys. The tutor needs a model that can see images; the list only shows those. You pay OpenRouter per use.")
+        }
+        .onAppear { key = set.openRouterKey }
+    }
+    func row(_ id: String, _ name: String, _ price: String) -> some View {
+        HStack {
+            VStack(alignment: .leading) { Text(name).foregroundStyle(Color.primary); Text(id).font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            if !price.isEmpty { Text(price).font(.caption).foregroundStyle(.secondary) }
+            if set.t.orModel == id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        }
+    }
+    func load() async {
+        guard models.isEmpty, let u = URL(string: "https://openrouter.ai/api/v1/models") else { return }
+        loading = true; defer { loading = false }
+        guard let (d, _) = try? await URLSession.shared.data(from: u), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let arr = j["data"] as? [[String: Any]] else { return }
+        models = arr.compactMap { m in
+            guard let id = m["id"] as? String else { return nil }
+            let ins = ((m["architecture"] as? [String: Any])?["input_modalities"] as? [String]) ?? []
+            guard ins.contains("image") else { return nil }
+            let p = Double(((m["pricing"] as? [String: Any])?["prompt"] as? String) ?? "") ?? 0
+            return (id, m["name"] as? String ?? id, p > 0 ? String(format: "$%.2f/M", p * 1_000_000) : "free")
+        }.sorted { $0.name < $1.name }
     }
 }

@@ -64,6 +64,7 @@ Leave out "sheet" or "draw" when not needed.
     ]
 
     static func post(_ body: [String: Any]) async throws -> String {
+        if await Settings.shared.t.aiProvider == "openrouter" { return try await openRouter(body) }
         let key = await Settings.shared.apiKey
         guard !key.isEmpty else { throw Failure.noKey }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
@@ -77,6 +78,39 @@ Leave out "sheet" or "draw" when not needed.
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard code == 200 else { throw Failure.http(code, ((json?["error"] as? [String: Any])?["message"] as? String) ?? String(data: data, encoding: .utf8) ?? "") }
         return ((json?["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
+    }
+
+    /// The same request through OpenRouter (any model there: Claude, GPT, Gemini, …), in the OpenAI chat format.
+    static func openRouter(_ body: [String: Any]) async throws -> String {
+        let key = await Settings.shared.openRouterKey
+        guard !key.isEmpty else { throw Failure.noKey }
+        func convert(_ c: Any) -> Any {
+            guard let parts = c as? [[String: Any]] else { return c }
+            return parts.map { p -> [String: Any] in
+                if p["type"] as? String == "image", let src = p["source"] as? [String: Any], let d = src["data"] as? String {
+                    return ["type": "image_url", "image_url": ["url": "data:\(src["media_type"] as? String ?? "image/jpeg");base64,\(d)"]]
+                }
+                return p
+            }
+        }
+        var msgs: [[String: Any]] = []
+        if let sys = body["system"] as? String { msgs.append(["role": "system", "content": sys]) }
+        for m in (body["messages"] as? [[String: Any]]) ?? [] { msgs.append(["role": m["role"] ?? "user", "content": convert(m["content"] ?? "")]) }
+        let model = await Settings.shared.t.orModel
+        var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
+        req.httpMethod = "POST"; req.timeoutInterval = 240
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("https://github.com/rehankh67/67mango", forHTTPHeaderField: "HTTP-Referer")
+        req.setValue("Superior Notes", forHTTPHeaderField: "X-Title")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["model": model.isEmpty ? "openrouter/auto" : model, "max_tokens": body["max_tokens"] ?? 4000, "messages": msgs])
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard code == 200 else { throw Failure.http(code, ((json?["error"] as? [String: Any])?["message"] as? String) ?? String(data: data, encoding: .utf8) ?? "") }
+        let msg = ((json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
+        if let s = msg?["content"] as? String { return s }
+        return ((msg?["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
     }
 
     /// One tutoring turn. `images` are (label, jpeg, height in units).

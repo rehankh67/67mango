@@ -65,6 +65,8 @@ struct ToolState: Codable, Equatable {
     var lastPaper = "eng"
     var keepPDF = true
     var claudeModel = "claude-sonnet-5-5"
+    var aiProvider = "anthropic"          // anthropic | openrouter
+    var orModel = "openrouter/auto"       // OpenRouter model id
     var remoteOn = false                  // Claude connector (MCP through the cloud relay)
     var remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev"
     var remoteKey = ""
@@ -82,6 +84,7 @@ struct ToolState: Codable, Equatable {
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
+        aiProvider = v(.aiProvider, z.aiProvider); orModel = v(.orModel, z.orModel)
         remoteOn = v(.remoteOn, z.remoteOn); remoteURL = v(.remoteURL, z.remoteURL); if remoteURL.isEmpty { remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev" }; remoteKey = v(.remoteKey, z.remoteKey)
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
@@ -175,6 +178,10 @@ final class Settings: ObservableObject {
     var dark: Bool { t.theme != "light" }
     var pal: Palette { Palette(dark: dark) }
 
+    var openRouterKey: String {
+        get { Keychain.read("openrouter-api-key") ?? "" }
+        set { objectWillChange.send(); if newValue.isEmpty { Keychain.delete("openrouter-api-key") } else { Keychain.write("openrouter-api-key", newValue) } }
+    }
     var apiKey: String {
         get { Keychain.read("claude-api-key") ?? "" }
         set { objectWillChange.send(); if newValue.isEmpty { Keychain.delete("claude-api-key") } else { Keychain.write("claude-api-key", newValue) } }
