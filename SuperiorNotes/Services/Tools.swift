@@ -326,6 +326,29 @@ struct ToolDef {
             else { var nb = NotebookFile.load(it.url); nb.comments.append(c); NotebookFile.save(nb, at: it.url) }
             return ToolResult(text: "Comment added.")
         },
+        ToolDef(name: "get_selection", about: "What's selected on the iPad right now: its page, box and the handwriting inside it.", params: [:], required: []) { _ in
+            guard case .doc(let id) = lib.view, let ed = editor(id), let sel = ed.sel else { return ToolResult(text: "Nothing is selected.") }
+            let lines = (OCR.load(ed.pkg)[ed.nb.pages[sel.page].id]?.lines ?? []).filter { l in
+                l.box[0] >= sel.box[0] - 6 && l.box[2] <= sel.box[2] + 6 && l.box[1] >= sel.box[1] - 6 && l.box[3] <= sel.box[3] + 6 }
+            return ToolResult(text: "\(id), page \(sel.page + 1), box \(sel.box.map { String(Int($0)) }.joined(separator: ",")), \(sel.strokes.count) strokes, \(sel.objects.count) objects\n" + lines.map(\.text).joined(separator: "\n"))
+        },
+        ToolDef(name: "select_area", about: "Select everything inside a box on the page on screen (the user then sees the selection bar).",
+                params: ["page": ["type": "integer"], "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"]], required: ["x1", "y1", "x2", "y2"]) { a in
+            guard case .doc(let id) = lib.view, let ed = editor(id), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Open a notebook first.") }
+            let i = max(0, min(ed.nb.pages.count - 1, (int(a, "page") ?? ed.curPage + 1) - 1))
+            ed.finishLasso([x1, y1, x2, y1, x2, y2, x1, y2], page: i)
+            return ToolResult(text: ed.sel == nil ? "Nothing there." : "Selected.")
+        },
+        ToolDef(name: "go_to_page", about: "Scroll the notebook on screen to a page.", params: ["page": ["type": "integer"]], required: ["page"]) { a in
+            guard case .doc(let id) = lib.view, let ed = editor(id), let p = int(a, "page") else { return .fail("Open a notebook first.") }
+            ed.canvas?.jump(page: max(0, min(ed.nb.pages.count - 1, p - 1)), y: nil)
+            return ToolResult(text: "On page \(p).")
+        },
+        ToolDef(name: "set_pen", about: "Change the user's pen: color (name or #hex) and/or width.", params: ["color": ["type": "string"], "width": ["type": "number"]], required: []) { a in
+            if a["color"] != nil { Settings.shared.t.pen.color = color(a, Settings.shared.t.pen.color) }
+            if let w = num(a, "width") { Settings.shared.t.pen.w = max(0.6, min(16, w)) }
+            return ToolResult(text: "Pen is now \(Settings.shared.t.pen.color), width \(Settings.shared.t.pen.w).")
+        },
         ToolDef(name: "undo", about: "Undo the last change in the notebook open on screen.", params: [:], required: []) { _ in
             guard case .doc(let id) = lib.view, let ed = editor(id) else { return .fail("No notebook open.") }
             ed.undo(); return ToolResult(text: "Undone.")
