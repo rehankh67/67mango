@@ -136,7 +136,8 @@ struct RootView: View {
                     .environmentObject(set).environmentObject(ui).environmentObject(lib)
                     .environment(\.pal, pal)
             }
-            if set.t.energy || set.t.fullScreen {
+            // in a notebook the readout is docked with the toolbars instead
+            if set.t.energy || set.t.fullScreen, !inDoc {
                 MovableCorner { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen) }
             }
             if let t = ui.toast {

@@ -439,7 +439,7 @@ struct AddonSettings: View {
             if adds.list.isEmpty { Text("No add-ons yet").foregroundStyle(.secondary) }
             ForEach(adds.list) { a in
                 HStack(spacing: 12) {
-                    Image(systemName: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
+                    AddonIcon(symbol: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(a.name)
                         if !a.about.isEmpty { Text(a.about).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }

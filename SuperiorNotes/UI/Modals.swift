@@ -647,14 +647,15 @@ enum ToolbarSpots {
     static let all: [(String, String)] = [("left.start", "Left, top"), ("left.end", "Left, bottom"), ("right.start", "Right, top"), ("right.end", "Right, bottom"),
                                           ("top.start", "Top, left"), ("top.end", "Top, right"), ("bottom.start", "Bottom, left"), ("bottom.end", "Bottom, right")]
     @MainActor static func binding(_ set: Settings, _ part: Int) -> Binding<String> {
-        Binding(get: { set.t.side(part) + "." + (set.t.at(part) >= 0.5 ? "end" : "start") }, set: { v in
-            let bits = v.split(separator: "."), side = String(bits[0]), slot = String(bits.count > 1 ? bits[1] : "start")
-            let o = 1 - part
-            if set.t.side(o) == side && set.t.slot(o) == slot {          // swap ends with the other toolbar
-                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start"; set.t.railAt = slot == "start" ? 1 : 0 } else { set.t.railSlot2 = slot == "start" ? "end" : "start"; set.t.railAt2 = slot == "start" ? 1 : 0 }
-            }
-            if part == 0 { set.t.railPos = side; set.t.railSlot = slot; set.t.railAt = slot == "end" ? 1 : 0 } else { set.t.railPos2 = side; set.t.railSlot2 = slot; set.t.railAt2 = slot == "end" ? 1 : 0 }
+        let id = "rail\(part)"
+        return Binding(get: { let p = set.t.dockPos(id); return p.edge + "." + (p.at >= 0.5 ? "end" : "start") }, set: { v in
+            let bits = v.split(separator: "."), side = String(bits[0]), end = bits.count > 1 && bits[1] == "end"
+            var p = set.t.dockPos(id); p.edge = side; p.lane = 0; p.at = end ? 1 : 0
+            set.t.dock[id] = p
         })
+    }
+    @MainActor static func size(_ set: Settings, _ id: String) -> Binding<Double> {
+        Binding(get: { set.t.dockPos(id).scale ?? 1 }, set: { v in var p = set.t.dockPos(id); p.scale = v == 1 ? nil : v; set.t.dock[id] = p })
     }
 }
 
@@ -675,16 +676,18 @@ struct ToolbarCustomizer: View {
             List {
                 Section {
                     Picker("Where", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("Size", selection: ToolbarSpots.size(set, "rail0")) { Text("Small").tag(0.85); Text("Normal").tag(1.0); Text("Large").tag(1.2) }.pickerStyle(.segmented)
                     ForEach(Array(a.enumerated()), id: \.offset) { _, k in row(k, from: 0) }
                         .onMove { f, t in var x = a; x.move(fromOffsets: f, toOffset: t); save(x, b) }
                         .onDelete { idx in var x = a; for i in idx.sorted(by: >) { x.remove(at: i) }; save(x, b) }
                 } header: { Text("Writing toolbar") }
                 Section {
                     Picker("Where", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("Size", selection: ToolbarSpots.size(set, "rail1")) { Text("Small").tag(0.85); Text("Normal").tag(1.0); Text("Large").tag(1.2) }.pickerStyle(.segmented)
                     ForEach(Array(b.enumerated()), id: \.offset) { _, k in row(k, from: 1) }
                         .onMove { f, t in var x = b; x.move(fromOffsets: f, toOffset: t); save(a, x) }
                         .onDelete { idx in var x = b; for i in idx.sorted(by: >) where x[i] != "more" { x.remove(at: i) }; save(a, x) }
-                } header: { Text("Second toolbar") } footer: { Text("You can also hold either toolbar and drag it: it settles at the nearest end of the nearest edge.") }
+                } header: { Text("Second toolbar") } footer: { Text("Or hold any toolbar (also add-on toolbars, the page number and the battery) and drag it: it docks to the nearest edge, wherever along it you let go. Drop it a bit further in to stack it next to another one.") }
                 Section("Add") {
                     ForEach(RailItem.all.filter { $0.0 != "|" && !a.contains($0.0) && !b.contains($0.0) }, id: \.0) { k, l, _ in
                         Button {
@@ -714,7 +717,7 @@ struct ToolbarCustomizer: View {
                     } label: { Label("Add to the ring", systemImage: "plus.circle.fill") }
                     Button("Reset the ring") { set.t.quickItems = nil }
                 } header: { Text("Pencil ring") } footer: { Text("Squeeze (or double-tap, if you set it in Gestures) to open it around the pencil tip. Drag to reorder.") }
-                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end"; set.t.railAt = nil; set.t.railAt2 = nil } }
+                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end"; set.t.railAt = nil; set.t.railAt2 = nil; set.t.dock = [:] } }
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Toolbars").navigationBarTitleDisplayMode(.inline)

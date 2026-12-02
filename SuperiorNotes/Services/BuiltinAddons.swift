@@ -3,7 +3,7 @@ import Foundation
 /// Add-ons that come with the app. Kept up to date on launch (your on/off choice is kept).
 extension Addons {
     static let builtins: [Addon] = [
-        Addon(id: "circuits", name: "Circuits", symbol: "bolt.horizontal",
+        Addon(id: "circuits", name: "Circuits", symbol: "draw:resistor",
               about: "Draw a part and hold the pen still at the end, like shapes: zigzag → resistor, loops or bumps → inductor, two short lines → capacitor or battery, three stacked lines → ground. Every part comes out the same size and line width, lined up with the grid. Buttons place labelled parts (R1, C1…).",
               script: #"""
 // Circuits — electrical engineering drawing.
@@ -222,19 +222,19 @@ function place_part(a) {
   f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '. Parts are ' + Math.round(PL) + ' long (leads at x and x+120 along the direction), drawn with rotation ' + (a.rotate || 0) + '.';
 }
 """#, button: true, tools: [.init(name: "place_part", about: "Place a clean circuit part at x,y (start of its left lead), rotate 0/90/180/270. Parts: resistor, capacitor, inductor, battery, voltage_source, current_source, ground, diode, led, switch, opamp, npn, vcc. Parts are 120 long; connect them with draw_shape lines.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
-            .init(name: "Resistor", symbol: "alternatingcurrent", function: "resistor"),
-            .init(name: "Capacitor", symbol: "pause", function: "capacitor"),
-            .init(name: "Inductor", symbol: "point.3.connected.trianglepath.dotted", function: "inductor"),
-            .init(name: "Battery", symbol: "minus.plus.batteryblock", function: "battery"),
-            .init(name: "Voltage source", symbol: "plus.forwardslash.minus", function: "source"),
-            .init(name: "Current source", symbol: "arrow.right.circle", function: "isource"),
-            .init(name: "Diode", symbol: "play", function: "diode"),
-            .init(name: "LED", symbol: "lightbulb", function: "led"),
-            .init(name: "Switch", symbol: "switch.2", function: "sw"),
-            .init(name: "Op-amp", symbol: "triangle", function: "opamp"),
-            .init(name: "NPN transistor", symbol: "circle.circle", function: "npn"),
-            .init(name: "Ground", symbol: "arrow.down.to.line", function: "ground"),
-            .init(name: "Supply rail", symbol: "arrow.up.to.line", function: "vcc"),
+            .init(name: "Resistor", symbol: "draw:resistor", function: "resistor"),
+            .init(name: "Capacitor", symbol: "draw:capacitor", function: "capacitor"),
+            .init(name: "Inductor", symbol: "draw:inductor", function: "inductor"),
+            .init(name: "Battery", symbol: "draw:battery", function: "battery"),
+            .init(name: "Voltage source", symbol: "draw:source", function: "source"),
+            .init(name: "Current source", symbol: "draw:isource", function: "isource"),
+            .init(name: "Diode", symbol: "draw:diode", function: "diode"),
+            .init(name: "LED", symbol: "draw:led", function: "led"),
+            .init(name: "Switch", symbol: "draw:switch", function: "sw"),
+            .init(name: "Op-amp", symbol: "draw:opamp", function: "opamp"),
+            .init(name: "NPN transistor", symbol: "draw:npn", function: "npn"),
+            .init(name: "Ground", symbol: "draw:ground", function: "ground"),
+            .init(name: "Supply rail", symbol: "draw:vcc", function: "vcc"),
         ], builtin: true, options: [.init(key: "sensitivity", name: "Recognition sensitivity", min: 0, max: 1, value: 0.5), .init(key: "width", name: "Line width", min: 1, max: 5, value: 2.2)]),
         Addon(id: "mechanics", name: "Mechanics", symbol: "scalemass",
               about: "Free body diagrams and statics: forces, moments, supports (pin, roller, fixed), beams, springs, pulleys, axes and dimension lines.",

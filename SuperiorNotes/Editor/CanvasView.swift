@@ -592,11 +592,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // open comment cards get their own margin, so they never cover the page
         let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0)
         if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
+        // the page keeps clear of the docked toolbars (every lane) and the AI panel
         let t = Settings.shared.t
-        return (t.onSide("left") ? 96 : 20,
-                (t.onSide("right") ? 96 : 20) + ai,
-                t.onSide("top") ? 84 : 18,
-                t.onSide("bottom") ? 84 : 20)
+        var ids = ["rail0"]
+        if t.railList.firstIndex(of: "|").map({ $0 < t.railList.count - 1 }) == true { ids.append("rail1") }
+        ids += Addons.shared.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }.map { "addon:" + $0.id }
+        let d = t.dockInsets(ids: ids, panel: nil)
+        let cm: CGFloat = ctrl?.cmOpens.isEmpty == false ? 330 : 0
+        let panel: CGFloat = ctrl?.fly == "ai" ? CGFloat(t.aiWidth) + 12 : 0
+        return (d.l + (t.aiSide == "left" ? panel : 0), d.r + cm + (t.aiSide == "left" ? 0 : panel), max(18, d.t), d.b)
     }
 
     override func layoutSubviews() {
@@ -1266,7 +1270,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let adds = Addons.shared.list.filter { $0.on }.flatMap { a in (a.buttons ?? []).prefix(6).map { (a, $0) } }
         if !adds.isEmpty {
             items.append(UIMenu(title: "Add-ons", image: UIImage(systemName: "puzzlepiece.extension"), children: adds.map { a, b in
-                UIAction(title: b.name, image: UIImage(systemName: b.symbol)) { _ in
+                UIAction(title: b.name, image: AddonIcon.uiImage(b.symbol)) { _ in
                     _ = Addons.shared.run(a, function: b.function, args: ["notebook": c.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y)])
                 }
             }))

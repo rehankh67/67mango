@@ -11,7 +11,8 @@ extension EditorController {
     You are shown the page on screen with every request. Read a page (read_page) before writing on it and only write in \
     empty space. Notes are handwritten: use handwrite (ink) rather than write_text unless asked for typed text. For \
     diagrams use draw_shape and the add-on place_part tools (circuits, statics, logic gates). Make your marks look natural. \
-    Be brief in chat: say what you did in a sentence or two. Never delete or erase unless asked.
+    Be brief in chat: say what you did in a sentence or two. Format chat replies in Markdown and write maths in LaTeX \
+    ($…$ inline, $$…$$ for displayed equations) — the chat renders both. Never delete or erase unless asked.
     """
     var agentTools: [[String: Any]] {
         Tools.everything.map { ["type": "function", "function": ["name": $0.name, "description": $0.about,
@@ -27,19 +28,32 @@ extension EditorController {
         if agentMsgs.isEmpty { agentMsgs = [["role": "system", "content": Self.agentRules]] }
         flush()
         var content: [Any] = [["type": "text", "text": "On screen: notebook \(itemID), page \(curPage + 1) of \(nb.pages.count).\n\n\(text)"]]
-        if curPage < nb.pages.count, let part = AI.image(PageRenderer.image(page: nb.pages[curPage], nb: nb, pkg: pkg, width: 900), quality: 0.6) { content.append(part) }
+        if curPage < nb.pages.count {
+            let shot = PageRenderer.image(page: nb.pages[curPage], nb: nb, pkg: pkg, width: 900)
+            if let part = AI.image(shot, quality: 0.6) { content.append(part); agent.append(AgentLine(role: "seen", text: "Looking at page \(curPage + 1)", img: shot)) }
+        }
         agentMsgs.append(["role": "user", "content": content])
         let tools = useTools ? agentTools : []
         do {
             for _ in 0..<14 {
                 trimImages()
-                let (msg, _) = try await AI.chat(agentMsgs, tools: tools, maxTokens: 3000, purpose: "Assistant")
+                // the answer appears as it's written
+                final class Live { var at: Int?; var last = Date.distantPast }
+                let lv = Live()
+                let (msg, _) = try await AI.stream(agentMsgs, tools: tools, maxTokens: 3000, purpose: "Assistant") { [weak self] t in
+                    guard let self else { return }
+                    if lv.at == nil { self.agent.append(AgentLine(role: "assistant", text: t)); lv.at = self.agent.count - 1 }
+                    else if let k = lv.at, k < self.agent.count { self.agent[k].text = t }
+                    if Date().timeIntervalSince(lv.last) > 0.25 { lv.last = Date(); self.rev += 1 }
+                }
+                let live = lv.at
                 let said = AI.text(msg).trimmingCharacters(in: .whitespacesAndNewlines)
                 let calls = (msg["tool_calls"] as? [[String: Any]]) ?? []
                 var keep: [String: Any] = ["role": "assistant", "content": said.isEmpty ? NSNull() : said]
                 if !calls.isEmpty { keep["tool_calls"] = calls }
                 agentMsgs.append(keep)
-                if !said.isEmpty { agent.append(AgentLine(role: "assistant", text: said)) }
+                if let k = live, k < agent.count { if said.isEmpty { agent.remove(at: k) } else { agent[k].text = said } }
+                else if !said.isEmpty { agent.append(AgentLine(role: "assistant", text: said)) }
                 if calls.isEmpty { break }
                 var pics: [Any] = []
                 for c in calls {
@@ -53,7 +67,7 @@ extension EditorController {
                     Tools.source = nil
                     agent.append(AgentLine(role: r.isError ? "error" : "tool", text: Self.describe(name, args, r)))
                     agentMsgs.append(["role": "tool", "tool_call_id": id, "content": String(r.text.prefix(12000))])
-                    if let im = r.image, let part = AI.image(im, quality: 0.55) { pics.append(part) }
+                    if let im = r.image, let part = AI.image(im, quality: 0.55) { pics.append(part); agent.append(AgentLine(role: "seen", text: "Read " + (args["notebook"] as? String ?? "the page") + ((args["page"] as? NSNumber).map { ", page \($0)" } ?? ""), img: im)) }
                     rev += 1
                 }
                 if !pics.isEmpty { agentMsgs.append(["role": "user", "content": [["type": "text", "text": "(Pictures of the pages read above.)"]] + pics]) }

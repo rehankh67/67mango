@@ -44,29 +44,22 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
-                if showsRail { rail(geo.size) }
-
-                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.onSide("right") ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
-                HStack(spacing: 8) {
-                    if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
-                        // an add-on is reading your pen strokes (e.g. circuit drawing): say so, and one tap ends it
-                        Button { Addons.shared.press(a) } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: a.symbol).foregroundStyle(.green)
-                                Text("\(a.name) drawing").foregroundStyle(pal.ink)
-                                Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor)
-                            }
-                            .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
+                if showsRail {
+                    // every bar (both toolbars, add-on bars, the page/timer status, the battery readout) and the AI
+                    // panel, docked by one layout: lanes along each edge, never on top of each other
+                    DockLayout {
+                        ForEach(railParts, id: \.self) { p in
+                            Rail(ed: railTarget, vertical: set.t.dockPos("rail\(p)").vertical, part: p).dockItem("rail\(p)")
                         }
-                        .buttonStyle(.plain).transition(.opacity)
+                        ForEach(addonBars) { a in AddonBar(a: a, vertical: set.t.dockPos("addon:" + a.id).vertical).dockItem("addon:" + a.id) }
+                        statusBar.dockItem("status")
+                        if set.t.energy || set.t.fullScreen { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen).dockItem("hud") }
+                        if ed.fly == "ai" { AIPanelHost(ed: ed).dockPanel(set.t.aiSide) }
                     }
-                    TimerSlot(s: ed.study)
-                    pill.fixedSize()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { ui.docSize = geo.size }
+                    .onChange(of: geo.size) { ui.docSize = geo.size }
                 }
-                .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, set.t.onSide("top") ? 80 : 16)
-                .padding(.trailing, ed.fly == "ai" ? 380 : (set.t.onSide("right") ? 88 : 16))
-                .opacity(ui.railMoving ? 0 : 1)
-                ForEach(adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }) { a in AddonBar(a: a, size: geo.size) }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -125,6 +118,9 @@ struct DocHost: View {
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.dock) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.aiWidth) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.aiSide) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly == "ai") { _, v in ui.rightPanel = v ? 380 : 0 }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
@@ -151,6 +147,26 @@ struct DocHost: View {
         return out
     }
 
+    var railParts: [Int] { (set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false) ? [0, 1] : [0] }
+    var addonBars: [Addon] { adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty } }
+    var statusBar: some View {
+        HStack(spacing: 8) {
+            if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
+                Button { Addons.shared.press(a) } label: {
+                    HStack(spacing: 6) {
+                        AddonIcon(symbol: a.symbol).foregroundStyle(.green)
+                        Text("\(a.name) drawing").foregroundStyle(pal.ink)
+                        Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor)
+                    }
+                    .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            TimerSlot(s: ed.study)
+            pill
+        }
+        .fixedSize()
+    }
     var pill: some View {
         Button { ed.canvas?.resetZoom() } label: {
             Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")")
@@ -161,39 +177,6 @@ struct DocHost: View {
         .buttonStyle(.plain)
     }
 
-    /// The two toolbars (writing tools, and the rest), each anywhere along any edge.
-    @ViewBuilder func rail(_ size: CGSize) -> some View {
-        let hasTail = set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false
-        ForEach(hasTail ? [0, 1] : [0], id: \.self) { p in railPlaced(size, p) }
-            .onAppear { ui.docSize = size }
-            .onChange(of: size) { ui.docSize = size }
-    }
-    /// Where a toolbar starts along its edge. If both sit on the same edge and would overlap, the second one moves
-    /// just past the first (or before it, if there's no room after).
-    func railStart(_ size: CGSize, _ p: Int) -> CGFloat {
-        let side = set.t.side(p), span = (side == "left" || side == "right") ? size.height : size.width
-        func pos(_ q: Int) -> CGFloat { let len = ui.railLen[q]; return 12 + CGFloat(set.t.at(q)) * max(0, span - 24 - len) }
-        var x = pos(p)
-        if p == 1, set.t.side(0) == side {
-            let a0 = pos(0), l0 = ui.railLen[0], l1 = ui.railLen[1]
-            if x < a0 + l0 + 10 && x + l1 + 10 > a0 {
-                x = a0 + l0 + 10 + l1 <= span - 12 ? a0 + l0 + 10 : max(12, a0 - 10 - l1)
-            }
-        }
-        return x
-    }
-    @ViewBuilder func railPlaced(_ size: CGSize, _ p: Int) -> some View {
-        let side = set.t.side(p), start = railStart(size, p)
-        let r = Rail(ed: railTarget, vertical: side == "left" || side == "right", part: p).fixedSize()
-        switch side {
-        case "right", "left":
-            r.alignmentGuide(.top) { _ in -start }
-                .alignmentGuide(.leading) { d in side == "left" ? -12 : -(size.width - 12 - d.width) }
-        default:
-            r.alignmentGuide(.leading) { _ in -start }
-                .alignmentGuide(.top) { d in side == "top" ? -10 : -(size.height - 10 - d.height) }
-        }
-    }
 }
 
 struct FlyPlace: ViewModifier {
@@ -202,31 +185,30 @@ struct FlyPlace: ViewModifier {
     let anchor: CGRect
     @EnvironmentObject var set: Settings
     /// the toolbar this panel opened from: the writing toolbar for pen/brush settings, the other one for the rest
-    var side: String { kind == "tool" || kind == "pre" ? set.t.railPos : set.t.railPos2 }
-    /// Opens beside the rail button that opened it, kept on screen.
+    var edge: String { set.t.dockPos(kind == "tool" || kind == "pre" ? "rail0" : "rail1").edge }
+    /// Opens right beside the button that opened it, on the page side of its toolbar, kept on screen.
     func body(content: Content) -> some View {
         let w: CGFloat = kind == "tool" ? 262 : 300
-        let a = anchor == .zero ? CGRect(x: 0, y: 80, width: 0, height: 0) : anchor
+        let a = anchor == .zero ? CGRect(x: 12, y: 80, width: 60, height: 44) : anchor
         func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
         return content.frame(width: w).frame(maxHeight: size.height - 24, alignment: .top).fixedSize(horizontal: false, vertical: true)
             .alignmentGuide(.leading) { d in
-                switch side {
-                case "right": return -(size.width - 82 - d.width)
+                switch edge {
+                case "right": return -cl(a.minX - 12 - d.width, 12, size.width - d.width - 12)
                 case "top", "bottom": return -cl(a.midX - d.width / 2, 12, size.width - d.width - 12)
-                default: return -82
+                default: return -cl(a.maxX + 12, 12, size.width - d.width - 12)
                 }
             }
             .alignmentGuide(.top) { d in
-                switch side {
-                case "top": return -78
-                case "bottom": return -(size.height - 78 - d.height)
+                switch edge {
+                case "top": return -cl(a.maxY + 12, 12, size.height - d.height - 12)
+                case "bottom": return -cl(a.minY - 12 - d.height, 12, size.height - d.height - 12)
                 default: return -cl(a.minY - 8, 12, size.height - d.height - 12)
                 }
             }
     }
 }
 
-/// Puts a graph panel on the side away from the writing hand, level with the shape, kept on screen.
 struct SidePlace: ViewModifier {
     let rect: CGRect
     let size: CGSize
@@ -299,9 +281,7 @@ struct Rail: View {
     @ObservedObject var ed: EditorController
     let vertical: Bool
     var part = 0
-    @State private var drag: CGSize = .zero          // while being moved: only this toolbar redraws
-    @State private var lifted = false
-    @State private var frame: CGRect = .zero
+
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
@@ -367,23 +347,10 @@ struct Rail: View {
         }
         .padding(vertical ? .vertical : .horizontal, 8)
         // as tall as its buttons; scrolls only when the screen is too small for them
-        return ViewThatFits(in: vertical ? .vertical : .horizontal) {
-            content
-            ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) { content }
-        }
+        return content
         .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
         .glassRect(24)
         .contentShape(RoundedRectangle(cornerRadius: 24))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { f in
-            frame = f
-            let len = vertical ? f.height : f.width
-            if abs(ui.railLen[part] - len) > 0.5 { ui.railLen[part] = len }
-        }
-        .offset(drag)
-        .scaleEffect(lifted ? 1.04 : 1)
-        .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: 16)
-        .zIndex(lifted ? 10 : 0)
-        .simultaneousGesture(moveGesture)
         .accessibilityHint("Hold and drag to move the toolbar")
     }
 
@@ -443,39 +410,7 @@ struct Rail: View {
 
     /// Hold and drag to move the toolbar to another edge.
     /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
-    /// Hold the toolbar's glass and drag it anywhere: it sticks to the nearest edge, wherever along it you let go
-    /// (catching at the ends and the middle when you're close).
-    var moveGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.4)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
-            .onChanged { v in
-                guard case .second(true, let d) = v else { return }
-                if !lifted { lifted = true; ui.railMoving = true; UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                if let d { drag = d.translation }
-            }
-            .onEnded { _ in
-                let W = ui.docSize.width, H = ui.docSize.height
-                if W > 0, hypot(drag.width, drag.height) > 20 {
-                    let c = CGPoint(x: frame.midX + drag.width, y: frame.midY + drag.height)
-                    let side = [("left", c.x), ("right", W - c.x), ("top", c.y), ("bottom", H - c.y)].min { $0.1 < $1.1 }!.0
-                    let len = (side == "left" || side == "right") == vertical ? max(frame.width, frame.height) : ui.railLen[part]   // its length along an edge
-                    let span = (side == "left" || side == "right") ? H - 24 - len : W - 24 - len
-                    var at = span > 0 ? Double(((side == "left" || side == "right") ? c.y : c.x) - 12 - len / 2) / Double(span) : 0
-                    at = min(1, max(0, at))
-                    for stop in [0.0, 0.5, 1.0] where abs(at - stop) < 0.08 { at = stop }
-                    var t = set.t
-                    if part == 0 { t.railPos = side; t.railAt = at } else { t.railPos2 = side; t.railAt2 = at }
-                    var tx = Transaction(animation: .snappy(duration: 0.28)); tx.disablesAnimations = false
-                    withTransaction(tx) { set.t = t; drag = .zero; lifted = false }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                } else {
-                    withAnimation(.snappy(duration: 0.25)) { drag = .zero; lifted = false }
-                }
-                ui.railMoving = false
-            }
-    }
-
-    var arrowEdge: Edge { switch t.side(part) { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
+    var arrowEdge: Edge { switch t.dockPos("rail\(part)").edge { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
 
     func toolTap(_ k: String) {
         if k == "image" { adding = true; return }
@@ -1532,7 +1467,7 @@ struct AddonFly: View {
             ForEach(on) { a in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        Image(systemName: a.symbol).foregroundStyle(Color.accentColor)
+                        AddonIcon(symbol: a.symbol).foregroundStyle(Color.accentColor)
                         Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
                         Spacer()
                         if let bs = a.buttons, !bs.isEmpty {
@@ -1553,7 +1488,7 @@ struct AddonFly: View {
                             ForEach(bs, id: \.self) { b in
                                 Button { Addons.shared.press(a, b.function) } label: {
                                     VStack(spacing: 4) {
-                                        Image(systemName: b.symbol).font(.system(size: 18)).frame(height: 22)
+                                        AddonIcon(symbol: b.symbol).font(.system(size: 18)).frame(height: 22)
                                         Text(b.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                                     }
                                     .foregroundStyle(pal.ink).frame(maxWidth: .infinity).frame(height: 56)
@@ -1630,7 +1565,7 @@ struct QuickMenu: View {
         } else if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             let a = Addons.shared.list.first { $0.id == b[1] }
-            Image(systemName: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
         } else if ["ai", "image", "addpage"].contains(k) {
             Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
         } else {
@@ -1669,48 +1604,56 @@ struct QuickPlace: ViewModifier {
 }
 
 
-/// An add-on's buttons as a little floating toolbar: drag it anywhere (it hugs an edge when you're close).
+/// An add-on's buttons as a toolbar, docked like the others (hold it to move it).
 struct AddonBar: View {
     let a: Addon
-    let size: CGSize
+    var vertical = false
     @Environment(\.pal) var pal
-    @State private var drag: CGSize = .zero
-    @State private var pos: CGPoint?
-    var key: String { "sn.atb." + a.id }
     var body: some View {
-        let p = pos ?? saved
-        HStack(spacing: 2) {
-            Image(systemName: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 22, height: 40)
+        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        stack {
+            AddonIcon(symbol: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: vertical ? 44 : 24, height: vertical ? 26 : 44)
                 .accessibilityLabel(a.name)
             ForEach(a.buttons ?? [], id: \.function) { b in
                 Button { Addons.shared.press(a, b.function) } label: {
-                    Image(systemName: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink).frame(width: 40, height: 40).contentShape(Rectangle())
+                    AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel(b.name)
-                .contextMenu { Text(b.name) }
+                .contextMenu {
+                    Text(b.name)
+                    let key = "addon:\(a.id):\(b.function)"
+                    if !Settings.shared.t.quickList.contains(key) { Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] } }
+                    Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
+                }
             }
         }
-        .padding(.horizontal, 6)
-        .glass(Capsule())
+        .padding(vertical ? .vertical : .horizontal, 6)
+        .frame(width: vertical ? 56 : nil, height: vertical ? nil : 52)
+        .glassRect(24)
+        .contentShape(RoundedRectangle(cornerRadius: 24))
         .fixedSize()
-        .offset(drag)
-        .alignmentGuide(.leading) { d in -min(max(8, p.x * size.width - d.width / 2), size.width - d.width - 8) }
-        .alignmentGuide(.top) { d in -min(max(8, p.y * size.height - d.height / 2), size.height - d.height - 8) }
-        .gesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .named("doc"))
-                .onChanged { drag = $0.translation }
-                .onEnded { v in
-                    var x = (p.x * size.width + v.translation.width) / max(size.width, 1), y = (p.y * size.height + v.translation.height) / max(size.height, 1)
-                    // close to an edge: hug it
-                    if x < 0.08 { x = 0 }; if x > 0.92 { x = 1 }; if y < 0.08 { y = 0 }; if y > 0.92 { y = 1 }
-                    let np = CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))
-                    UserDefaults.standard.set([np.x, np.y], forKey: key)
-                    withAnimation(.snappy(duration: 0.25)) { pos = np; drag = .zero }
-                }
-        )
     }
-    var saved: CGPoint {
-        let v = UserDefaults.standard.array(forKey: key) as? [Double]
-        return v.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? CGPoint(x: 0.5, y: 0.94)
+}
+
+
+/// The AI panel docked on its side; drag its inner edge to make it wider or narrower.
+struct AIPanelHost: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var set: Settings
+    @State private var dw: CGFloat = 0
+    var body: some View {
+        let left = set.t.aiSide == "left"
+        let w = min(640, max(300, CGFloat(set.t.aiWidth) + dw))
+        TutorPanel(ed: ed)
+            .frame(width: w)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: left ? .trailing : .leading) {
+                Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 5, height: 46).padding(.horizontal, 3)
+                    .frame(width: 22, height: 120).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 2)
+                        .onChanged { dw = left ? $0.translation.width : -$0.translation.width }
+                        .onEnded { _ in set.t.aiWidth = Double(w); dw = 0 })
+                    .accessibilityLabel("Resize")
+            }
     }
 }

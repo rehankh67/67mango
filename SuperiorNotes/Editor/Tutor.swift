@@ -340,6 +340,9 @@ struct AssistantView: View {
                             Label("Connected AI (MCP)", systemImage: "point.3.connected.trianglepath.dotted").tag("mcp")
                         }
                     }
+                    Section("Panel") {
+                        Picker("Side", selection: $set.t.aiSide) { Label("Dock on the right", systemImage: "sidebar.right").tag("right"); Label("Dock on the left", systemImage: "sidebar.left").tag("left") }
+                    }
                     if dest == "app" {
                         Section("Model") {
                             ForEach(([set.t.cloudModel] + AI.recent.filter { $0 != set.t.cloudModel }).filter { !$0.isEmpty }, id: \.self) { m in
@@ -430,8 +433,14 @@ struct AssistantView: View {
             Label(l.text, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(pal.mut)
         case "error":
             Label(l.text, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(pal.danger)
+        case "seen":
+            // what the AI looked at
+            HStack(spacing: 8) {
+                if let im = l.img { Image(uiImage: im).resizable().scaledToFit().frame(width: 44, height: 56).clipShape(RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(pal.line)) }
+                Label(l.text, systemImage: "eye").font(.system(size: 12)).foregroundStyle(pal.mut)
+            }
         default:
-            Text(TeX.plain(l.text)).font(.system(size: 14)).textSelection(.enabled)
+            RichText(text: l.text)
         }
     }
 }

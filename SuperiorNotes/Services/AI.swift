@@ -83,6 +83,60 @@ enum AI {
         }
         return (msg, usage)
     }
+    /// The same request, streamed: onText gets the reply as it's written. Tool calls are pieced together from
+    /// the stream; returns the whole message at the end, like chat().
+    static func stream(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, maxTokens: Int = 4000, purpose: String = "Other",
+                       onText: @escaping @MainActor (String) -> Void) async throws -> ([String: Any], Usage) {
+        let (b, k, m, pid) = await MainActor.run { (base, key(), Settings.shared.t.cloudModel, provider.id) }
+        guard !b.isEmpty, !m.isEmpty, !k.isEmpty || pid == "custom" else { return try await chat(messages, tools: tools, maxTokens: maxTokens, purpose: purpose) }
+        var req = URLRequest(url: URL(string: b + "/chat/completions")!)
+        req.httpMethod = "POST"; req.timeoutInterval = 240
+        if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if pid == "openrouter" { req.setValue("https://github.com/rehankh67/67mango", forHTTPHeaderField: "HTTP-Referer"); req.setValue("Superior Notes", forHTTPHeaderField: "X-Title") }
+        var body: [String: Any] = ["model": m, "messages": messages, "max_tokens": maxTokens, "stream": true]
+        if let tools, !tools.isEmpty { body["tools"] = tools }
+        if pid == "openrouter" { body["usage"] = ["include": true] } else if pid == "openai" { body["stream_options"] = ["include_usage": true] }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let et = Energy.begin(); defer { Energy.end("Cloud AI (waiting)", et) }
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code != 200 {
+            var all = ""; for try await l in bytes.lines { all += l; if all.count > 2000 { break } }
+            let j = (try? JSONSerialization.jsonObject(with: Data(all.utf8))) as? [String: Any]
+            throw Failure.http(code, String((((j?["error"] as? [String: Any])?["message"] as? String) ?? all).prefix(300)))
+        }
+        var text = "", calls: [Int: [String: Any]] = [:], usage = Usage()
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if d == "[DONE]" { break }
+            guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any] else { continue }
+            if let u = j["usage"] as? [String: Any] {
+                usage = Usage(prompt: (u["prompt_tokens"] as? Int) ?? 0, completion: (u["completion_tokens"] as? Int) ?? 0, cost: (u["cost"] as? NSNumber)?.doubleValue)
+            }
+            guard let delta = ((j["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any]) else { continue }
+            if let t = delta["content"] as? String, !t.isEmpty { text += t; let snap = text; await onText(snap) }
+            for tc in (delta["tool_calls"] as? [[String: Any]]) ?? [] {
+                let i = (tc["index"] as? Int) ?? 0
+                var c = calls[i] ?? ["type": "function", "function": ["name": "", "arguments": ""]]
+                if let id = tc["id"] as? String { c["id"] = id }
+                var f = c["function"] as? [String: Any] ?? [:]
+                if let fn = tc["function"] as? [String: Any] {
+                    if let n = fn["name"] as? String { f["name"] = ((f["name"] as? String) ?? "") + n }
+                    if let a = fn["arguments"] as? String { f["arguments"] = ((f["arguments"] as? String) ?? "") + a }
+                }
+                c["function"] = f; calls[i] = c
+            }
+        }
+        await MainActor.run {
+            if let c = usage.cost { spent += c }
+            Ledger.add(purpose, cost: usage.cost, tokens: usage.prompt + usage.completion)
+        }
+        var msg: [String: Any] = ["role": "assistant", "content": text]
+        if !calls.isEmpty { msg["tool_calls"] = calls.keys.sorted().compactMap { calls[$0] } }
+        return (msg, usage)
+    }
     static func text(_ msg: [String: Any]) -> String {
         if let s = msg["content"] as? String { return s }
         return ((msg["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()

@@ -254,7 +254,7 @@ struct StatusSheet: View {
                     if on.isEmpty { Text("No add-ons on").foregroundStyle(.secondary) }
                     ForEach(on) { a in
                         HStack(spacing: 10) {
-                            Image(systemName: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
+                            AddonIcon(symbol: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.name)
                                 Text([a.watchesHold ? "turns held strokes into parts" : nil, a.watchesStrokes ? "reads every stroke" : nil,

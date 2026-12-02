@@ -79,7 +79,7 @@ struct AddonRow: View {
     let installed: Bool
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: a.symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
+            AddonIcon(symbol: a.symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
                 .frame(width: 48, height: 48).background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
