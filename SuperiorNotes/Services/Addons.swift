@@ -239,10 +239,10 @@ struct Addon: Codable, Identifiable, Hashable {
     /// The button: runs run({notebook, page}) on the notebook on screen.
     /// A part button was pressed: the next tap on the page puts it there.
     @Published var pending: (addon: String, function: String, name: String)?
-    func place(at p: CGPoint, page i: Int, editor ed: EditorController) {
+    func place(at p: CGPoint, page i: Int, editor ed: EditorController, angle: Double = 0) {
         guard let w = pending, let a = list.first(where: { $0.id == w.addon }) else { pending = nil; return }
         pending = nil
-        var ctx: [String: Any] = ["notebook": ed.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y), "tap": true]
+        var ctx: [String: Any] = ["notebook": ed.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y), "tap": true, "rotate": angle]
         if let g = ed.shapeCtx(i, [Double(p.x), Double(p.y), 0.5], free: false).gr { ctx["grid"] = ["gx": g.gx, "gy": g.gy, "ox": g.ox, "oy": g.oy] }
         let r = run(a, function: w.function, args: ctx)
         if r.isError { UIState.shared.say(r.text) }

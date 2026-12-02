@@ -33,6 +33,16 @@ struct PartGlyph: Shape {
         var p = Path()
         func lead(_ a: CGFloat, _ b: CGFloat) { p.move(to: CGPoint(x: X(0), y: my)); p.addLine(to: CGPoint(x: X(a), y: my)); p.move(to: CGPoint(x: X(b), y: my)); p.addLine(to: CGPoint(x: X(1), y: my)) }
         switch part {
+        case "circuit":
+            let L = r.minX + 2, R = r.maxX - 2, T = r.minY + 2, B = r.maxY - 2
+            // wire loop with a battery on the left and a resistor along the top
+            p.move(to: CGPoint(x: L, y: T + (B - T) * 0.35)); p.addLine(to: CGPoint(x: L, y: T))
+            p.addLine(to: CGPoint(x: L + w * 0.22, y: T))
+            for k in 0..<4 { p.addLine(to: CGPoint(x: L + w * (0.26 + 0.1 * CGFloat(k)), y: T + (k % 2 == 0 ? -2.5 : 2.5))) }
+            p.addLine(to: CGPoint(x: L + w * 0.66, y: T)); p.addLine(to: CGPoint(x: R, y: T)); p.addLine(to: CGPoint(x: R, y: B)); p.addLine(to: CGPoint(x: L, y: B))
+            p.addLine(to: CGPoint(x: L, y: T + (B - T) * 0.62))
+            p.move(to: CGPoint(x: L - 3, y: T + (B - T) * 0.35)); p.addLine(to: CGPoint(x: L + 3, y: T + (B - T) * 0.35))
+            p.move(to: CGPoint(x: L - 1.6, y: T + (B - T) * 0.62)); p.addLine(to: CGPoint(x: L + 1.6, y: T + (B - T) * 0.62))
         case "resistor":
             p.move(to: CGPoint(x: X(0), y: my)); p.addLine(to: CGPoint(x: X(0.2), y: my))
             for k in 0..<6 { p.addLine(to: CGPoint(x: X(0.2 + 0.6 * (CGFloat(k) + 0.5) / 6), y: my + (k % 2 == 0 ? -1 : 1) * h * 0.32)) }

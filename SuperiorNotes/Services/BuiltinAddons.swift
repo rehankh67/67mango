@@ -3,7 +3,7 @@ import Foundation
 /// Add-ons that come with the app. Kept up to date on launch (your on/off choice is kept).
 extension Addons {
     static let builtins: [Addon] = [
-        Addon(id: "circuits", name: "Circuits", symbol: "draw:resistor",
+        Addon(id: "circuits", name: "Circuits", symbol: "draw:circuit",
               about: "Draw a part and hold the pen still at the end, like shapes: zigzag → resistor, loops or bumps → inductor, two short lines → capacitor or battery, three stacked lines → ground. Every part comes out the same size and line width, lined up with the grid. Buttons place labelled parts (R1, C1…).",
               script: #"""
 // Circuits — electrical engineering drawing.
@@ -183,8 +183,8 @@ function spot(ctx, prefix) {
   var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string', n = +(app.storage(prefix) || 0);
   if (prefix) app.storage(prefix, n + 1);
   if (fixed && ctx.tap) {       // tapped on the page: the part's middle goes there, on the grid
-    var c = snapPt([+ctx.x - PL / 2, +ctx.y], ctx);
-    return { x: c[0], y: c[1], n: n + 1 };
+    var c = snapPt([+ctx.x, +ctx.y], ctx);
+    return { x: c[0], y: c[1], n: n + 1, centered: true };
   }
   if (fixed) return { x: +ctx.x, y: +ctx.y, n: n + 1 };
   var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
@@ -193,10 +193,15 @@ function spot(ctx, prefix) {
 }
 function place(ctx, name, prefix, parts) {
   var p = spot(ctx, prefix), strokes = [];
-  var k6 = parts.std ? 1 : PL / 120;
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot([q[0] * k6, q[1] * k6], +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
+  var k6 = parts.std ? 1 : PL / 120, dx = p.centered ? -PL / 2 : 0, ang = +ctx.rotate || 0;
+  // tapped or dragged on the page: the part's middle is the spot, turned to the drag's direction
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot([q[0] * k6 + dx, q[1] * k6], ang); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, width: lw() });
-  if (prefix) app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + 46, y: p.y - 44, text: prefix + p.n, size: 13 });
+  if (prefix) {
+    var lp = p.centered ? rot([0, -30], ang) : [46, -44], vert = Math.abs(Math.sin(ang * Math.PI / 180)) > 0.7;
+    if (p.centered && vert) lp = [20, -8];
+    app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + lp[0] - (p.centered && !vert ? 8 : 0), y: p.y + lp[1] - (p.centered && !vert ? 8 : 0), text: prefix + p.n, size: 13 });
+  }
   app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed');
 }
 function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }

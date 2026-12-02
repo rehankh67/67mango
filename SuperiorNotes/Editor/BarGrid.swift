@@ -95,7 +95,7 @@ struct BarGrid: View {
         if let r = set.t.bars[key(id)] ?? set.t.bars[id] { return r }
         switch id {
         case "status": return GridRect(x: 0, y: 0, w: 4, h: 1, r: true)
-        case "hud": return GridRect(x: 0, y: 0, w: 3, h: 1, r: true, b: true)
+        case "hud": return GridRect(x: 0, y: 0, w: set.t.energy ? 6 : 4, h: 1, r: true, b: true)
         case "rail0": return GridRect(x: 0, y: 1, w: 1, h: min(m.rows - 2, 11))
         case "rail1": return GridRect(x: 1, y: 1, w: 1, h: 5)
         case "ai": return GridRect(x: 0, y: 1, w: 6, h: max(4, m.rows - 3), r: true)
@@ -181,7 +181,7 @@ struct BarGrid: View {
     @ViewBuilder func content(_ id: String, _ e: EditorController, _ a: GridRect, _ m: M) -> some View {
         switch id {
         case "status": StatusPill(ed: e)
-        case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen)
+        case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen).lineLimit(1).fixedSize()
         case "ai": AISlot(ed: e)
         case "rail0", "rail1": Rail(ed: e, part: id == "rail0" ? 0 : 1, cols: a.w, rows: a.h, arrow: arrow(a, m))
         default:
@@ -238,8 +238,15 @@ struct BarGrid: View {
     }
 
     /// Condense or expand a bar in place (it keeps its corner; if the new size doesn't fit there, it says so).
-    func setSize(_ id: String, _ w: Int, _ h: Int, _ m: M) {
-        var n = abs(stored(id, m), m); n.w = w; n.h = h
+    func setSize(_ id: String, _ w0: Int, _ h0: Int, _ m: M) {
+        let cur = abs(stored(id, m), m)
+        var w = w0, h = h0
+        if w == 1 && h == 1 { set.t.bars["full:" + key(id)] = GridRect(x: 0, y: 0, w: cur.w, h: cur.h) }      // remember its size before condensing
+        else if let f = set.t.bars["full:" + key(id)] { w = f.w; h = f.h }                                      // and go back to it
+        var n = cur; n.w = w; n.h = h
+        // grow away from the edge it sits against
+        if n.x + n.w > m.cols || (n.x + n.w / 2 >= m.cols / 2 && cur.w == 1) { n.x = max(0, cur.x + cur.w - n.w) }
+        if n.y + n.h > m.rows || (n.y + n.h / 2 >= m.rows / 2 && cur.h == 1) { n.y = max(0, cur.y + cur.h - n.h) }
         if !fits(id, n, m) { n.x = max(0, min(n.x, m.cols - w)) }
         guard fits(id, n, m) else { ui.say("No room for that here — hold the toolbar to move it first"); return }
         let r = n.x + n.w / 2 >= m.cols / 2, b = n.y + n.h / 2 >= m.rows / 2

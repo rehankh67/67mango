@@ -849,7 +849,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let pt = t.location(in: content)
         // a part button is waiting: this tap of the pencil says where it goes
-        if Addons.shared.pending != nil, let h = pageAt(pt) { Addons.shared.place(at: h.1, page: h.0, editor: c); cur = nil; return }
+        if Addons.shared.pending != nil, let h = pageAt(pt) { placeStart = h; cur = nil; return }
         snapped = nil
         if let h = handleHit(t), let base = c.shpStroke {
             cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3)
@@ -911,6 +911,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: hold to snap a shape
     private var strokeStart = Date()
     var addonHold: Addons.HoldResult?
+    var placeStart: (Int, CGPoint)?
     func armHold() {
         if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
@@ -1068,6 +1069,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
         holdT?.cancel(); forceT?.cancel()
+        // placing a part: a tap puts it level; a drag lays it along the drag (snapped to 0°, 45°, 90°…), centred between
+        if let s = placeStart, let c = ctrl {
+            placeStart = nil
+            guard !cancelled, s.0 < pages.count else { return }
+            let pv = pages[s.0], k = pv.bounds.width / Ink.PW, q = t.location(in: pv)
+            let e2 = CGPoint(x: q.x / k, y: q.y / k), d = hypot(e2.x - s.1.x, e2.y - s.1.y)
+            if d > 24 {
+                let deg = (Double(atan2(e2.y - s.1.y, e2.x - s.1.x)) * 180 / .pi / 45).rounded() * 45
+                Addons.shared.place(at: CGPoint(x: (s.1.x + e2.x) / 2, y: (s.1.y + e2.y) / 2), page: s.0, editor: c, angle: deg)
+            } else { Addons.shared.place(at: s.1, page: s.0, editor: c) }
+            return
+        }
         guard let c = ctrl, let cu = cur else { return }
         cur = nil
         guard pageOK(cu) else { snapped = nil; return }
