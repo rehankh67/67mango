@@ -647,13 +647,13 @@ enum ToolbarSpots {
     static let all: [(String, String)] = [("left.start", "Left, top"), ("left.end", "Left, bottom"), ("right.start", "Right, top"), ("right.end", "Right, bottom"),
                                           ("top.start", "Top, left"), ("top.end", "Top, right"), ("bottom.start", "Bottom, left"), ("bottom.end", "Bottom, right")]
     @MainActor static func binding(_ set: Settings, _ part: Int) -> Binding<String> {
-        Binding(get: { set.t.side(part) + "." + set.t.slot(part) }, set: { v in
+        Binding(get: { set.t.side(part) + "." + (set.t.at(part) >= 0.5 ? "end" : "start") }, set: { v in
             let bits = v.split(separator: "."), side = String(bits[0]), slot = String(bits.count > 1 ? bits[1] : "start")
             let o = 1 - part
             if set.t.side(o) == side && set.t.slot(o) == slot {          // swap ends with the other toolbar
-                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start" } else { set.t.railSlot2 = slot == "start" ? "end" : "start" }
+                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start"; set.t.railAt = slot == "start" ? 1 : 0 } else { set.t.railSlot2 = slot == "start" ? "end" : "start"; set.t.railAt2 = slot == "start" ? 1 : 0 }
             }
-            if part == 0 { set.t.railPos = side; set.t.railSlot = slot } else { set.t.railPos2 = side; set.t.railSlot2 = slot }
+            if part == 0 { set.t.railPos = side; set.t.railSlot = slot; set.t.railAt = slot == "end" ? 1 : 0 } else { set.t.railPos2 = side; set.t.railSlot2 = slot; set.t.railAt2 = slot == "end" ? 1 : 0 }
         })
     }
 }
@@ -698,7 +698,7 @@ struct ToolbarCustomizer: View {
                         }
                     }
                 }
-                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end" } }
+                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end"; set.t.railAt = nil; set.t.railAt2 = nil } }
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Toolbars").navigationBarTitleDisplayMode(.inline)
@@ -719,7 +719,7 @@ struct ToolbarCustomizer: View {
         .deleteDisabled(k == "more")
     }
     @ViewBuilder func icon(_ k: String) -> some View {
-        if ["timer", "addpage", "peek", "export", "addons"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
+        if ["timer", "addpage", "peek", "export", "addons", "ai"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
         else { Ic(name: RailItem.icon(k), size: 19).frame(width: 26) }
     }
 }

@@ -61,6 +61,7 @@ final class EditorController: ObservableObject {
     func openFly(_ k: String?, from key: String) { flyAnchor = railFrames[key] ?? .zero; fly = k }          // axis settings / equation panel
     @Published var agent: [AgentLine] = []          // the Assistant's conversation (this session)
     @Published var agentBusy = false
+    @Published var quick: CGPoint?                      // Pencil quick menu, at this point on screen (window coordinates)
     var agentMsgs: [[String: Any]] = []
     @Published var aiBusy = false
     @Published var aiError: String?

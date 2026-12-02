@@ -107,7 +107,12 @@ struct AddonDetail: View {
             if let a = adds.list.first(where: { $0.id == id }) {
                 List {
                     Section { AddonRow(a: a, installed: true) }
-                    Section { Toggle("On", isOn: Binding(get: { a.on }, set: { _ in adds.toggle(a.id); Remote.shared.announce() })) }
+                    Section {
+                        Toggle("On", isOn: Binding(get: { a.on }, set: { _ in adds.toggle(a.id); Remote.shared.announce() }))
+                        if !(a.buttons ?? []).isEmpty {
+                            Toggle("Show as a toolbar on the page", isOn: Binding(get: { a.toolbar == true }, set: { v in var x = a; x.toolbar = v; adds.save(x) }))
+                        }
+                    }
                     if let os = a.options, !os.isEmpty {
                         Section("Settings") {
                             ForEach(os, id: \.self) { o in

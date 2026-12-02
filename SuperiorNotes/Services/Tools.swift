@@ -361,6 +361,26 @@ struct ToolDef {
             else { var nb = NotebookFile.load(it.url); nb.comments.append(c); NotebookFile.save(nb, at: it.url) }
             return ToolResult(text: "Comment added.")
         },
+        ToolDef(name: "get_messages", about: "Messages the user typed to you from inside the app (AI panel → Send to: Connected AI). Returns the unread ones (with the notebook and page they were on) and marks them read. Check this when the user says they sent you something.",
+                params: ["all": ["type": "boolean", "description": "Include ones already read (last 20)"]], required: []) { a in
+            var box = Inbox.all
+            let pick = (a["all"] as? Bool) == true ? Array(box.suffix(20)) : box.filter { !$0.read }
+            guard !pick.isEmpty else { return ToolResult(text: "No new messages.") }
+            for k in box.indices { box[k].read = true }
+            Inbox.all = box
+            let f = DateFormatter(); f.dateFormat = "MMM d, h:mm a"
+            return ToolResult(text: pick.map { "- [\(f.string(from: $0.at))] on \($0.notebook), page \($0.page): \($0.text)" }.joined(separator: "\n"))
+        },
+        ToolDef(name: "reply_message", about: "Answer the user inside the app: your text appears in the AI panel of the notebook on screen (and as a banner).",
+                params: ["text": ["type": "string"]], required: ["text"]) { a in
+            guard let t = str(a, "text") else { return .fail("Give text.") }
+            if case .doc(let id) = lib.view, let e = editor(id) {
+                e.agent.append(AgentLine(role: "assistant", text: t)); e.rev += 1
+                if e.fly != "ai" { e.fly = "ai" }
+            }
+            UIState.shared.say("New message from your AI")
+            return ToolResult(text: "Shown in the app.")
+        },
         ToolDef(name: "get_strokes", about: "The raw pen strokes on a page (or inside an area, or the newest ones): each with tool, colour, width and its points [x, y, pressure]. For studying how the user draws (e.g. to tune an add-on).",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"],
                          "area": ["type": "array", "items": ["type": "number"], "description": "[x0, y0, x1, y1] (optional)"],

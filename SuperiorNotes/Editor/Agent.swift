@@ -19,7 +19,7 @@ extension EditorController {
     }
     func clearAgent() { agent = []; agentMsgs = [] }
 
-    func runAgent(_ text: String) async {
+    func runAgent(_ text: String, tools useTools: Bool = true) async {
         guard !agentBusy else { return }
         agent.append(AgentLine(role: "user", text: text))
         agentBusy = true
@@ -29,7 +29,7 @@ extension EditorController {
         var content: [Any] = [["type": "text", "text": "On screen: notebook \(itemID), page \(curPage + 1) of \(nb.pages.count).\n\n\(text)"]]
         if curPage < nb.pages.count, let part = AI.image(PageRenderer.image(page: nb.pages[curPage], nb: nb, pkg: pkg, width: 900), quality: 0.6) { content.append(part) }
         agentMsgs.append(["role": "user", "content": content])
-        let tools = agentTools
+        let tools = useTools ? agentTools : []
         do {
             for _ in 0..<14 {
                 trimImages()
@@ -88,4 +88,17 @@ extension EditorController {
         }
         return what + page + (r.isError ? " — " + r.text.prefix(80) : "")
     }
+}
+
+
+/// Messages typed in the app for the connected AI (the MCP connector): it reads them with get_messages and can
+/// answer with reply_message, which shows up in the AI panel.
+enum Inbox {
+    struct Msg: Codable { var id = UID.make(); var text: String; var notebook: String; var page: Int; var at = Date(); var read = false }
+    static let key = "sn.inbox"
+    static var all: [Msg] {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Msg].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(Array(newValue.suffix(50))), forKey: key) }
+    }
+    static func add(_ t: String, notebook: String, page: Int) { all = all + [Msg(text: t, notebook: notebook, page: page)] }
 }

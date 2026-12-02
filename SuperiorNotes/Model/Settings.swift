@@ -35,6 +35,7 @@ struct ToolState: Codable, Equatable {
     /// Toolbar pieces: 0 = writing tools, 1 = the rest. Each sits at one end of one edge.
     func side(_ part: Int) -> String { part == 0 ? railPos : railPos2 }
     func slot(_ part: Int) -> String { part == 0 ? railSlot : railSlot2 }
+    func at(_ part: Int) -> Double { (part == 0 ? railAt : railAt2) ?? (slot(part) == "end" ? 1 : 0) }
     func onSide(_ s: String) -> Bool { railPos == s || railPos2 == s }
     var tool = "pen"
     var pen = PenCfg()
@@ -57,6 +58,8 @@ struct ToolState: Codable, Equatable {
     var railSlot = "start"                // … and which end of that side (start = top / left)
     var railPos2 = "left"                 // second toolbar (undo, AI, add-ons, more)
     var railSlot2 = "end"
+    var railAt: Double? = nil             // where along its edge, 0 (top / left) … 1 (bottom / right); nil = from the slot
+    var railAt2: Double? = nil
     var smartOn = true
     var smart: [SmartRule] = [SmartRule(color: "#ff7fc4", label: "Problem"), SmartRule(color: "#ffd60a", label: "Answer")]
     var text = TextCfg()
@@ -90,7 +93,7 @@ struct ToolState: Codable, Equatable {
         tool = v(.tool, z.tool); if tool == "review" { tool = "pen" }   // Review was removed pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); railAt2 = v(.railAt2, z.railAt2)
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
@@ -226,7 +229,7 @@ enum RailItem {
     static let all: [(String, String, String)] = [
         ("pen", "Pen", "pen"), ("pencil", "Pencil", "pencil"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("|", "Divider", "minus"),
-        ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "spark"), ("index", "Index", "index"),
+        ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
         ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }

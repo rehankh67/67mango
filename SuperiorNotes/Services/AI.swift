@@ -39,7 +39,13 @@ enum AI {
         if k.isEmpty { Keychain.delete(n) } else { Keychain.write(n, k) }
     }
     @MainActor static var ready: Bool { !base.isEmpty && (!key().isEmpty || provider.id == "custom") && !Settings.shared.t.cloudModel.isEmpty }
-    @MainActor static var spent: Double = 0          // this session, when the service reports cost
+    @MainActor static var spent: Double = 0
+    /// Models you've picked lately (quick switching in the AI panel).
+    @MainActor static var recent: [String] { UserDefaults.standard.stringArray(forKey: "sn.ai.recent") ?? [] }
+    @MainActor static func remember(_ id: String) {
+        guard !id.isEmpty else { return }
+        UserDefaults.standard.set(Array(([id] + recent.filter { $0 != id }).prefix(6)), forKey: "sn.ai.recent")
+    }          // this session, when the service reports cost
 
     /// One chat request (OpenAI format). Returns the assistant message and usage.
     static func chat(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, json: Bool = false, maxTokens: Int = 4000, model: String? = nil, purpose: String = "Other") async throws -> ([String: Any], Usage) {

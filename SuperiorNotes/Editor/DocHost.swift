@@ -63,8 +63,17 @@ struct DocHost: View {
                     TimerSlot(s: ed.study)
                     pill.fixedSize()
                 }
-                .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
-                .padding(.trailing, ed.fly == "ai" ? 380 : 16)
+                .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, set.t.onSide("top") ? 80 : 16)
+                .padding(.trailing, ed.fly == "ai" ? 380 : (set.t.onSide("right") ? 88 : 16))
+                .opacity(ui.railMoving ? 0 : 1)
+                ForEach(adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }) { a in AddonBar(a: a, size: geo.size) }
+                if let q = ed.quick {
+                    Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
+                    QuickMenu(ed: ed)
+                        .fixedSize()
+                        .modifier(QuickPlace(at: q, size: geo.size, origin: geo.frame(in: .global).origin))
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
                     CommentPop(ed: ed, id: m.id).id(m.id).fixedSize()
@@ -151,30 +160,25 @@ struct DocHost: View {
         .buttonStyle(.plain)
     }
 
-    /// The two toolbars (writing tools, and the rest), each at its own spot: one end of one edge.
+    /// The two toolbars (writing tools, and the rest), each anywhere along any edge.
     @ViewBuilder func rail(_ size: CGSize) -> some View {
         let hasTail = set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false
-        ForEach(hasTail ? [0, 1] : [0], id: \.self) { p in
-            railPlaced(size, p)
-                .offset(ui.railDragPart == p ? (ui.railDrag ?? .zero) : .zero)
-                .scaleEffect(ui.railDragPart == p && ui.railDrag != nil ? 1.03 : 1)
-                .shadow(color: .black.opacity(ui.railDragPart == p && ui.railDrag != nil ? 0.35 : 0), radius: 18)
-        }
-        .onAppear { ui.docSize = size }
-        .onChange(of: size) { ui.docSize = size }
+        ForEach(hasTail ? [0, 1] : [0], id: \.self) { p in railPlaced(size, p) }
+            .onAppear { ui.docSize = size }
+            .onChange(of: size) { ui.docSize = size }
     }
     @ViewBuilder func railPlaced(_ size: CGSize, _ p: Int) -> some View {
-        let side = set.t.side(p), end = set.t.slot(p) == "end"
+        let side = set.t.side(p), at = CGFloat(set.t.at(p))
         let r = Rail(ed: railTarget, vertical: side == "left" || side == "right", part: p)
         switch side {
         case "right", "left":
-            r.frame(maxHeight: size.height / 2 - 18).fixedSize(horizontal: true, vertical: false)
-                .padding(side == "left" ? .leading : .trailing, 12).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: side == "left" ? .leading : .trailing, vertical: end ? .bottom : .top))
+            r.frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false)
+                .alignmentGuide(.top) { d in -(12 + at * max(0, size.height - 24 - d.height)) }
+                .alignmentGuide(.leading) { d in side == "left" ? -12 : -(size.width - 12 - d.width) }
         default:
-            r.frame(maxWidth: size.width / 2 - 18).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(side == "top" ? .top : .bottom, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: end ? .trailing : .leading, vertical: side == "top" ? .top : .bottom))
+            r.frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true)
+                .alignmentGuide(.leading) { d in -(12 + at * max(0, size.width - 24 - d.width)) }
+                .alignmentGuide(.top) { d in side == "top" ? -10 : -(size.height - 10 - d.height) }
         }
     }
 }
@@ -282,6 +286,9 @@ struct Rail: View {
     @ObservedObject var ed: EditorController
     let vertical: Bool
     var part = 0
+    @State private var drag: CGSize = .zero          // while being moved: only this toolbar redraws
+    @State private var lifted = false
+    @State private var frame: CGRect = .zero
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
@@ -354,6 +361,11 @@ struct Rail: View {
         .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
         .glassRect(24)
         .contentShape(RoundedRectangle(cornerRadius: 24))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { frame = $0 }
+        .offset(drag)
+        .scaleEffect(lifted ? 1.04 : 1)
+        .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: 16)
+        .zIndex(lifted ? 10 : 0)
         .simultaneousGesture(moveGesture)
         .accessibilityHint("Hold and drag to move the toolbar")
     }
@@ -377,7 +389,7 @@ struct Rail: View {
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Redo")
         case "ai":
-            RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("AI")
+            RailButton(on: ed.fly == "ai") { Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 19, weight: .medium)) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("AI")
         case "history":
             RailButton(on: ed.fly == "hist") { Ic(name: "history", size: 21) } action: { ed.fly = ed.fly == "hist" ? nil : "hist" }
                 .accessibilityLabel("History")
@@ -414,36 +426,35 @@ struct Rail: View {
 
     /// Hold and drag to move the toolbar to another edge.
     /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
-    /// Hold this toolbar's glass and drag: it settles at the nearest end of the nearest edge (2 spots per edge).
+    /// Hold the toolbar's glass and drag it anywhere: it sticks to the nearest edge, wherever along it you let go
+    /// (catching at the ends and the middle when you're close).
     var moveGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.5)
+        LongPressGesture(minimumDuration: 0.4)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
             .onChanged { v in
-                if case .second(true, let d) = v, let d {
-                    if ui.railDrag == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                    ui.railDragPart = part
-                    ui.railDrag = d.translation
-                    ui.railDrop = d.location
-                }
+                guard case .second(true, let d) = v else { return }
+                if !lifted { lifted = true; ui.railMoving = true; UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                if let d { drag = d.translation }
             }
             .onEnded { _ in
-                if let p = ui.railDrop, ui.docSize.width > 0, let dr = ui.railDrag, hypot(dr.width, dr.height) > 40 {
-                    let W = ui.docSize.width, H = ui.docSize.height
-                    let ds: [(String, CGFloat)] = [("left", p.x), ("right", W - p.x), ("top", p.y), ("bottom", H - p.y)]
-                    if let side = ds.min(by: { $0.1 < $1.1 })?.0 {
-                        let slot = (side == "left" || side == "right") ? (p.y < H / 2 ? "start" : "end") : (p.x < W / 2 ? "start" : "end")
-                        withAnimation(.snappy) {
-                            // the other toolbar already there: it moves to the other end of that edge
-                            let o = 1 - part
-                            if set.t.side(o) == side && set.t.slot(o) == slot {
-                                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start" } else { set.t.railSlot2 = slot == "start" ? "end" : "start" }
-                            }
-                            if part == 0 { set.t.railPos = side; set.t.railSlot = slot } else { set.t.railPos2 = side; set.t.railSlot2 = slot }
-                        }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
+                let W = ui.docSize.width, H = ui.docSize.height
+                if W > 0, hypot(drag.width, drag.height) > 20 {
+                    let c = CGPoint(x: frame.midX + drag.width, y: frame.midY + drag.height)
+                    let side = [("left", c.x), ("right", W - c.x), ("top", c.y), ("bottom", H - c.y)].min { $0.1 < $1.1 }!.0
+                    let len = max(frame.width, frame.height)                 // its length along an edge
+                    let span = (side == "left" || side == "right") ? H - 24 - len : W - 24 - len
+                    var at = span > 0 ? Double(((side == "left" || side == "right") ? c.y : c.x) - 12 - len / 2) / Double(span) : 0
+                    at = min(1, max(0, at))
+                    for stop in [0.0, 0.5, 1.0] where abs(at - stop) < 0.08 { at = stop }
+                    var t = set.t
+                    if part == 0 { t.railPos = side; t.railAt = at } else { t.railPos2 = side; t.railAt2 = at }
+                    var tx = Transaction(animation: .snappy(duration: 0.28)); tx.disablesAnimations = false
+                    withTransaction(tx) { set.t = t; drag = .zero; lifted = false }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } else {
+                    withAnimation(.snappy(duration: 0.25)) { drag = .zero; lifted = false }
                 }
-                withAnimation(.snappy) { ui.railDrag = nil }; ui.railDrop = nil
+                ui.railMoving = false
             }
     }
 
@@ -1532,5 +1543,112 @@ struct AddonFly: View {
             }
         }
         .frame(width: 320)
+    }
+}
+
+
+/// Squeeze or double-tap the Pencil (set in Settings → Gestures): tools and your presets, right where the pencil is.
+struct QuickMenu: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var set: Settings
+    @Environment(\.pal) var pal
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(["pen", "pencil", "hl", "eraser", "lasso", "text"], id: \.self) { k in
+                    Button { pick(k) } label: {
+                        Ic(name: k, size: 21).frame(width: 42, height: 40)
+                            .background(set.t.tool == k ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(RailItem.label(k))
+                }
+                Button { ed.undo() } label: { Ic(name: "undo", size: 20).frame(width: 40, height: 40) }.buttonStyle(.plain).accessibilityLabel("Undo")
+            }
+            if !set.t.presets.pen.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(set.t.presets.pen.prefix(8).enumerated()), id: \.offset) { _, p in
+                        Button { set.t.pen = p; pick("pen") } label: {
+                            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(26, p.w * 5)), height: max(10, min(26, p.w * 5)))
+                                .frame(width: 30, height: 30)
+                                .overlay(Circle().stroke(Color.accentColor, lineWidth: set.t.tool == "pen" && set.t.pen.color == p.color && abs(set.t.pen.w - p.w) < 0.05 ? 2 : 0).frame(width: 30, height: 30))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !set.t.presets.hl.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(set.t.presets.hl.prefix(8).enumerated()), id: \.offset) { _, p in
+                        Button { set.t.hl = p; pick("hl") } label: {
+                            RoundedRectangle(cornerRadius: 3).fill(Color(hex: p.color).opacity(0.55)).frame(width: 22, height: 12).frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .glassRect(18)
+    }
+    func pick(_ k: String) {
+        if set.t.tool != k { ed.prevTool = set.t.tool; set.t.tool = k }
+        ed.quick = nil
+    }
+}
+
+/// Puts the quick menu just above-right of the pencil, kept on screen.
+struct QuickPlace: ViewModifier {
+    let at: CGPoint, size: CGSize, origin: CGPoint
+    func body(content: Content) -> some View {
+        content
+            .alignmentGuide(.leading) { d in -min(max(12, at.x - origin.x + 18), size.width - d.width - 12) }
+            .alignmentGuide(.top) { d in -min(max(12, at.y - origin.y - d.height - 18), size.height - d.height - 12) }
+    }
+}
+
+
+/// An add-on's buttons as a little floating toolbar: drag it anywhere (it hugs an edge when you're close).
+struct AddonBar: View {
+    let a: Addon
+    let size: CGSize
+    @Environment(\.pal) var pal
+    @State private var drag: CGSize = .zero
+    @State private var pos: CGPoint?
+    var key: String { "sn.atb." + a.id }
+    var body: some View {
+        let p = pos ?? saved
+        HStack(spacing: 2) {
+            Image(systemName: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 22, height: 40)
+                .accessibilityLabel(a.name)
+            ForEach(a.buttons ?? [], id: \.function) { b in
+                Button { Addons.shared.press(a, b.function) } label: {
+                    Image(systemName: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink).frame(width: 40, height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel(b.name)
+                .contextMenu { Text(b.name) }
+            }
+        }
+        .padding(.horizontal, 6)
+        .glass(Capsule())
+        .fixedSize()
+        .offset(drag)
+        .alignmentGuide(.leading) { d in -min(max(8, p.x * size.width - d.width / 2), size.width - d.width - 8) }
+        .alignmentGuide(.top) { d in -min(max(8, p.y * size.height - d.height / 2), size.height - d.height - 8) }
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named("doc"))
+                .onChanged { drag = $0.translation }
+                .onEnded { v in
+                    var x = (p.x * size.width + v.translation.width) / max(size.width, 1), y = (p.y * size.height + v.translation.height) / max(size.height, 1)
+                    // close to an edge: hug it
+                    if x < 0.08 { x = 0 }; if x > 0.92 { x = 1 }; if y < 0.08 { y = 0 }; if y > 0.92 { y = 1 }
+                    let np = CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))
+                    UserDefaults.standard.set([np.x, np.y], forKey: key)
+                    withAnimation(.snappy(duration: 0.25)) { pos = np; drag = .zero }
+                }
+        )
+    }
+    var saved: CGPoint {
+        let v = UserDefaults.standard.array(forKey: key) as? [Double]
+        return v.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? CGPoint(x: 0.5, y: 0.94)
     }
 }

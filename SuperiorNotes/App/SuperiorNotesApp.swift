@@ -56,6 +56,7 @@ final class UIState: ObservableObject {
     @Published var railDrag: CGSize?                    // toolbar being dragged to another edge
     var railDrop: CGPoint?
     var railDragPart = 0
+    @Published var railMoving = false                     // a toolbar is being dragged: corner readouts step aside
     var docSize: CGSize = .zero
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?

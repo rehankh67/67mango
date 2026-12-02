@@ -73,7 +73,7 @@ struct SettingsDialog: View {
     @State private var key = ""
     @State private var sec: String? = "general"
     static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "AI panel"), ("clip", "Clipboard"), ("index", "Index")]
-    static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
+    static let pact: [(String, String)] = [("system", "iPad setting"), ("quick", "Quick menu at the pencil"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
@@ -154,7 +154,7 @@ struct SettingsDialog: View {
             }
             Section("Apple Pencil") {
                 PickRow(label: "Double tap", options: Self.pact, value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
-                PickRow(label: "Squeeze", options: Self.pact, value: Binding(get: { set.t.g.psq ?? "system" }, set: { set.t.g.psq = $0 }))
+                PickRow(label: "Squeeze", options: Self.pact, value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
             }
         case "files":
             Section("Library") {
@@ -486,10 +486,15 @@ struct CloudSettings: View {
             }
             SecureField(p.id == "custom" ? "Key (if it needs one)" : "\(p.name) key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .onChange(of: key) { _, v in AI.setKey(v.trimmingCharacters(in: .whitespacesAndNewlines)); refresh() }
-            Button { picking = true } label: {
-                HStack { Text("Model").foregroundStyle(Color.primary); Spacer(); Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            // the model list opens right here in the form (no sheets or navigation to go wrong)
+            Button { withAnimation { picking.toggle() } } label: {
+                HStack {
+                    Text("Model").foregroundStyle(Color.primary); Spacer()
+                    Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: picking ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
             }
-            .sheet(isPresented: $picking) { ModelPicker().environmentObject(set) }
+            if picking { ModelList(close: { withAnimation { picking = false } }) }
             if p.id == "openrouter", let b = bal {
                 // money on the account: one bar, used vs left
                 VStack(alignment: .leading, spacing: 6) {
@@ -557,49 +562,42 @@ struct Meter: View {
     }
 }
 
-/// Choosing a model: its own sheet (so it works wherever Settings is shown), searchable, with good picks first
-/// and the option to type any model id.
-struct ModelPicker: View {
+/// The model list, shown inline under "Model": search (or type any id), good picks first, then everything.
+struct ModelList: View {
     @EnvironmentObject var set: Settings
-    @Environment(\.dismiss) var dismiss
+    var close: () -> Void
     @State private var models: [AI.Model] = []
     @State private var q = ""
     @State private var loading = true
     static let picks = ["google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5", "openai/gpt-5-mini", "google/gemini-2.5-pro", "anthropic/claude-haiku-4.5", "openai/gpt-5"]
     var body: some View {
-        NavigationStack {
-            List {
-                if loading { HStack { ProgressView(); Text("Loading models…").foregroundStyle(.secondary) } }
-                if !loading && models.isEmpty {
-                    Text(AI.key().isEmpty && AI.provider.id != "custom" ? "Add your key first." : "Couldn't load the list — type a model id in the search field and use it below.").foregroundStyle(.secondary)
-                }
-                let found = models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
-                if !q.isEmpty && !models.contains(where: { $0.id == q }) {
-                    Button { set.t.cloudModel = q.trimmingCharacters(in: .whitespaces); dismiss() } label: { Label("Use “\(q)”", systemImage: "keyboard") }
-                }
-                if q.isEmpty {
-                    let good = Self.picks.compactMap { id in models.first { $0.id == id } }
-                    if !good.isEmpty { Section("Good for notes (sees pages, uses tools)") { ForEach(good) { row($0) } } }
-                }
-                Section(q.isEmpty ? "All models" : "\(found.count) found") { ForEach(found.prefix(400)) { row($0) } }
-            }
-            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or type a model id")
-            .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-            .task { models = await AI.models(); loading = false }
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search or type a model id", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onSubmit { if !q.isEmpty { use(q) } }
         }
-    }
-    func row(_ m: AI.Model) -> some View {
-        Button { set.t.cloudModel = m.id; dismiss() } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
-                    Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        if loading { HStack { ProgressView(); Text("Loading models…").foregroundStyle(.secondary) } }
+        else if models.isEmpty { Text(AI.key().isEmpty && AI.provider.id != "custom" ? "Add your key above first." : "Couldn't load the list — type a model id above and press return.").foregroundStyle(.secondary) }
+        if !q.isEmpty && !models.contains(where: { $0.id == q }) {
+            Button { use(q) } label: { Label("Use “\(q)”", systemImage: "keyboard") }
+        }
+        let found = q.isEmpty ? (Self.picks.compactMap { id in models.first { $0.id == id } } + models.filter { !Self.picks.contains($0.id) }.prefix(40))
+                              : Array(models.filter { $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }.prefix(60))
+        ForEach(found) { m in
+            Button { use(m.id) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
+                        Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Text(m.price).font(.caption).foregroundStyle(.secondary)
+                    if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                 }
-                Spacer()
-                Text(m.price).font(.caption).foregroundStyle(.secondary)
-                if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
             }
         }
+        if q.isEmpty && models.count > found.count { Text("\(models.count) models — search to find others").font(.caption).foregroundStyle(.secondary) }
+        Color.clear.frame(height: 0).task { if models.isEmpty { models = await AI.models(); loading = false } }
     }
+    func use(_ id: String) { set.t.cloudModel = id.trimmingCharacters(in: .whitespaces); AI.remember(set.t.cloudModel); close() }
 }

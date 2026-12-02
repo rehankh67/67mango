@@ -139,12 +139,8 @@ struct TutorPanel: View {
     @AppStorage("sn.aiTab") private var tab = "tutor"
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: $tab) { Text("Tutor").tag("tutor"); Text("Assistant").tag("agent") }
-                .pickerStyle(.segmented).padding(.horizontal, 14).padding(.top, 12)
-            if tab == "agent" { AssistantView(ed: ed) } else { tutor }
-        }
-        .glassRect(22)
+        // one AI: pick the model, whether it may use the app's tools, or hand the message to your connected AI (MCP)
+        AssistantView(ed: ed).glassRect(22)
     }
 
     var tutor: some View {
@@ -324,13 +320,42 @@ enum MarkDraw {
 struct AssistantView: View {
     @ObservedObject var ed: EditorController
     @Environment(\.pal) var pal
+    @EnvironmentObject var set: Settings
     @State private var text = ""
+    @AppStorage("sn.ai.tools") private var tools = true          // may write and draw on pages
+    @AppStorage("sn.ai.dest") private var dest = "app"            // app · mcp
+    static let chips: [(String, String)] = [("Check my work", "Check my work on this page. Mark mistakes right next to them (circle or underline, a short note in the margin) and say what's right."),
+                                           ("Hint", "Give me one small hint for the problem I'm working on — don't solve it."),
+                                           ("Explain", "Explain what's on this page simply, step by step."),
+                                           ("Practice", "Make 3 practice problems like the ones on this page, harder each time, in the free space.")]
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "wand.and.stars").foregroundStyle(Color(hex: "#c49bff"))
-                Text("Assistant").font(.system(size: 16, weight: .bold))
-                Text(Settings.shared.t.cloudModel.isEmpty ? "no model" : Settings.shared.t.cloudModel).font(.system(size: 11, weight: .medium)).foregroundStyle(pal.mut).lineLimit(1)
+                Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Color.accentColor)
+                Menu {
+                    Section("Send to") {
+                        Picker("Send to", selection: $dest) {
+                            Label("AI in the app", systemImage: "bubble.left.and.text.bubble.right").tag("app")
+                            Label("Connected AI (MCP)", systemImage: "point.3.connected.trianglepath.dotted").tag("mcp")
+                        }
+                    }
+                    if dest == "app" {
+                        Section("Model") {
+                            ForEach(([set.t.cloudModel] + AI.recent.filter { $0 != set.t.cloudModel }).filter { !$0.isEmpty }, id: \.self) { m in
+                                Button { set.t.cloudModel = m; AI.remember(m) } label: { if m == set.t.cloudModel { Label(m, systemImage: "checkmark") } else { Text(m) } }
+                            }
+                            Button("All models…", systemImage: "list.bullet") { UIState.shared.modal = .settings }
+                        }
+                        Toggle(isOn: $tools) { Label("Can write and draw on pages", systemImage: "pencil.and.scribble") }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 3) { Text("AI").font(.system(size: 16, weight: .bold)); Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)) }
+                        Text(dest == "mcp" ? "to your connected AI" : (set.t.cloudModel.isEmpty ? "choose a model" : set.t.cloudModel) + (tools ? " · tools" : ""))
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(pal.mut).lineLimit(1)
+                    }
+                    .foregroundStyle(pal.ink)
+                }
                 Spacer()
                 Button { ed.clearAgent() } label: { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }.buttonStyle(.plain).accessibilityLabel("New chat")
                 Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 30, height: 30) }.buttonStyle(.plain)
@@ -341,7 +366,8 @@ struct AssistantView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if ed.agent.isEmpty {
-                            Text(AI.ready ? "Ask for anything the app can do — it can read your pages, write in ink, draw diagrams, organize notebooks and use add-ons." : "Set up an AI service in Settings → AI service first.")
+                            Text(dest == "mcp" ? "Messages go to the AI app you connected (Claude, ChatGPT…). It picks them up when it checks your notes — ask it to “check my Superior Notes messages”."
+                                 : AI.ready ? "Ask anything about your notes. It sees the page you're on" + (tools ? " and can write, draw and organize." : ".") : "Set up an AI service in Settings → AI & Handwriting first.")
                                 .font(.system(size: 14)).foregroundStyle(pal.mut)
                         }
                         ForEach(ed.agent) { l in line(l) }
@@ -352,21 +378,40 @@ struct AssistantView: View {
                 }
                 .onChange(of: ed.rev) { withAnimation { sp.scrollTo("end") } }
             }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Self.chips, id: \.0) { c in
+                        Button { go(c.1, show: c.0) } label: { Text(c.0).font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).padding(.vertical, 6).background(pal.field, in: Capsule()) }
+                            .buttonStyle(.plain).disabled(ed.agentBusy)
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
             HStack(spacing: 8) {
-                TextField("Ask the assistant", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
+                TextField(dest == "mcp" ? "Message your connected AI" : "Ask the AI", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
                     .padding(.horizontal, 12).padding(.vertical, 9).background(pal.field, in: RoundedRectangle(cornerRadius: 14))
                     .onSubmit(send)
-                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color(hex: "#7b3fe4"), in: Circle()) }
+                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color.accentColor, in: Circle()) }
                     .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || ed.agentBusy)
             }
             .padding(12)
         }
     }
+    func go(_ t: String, show: String? = nil) {
+        if dest == "mcp" {
+            Inbox.add(t, notebook: ed.itemID, page: ed.curPage + 1)
+            ed.agent.append(AgentLine(role: "user", text: show ?? t))
+            ed.agent.append(AgentLine(role: "tool", text: "Sent — your connected AI sees it next time it checks your notes"))
+            ed.rev += 1
+            return
+        }
+        Task { await ed.runAgent(t, tools: tools) }
+    }
     func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         text = ""
-        Task { await ed.runAgent(t) }
+        go(t)
     }
     @ViewBuilder func line(_ l: AgentLine) -> some View {
         switch l.role {

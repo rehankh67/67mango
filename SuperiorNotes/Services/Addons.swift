@@ -25,6 +25,8 @@ struct Addon: Codable, Identifiable, Hashable {
     var builtin: Bool? = nil
     /// Changed after install (by you or an AI): app updates leave it alone until you restore the original.
     var edited: Bool? = nil
+    /// Show its buttons as a floating toolbar on the page (move it anywhere).
+    var toolbar: Bool? = nil
     /// Sliders the add-on offers (read in the script with app.option(key)).
     struct Option: Codable, Hashable { var key: String; var name: String; var min: Double = 0; var max: Double = 1; var value: Double = 0.5 }
     var options: [Option]? = nil
@@ -280,6 +282,7 @@ struct Addon: Codable, Identifiable, Hashable {
             """,
                 params: ["name": ["type": "string"], "script": ["type": "string"], "symbol": ["type": "string"], "about": ["type": "string"],
                          "button": ["type": "boolean", "description": "Show a button in the More menu (default true)"],
+                         "toolbar": ["type": "boolean", "description": "Also show its buttons as a floating toolbar the user can move around the screen"],
                          "buttons": ["type": "array", "description": "Extra buttons: {name, symbol, function}", "items": ["type": "object"]],
                          "tools": ["type": "array", "items": ["type": "object", "properties": ["name": ["type": "string"], "about": ["type": "string"],
                                                                                                 "params": ["type": "object", "description": "param name → description"]]]]],
@@ -295,6 +298,7 @@ struct Addon: Codable, Identifiable, Hashable {
                 guard let n = b["name"] as? String, let f = b["function"] as? String else { return nil }
                 return Addon.Button(name: n, symbol: b["symbol"] as? String ?? "circle", function: f)
             }
+            if let tb = a["toolbar"] as? Bool { ad.toolbar = tb }
             guard let c = JSContext() else { return .fail("No JavaScript.") }
             var bad: String?
             c.exceptionHandler = { _, e in bad = e?.toString() }
@@ -308,6 +312,7 @@ struct Addon: Codable, Identifiable, Hashable {
                 if a["symbol"] == nil { ad.symbol = old.symbol }
                 if a["about"] == nil { ad.about = old.about }
                 ad.options = old.options
+                if a["toolbar"] == nil { ad.toolbar = old.toolbar }
                 if old.builtin == true { ad.edited = true }
             }
             Addons.shared.save(ad)

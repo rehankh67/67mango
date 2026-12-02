@@ -1291,9 +1291,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages[i].live.hover = (p, r, col); pages[i].live.setNeedsDisplay()
     }
 
+    /// Opens the quick menu (tools and presets) where the pencil is hovering, or mid-screen if it isn't.
+    func quickMenu(_ at: CGPoint?) {
+        guard let c = ctrl else { return }
+        let p = at.map { convert($0, to: nil) } ?? CGPoint(x: window?.bounds.midX ?? 400, y: window?.bounds.midY ?? 400)
+        c.quick = c.quick == nil ? p : nil
+        if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
     // MARK: Apple Pencil double-tap / squeeze
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         guard let c = ctrl else { return }
+        if Settings.shared.t.g.ptap == "quick" { quickMenu(tap.hoverPose?.location); return }
         if let a = Settings.shared.t.g.ptap, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredTapAction {
         case .switchPrevious: c.runGest("last")
@@ -1304,6 +1312,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard squeeze.phase == .ended, let c = ctrl else { return }
+        if (Settings.shared.t.g.psq ?? "quick") == "quick" { quickMenu(squeeze.hoverPose?.location); return }
         if let a = Settings.shared.t.g.psq, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredSqueezeAction {
         case .switchPrevious: c.runGest("last")

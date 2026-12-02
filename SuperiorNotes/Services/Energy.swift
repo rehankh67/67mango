@@ -195,6 +195,10 @@ struct EnergySheet: View {
 /// nearest corner, which is remembered.
 struct MovableCorner<C: View>: View {
     @ViewBuilder var content: C
+    @EnvironmentObject var ui: UIState
+    @EnvironmentObject var set: Settings
+    /// a toolbar sits on that edge (only matters inside a notebook)
+    func edgeBusy(_ e: String) -> Bool { if case .doc = Library.shared.view { return set.t.onSide(e) }; return false }
     @AppStorage("sn.hudCorner") private var corner = "br"
     @State private var drag: CGSize = .zero
     var body: some View {
@@ -213,8 +217,11 @@ struct MovableCorner<C: View>: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         }
                 )
-                .padding(.horizontal, 16).padding(.vertical, corner.hasPrefix("t") ? 70 : 20)
+                .padding(corner.hasSuffix("l") ? .leading : .trailing, 16 + (edgeBusy(corner.hasSuffix("l") ? "left" : "right") ? 76 : 0))
+                .padding(corner.hasPrefix("t") ? .top : .bottom, (corner.hasPrefix("t") ? 70 : 20) + (edgeBusy(corner.hasPrefix("t") ? "top" : "bottom") ? 68 : 0))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a)
+                .opacity(ui.railMoving ? 0 : 1)
+                .animation(.easeOut(duration: 0.15), value: ui.railMoving)
         }
         .coordinateSpace(name: "hud")
     }
