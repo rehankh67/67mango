@@ -59,6 +59,7 @@ enum OCR {
         Task.detached(priority: .utility) {
             for u in urls {
                 try? FileManager.default.removeItem(at: u.appendingPathComponent("ocr.json"))
+                try? FileManager.default.removeItem(at: u.appendingPathComponent("ai.json"))
                 await OCR.index(u)
             }
         }

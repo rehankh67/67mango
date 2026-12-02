@@ -1099,7 +1099,14 @@ struct IndexFly: View {
                 }
             }
             Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)
-            if let a = ai, !a.summary.isEmpty { Text(a.summary).font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+            if let a = ai, !a.summary.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !a.title.isEmpty { Text(a.title).font(.system(size: 14, weight: .semibold)) }
+                    Text(a.summary).font(.system(size: 13)).foregroundStyle(pal.mut)
+                    if !a.tags.isEmpty { Text(a.tags.map { "#" + $0 }.joined(separator: "  ")).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor) }
+                }
+                .padding(.bottom, 10)
+            }
             if (0..<ed.nb.pages.count).contains(where: { title($0) != nil }) {
                 ForEach(0..<ed.nb.pages.count, id: \.self) { j in
                     Button { ed.canvas?.jump(page: j, y: nil) } label: {

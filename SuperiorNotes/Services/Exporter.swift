@@ -16,6 +16,7 @@ enum Exporter {
     }
     @MainActor static func exportName(_ it: Item, _ lib: Library) -> String {
         let p = it.parent.flatMap { lib.items[$0] }
+        if unnamed(it.name) || Brain.isDefault(it.name), let s = AICache.shared.info[it.id]?.title, !s.isEmpty { return Brain.clean(s) }
         if unnamed(it.name) { return "\(p.map { $0.name + " " } ?? "")\(Date().formatted(.dateTime.month(.abbreviated).day()))" }
         if let p, p.type == .group, it.name == "My work" { return p.name }
         return it.name

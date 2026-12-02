@@ -22,7 +22,7 @@ enum HW {
         sync()
         let t = Settings.shared.t
         guard t.localOcr, t.hwEngine == "both", let m = model(), !ModelManager.modelManager().isModelDownloaded(m) else { return }
-        _ = ModelManager.modelManager().download(m, conditions: ModelDownloadConditions(allowsCellularAccess: true, allowsBackgroundDownloading: true))
+        _ = ModelManager.modelManager().download(m, conditions: ModelDownloadConditions(allowsCellularAccess: true, allowsBackgroundDownloading: false))
     }
     @MainActor static func removeModel() {
         guard let m = model() else { return }
@@ -41,33 +41,57 @@ enum HW {
 
     // MARK: lines of writing on a page
     struct Line { var ids: [Int]; var box: [Double] }
-    /// Groups the pen and pencil strokes into lines of writing (shapes, highlighter and big drawings are left out).
-    static func lines(_ p: Page) -> [Line] {
-        var items: [(Int, [Double])] = []
-        for (i, s) in p.strokes.enumerated() where (s.tool == "pen" || s.tool == "pencil") && s.kind == nil && s.shape != true && !s.pts.isEmpty {
-            let b = Geo.ptsBox(s.pts)
-            if b[3] - b[1] > 140 || b[2] - b[0] > 500 { continue }       // big drawings aren't writing
-            items.append((i, b))
-        }
-        items.sort { ($0.1[1] + $0.1[3]) < ($1.1[1] + $1.1[3]) }
-        var out: [Line] = []
-        for (i, b) in items {
-            let h = max(6, b[3] - b[1])
-            var best = -1, bestOv = 0.0
-            for (k, L) in out.enumerated() {
-                let lh = max(6, L.box[3] - L.box[1])
-                let ov = min(b[3], L.box[3]) - max(b[1], L.box[1])
-                let gap = max(L.box[0] - b[2], b[0] - L.box[2], 0)
-                if ov >= 0.45 * min(h, lh) && gap <= 3 * max(lh, 22) && ov > bestOv { best = k; bestOv = ov }
+    /// Groups pen and pencil strokes into lines of writing. Letters set the line (by their middles, so ascenders and
+    /// descenders don't split it); dots, crosses and dashes then join the nearest line instead of becoming lines
+    /// of their own; a big sideways gap starts a new line (two columns side by side).
+    static func lines(_ p: Page) -> [Line] { lines(p.strokes.enumerated().compactMap { i, s in
+        (s.tool == "pen" || s.tool == "pencil") && s.kind == nil && s.shape != true && !s.pts.isEmpty ? (i, Geo.ptsBox(s.pts)) : nil
+    }) }
+    static func lines(_ all: [(Int, [Double])]) -> [Line] {
+        let items = all.filter { $0.1[3] - $0.1[1] <= 140 && $0.1[2] - $0.1[0] <= 500 }   // big drawings aren't writing
+        guard !items.isEmpty else { return [] }
+        func med(_ a: [Double]) -> Double { let s = a.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
+        let hs = items.map { $0.1[3] - $0.1[1] }.filter { $0 >= 4 }
+        let H = hs.isEmpty ? 20 : med(hs)
+        struct Band { var ids: [(Int, [Double])]; var y0: Double; var y1: Double; var c: Double; var h: Double; var cs: [Double] }
+        var bands: [Band] = []
+        let big = items.filter { $0.1[3] - $0.1[1] >= 0.5 * H }.sorted { ($0.1[1] + $0.1[3]) < ($1.1[1] + $1.1[3]) }
+        let small = items.filter { $0.1[3] - $0.1[1] < 0.5 * H }
+        for (i, b) in big {
+            let c = (b[1] + b[3]) / 2, h = b[3] - b[1]
+            var best = -1
+            for (k, B) in bands.enumerated() {
+                let ov = min(b[3], B.y1) - max(b[1], B.y0)
+                if ov >= 0.35 * min(h, B.h) && abs(c - B.c) <= 0.8 * max(H, min(h, B.h)) && (best < 0 || abs(c - B.c) < abs(c - bands[best].c)) { best = k }
             }
-            if best >= 0 {
-                out[best].ids.append(i)
-                let L = out[best].box
-                out[best].box = [min(L[0], b[0]), min(L[1], b[1]), max(L[2], b[2]), max(L[3], b[3])]
-            } else { out.append(Line(ids: [i], box: b)) }
+            if best < 0 { bands.append(Band(ids: [(i, b)], y0: b[1], y1: b[3], c: c, h: h, cs: [c])) }
+            else {
+                bands[best].ids.append((i, b)); bands[best].cs.append(c); bands[best].c = med(bands[best].cs)
+                bands[best].y0 = min(bands[best].y0, b[1]); bands[best].y1 = max(bands[best].y1, b[3])
+                bands[best].h = med(bands[best].ids.map { $0.1[3] - $0.1[1] })
+            }
         }
-        for k in out.indices { out[k].ids.sort() }            // the order you wrote them
-        return out.sorted { abs($0.box[1] - $1.box[1]) > 12 ? $0.box[1] < $1.box[1] : $0.box[0] < $1.box[0] }
+        for (i, b) in small {
+            let c = (b[1] + b[3]) / 2
+            let near = bands.indices.filter { bands[$0].y0 - 0.6 * H <= c && c <= bands[$0].y1 + 0.6 * H }
+            if let k = near.min(by: { abs(bands[$0].c - c) < abs(bands[$1].c - c) }) { bands[k].ids.append((i, b)) }
+            else { bands.append(Band(ids: [(i, b)], y0: b[1], y1: b[3], c: c, h: max(1, b[3] - b[1]), cs: [c])) }
+        }
+        var out: [Line] = []
+        for B in bands {
+            let mem = B.ids.sorted { $0.1[0] < $1.1[0] }
+            var cur = [mem[0]], x1 = mem[0].1[2]
+            func flush() {
+                let bb = [cur.map { $0.1[0] }.min()!, cur.map { $0.1[1] }.min()!, cur.map { $0.1[2] }.max()!, cur.map { $0.1[3] }.max()!]
+                out.append(Line(ids: cur.map(\.0).sorted(), box: bb))     // in the order you wrote them
+            }
+            for t in mem.dropFirst() {
+                if t.1[0] - x1 > 6 * H { flush(); cur = [t] } else { cur.append(t) }
+                x1 = max(x1, t.1[2])
+            }
+            flush()
+        }
+        return out.sorted { abs($0.box[1] - $1.box[1]) > 0.5 * H ? $0.box[1] < $1.box[1] : $0.box[0] < $1.box[0] }
     }
 
     // MARK: Google: the strokes

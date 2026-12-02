@@ -10,6 +10,8 @@ struct LibraryView: View {
     @State private var importing = false
     @State private var scanning = false
     @State private var shooting = false
+    @ObservedObject var ai = AICache.shared
+    @State private var tag: String?
     @State private var hits: [SearchHit] = []
 
     var body: some View {
@@ -34,7 +36,7 @@ struct LibraryView: View {
         .onAppear { lib.cleanTrash() }
         .onChange(of: folder) { ui.picking = false; ui.picked = [] }
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
-        .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.renameText = lib.items[r]?.name ?? ""; ui.renameAsk = r } }
+        .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.renameText = lib.items[r].flatMap { Brain.suggestion($0) ?? $0.name } ?? ""; ui.renameAsk = r } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
             // into the folder that's on screen when the picker closes
             if case .success(let urls) = r {
@@ -97,8 +99,15 @@ struct LibraryView: View {
             Menu {
                 Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
                 Toggle(isOn: $set.t.starOnly) { Label("Starred only", systemImage: "star") }
+                if !ai.allTags.isEmpty {
+                    Picker(selection: $tag) {
+                        Text("All topics").tag(String?.none)
+                        ForEach(ai.allTags, id: \.self) { Text($0).tag(String?.some($0)) }
+                    } label: { Label("Topic", systemImage: "tag") }
+                    .pickerStyle(.menu)
+                }
             } label: {
-                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
+                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; if let tg = tag { Text("#" + tg).font(.system(size: 13)).foregroundStyle(Color.accentColor) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
                     .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12, interactive: true)
             }
             .buttonStyle(.plain)
@@ -263,6 +272,7 @@ struct LibraryView: View {
         let base = q.isEmpty ? lib.kids(folder) : lib.items.values.filter { $0.name.lowercased().contains(q) }
         var l = lib.sorted(Array(base), by: set.t.sort)
         if set.t.starOnly { l = l.filter { lib.isStarred($0.id) } }
+        if let tg = tag { l = l.filter { ai.info[$0.id]?.tags.contains(tg) == true } }
         // starred things first, otherwise in the chosen order
         return l.filter { lib.isStarred($0.id) } + l.filter { !lib.isStarred($0.id) }
     }
@@ -444,6 +454,7 @@ struct ItemMenu: View {
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     var body: some View {
+        AIMenu(item: item)
         Button("Open", systemImage: "arrow.up.forward.app") { lib.openAny(item.id) }
         Button(lib.isStarred(item.id) ? "Unstar" : "Star", systemImage: lib.isStarred(item.id) ? "star.slash" : "star") { lib.toggleStar(item.id) }
         Button("Rename", systemImage: Icon.sf("rename")) { ui.renaming = item.id }
@@ -495,3 +506,21 @@ struct HitRow: View {
 
 /// A page to scroll to once a document opens (from search, the index or bookmarks).
 @MainActor enum Jump { static var pending: (String, Int, Double?)? }
+
+/// What Apple Intelligence knows about a notebook, at the top of its long-press menu: the summary, a suggested
+/// name for default-named notebooks ("Notes Dec 1"), and its topics.
+struct AIMenu: View {
+    let item: Item
+    @EnvironmentObject var lib: Library
+    @ObservedObject var ai = AICache.shared
+    var body: some View {
+        if let a = ai.info[item.id], !(a.summary.isEmpty && a.title.isEmpty) {
+            Section(a.summary.isEmpty ? a.title : a.summary) {
+                if let s = Brain.suggestion(item) {
+                    Button("Rename to “\(s)”", systemImage: "sparkles") { _ = lib.rename(item.id, to: s) }
+                }
+                if !a.tags.isEmpty { Text(a.tags.map { "#" + $0 }.joined(separator: "  ")) }
+            }
+        }
+    }
+}

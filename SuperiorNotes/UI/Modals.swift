@@ -490,8 +490,21 @@ struct MoveDialog: View {
         let first = lib.items[ids.first ?? ""]
         let inside: (String) -> Bool = { t in ids.contains { t == $0 || t.hasPrefix($0 + "/") } }
         let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        let hint: Item? = {
+            guard ids.count == 1, let a = AICache.shared.info[ids[0]] else { return nil }
+            let words = Set(Words.split(([a.title] + a.tags).joined(separator: " ")).filter { $0.count >= 3 })
+            return targets.compactMap { $0 }.first { f in !Set(Words.split(f.name)).isDisjoint(with: words) && f.id != first?.parent }
+        }()
         NavigationStack {
             List {
+                if let h = hint {
+                    Section("Suggested") {
+                        Button { target = h.id; chosen = true } label: {
+                            HStack { Label(h.name, systemImage: "sparkles").foregroundStyle(Color.primary); Spacer()
+                                if chosen && target == h.id { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor) } }
+                        }
+                    }
+                }
                 ForEach(targets.indices, id: \.self) { i in
                     let t = targets[i]
                     let depth = t.map { $0.id.split(separator: "/").count } ?? 0

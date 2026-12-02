@@ -83,6 +83,7 @@ struct DocTab: View {
         .background(on ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
         .id(item.id)
         .contextMenu {
+            AIMenu(item: item)
             if lib.split == item.id { Button("Close right side", systemImage: "rectangle.righthalf.inset.filled") { lib.split = nil } }
             else { Button("Open on the right", systemImage: "rectangle.split.2x1") { lib.openSplit(item.id) } }
             Button("Close tab", systemImage: "xmark") { lib.closeTab(item.id) }

@@ -4,7 +4,7 @@ import FoundationModels
 /// Apple's on-device language model (Apple Intelligence): titles, summaries, tags, and — on iPadOS 27 — a look at
 /// drawings. Private, offline, free. Runs after a notebook's handwriting has been read, one job at a time.
 @Generable struct NoteInfo {
-    @Guide(description: "A short title for these notes, 2 to 6 words, like a course and topic. No quotes, no trailing period.")
+    @Guide(description: "A descriptive title naming the topic, 2 to 5 words, in Title Case — not the first words of the notes. No quotes or trailing period.")
     var title: String
     @Guide(description: "One or two plain sentences on what the notes cover.")
     var summary: String
@@ -12,7 +12,7 @@ import FoundationModels
     var tags: [String]
 }
 @Generable struct PageInfo {
-    @Guide(description: "A 2 to 6 word title for this page. No quotes, no trailing period.")
+    @Guide(description: "A descriptive 2 to 5 word title naming what this page is about, in Title Case — not its first words. No quotes or trailing period.")
     var title: String
 }
 @Generable struct DrawingInfo {
@@ -87,20 +87,43 @@ enum Brain {
         save(a, u)
         await MainActor.run { NotificationCenter.default.post(name: .snIndexed, object: u) }
         // name an untitled notebook — only when it isn't open (renaming an open notebook would close it)
-        if t.aiTitles, !nb.named, !a.title.isEmpty {
+        await MainActor.run { AICache.shared.reload(u) }
+        if t.aiTitles, !a.title.isEmpty {
             await MainActor.run {
                 let lib = Library.shared
                 guard let it = lib.items.values.first(where: { $0.url.standardizedFileURL == u.standardizedFileURL }),
+                      !nb.named || Brain.isDefault(it.name),
                       !UIState.shared.editors.allObjects.contains(where: { $0.itemID == it.id }) else { return }
-                let clean = a.title.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-                if !clean.isEmpty { _ = lib.rename(it.id, to: String(clean.prefix(60))) }
+                let c = Brain.clean(a.title)
+                if !c.isEmpty { _ = lib.rename(it.id, to: c) }
             }
         }
     }
 
+    /// Names the app (or you) gave without thinking: "Untitled", "Notes Dec 1", "Quick Note 3", "New Notebook"…
+    static func isDefault(_ name: String) -> Bool {
+        name.trimmingCharacters(in: .whitespaces).range(of: #"^(untitled|new notebook|quick ?notes?|notes|notebook|my work)( notebook| pdf)?( [a-z]{3,9}\.? \d{1,2})?( \d+)?$"#,
+                                                         options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    /// The suggested name for a notebook, if it has a default name and the model came up with something.
+    @MainActor static func suggestion(_ it: Item) -> String? {
+        guard it.type == .notebook || it.type == .pdf, isDefault(it.name) || Exporter.unnamed(it.name) else { return nil }
+        guard let t = AICache.shared.info[it.id]?.title, !t.isEmpty, t.lowercased() != it.name.lowercased() else { return nil }
+        return clean(t)
+    }
+    static func clean(_ t: String) -> String {
+        String(t.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).prefix(60))
+    }
+
     static func ask<T: Generable>(_ type: T.Type, _ prompt: String) async -> T? {
         let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
-        let s = LanguageModelSession(instructions: "You name and summarize a student's handwritten notes. Be short, concrete and factual. Fix obvious recognition mistakes in words.")
+        let s = LanguageModelSession(instructions: """
+            You title and summarize handwritten notes. A title names the topic the way a heading would; it never just repeats \
+            the first words. Examples: "Bake a cake, 2 cups flour, 1 egg" → "Cake Recipe"; "torque = r x F, moment of inertia" → \
+            "Torque and Moment of Inertia"; "buy milk, call mom, finish lab" → "To-Do List"; "Exam 2 Friday, ch 4-6" → \
+            "Exam 2 Plan". Be short, concrete and factual. Quietly fix obvious recognition mistakes in words.
+            """)
         return try? await s.respond(to: prompt, generating: type).content
     }
     /// iPadOS 27: show the model the page itself.
@@ -113,4 +136,23 @@ enum Brain {
             Attachment(img)
         }.content
     }
+}
+
+/// What the model said about each notebook, for the library, tabs and menus (main thread).
+@MainActor final class AICache: ObservableObject {
+    static let shared = AICache()
+    @Published private(set) var info: [String: AINote] = [:]     // by item id
+    func reload(_ u: URL) {
+        guard let it = Library.shared.items.values.first(where: { $0.url.standardizedFileURL == u.standardizedFileURL }) else { return }
+        info[it.id] = Brain.load(u)
+    }
+    /// Small files (ai.json); called after each library scan so renames and moves keep their info.
+    func reloadAll() {
+        var d: [String: AINote] = [:]
+        for it in Library.shared.items.values where it.type == .notebook || it.type == .pdf {
+            if let a = Brain.load(it.url) { d[it.id] = a }
+        }
+        info = d
+    }
+    var allTags: [String] { Array(Set(info.values.flatMap(\.tags))).sorted() }
 }

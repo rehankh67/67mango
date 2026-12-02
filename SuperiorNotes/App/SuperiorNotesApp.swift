@@ -158,6 +158,7 @@ struct RootView: View {
             Energy.shared.set(set.t.energy)
             UIDevice.current.isBatteryMonitoringEnabled = true
             HW.prepare()
+            AICache.shared.reloadAll()
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
