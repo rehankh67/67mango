@@ -698,6 +698,22 @@ struct ToolbarCustomizer: View {
                         }
                     }
                 }
+                Section {
+                    let q = set.t.quickList
+                    ForEach(Array(q.enumerated()), id: \.offset) { _, k in Text(QuickItem.label(k)) }
+                        .onMove { f, t in var x = q; x.move(fromOffsets: f, toOffset: t); set.t.quickItems = x }
+                        .onDelete { idx in var x = q; for i in idx.sorted(by: >) { x.remove(at: i) }; set.t.quickItems = x }
+                    Menu {
+                        let have = Set(q)
+                        Section("Tools and actions") { ForEach(QuickItem.basics.filter { !have.contains($0.0) }, id: \.0) { k, l in Button(l) { set.t.quickItems = q + [k] } } }
+                        Section("Pen presets") { ForEach(Array(set.t.presets.pen.indices), id: \.self) { i in if !have.contains("pp\(i)") { Button("Pen preset \(i + 1)") { set.t.quickItems = q + ["pp\(i)"] } } } }
+                        Section("Highlighter presets") { ForEach(Array(set.t.presets.hl.indices), id: \.self) { i in if !have.contains("hp\(i)") { Button("Highlighter preset \(i + 1)") { set.t.quickItems = q + ["hp\(i)"] } } } }
+                        ForEach(Addons.shared.list.filter { $0.on && !($0.buttons ?? []).isEmpty }) { a in
+                            Section(a.name) { ForEach(a.buttons ?? [], id: \.function) { b in if !have.contains("addon:\(a.id):\(b.function)") { Button(b.name) { set.t.quickItems = q + ["addon:\(a.id):\(b.function)"] } } } }
+                        }
+                    } label: { Label("Add to the ring", systemImage: "plus.circle.fill") }
+                    Button("Reset the ring") { set.t.quickItems = nil }
+                } header: { Text("Pencil ring") } footer: { Text("Squeeze (or double-tap, if you set it in Gestures) to open it around the pencil tip. Drag to reorder.") }
                 Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end"; set.t.railAt = nil; set.t.railAt2 = nil } }
             }
             .environment(\.editMode, .constant(.active))

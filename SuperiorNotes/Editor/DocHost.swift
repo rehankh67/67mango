@@ -70,9 +70,8 @@ struct DocHost: View {
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
-                        .fixedSize()
                         .modifier(QuickPlace(at: q, size: geo.size, origin: geo.frame(in: .global).origin))
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        .transition(.opacity)
                 }
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
@@ -126,6 +125,8 @@ struct DocHost: View {
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
+        .onChange(of: ed.fly == "ai") { _, v in ui.rightPanel = v ? 380 : 0 }
+        .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
         .onChange(of: ed.fly) { old, new in
@@ -167,17 +168,29 @@ struct DocHost: View {
             .onAppear { ui.docSize = size }
             .onChange(of: size) { ui.docSize = size }
     }
+    /// Where a toolbar starts along its edge. If both sit on the same edge and would overlap, the second one moves
+    /// just past the first (or before it, if there's no room after).
+    func railStart(_ size: CGSize, _ p: Int) -> CGFloat {
+        let side = set.t.side(p), span = (side == "left" || side == "right") ? size.height : size.width
+        func pos(_ q: Int) -> CGFloat { let len = ui.railLen[q]; return 12 + CGFloat(set.t.at(q)) * max(0, span - 24 - len) }
+        var x = pos(p)
+        if p == 1, set.t.side(0) == side {
+            let a0 = pos(0), l0 = ui.railLen[0], l1 = ui.railLen[1]
+            if x < a0 + l0 + 10 && x + l1 + 10 > a0 {
+                x = a0 + l0 + 10 + l1 <= span - 12 ? a0 + l0 + 10 : max(12, a0 - 10 - l1)
+            }
+        }
+        return x
+    }
     @ViewBuilder func railPlaced(_ size: CGSize, _ p: Int) -> some View {
-        let side = set.t.side(p), at = CGFloat(set.t.at(p))
-        let r = Rail(ed: railTarget, vertical: side == "left" || side == "right", part: p)
+        let side = set.t.side(p), start = railStart(size, p)
+        let r = Rail(ed: railTarget, vertical: side == "left" || side == "right", part: p).fixedSize()
         switch side {
         case "right", "left":
-            r.frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false)
-                .alignmentGuide(.top) { d in -(12 + at * max(0, size.height - 24 - d.height)) }
+            r.alignmentGuide(.top) { _ in -start }
                 .alignmentGuide(.leading) { d in side == "left" ? -12 : -(size.width - 12 - d.width) }
         default:
-            r.frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true)
-                .alignmentGuide(.leading) { d in -(12 + at * max(0, size.width - 24 - d.width)) }
+            r.alignmentGuide(.leading) { _ in -start }
                 .alignmentGuide(.top) { d in side == "top" ? -10 : -(size.height - 10 - d.height) }
         }
     }
@@ -361,7 +374,11 @@ struct Rail: View {
         .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
         .glassRect(24)
         .contentShape(RoundedRectangle(cornerRadius: 24))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { frame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { f in
+            frame = f
+            let len = vertical ? f.height : f.width
+            if abs(ui.railLen[part] - len) > 0.5 { ui.railLen[part] = len }
+        }
         .offset(drag)
         .scaleEffect(lifted ? 1.04 : 1)
         .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: 16)
@@ -441,7 +458,7 @@ struct Rail: View {
                 if W > 0, hypot(drag.width, drag.height) > 20 {
                     let c = CGPoint(x: frame.midX + drag.width, y: frame.midY + drag.height)
                     let side = [("left", c.x), ("right", W - c.x), ("top", c.y), ("bottom", H - c.y)].min { $0.1 < $1.1 }!.0
-                    let len = max(frame.width, frame.height)                 // its length along an edge
+                    let len = (side == "left" || side == "right") == vertical ? max(frame.width, frame.height) : ui.railLen[part]   // its length along an edge
                     let span = (side == "left" || side == "right") ? H - 24 - len : W - 24 - len
                     var at = span > 0 ? Double(((side == "left" || side == "right") ? c.y : c.x) - 12 - len / 2) / Double(span) : 0
                     at = min(1, max(0, at))
@@ -1518,10 +1535,17 @@ struct AddonFly: View {
                         Image(systemName: a.symbol).foregroundStyle(Color.accentColor)
                         Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
                         Spacer()
-                        if a.button {
+                        if let bs = a.buttons, !bs.isEmpty {
+                            // pin it: as its own toolbar on the page
+                            Button { var x = a; x.toolbar = !(a.toolbar == true); adds.save(x) } label: {
+                                Label(a.toolbar == true ? "On page" : "Pin as toolbar", systemImage: a.toolbar == true ? "pin.fill" : "pin")
+                            }
+                            .font(.system(size: 12, weight: .semibold)).buttonStyle(.bordered).tint(a.toolbar == true ? .green : .accentColor).controlSize(.small)
+                        }
+                        if a.button && a.watchesStrokes {
                             let active = adds.drawMode == a.id
-                            Button(a.watchesStrokes ? (active ? "Drawing on" : "Draw mode") : "Run") { Addons.shared.press(a) }
-                                .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).tint(active ? .green : .accentColor).controlSize(.small)
+                            Button(active ? "Drawing on" : "Draw mode") { Addons.shared.press(a) }
+                                .font(.system(size: 12, weight: .semibold)).buttonStyle(.bordered).tint(active ? .green : .accentColor).controlSize(.small)
                         }
                     }
                     if let bs = a.buttons, !bs.isEmpty {
@@ -1536,8 +1560,17 @@ struct AddonFly: View {
                                     .background(pal.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    let key = "addon:\(a.id):\(b.function)"
+                                    if Settings.shared.t.quickList.contains(key) {
+                                        Button("Remove from the Pencil ring", systemImage: "minus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList.filter { $0 != key } }
+                                    } else {
+                                        Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] }
+                                    }
+                                }
                             }
                         }
+                        Text("Hold a button to add it to the Pencil ring.").font(.system(size: 11)).foregroundStyle(pal.mut)
                     }
                 }
             }
@@ -1547,62 +1580,91 @@ struct AddonFly: View {
 }
 
 
-/// Squeeze or double-tap the Pencil (set in Settings → Gestures): tools and your presets, right where the pencil is.
+/// Squeeze or double-tap the Pencil (Settings → Gestures): a ring of glass buttons around the pencil tip —
+/// tools, presets, actions and add-on buttons, in the order you set (Toolbars → Quick ring).
 struct QuickMenu: View {
     @ObservedObject var ed: EditorController
     @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
+    @State private var shown = false
+    var items: [String] { set.t.quickList.filter { valid($0) } }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(["pen", "pencil", "hl", "eraser", "lasso", "text"], id: \.self) { k in
-                    Button { pick(k) } label: {
-                        Ic(name: k, size: 21).frame(width: 42, height: 40)
-                            .background(set.t.tool == k ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain).accessibilityLabel(RailItem.label(k))
-                }
-                Button { ed.undo() } label: { Ic(name: "undo", size: 20).frame(width: 40, height: 40) }.buttonStyle(.plain).accessibilityLabel("Undo")
-            }
-            if !set.t.presets.pen.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(set.t.presets.pen.prefix(8).enumerated()), id: \.offset) { _, p in
-                        Button { set.t.pen = p; pick("pen") } label: {
-                            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(26, p.w * 5)), height: max(10, min(26, p.w * 5)))
-                                .frame(width: 30, height: 30)
-                                .overlay(Circle().stroke(Color.accentColor, lineWidth: set.t.tool == "pen" && set.t.pen.color == p.color && abs(set.t.pen.w - p.w) < 0.05 ? 2 : 0).frame(width: 30, height: 30))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            if !set.t.presets.hl.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(set.t.presets.hl.prefix(8).enumerated()), id: \.offset) { _, p in
-                        Button { set.t.hl = p; pick("hl") } label: {
-                            RoundedRectangle(cornerRadius: 3).fill(Color(hex: p.color).opacity(0.55)).frame(width: 22, height: 12).frame(width: 30, height: 30)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+        let list = items, n = list.count
+        let R: CGFloat = n <= 8 ? 78 : n <= 12 ? 96 : 112
+        ZStack {
+            // the centre: close
+            Button { ed.quick = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(pal.mut).frame(width: 34, height: 34) }
+                .buttonStyle(.plain).glass(Circle())
+            ForEach(Array(list.enumerated()), id: \.offset) { i, k in
+                let ang = -Double.pi / 2 + 2 * Double.pi * Double(i) / Double(max(n, 1))
+                Button { run(k) } label: { face(k).frame(width: 46, height: 46).contentShape(Circle()) }
+                    .buttonStyle(.plain)
+                    .glass(Circle())
+                    .overlay(Circle().stroke(Color.accentColor, lineWidth: on(k) ? 2 : 0))
+                    .accessibilityLabel(QuickItem.label(k))
+                    .offset(x: shown ? CGFloat(cos(ang)) * R : 0, y: shown ? CGFloat(sin(ang)) * R : 0)
+                    .scaleEffect(shown ? 1 : 0.4)
+                    .opacity(shown ? 1 : 0)
             }
         }
-        .padding(10)
-        .glassRect(18)
+        .frame(width: R * 2 + 56, height: R * 2 + 56)
+        .onAppear { withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { shown = true } }
     }
-    func pick(_ k: String) {
-        if set.t.tool != k { ed.prevTool = set.t.tool; set.t.tool = k }
+    func valid(_ k: String) -> Bool {
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return n < set.t.presets.pen.count }
+        if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return n < set.t.presets.hl.count }
+        if k.hasPrefix("addon:") { let b = k.split(separator: ":"); return b.count == 3 && Addons.shared.list.contains { $0.id == String(b[1]) && $0.on } }
+        return true
+    }
+    func on(_ k: String) -> Bool {
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count { let p = set.t.presets.pen[n]; return set.t.tool == "pen" && p.color == set.t.pen.color && abs(p.w - set.t.pen.w) < 0.05 }
+        return ["pen", "pencil", "hl", "eraser", "lasso", "text"].contains(k) && set.t.tool == k
+    }
+    @ViewBuilder func face(_ k: String) -> some View {
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count {
+            let p = set.t.presets.pen[n]
+            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
+        } else if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < set.t.presets.hl.count {
+            RoundedRectangle(cornerRadius: 3).fill(Color(hex: set.t.presets.hl[n].color).opacity(0.6)).frame(width: 22, height: 11)
+        } else if k.hasPrefix("addon:") {
+            let b = k.split(separator: ":").map(String.init)
+            let a = Addons.shared.list.first { $0.id == b[1] }
+            Image(systemName: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+        } else if ["ai", "image", "addpage"].contains(k) {
+            Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+        } else {
+            Ic(name: k, size: 20).foregroundStyle(pal.ink)
+        }
+    }
+    func run(_ k: String) {
         ed.quick = nil
+        func tool(_ x: String) { if set.t.tool != x { ed.prevTool = set.t.tool; set.t.tool = x } }
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count { set.t.pen = set.t.presets.pen[n]; tool("pen"); return }
+        if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < set.t.presets.hl.count { set.t.hl = set.t.presets.hl[n]; tool("hl"); return }
+        if k.hasPrefix("addon:") {
+            let b = k.split(separator: ":").map(String.init)
+            if b.count == 3, let a = Addons.shared.list.first(where: { $0.id == b[1] }) { Addons.shared.press(a, b[2]) }
+            return
+        }
+        switch k {
+        case "undo": ed.undo()
+        case "redo": ed.redo()
+        case "ai": ed.fly = "ai"
+        case "addpage": ed.addPage(after: ed.cp)
+        case "image": if UIPasteboard.general.hasImages, let img = UIPasteboard.general.image { ed.addImage(img.normalizedUp()) } else { tool("image") }
+        default: tool(k)
+        }
     }
 }
 
-/// Puts the quick menu just above-right of the pencil, kept on screen.
+/// Centres the ring on the pencil tip, kept on screen.
 struct QuickPlace: ViewModifier {
     let at: CGPoint, size: CGSize, origin: CGPoint
     func body(content: Content) -> some View {
         content
-            .alignmentGuide(.leading) { d in -min(max(12, at.x - origin.x + 18), size.width - d.width - 12) }
-            .alignmentGuide(.top) { d in -min(max(12, at.y - origin.y - d.height - 18), size.height - d.height - 12) }
+            .alignmentGuide(.leading) { d in -min(max(4, at.x - origin.x - d.width / 2), size.width - d.width - 4) }
+            .alignmentGuide(.top) { d in -min(max(4, at.y - origin.y - d.height / 2), size.height - d.height - 4) }
     }
 }
 

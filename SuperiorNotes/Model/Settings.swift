@@ -58,6 +58,7 @@ struct ToolState: Codable, Equatable {
     var railSlot = "start"                // … and which end of that side (start = top / left)
     var railPos2 = "left"                 // second toolbar (undo, AI, add-ons, more)
     var railSlot2 = "end"
+ var quickItems: [String]? = nil       // Pencil quick ring, in order (nil = defaults)
     var railAt: Double? = nil             // where along its edge, 0 (top / left) … 1 (bottom / right); nil = from the slot
     var railAt2: Double? = nil
     var smartOn = true
@@ -93,7 +94,7 @@ struct ToolState: Codable, Equatable {
         tool = v(.tool, z.tool); if tool == "review" { tool = "pen" }   // Review was removed pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); railAt2 = v(.railAt2, z.railAt2)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); railAt2 = v(.railAt2, z.railAt2)
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
@@ -145,7 +146,8 @@ struct ToolState: Codable, Equatable {
     var aiSuggest = true                  // offer a better name when the model thinks it's clearly better
     var aiOutline = true                  // contents with levels, kept up to date
     var aiDescribe = true                 // descriptions under notebooks and pages                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
-    var railList: [String] { railItems ?? RailItem.defaults }              // how new graphs start: whatever was last chosen
+    var railList: [String] { railItems ?? RailItem.defaults }
+    var quickList: [String] { quickItems ?? QuickItem.defaults }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }
 }
@@ -235,4 +237,22 @@ enum RailItem {
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
     static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
     static let tools: Set<String> = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image"]
+}
+
+
+/// What can go in the Pencil quick ring: tools, actions, your presets, and add-on buttons ("addon:<id>:<function>").
+enum QuickItem {
+    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "undo", "pp0", "pp1", "pp2", "pp3"]
+    static let basics: [(String, String)] = [("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
+                                             ("undo", "Undo"), ("redo", "Redo"), ("ai", "AI"), ("image", "Add image"), ("addpage", "Add page")]
+    @MainActor static func label(_ k: String) -> String {
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return "Pen preset \(n + 1)" }
+        if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return "Highlighter preset \(n + 1)" }
+        if k.hasPrefix("addon:") {
+            let b = k.split(separator: ":").map(String.init)
+            if b.count == 3, let a = Addons.shared.list.first(where: { $0.id == b[1] }) { return a.name + ": " + ((a.buttons ?? []).first { $0.function == b[2] }?.name ?? b[2]) }
+            return "Add-on button"
+        }
+        return basics.first { $0.0 == k }?.1 ?? k
+    }
 }
