@@ -103,14 +103,19 @@ final class Energy: ObservableObject {
 /// The small readout in the corner. Tap for the full panel.
 struct EnergyHUD: View {
     @ObservedObject var e = Energy.shared
+    var detail = true          // drain and CPU (battery monitor on)
+    var clock = false          // full screen: the time too, since the status bar is hidden
     @State private var open = false
     var body: some View {
         Button { open = true } label: {
             HStack(spacing: 8) {
-                Image(systemName: e.samples.last?.charging == true ? "battery.100.bolt" : "battery.75")
-                Text("\(Int((e.level * 100).rounded()))%")
-                if let d = e.drainPerHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
-                Text("CPU \(String(format: "%.0f", e.cpuNow))%").foregroundStyle(.secondary)
+                if clock {
+                    TimelineView(.everyMinute) { c in Text(c.date, format: .dateTime.hour().minute()) }
+                }
+                Image(systemName: symbol)
+                Text("\(Int((level * 100).rounded()))%")
+                if detail, let d = e.drainPerHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
+                if detail { Text("CPU \(String(format: "%.0f", e.cpuNow))%").foregroundStyle(.secondary) }
             }
             .font(.system(size: 13, weight: .semibold).monospacedDigit())
             .foregroundStyle(Color.primary)
@@ -119,6 +124,16 @@ struct EnergyHUD: View {
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $open) { EnergySheet().presentationSizing(.form) }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in tick += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in tick += 1 }
+    }
+    @State private var tick = 0
+    var level: Float { let _ = tick; let l = detail ? e.level : UIDevice.current.batteryLevel; return max(0, l) }
+    var symbol: String {
+        let _ = tick
+        if [.charging, .full].contains(UIDevice.current.batteryState) { return "battery.100.bolt" }
+        let l = level
+        return l > 0.88 ? "battery.100" : l > 0.62 ? "battery.75" : l > 0.37 ? "battery.50" : l > 0.12 ? "battery.25" : "battery.0"
     }
 }
 

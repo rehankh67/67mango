@@ -977,6 +977,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 }
             }
             if c.t.scribble, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
+                Counters.add("scribble")
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
@@ -984,7 +985,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
-            if s.tool == "pen", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
+            if s.tool == "pen" || s.tool == "pencil", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
                 pv.live.committed.removeAll { $0.id == s.id }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
@@ -1126,7 +1127,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if EditorController.clips.first != nil {
             items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.paste(at: (i, Double(p.x), Double(p.y))) })
         }
-        if UIPasteboard.general.hasStrings {
+        if UIPasteboard.general.hasImages {
+            items.append(UIAction(title: "Paste picture", image: UIImage(systemName: "photo.badge.plus")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
+        } else if UIPasteboard.general.hasStrings {
             items.append(UIAction(title: EditorController.clips.first == nil ? "Paste text" : "Paste text from other apps", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
         }
         items.append(UIAction(title: "Select all", image: UIImage(systemName: "checkmark.circle")) { _ in c.selectAllOnPage(i) })

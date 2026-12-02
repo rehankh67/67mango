@@ -132,8 +132,8 @@ struct RootView: View {
                     .environmentObject(set).environmentObject(ui).environmentObject(lib)
                     .environment(\.pal, pal)
             }
-            if set.t.energy {
-                VStack { Spacer(); HStack { EnergyHUD(); Spacer() } }
+            if set.t.energy || set.t.fullScreen {
+                VStack { Spacer(); HStack { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen); Spacer() } }
                     .padding(.leading, 16).padding(.bottom, 20)
             }
             if let t = ui.toast {
@@ -169,6 +169,8 @@ struct RootView: View {
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
         .foregroundStyle(pal.ink)
+        .statusBarHidden(set.t.fullScreen)
+        .persistentSystemOverlays(set.t.fullScreen ? .hidden : .automatic)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
         .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {
             TextField("Name", text: Binding(get: { ui.renameText }, set: { ui.renameText = $0 }))

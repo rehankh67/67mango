@@ -42,7 +42,7 @@ enum AI {
     @MainActor static var spent: Double = 0          // this session, when the service reports cost
 
     /// One chat request (OpenAI format). Returns the assistant message and usage.
-    static func chat(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, json: Bool = false, maxTokens: Int = 4000, model: String? = nil) async throws -> ([String: Any], Usage) {
+    static func chat(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, json: Bool = false, maxTokens: Int = 4000, model: String? = nil, purpose: String = "Other") async throws -> ([String: Any], Usage) {
         let (b, k, m, pid) = await MainActor.run { (base, key(), model ?? Settings.shared.t.cloudModel, provider.id) }
         guard !b.isEmpty else { throw Failure.setup("Choose an AI service in Settings → AI.") }
         guard !m.isEmpty else { throw Failure.setup("Choose a model in Settings → AI.") }
@@ -71,7 +71,10 @@ enum AI {
         guard let msg = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) else { throw Failure.bad }
         let u = j?["usage"] as? [String: Any]
         let usage = Usage(prompt: (u?["prompt_tokens"] as? Int) ?? 0, completion: (u?["completion_tokens"] as? Int) ?? 0, cost: (u?["cost"] as? NSNumber)?.doubleValue)
-        if let c = usage.cost { await MainActor.run { spent += c } }
+        await MainActor.run {
+            if let c = usage.cost { spent += c }
+            Ledger.add(purpose, cost: usage.cost, tokens: usage.prompt + usage.completion)
+        }
         return (msg, usage)
     }
     static func text(_ msg: [String: Any]) -> String {
@@ -79,8 +82,8 @@ enum AI {
         return ((msg["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
     }
     /// Ask for JSON back; returns the parsed object.
-    static func json(_ system: String, _ user: [Any], maxTokens: Int = 2000) async throws -> [String: Any] {
-        let (msg, _) = try await chat([["role": "system", "content": system], ["role": "user", "content": user]], json: true, maxTokens: maxTokens)
+    static func json(_ system: String, _ user: [Any], maxTokens: Int = 2000, purpose: String = "Other") async throws -> [String: Any] {
+        let (msg, _) = try await chat([["role": "system", "content": system], ["role": "user", "content": user]], json: true, maxTokens: maxTokens, purpose: purpose)
         let t = text(msg)
         guard let a = t.firstIndex(of: "{"), let b = t.lastIndex(of: "}"),
               let o = try? JSONSerialization.jsonObject(with: Data(t[a...b].utf8)) as? [String: Any] else { throw Failure.bad }
@@ -112,6 +115,17 @@ enum AI {
                          price: p < 0 ? "" : p == 0 ? "free" : String(format: "$%.2f/M", p * 1_000_000))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
+    /// OpenRouter key usage: today / this week / this month and the key's limit.
+    struct KeyUsage { var day: Double?, week: Double?, month: Double?, total: Double?, limit: Double?, left: Double?, label: String? }
+    static func keyUsage() async -> KeyUsage? {
+        let (pid, k) = await MainActor.run { (provider.id, key()) }
+        guard pid == "openrouter", !k.isEmpty, let u = URL(string: "https://openrouter.ai/api/v1/key") else { return nil }
+        var req = URLRequest(url: u); req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization")
+        guard let (d, _) = try? await URLSession.shared.data(for: req), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let x = j["data"] as? [String: Any] else { return nil }
+        func n(_ k: String) -> Double? { (x[k] as? NSNumber)?.doubleValue }
+        return KeyUsage(day: n("usage_daily"), week: n("usage_weekly"), month: n("usage_monthly"), total: n("usage"), limit: n("limit"), left: n("limit_remaining"), label: x["label"] as? String)
+    }
     /// OpenRouter: money left on the account and what's been spent.
     static func balance() async -> (left: Double, used: Double)? {
         let (pid, k) = await MainActor.run { (provider.id, key()) }
@@ -133,7 +147,7 @@ enum CloudRead {
         guard let part = AI.image(img, quality: 0.7) else { return lines }
         let listing = lines.enumerated().map { "\($0.offset + 1). [y \(Int($0.element.box[1]))–\(Int($0.element.box[3]))] \($0.element.text)" }.joined(separator: "\n")
         let sys = "You read handwriting. You get a page image and what a recognizer read on each line (with each line's vertical position, in units of 1/800 of the page width). Return exactly what is written on each line, fixing misreadings. Keep the same number of lines in the same order; use math symbols as written (e.g. τ, σ, ∫, °). Reply as JSON {\"lines\": [\"…\", …]}."
-        guard let o = try? await AI.json(sys, [["type": "text", "text": listing], part], maxTokens: 3000),
+        guard let o = try? await AI.json(sys, [["type": "text", "text": listing], part], maxTokens: 3000, purpose: "Reading handwriting"),
               let ls = o["lines"] as? [String], ls.count == lines.count else { return lines }
         var out = lines
         for k in out.indices {
@@ -145,4 +159,20 @@ enum CloudRead {
         }
         return out
     }
+}
+
+/// What the app has spent on the AI service, by feature (kept on this iPad).
+enum Ledger {
+    struct Row: Codable { var cost = 0.0, tokens = 0, calls = 0 }
+    static let key = "sn.ai.ledger"
+    @MainActor static var rows: [String: Row] {
+        get { (UserDefaults.standard.data(forKey: key)).flatMap { try? JSONDecoder().decode([String: Row].self, from: $0) } ?? [:] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+    @MainActor static func add(_ purpose: String, cost: Double?, tokens: Int) {
+        var r = rows; var x = r[purpose] ?? Row()
+        x.cost += cost ?? 0; x.tokens += tokens; x.calls += 1
+        r[purpose] = x; rows = r
+    }
+    @MainActor static func reset() { rows = [:] }
 }

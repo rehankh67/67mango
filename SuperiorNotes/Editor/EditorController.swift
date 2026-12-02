@@ -193,7 +193,7 @@ final class EditorController: ObservableObject {
         undoN = undoS.count; redoN = redoS.count
         changed()
     }
-    func undo() { restore(redo: false) }
+    func undo() { Counters.add("undo"); restore(redo: false) }
     func redo() { restore(redo: true) }
     func jumpHistory(_ idx: Int) {
         // idx counts back from the newest undo step; 0 = latest state
@@ -505,6 +505,7 @@ final class EditorController: ObservableObject {
     /// Paste a picture or text copied in another app, at a spot on the page.
     func pasteSystem(page i: Int, x: Double, y: Double) {
         guard i < nb.pages.count else { return }
+        if UIPasteboard.general.hasImages, let img = UIPasteboard.general.image { addImage(img.normalizedUp(), page: i, at: CGPoint(x: x, y: y)); return }
         if let s = UIPasteboard.general.string, !s.isEmpty {
             let before = snap(i)
             let size = t.text.size
@@ -825,6 +826,7 @@ final class EditorController: ObservableObject {
 
     // MARK: pages
     func addPage(after i: Int? = nil) {
+        Counters.add("pagesAdded")
         let before = nb.pages
         var p = Page()
         p.h = nb.pageH
@@ -885,13 +887,16 @@ final class EditorController: ObservableObject {
     }
 
     // MARK: objects
-    func addImage(_ img: UIImage) {
+    /// A picture on the page: centred where you are (or where you held your finger), then selected to move/resize/crop.
+    func addImage(_ img: UIImage, page: Int? = nil, at spot: CGPoint? = nil) {
         guard img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
-        let i = cp, H = nb.pages[i].height
-        var w = min(Double(Ink.PW) * 0.6, Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
+        let i = min(page ?? cp, nb.pages.count - 1), H = nb.pages[i].height
+        // screenshots are big: a snippet starts at half the page width at most
+        var w = min(Double(Ink.PW) * (spot == nil ? 0.6 : 0.5), Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
         if h > H * 0.6 { h = H * 0.6; w = h * Double(img.size.width / img.size.height) }
-        let cy = canvas?.visibleCenter(page: i).y ?? H / 2
-        let o = PageObject(kind: "image", x: (Double(Ink.PW) - w) / 2, y: Geo.clamp(cy - h / 2, 10, H - h - 10), w: w, h: h, blob: name)
+        let cy = spot.map { Double($0.y) } ?? Double(canvas?.visibleCenter(page: i).y ?? H / 2)
+        let cx = spot.map { Double($0.x) } ?? Double(Ink.PW) / 2
+        let o = PageObject(kind: "image", x: Geo.clamp(cx - w / 2, 10, Double(Ink.PW) - w - 10), y: Geo.clamp(cy - h / 2, 10, H - h - 10), w: w, h: h, blob: name)
         let before = snap(i)
         nb.pages[i].images.append(o)
         push(i, before, "Added image")

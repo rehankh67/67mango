@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct AddonStore: View {
     @ObservedObject var adds = Addons.shared
     @Environment(\.dismiss) var dismiss
-    @State private var tab = "mine"
+    @State private var q = ""
     @State private var importing = false
     @State private var detail: Addon?
     @State private var idea = ""
@@ -15,35 +15,39 @@ struct AddonStore: View {
     var body: some View {
         NavigationStack {
             List {
-                Picker("", selection: $tab) { Text("Installed").tag("mine"); Text("Discover").tag("find"); Text("Make").tag("make") }
-                    .pickerStyle(.segmented).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                switch tab {
-                case "mine":
-                    if adds.list.isEmpty { Text("Nothing installed yet — have a look in Discover.").foregroundStyle(.secondary) }
+                Section {
+                    if adds.list.isEmpty { Text("Nothing installed yet — add one below.").foregroundStyle(.secondary) }
                     ForEach(adds.list) { a in
-                        Button { detail = a } label: { AddonRow(a: a, installed: true) }
-                            .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
+                        Button { detail = a } label: {
+                            HStack { AddonRow(a: a, installed: true); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                        }
+                        .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
                     }
-                case "find":
-                    if catalog.isEmpty { Text("You have everything here. Make your own in Make.").foregroundStyle(.secondary) }
-                    ForEach(catalog) { a in
+                } header: { Text("Installed") }
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search add-ons", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain) }
+                    }
+                    let found = catalog.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.about.localizedCaseInsensitiveContains(q) }
+                    if found.isEmpty { Text(catalog.isEmpty ? "You have every add-on here — make your own below." : "Nothing matches “\(q)”.").foregroundStyle(.secondary) }
+                    ForEach(found) { a in
                         HStack {
                             AddonRow(a: a, installed: false)
-                            Button("Get") { adds.save(a); Remote.shared.announce() }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            Button { withAnimation { adds.save(a) }; Remote.shared.announce(); UIState.shared.say("Added \(a.name)") } label: {
+                                Image(systemName: "plus.circle.fill").font(.system(size: 30)).symbolRenderingMode(.hierarchical).foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("Add \(a.name)")
                         }
                     }
-                default:
-                    Section {
-                        TextField("Describe it… e.g. “chemistry bonds and benzene rings”", text: $idea, axis: .vertical).lineLimit(2...5)
-                        Button { askClaude() } label: { Label("Ask Claude to make it", systemImage: "sparkle") }.disabled(idea.trimmingCharacters(in: .whitespaces).isEmpty)
-                    } header: { Text("Have Claude make one") } footer: {
-                        Text("Opens Claude with your idea. With the Superior Notes connector turned on (Settings → Claude), Claude writes the add-on and installs it here.")
-                    }
-                    Section {
-                        Button { importing = true } label: { Label("Import from Files", systemImage: "square.and.arrow.down") }
-                    } header: { Text("Your own") } footer: {
-                        Text("Add-ons are small JavaScript files (.json) — share one from its page and import it on another iPad.")
-                    }
+                } header: { Text("Discover") }
+                Section {
+                    TextField("Describe it… e.g. “chemistry bonds and benzene rings”", text: $idea, axis: .vertical).lineLimit(2...5)
+                    Button { askClaude() } label: { Label("Ask Claude to make it", systemImage: "sparkle") }.disabled(idea.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { importing = true } label: { Label("Import from Files", systemImage: "square.and.arrow.down") }
+                } header: { Text("Make your own") } footer: {
+                    Text("Claude writes and installs it through the Superior Notes connector. Add-ons are small files — share one from its page and import it on another iPad.")
                 }
             }
             .navigationTitle("Add-ons").navigationBarTitleDisplayMode(.inline)
@@ -60,7 +64,6 @@ struct AddonStore: View {
                 }
                 Remote.shared.announce()
                 UIState.shared.say(n == 0 ? "That isn’t an add-on file" : "Installed \(n) add-on\(n == 1 ? "" : "s")")
-                if n > 0 { tab = "mine" }
             }
         }
     }

@@ -41,19 +41,32 @@ function analyze(P) {
     if (dir === 0) { if (Math.abs(v - ext) > h) { dir = v > ext ? 1 : -1; ext = v; exti = i; } continue; }
     if ((v - ext) * dir > 0) { ext = v; exti = i; } else if (Math.abs(v - ext) > h) { rev++; peaks.push(exti); dir = -dir; ext = v; exti = i; }
   }
-  // how sharp each turn is: direction ~amp/2 before vs after the peak (zigzag corners are sharp, waves are round)
-  var sharp = 0, reach = Math.max(2.5, 0.12 * length(P) / (rev + 1));
-  peaks.forEach(function (k) {
+  // how sharp each turn is: a zigzag turns all at once at its corners, a wave turns gradually.
+  // turning within a small window round each peak ÷ turning over the whole half-wave
+  var seg = length(P) / (rev + 1), sharp = 0;
+  function hd(i, j) { return Math.atan2(P[j][1] - P[i][1], P[j][0] - P[i][0]); }
+  function turn(k, reach) {
     var a = k, b = k, d = 0;
     while (a > 0 && d < reach) { d += Math.hypot(P[a][0] - P[a - 1][0], P[a][1] - P[a - 1][1]); a--; }
     d = 0; while (b < P.length - 1 && d < reach) { d += Math.hypot(P[b + 1][0] - P[b][0], P[b + 1][1] - P[b][1]); b++; }
-    var ux = P[k][0] - P[a][0], uy = P[k][1] - P[a][1], vx = P[b][0] - P[k][0], vy = P[b][1] - P[k][1];
-    var cs = (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1);
-    if (cs < 0.2) sharp++;
+    if (a === k || b === k) return 0;
+    var t = Math.abs(hd(k, b) - hd(a, k)); if (t > Math.PI) t = 2 * Math.PI - t;
+    return t;
+  }
+  peaks.forEach(function (k) {
+    var small = turn(k, Math.max(3, seg * 0.18)), big = turn(k, seg * 0.45);
+    if (big > 0.6 && small / big > 0.8) sharp++;
   });
-  return { f: f, amp: amp, len: length(P), back: back, rev: rev, sharp: peaks.length ? sharp / peaks.length : 0 };
+  // humps all on one side of the line (an inductor drawn as arches)
+  var up = 0, dn = 0; for (i = 0; i < across.length; i++) { if (across[i] > amp * 0.25) up++; else if (across[i] < -amp * 0.25) dn++; }
+  var oneSide = (up + dn) ? Math.max(up, dn) / (up + dn) : 0;
+  return { f: f, amp: amp, len: length(P), back: back, rev: rev, oneSide: oneSide, sharp: peaks.length ? sharp / peaks.length : 0 };
 }
-function straight(P) { var f = frame(P); return f.L > 8 && length(P) < f.L * 1.12 ? f : null; }
+function straight(P) {
+  var f = frame(P); if (f.L < 8) return null;
+  var dev = 0; for (var i = 0; i < P.length; i++) dev = Math.max(dev, Math.abs((P[i][0] - f.a[0]) * f.nx + (P[i][1] - f.a[1]) * f.ny));
+  return dev < Math.max(2.5, f.L * 0.05) && length(P) < f.L * 1.15 ? f : null;
+}
 function at(f, t, o) { return [f.a[0] + f.ux * t + f.nx * o, f.a[1] + f.uy * t + f.ny * o]; }
 function zig(f, n, amp) {
   var lead = f.L * 0.15, body = f.L - 2 * lead, out = [at(f, 0, 0), at(f, lead, 0)];
@@ -81,7 +94,16 @@ function line(c, ang, half) { return [[c[0] - Math.cos(ang) * half, c[1] - Math.
 // ---------- drawing ----------
 function onStroke(s) {
   if (!drawing || s.points.length < 2) return;
-  var P = s.points, f = straight(P), rec = s.recent || [];
+  var P = s.points, rec = s.recent || [], k = sens(), need = k >= 0.4 ? 3 : 4;
+  var m = analyze(P), F = m.f;
+  if (F.L >= 30 && m.amp >= 4 && m.amp <= F.L * 0.45 && m.rev >= need) {
+    // loops go backwards along the line; arches stay on one side; a zigzag crosses with sharp corners (a smooth wave is left alone)
+    if (m.back > F.L * (0.6 - 0.25 * k)) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
+    if (m.oneSide > 0.85 && m.rev >= 5 && m.back < F.L * 0.2) return { replace: [{ points: coil(F, Math.max(3, Math.min(6, Math.round((m.rev + 1) / 2))), m.amp) }], label: 'Inductor' };
+    if (m.back < F.L * 0.2 && m.len > F.L * 1.04 && m.sharp >= 0.85 - 0.5 * k) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+  }
+  if (m.rev >= need && m.amp > 3.5) return;      // wavy but not clearly a part: leave it as you drew it
+  var f = straight(P);
   if (f) {
     // several short straight strokes in a row → capacitor, battery, ground
     var mine = { id: null, f: f };
@@ -123,11 +145,6 @@ function onStroke(s) {
     }
     return;
   }
-  var m = analyze(P), F = m.f, k = sens(), need = k > 0.75 ? 3 : 4;
-  if (F.L < 30 || m.amp < 4 || m.amp > F.L * 0.45) return;
-  // loops go backwards along the line; a zigzag only goes forwards, with sharp corners (a smooth wave is left alone)
-  if (m.rev >= need && m.back > F.L * (0.6 - 0.25 * k)) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
-  if (m.rev >= need && m.back < F.L * 0.2 && m.len > F.L * 1.5 && m.sharp >= 0.75 - 0.4 * k) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
 }
 
 // ---------- clean, labelled symbols in free space ----------

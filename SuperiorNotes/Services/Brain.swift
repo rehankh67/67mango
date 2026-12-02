@@ -97,7 +97,7 @@ enum Brain {
                 }.prefix(8).sorted { $0.y < $1.y }
             } else if t.aiDrawings, p.strokes.count >= 8, canSee || cloud, let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 900, background: false).cgImage {
                 if cloud, let d = try? await AI.json("You describe drawings from a student's notes. Reply as JSON {\"title\": \"2-6 words\", \"description\": \"one sentence\"}.",
-                                                       [["type": "text", "text": "Describe this drawing."], AI.image(UIImage(cgImage: img)) ?? [:]]) {
+                                                       [["type": "text", "text": "Describe this drawing."], AI.image(UIImage(cgImage: img)) ?? [:]], purpose: "Titles & contents") {
                     pg.title = Brain.clean(d["title"] as? String ?? ""); pg.drawing = d["description"] as? String
                 } else if !cloud, let d = await look(img) { pg.title = d.title; pg.drawing = d.description }
             }
@@ -186,7 +186,7 @@ enum Brain {
     static func pageInfo(_ prompt: String, cloud: Bool) async -> PI? {
         if cloud {
             guard let o = try? await AI.json("You title handwritten note pages. \(titleRules) Reply as JSON: {\"title\": \"2-5 words, Title Case\", \"summary\": \"one short sentence\", \"headings\": [{\"level\": 1, \"title\": \"...\", \"line\": \"L3\"}]} — headings are only real section titles (level 1) and their parts (level 2), spelled correctly; never list items or fragments.",
-                                             [["type": "text", "text": prompt]]) else { return nil }
+                                             [["type": "text", "text": prompt]], purpose: "Titles & contents") else { return nil }
             let hs = ((o["headings"] as? [[String: Any]]) ?? []).map { (level: ($0["level"] as? NSNumber)?.intValue ?? 1, title: $0["title"] as? String ?? "", line: $0["line"] as? String ?? "") }
             return PI(title: o["title"] as? String ?? "", summary: o["summary"] as? String ?? "", headings: hs)
         }
@@ -196,7 +196,7 @@ enum Brain {
     static func noteInfo(_ prompt: String, cloud: Bool) async -> NI? {
         if cloud {
             guard let o = try? await AI.json("You title and summarize a student's handwritten notes. \(titleRules) Reply as JSON: {\"title\": \"2-5 words\", \"summary\": \"1-2 sentences\", \"tags\": [\"up to 4 lowercase topics\"], \"others\": [\"two other titles\"], \"better\": true if your title is clearly better than the current name}.",
-                                             [["type": "text", "text": prompt]]) else { return nil }
+                                             [["type": "text", "text": prompt]], purpose: "Titles & contents") else { return nil }
             return NI(title: o["title"] as? String ?? "", summary: o["summary"] as? String ?? "", tags: o["tags"] as? [String] ?? [],
                       others: o["others"] as? [String] ?? [], better: o["better"] as? Bool ?? false)
         }
@@ -275,7 +275,7 @@ enum Fixer {
         if cloud, t.aiFix {
             let numbered = out.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
             if let o = try? await AI.json("These lines were read from handwriting and may contain misreadings (\"foo\" for \"for\", \"Z\" for \"2\"). Correct only clear misreadings; keep wording, numbers, symbols and the line count. Reply as JSON {\"lines\": [\"line 1\", …]}.",
-                                          [["type": "text", "text": numbered]]), let ls = o["lines"] as? [String], ls.count == out.count {
+                                          [["type": "text", "text": numbered]], purpose: "Fixing mistakes"), let ls = o["lines"] as? [String], ls.count == out.count {
                 for k in out.indices where ls[k] != out[k].text && allowed(from: out[k], to: ls[k]) {
                     out[k].alts = (out[k].alts ?? []) + [out[k].text]; out[k].text = ls[k]; out[k].src = (out[k].src ?? "") + "+fixed"
                 }

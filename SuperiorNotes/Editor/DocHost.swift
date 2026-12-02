@@ -10,6 +10,8 @@ struct DocHost: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @StateObject private var ed: EditorController
+    @ObservedObject private var adds = Addons.shared
+    @State private var opened = Date()
 
     init(item: Item, showsRail: Bool = true) {
         self.item = item
@@ -46,6 +48,18 @@ struct DocHost: View {
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 HStack(spacing: 8) {
+                    if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
+                        // an add-on is reading your pen strokes (e.g. circuit drawing): say so, and one tap ends it
+                        Button { Addons.shared.press(a) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: a.symbol).foregroundStyle(.green)
+                                Text("\(a.name) drawing").foregroundStyle(pal.ink)
+                                Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor)
+                            }
+                            .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
+                        }
+                        .buttonStyle(.plain).transition(.opacity)
+                    }
                     TimerSlot(s: ed.study)
                     pill
                 }
@@ -95,7 +109,10 @@ struct DocHost: View {
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
         }
         .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; UIApplication.shared.isIdleTimerDisabled = false }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = set.t.awake; opened = Date(); _ = Counters.since }
+        .onDisappear { Counters.add("openSeconds", Date().timeIntervalSince(opened)) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Counters.add("openSeconds", Date().timeIntervalSince(opened)); opened = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in opened = Date() }
         .onChange(of: set.t.awake) { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
@@ -286,6 +303,9 @@ struct Rail: View {
         .glassRect(24)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .confirmationDialog("Add", isPresented: $adding) {
+            if UIPasteboard.general.hasImages {
+                Button("Paste picture") { if let img = UIPasteboard.general.image { ed.addImage(img.normalizedUp()) } }
+            }
             Button("Photo library") { picking = true }
             Button("Take photo") { shooting = true }
             Button("Scan document") { scanning = true }

@@ -94,7 +94,7 @@ Leave out "sheet" or "draw" when not needed.
         var msgs: [[String: Any]] = []
         if let sys = body["system"] as? String { msgs.append(["role": "system", "content": sys]) }
         for m in (body["messages"] as? [[String: Any]]) ?? [] { msgs.append(["role": m["role"] ?? "user", "content": convert(m["content"] ?? "")]) }
-        let (msg, _) = try await AI.chat(msgs, maxTokens: (body["max_tokens"] as? Int) ?? 4000)
+        let (msg, _) = try await AI.chat(msgs, maxTokens: (body["max_tokens"] as? Int) ?? 4000, purpose: "Tutor")
         return AI.text(msg)
     }
 

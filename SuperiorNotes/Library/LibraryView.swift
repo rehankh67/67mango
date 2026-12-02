@@ -74,6 +74,15 @@ struct LibraryView: View {
         .padding(.bottom, 18)
     }
 
+    var bar: some View { Rectangle().fill(pal.line).frame(width: 1, height: 20) }
+    func headIcon(_ sym: String, _ label: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: sym).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+                .frame(width: 44, height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
     // MARK: header: crumbs, search, sort, settings, new
     func header(width: CGFloat) -> some View {
         HStack(spacing: 10) {
@@ -87,51 +96,50 @@ struct LibraryView: View {
                 }
             }
             .frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
-            // search, sort and settings share one glass group so they blend like system controls
-            GlassEffectContainer(spacing: 10) { HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(pal.mut)
                 TextField("Search", text: $lib.query).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
             }
-            .padding(.horizontal, 12).frame(width: min(240, width * 0.34), height: 40)
+            .padding(.horizontal, 12).frame(width: min(240, width * 0.3), height: 40)
             .glassRect(12)
-            Menu {
-                Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
-                Toggle(isOn: $set.t.starOnly) { Label("Starred only", systemImage: "star") }
-                if !ai.allTags.isEmpty {
-                    Picker(selection: $ui.topic) {
-                        Text("All topics").tag(String?.none)
-                        ForEach(ai.allTags, id: \.self) { Text($0).tag(String?.some($0)) }
-                    } label: { Label("Topic", systemImage: "tag") }
-                    .pickerStyle(.menu)
+            // one toolbar capsule: each control its own clear spot, nothing blends into its neighbour
+            HStack(spacing: 0) {
+                Menu {
+                    Picker("Sort", selection: $set.t.sort) { Label("Recent", systemImage: "clock").tag("recent"); Label("Name", systemImage: "textformat").tag("name") }
+                    Toggle(isOn: $set.t.starOnly) { Label("Starred only", systemImage: "star") }
+                    if !ai.allTags.isEmpty {
+                        Picker(selection: $ui.topic) {
+                            Text("All topics").tag(String?.none)
+                            ForEach(ai.allTags, id: \.self) { Text($0).tag(String?.some($0)) }
+                        } label: { Label("Topic", systemImage: "tag") }
+                        .pickerStyle(.menu)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: set.t.starOnly ? "star.fill" : "arrow.up.arrow.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(set.t.starOnly ? .yellow : pal.ink)
+                        Text(ui.topic.map { "#" + $0 } ?? (set.t.sort == "name" ? "Name" : "Recent")).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(ui.topic != nil ? Color.accentColor : pal.ink).padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 6) { if set.t.starOnly { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(.yellow) }; if let tg = ui.topic { Text("#" + tg).font(.system(size: 13)).foregroundStyle(Color.accentColor) }; Text(set.t.sort == "name" ? "Name" : "Recent").font(.system(size: 15)); Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)) }
-                    .foregroundStyle(pal.ink).padding(.horizontal, 12).frame(height: 40).glassRect(12, interactive: true)
+                .buttonStyle(.plain)
+                bar
+                Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
+                    Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : pal.ink)
+                        .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                bar
+                headIcon("puzzlepiece.extension", "Add-ons") { showStore = true }
+                headIcon("folder", "Show in Files") { lib.showInFiles(folder) }
+                Button { ui.modal = .settings } label: {
+                    Ic(name: "gear", size: 19).frame(width: 44, height: 40).contentShape(Rectangle()).accessibilityLabel("Settings")
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            Button { ui.modal = .settings } label: {
-                Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Settings")
-            }
-            .buttonStyle(.plain)
-            Button { showStore = true } label: {
-                Image(systemName: "puzzlepiece.extension").font(.system(size: 18, weight: .medium)).foregroundStyle(pal.ink)
-                    .frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Add-ons")
-            }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 4)
+            .glass(Capsule())
             .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
-            Button { lib.showInFiles(folder) } label: {
-                Image(systemName: "folder").font(.system(size: 18, weight: .medium)).foregroundStyle(pal.ink)
-                    .frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Show in Files")
-            }
-            .buttonStyle(.plain)
-            Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
-                Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : pal.ink)
-                    .padding(.horizontal, 14).frame(height: 40).glassRect(12, interactive: true)
-            }
-            .buttonStyle(.plain)
-            } }
             // straight into a fresh notebook with your usual paper and size
             Button { quickWrite() } label: {
                 Label("Write", systemImage: "square.and.pencil").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 6).frame(height: 30)

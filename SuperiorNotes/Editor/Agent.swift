@@ -33,7 +33,7 @@ extension EditorController {
         do {
             for _ in 0..<14 {
                 trimImages()
-                let (msg, _) = try await AI.chat(agentMsgs, tools: tools, maxTokens: 3000)
+                let (msg, _) = try await AI.chat(agentMsgs, tools: tools, maxTokens: 3000, purpose: "Assistant")
                 let said = AI.text(msg).trimmingCharacters(in: .whitespacesAndNewlines)
                 let calls = (msg["tool_calls"] as? [[String: Any]]) ?? []
                 var keep: [String: Any] = ["role": "assistant", "content": said.isEmpty ? NSNull() : said]

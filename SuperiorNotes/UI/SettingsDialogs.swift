@@ -76,7 +76,7 @@ struct SettingsDialog: View {
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
-                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("ai", "AI service", "cloud"), ("claude", "Claude", "sparkle")]
+                                                    ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
 
     var body: some View {
         NavigationSplitView {
@@ -110,6 +110,9 @@ struct SettingsDialog: View {
                 Toggle("Haptics", isOn: $set.t.haptics)
             }
             Section {
+                Toggle(isOn: $set.t.fullScreen) {
+                    VStack(alignment: .leading, spacing: 2) { Text("Full screen"); Text("Hides the status bar; time and battery move to the corner").font(.caption).foregroundStyle(.secondary) }
+                }
                 Toggle("Battery monitor", isOn: $set.t.energy)
             } footer: { Text("Shows battery drain and the app's processor use in the corner. Tap it for details.") }
         case "writing":
@@ -161,16 +164,19 @@ struct SettingsDialog: View {
                 }
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
-        case "hw":
-            HandwritingSettings()
-        case "ai":
-            CloudSettings()
+        case "stats":
+            StatsView()
         default:
-            Section("Claude (Anthropic key)") {
-                SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
-            }
-            Section { Toggle("Name new notebooks", isOn: $set.t.autoName) }
+            HandwritingSettings()
+            CloudSettings()
+            Section {
+                Picker("Tutor uses", selection: $set.t.cloudTutor) { Text("Anthropic key").tag(false); Text("AI service").tag(true) }
+                if !set.t.cloudTutor {
+                    SecureField("Anthropic API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
+                }
+                Toggle("Name new notebooks", isOn: $set.t.autoName)
+            } header: { Text("Tutor") } footer: { Text("The tutor checks your work in the ✦ panel. The Assistant there always uses the AI service.") }
             ConnectorSettings()
         }
     }
@@ -347,6 +353,13 @@ struct HandwritingSettings: View {
                 Picker("Recognition", selection: $set.t.hwEngine) { Text("Google + Apple").tag("both"); Text("Apple only").tag("apple") }
                 Picker("When", selection: $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
                 Picker("Language", selection: $set.t.hwLang) { ForEach(Self.langs, id: \.0) { Text($0.1).tag($0.0) } }
+                Toggle(isOn: $set.t.cloudRead) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Double-check with the AI service")
+                        Text(AI.ready ? "Best accuracy · a little cost per page" : "Set up the AI service below first").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!AI.ready && !set.t.cloudRead)
             }
         } header: { Text("Handwriting") } footer: {
             Text(set.t.hwEngine == "both" ? "Google reads your strokes and Apple reads the page; every guess is kept so search finds your words even when one of them misreads. Everything stays on this iPad." : "Apple reads the page on this iPad. Smaller, a little less accurate.")
@@ -366,23 +379,24 @@ struct HandwritingSettings: View {
             Section { Button("Read all notebooks again") { OCR.rebuildAll(); ui.say("Reading your notebooks again") } }
         }
         Section {
-            HStack { Text("Status"); Spacer(); Text(ai.text).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
-            if ai.ok {
-                Toggle("Use Apple Intelligence", isOn: $set.t.ai)
-                if set.t.ai {
-                    Toggle("Fix reading mistakes", isOn: $set.t.aiFix)
-                    Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
-                    Toggle("Suggest better names", isOn: $set.t.aiSuggest)
-                    Toggle("Contents", isOn: $set.t.aiOutline)
-                    Toggle("Show descriptions", isOn: $set.t.aiDescribe)
-                    Toggle("Page titles", isOn: $set.t.aiPageTitles)
-                    Toggle("Summaries", isOn: $set.t.aiSummary)
-                    Toggle("Topic tags", isOn: $set.t.aiTags)
-                    if Brain.canSee { Toggle("Describe drawings", isOn: $set.t.aiDrawings) }
-                }
+            Picker("Done by", selection: $set.t.cloudNotes) { Text("This iPad").tag(false); Text("AI service").tag(true) }
+            if !set.t.cloudNotes {
+                HStack { Text("Apple Intelligence"); Spacer(); Text(ai.text).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+                if ai.ok { Toggle("On", isOn: $set.t.ai) }
             }
-        } header: { Text("Apple Intelligence") } footer: {
-            Text("Runs on this iPad, offline. Uses what was read from your handwriting to title and summarize your notes, and makes them easier to find.")
+            if set.t.cloudNotes ? true : (ai.ok && set.t.ai) {
+                Toggle("Fix reading mistakes", isOn: $set.t.aiFix)
+                Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
+                Toggle("Suggest better names", isOn: $set.t.aiSuggest)
+                Toggle("Contents", isOn: $set.t.aiOutline)
+                Toggle("Show descriptions", isOn: $set.t.aiDescribe)
+                Toggle("Page titles", isOn: $set.t.aiPageTitles)
+                Toggle("Summaries", isOn: $set.t.aiSummary)
+                Toggle("Topic tags", isOn: $set.t.aiTags)
+                if Brain.canSee || set.t.cloudNotes { Toggle("Describe drawings", isOn: $set.t.aiDrawings) }
+            }
+        } header: { Text("Smart features") } footer: {
+            Text(set.t.cloudNotes ? "Titles, contents and summaries come from your AI service — works on any iPad, small cost per notebook." : "Runs on this iPad, offline, free. Uses what was read from your handwriting to title and summarize your notes.")
         }
         .onReceive(NotificationCenter.default.publisher(for: .mlkitModelDownloadDidSucceed)) { _ in google = HW.googleReady() }
         .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
@@ -458,6 +472,8 @@ struct CloudSettings: View {
     @State private var q = ""
     @State private var loading = false
     @State private var bal: (left: Double, used: Double)?
+    @State private var usage: AI.KeyUsage?
+    @State private var ledger: [String: Ledger.Row] = [:]
     var body: some View {
         let p = AI.provider
         Section {
@@ -497,15 +513,31 @@ struct CloudSettings: View {
             Text(p.keysURL.isEmpty ? "Any server that speaks the OpenAI chat format." : "Get a key at \(p.keysURL). For reading pages pick a model that “sees pages”; for the Assistant one with “tools”.")
         }
         Section {
-            HStack { Label("Assistant", systemImage: "wand.and.stars"); Spacer(); Text("in the ✦ panel").foregroundStyle(.secondary) }
-            Toggle(isOn: $set.t.cloudTutor) { Label("Tutor (check my work)", systemImage: "graduationcap") }
-            Toggle(isOn: $set.t.cloudRead) { Label("Reading handwriting", systemImage: "text.viewfinder") }
-            Toggle(isOn: $set.t.cloudNotes) { Label("Titles, summaries, contents, fixes", systemImage: "list.bullet.indent") }
-        } header: { Text("Use it for") } footer: {
-            Text("Reading: after the iPad reads a page, the AI looks at the page itself and corrects the text (the best accuracy; costs a little per page). Titles etc.: instead of Apple Intelligence — works on any iPad. Everything else stays on the iPad.")
+            if let u = usage {
+                if let d = u.day { row("Today", d) }
+                if let w = u.week { row("This week", w) }
+                if let m = u.month { row("This month", m) }
+                if let l = u.limit { row("Key limit", l) }
+                if let l = u.left { row("Left on this key", l) }
+            }
+            ForEach(ledger.sorted { $0.value.cost > $1.value.cost }, id: \.key) { k, r in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(k)
+                        Text("\(r.calls) request\(r.calls == 1 ? "" : "s") · \(r.tokens.formatted()) tokens\(r.calls > 0 && r.cost > 0 ? " · " + money(r.cost / Double(r.calls)) + " each" : "")").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(r.cost > 0 ? money(r.cost) : "—").monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+            if !ledger.isEmpty { Button("Reset these counts", role: .destructive) { Ledger.reset(); ledger = [:] } }
+        } header: { Text("Usage") } footer: {
+            Text(ledger.isEmpty ? "Nothing used yet. Costs show up here per feature once the app uses the AI service." : "Spent by this app on this iPad, by feature. A typical page check costs well under a cent with a Flash-class model.")
         }
-        .onAppear { key = AI.key(); refresh() }
+        .onAppear { key = AI.key(); ledger = Ledger.rows; refresh() }
         .onChange(of: set.t.cloudProvider) { _, _ in key = AI.key(); models = []; refresh() }
     }
-    func refresh() { Task { bal = await AI.balance() } }
+    func refresh() { Task { bal = await AI.balance(); usage = await AI.keyUsage() } }
+    func money(_ v: Double) -> String { v < 0.01 && v > 0 ? String(format: "$%.4f", v) : String(format: "$%.2f", v) }
+    func row(_ t: String, _ v: Double) -> some View { HStack { Text(t); Spacer(); Text(money(v)).monospacedDigit().foregroundStyle(.secondary) } }
 }
