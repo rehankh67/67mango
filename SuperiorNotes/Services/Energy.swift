@@ -41,7 +41,7 @@ final class Energy: ObservableObject {
     @MainActor func set(_ enabled: Bool) {
         guard enabled != Self.on else { return }
         Self.on = enabled
-        UIDevice.current.isBatteryMonitoringEnabled = enabled
+        UIDevice.current.isBatteryMonitoringEnabled = true     // also used to read handwriting while charging
         timer?.invalidate(); timer = nil
         if enabled {
             reset()

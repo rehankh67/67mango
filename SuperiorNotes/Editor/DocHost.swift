@@ -917,6 +917,11 @@ struct SelBar: View {
                 Button("Copy text", systemImage: "doc.on.doc") { ed.copySelText() }
                 Button("Highlight text", systemImage: "highlighter") { ed.highlightSelText() }
             }
+            if hasInk && ed.sel?.strokes.isEmpty == false && set.t.localOcr {
+                Button("Copy as text", systemImage: "character.cursor.ibeam") { ed.copySelAsText() }
+                Button("Convert to text", systemImage: "textformat") { ed.convertSelToText() }
+                Divider()
+            }
             if hasInk {
                 Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
                 Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
@@ -972,7 +977,67 @@ struct IndexFly: View {
     @ObservedObject var ed: EditorController
     @Environment(\.pal) var pal
     @State private var filter = "all"
+    @State private var q = ""
+    @State private var ocr: [String: PageOCR] = [:]
+    @State private var ai: AINote?
+    struct Found: Identifiable { let id = UUID(); let page: Int; let box: [Double]?; let y: Double?; let text: String; let kind: String }
+    func load() { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg) }
+    var found: [Found] {
+        let n = q.lowercased().trimmingCharacters(in: .whitespaces)
+        guard n.count >= 2 else { return [] }
+        let qw = Words.split(n)
+        var out: [Found] = []
+        for (i, p) in ed.nb.pages.enumerated() {
+            for l in ocr[p.id]?.lines ?? [] where l.text.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) {
+                out.append(Found(page: i, box: l.box, y: l.box[1], text: l.text, kind: "Handwriting"))
+            }
+            for o in p.images where o.kind == "text" && (o.text ?? "").lowercased().contains(n) {
+                out.append(Found(page: i, box: [o.x, o.y, o.x + o.w, o.y + o.h], y: o.y, text: o.text ?? "", kind: "Typed"))
+            }
+            if let pg = ai?.pages[p.id], (pg.title + " " + (pg.drawing ?? "")).lowercased().contains(n) {
+                out.append(Found(page: i, box: nil, y: nil, text: pg.drawing ?? pg.title, kind: pg.drawing == nil ? "Page title" : "Drawing"))
+            }
+        }
+        return out
+    }
+    func title(_ j: Int) -> String? {
+        let p = ed.nb.pages[j]
+        if let t = ai?.pages[p.id]?.title, !t.isEmpty { return t }
+        return ocr[p.id]?.lines.first?.text
+    }
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(pal.mut)
+                TextField("Find in notebook", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
+            }
+            .font(.system(size: 15))
+            .padding(.horizontal, 12).frame(height: 38)
+            .background(pal.field, in: Capsule())
+            .padding(.bottom, 12)
+            if !q.isEmpty {
+                let f = found
+                if f.isEmpty { Text("Not found").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+                ForEach(f.prefix(60)) { h in
+                    Button {
+                        if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: h.y) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(h.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                            Text("Page \(h.page + 1) · \(h.kind)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            } else {
+                indexBody
+            }
+        }
+        .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { n in if (n.object as? URL)?.standardizedFileURL == ed.pkg.standardizedFileURL { load() } }
+    }
+    @ViewBuilder var indexBody: some View {
         let kinds = ["all"] + Array(Set(ed.nb.index.map { $0.kind == "smart" ? ($0.label.components(separatedBy: " ").dropLast().joined(separator: " ")) : $0.kind })).sorted()
         let list = ed.nb.index.filter { e in filter == "all" || (e.kind == "smart" ? e.label.hasPrefix(filter) : e.kind == filter) }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
         VStack(alignment: .leading, spacing: 0) {
@@ -1025,6 +1090,21 @@ struct IndexFly: View {
                 }
             }
             Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)
+            if let a = ai, !a.summary.isEmpty { Text(a.summary).font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+            if (0..<ed.nb.pages.count).contains(where: { title($0) != nil }) {
+                ForEach(0..<ed.nb.pages.count, id: \.self) { j in
+                    Button { ed.canvas?.jump(page: j, y: nil) } label: {
+                        HStack(spacing: 10) {
+                            Text("\(j + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 28, height: 28)
+                                .foregroundStyle(j == ed.curPage ? .white : pal.ink)
+                                .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 8))
+                            Text(title(j) ?? "—").font(.system(size: 14)).lineLimit(1).foregroundStyle(title(j) == nil ? pal.mut : pal.ink)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 3).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 4)], spacing: 4) {
                 ForEach(0..<ed.nb.pages.count, id: \.self) { j in
                     Button { ed.canvas?.jump(page: j, y: nil) } label: {
@@ -1033,6 +1113,7 @@ struct IndexFly: View {
                             .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
                 }
+            }
             }
         }
     }

@@ -63,6 +63,7 @@ final class LiveLayer: UIView {
     var handles: [CGPoint] = []          // shape handles on the shape, in page units
     var moveHandle: CGPoint?             // the move handle in the middle
     var handleColor = UIColor.white
+    var flash: CGRect?                   // a found word, briefly highlighted
 
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
@@ -74,6 +75,10 @@ final class LiveLayer: UIView {
         ctx.scaleBy(x: k, y: k)
         let dev = k * contentScaleFactor
         if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
+        if let f = flash {
+            ctx.setFillColor(UIColor.systemYellow.withAlphaComponent(0.32).cgColor)
+            ctx.addPath(UIBezierPath(roundedRect: f.insetBy(dx: -6, dy: -5), cornerRadius: 6).cgPath); ctx.fillPath()
+        }
         if let pkg, !objs.isEmpty { ObjectDraw.draw(objs, pkg: pkg, ctx: ctx) }
         for s in committed { drawOne(s, ctx, dev) }
         if var s = stroke {
@@ -602,6 +607,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         return best
     }
 
+    /// Shows a search hit: scroll there and highlight it for a moment.
+    func show(page i: Int, box: [Double]) {
+        guard i < pages.count, box.count == 4 else { return }
+        jump(page: i, y: max(0, box[1] - 120))
+        let lv = pages[i].live, r = CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
+        lv.flash = r; lv.setNeedsDisplay()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak lv] in
+            guard let lv, lv.flash == r else { return }
+            lv.flash = nil; lv.setNeedsDisplay()
+        }
+    }
     func jump(page i: Int, y: Double?) {
         guard i < pages.count else { return }
         let f = content.convert(pages[i].frame, to: self)

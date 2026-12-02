@@ -154,7 +154,15 @@ struct RootView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: ui.toast)
-        .onAppear { Energy.shared.set(set.t.energy) }
+        .onAppear {
+            Energy.shared.set(set.t.energy)
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            HW.prepare()
+            if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
+        }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
         .foregroundStyle(pal.ink)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }

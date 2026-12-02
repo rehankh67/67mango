@@ -1,4 +1,5 @@
 import SwiftUI
+import MLKitCommon
 
 /// An on/off setting: a native iOS switch.
 struct Check: View {
@@ -74,7 +75,8 @@ struct SettingsDialog: View {
     static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "Claude"), ("clip", "Clipboard"), ("index", "Index")]
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
-                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"), ("claude", "Claude", "sparkle")]
+                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
+                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("claude", "Claude", "sparkle")]
 
     var body: some View {
         NavigationSplitView {
@@ -158,11 +160,9 @@ struct SettingsDialog: View {
                     HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
                 }
             }
-            Section("Search") {
-                Toggle("Handwriting search", isOn: $set.t.localOcr)
-                Button("Rebuild search") { OCR.rebuildAll(); ui.say("Rebuilding search") }
-            }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
+        case "hw":
+            HandwritingSettings()
         default:
             Section("Claude") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -325,5 +325,61 @@ struct ExportDialog: View {
             // after the dialog has closed, so the share sheet (Save to Files, AirDrop…) actually appears
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Share.present([u]) }
         }
+    }
+}
+
+/// Handwriting recognition and Apple Intelligence settings.
+struct HandwritingSettings: View {
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @State private var google = HW.googleReady()
+    @State private var tick = 0
+    static let langs: [(String, String)] = [("en-US", "English (US)"), ("en-GB", "English (UK)"), ("es-ES", "Spanish"), ("fr-FR", "French"),
+                                            ("de-DE", "German"), ("it-IT", "Italian"), ("pt-BR", "Portuguese"), ("zh-Hans", "Chinese"), ("ja-JP", "Japanese"), ("ko-KR", "Korean")]
+    var body: some View {
+        let ai = Brain.status
+        Section {
+            Toggle("Read handwriting", isOn: $set.t.localOcr)
+            if set.t.localOcr {
+                Picker("Recognition", selection: $set.t.hwEngine) { Text("Google + Apple").tag("both"); Text("Apple only").tag("apple") }
+                Picker("When", selection: $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
+                Picker("Language", selection: $set.t.hwLang) { ForEach(Self.langs, id: \.0) { Text($0.1).tag($0.0) } }
+            }
+        } header: { Text("Handwriting") } footer: {
+            Text(set.t.hwEngine == "both" ? "Google reads your strokes and Apple reads the page; every guess is kept so search finds your words even when one of them misreads. Everything stays on this iPad." : "Apple reads the page on this iPad. Smaller, a little less accurate.")
+        }
+        if set.t.localOcr && set.t.hwEngine == "both" {
+            Section {
+                HStack {
+                    Text("Google handwriting model")
+                    Spacer()
+                    Text(google ? "Downloaded" : "Not downloaded").foregroundStyle(.secondary)
+                }
+                if google { Button("Remove model", role: .destructive) { HW.removeModel(); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { google = HW.googleReady() } } }
+                else { Button("Download (about 20 MB)") { HW.prepare(); ui.say("Downloading the handwriting model") } }
+            } footer: { Text("Until it’s downloaded, Apple reads your handwriting on its own.") }
+        }
+        if set.t.localOcr {
+            Section { Button("Read all notebooks again") { OCR.rebuildAll(); ui.say("Reading your notebooks again") } }
+        }
+        Section {
+            HStack { Text("Status"); Spacer(); Text(ai.text).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+            if ai.ok {
+                Toggle("Use Apple Intelligence", isOn: $set.t.ai)
+                if set.t.ai {
+                    Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
+                    Toggle("Page titles", isOn: $set.t.aiPageTitles)
+                    Toggle("Summaries", isOn: $set.t.aiSummary)
+                    Toggle("Topic tags", isOn: $set.t.aiTags)
+                    if Brain.canSee { Toggle("Describe drawings", isOn: $set.t.aiDrawings) }
+                }
+            }
+        } header: { Text("Apple Intelligence") } footer: {
+            Text("Runs on this iPad, offline. Uses what was read from your handwriting to title and summarize your notes, and makes them easier to find.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mlkitModelDownloadDidSucceed)) { _ in google = HW.googleReady() }
+        .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
+        .onChange(of: set.t.hwLang) { _, _ in google = HW.googleReady(); HW.prepare() }
+        .onChange(of: set.t.localOcr) { _, _ in HW.prepare() }
     }
 }

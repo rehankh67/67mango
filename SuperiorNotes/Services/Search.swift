@@ -13,8 +13,15 @@ struct SearchHit: Identifiable, Hashable {
     let `where`: String
 }
 
-struct OCRLine: Codable { var text: String; var box: [Double] }
-struct PageOCR: Codable { var sig: String; var lines: [OCRLine] }
+struct OCRLine: Codable {
+    var text: String
+    var box: [Double]
+    var alts: [String]? = nil        // every other guess from every engine (search matches these too)
+    var src: String? = nil
+    /// All the words this line might say.
+    var words: Set<String> { Set(([text] + (alts ?? [])).flatMap(Words.split)) }
+}
+struct PageOCR: Codable { var sig: String; var lines: [OCRLine]; var v: Int? = nil }
 
 /// Free on-device handwriting index (Apple Vision). Re-reads only pages whose ink changed.
 enum OCR {
@@ -24,22 +31,27 @@ enum OCR {
     }
     static func unread(_ u: URL, _ nb: Notebook) -> Int {
         let idx = load(u)
-        return nb.pages.filter { !$0.strokes.isEmpty && idx[$0.id]?.sig != sig($0) }.count
+        return nb.pages.filter { stale($0, idx) }.count
     }
-    static func index(_ u: URL) async {
+    static let version = 3
+    static func stale(_ p: Page, _ idx: [String: PageOCR]) -> Bool { !p.strokes.isEmpty && (idx[p.id]?.sig != sig(p) || idx[p.id]?.v != version) }
+    static func index(_ u: URL) async { await IndexQueue.shared.run(u) }
+    /// Reads every changed page of one notebook (called through IndexQueue, so only one runs at a time).
+    static func indexNow(_ u: URL) async {
         guard await Settings.shared.t.localOcr else { return }
         let nb = NotebookFile.load(u)
         var idx = load(u)
-        for p in nb.pages where !p.strokes.isEmpty && idx[p.id]?.sig != sig(p) {
-            let et = Energy.begin()
-            let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 1600, background: false)
-            guard let cg = img.cgImage else { Energy.end("Handwriting search index", et); continue }
-            idx[p.id] = PageOCR(sig: sig(p), lines: recognize(cg, scale: 1600 / Ink.PW))
-            Energy.end("Handwriting search index", et)
+        var changed = false
+        for p in nb.pages where stale(p, idx) {
+            idx[p.id] = PageOCR(sig: sig(p), lines: await HW.read(p, nb: nb, pkg: u), v: version)
+            changed = true
         }
         let ids = Set(nb.pages.map(\.id))
-        idx = idx.filter { ids.contains($0.key) }
-        if let d = try? JSONEncoder().encode(idx) { try? d.write(to: u.appendingPathComponent("ocr.json"), options: .atomic) }
+        let kept = idx.filter { ids.contains($0.key) }
+        if kept.count != idx.count { changed = true }
+        guard changed else { return }
+        if let d = try? JSONEncoder().encode(kept) { try? d.write(to: u.appendingPathComponent("ocr.json"), options: .atomic) }
+        await MainActor.run { NotificationCenter.default.post(name: .snIndexed, object: u) }
     }
     /// Forgets every handwriting index and reads all notebooks again, in the background.
     @MainActor static func rebuildAll() {
@@ -48,6 +60,19 @@ enum OCR {
             for u in urls {
                 try? FileManager.default.removeItem(at: u.appendingPathComponent("ocr.json"))
                 await OCR.index(u)
+            }
+        }
+    }
+    /// While the iPad is charging: catch up every notebook with pages not read yet.
+    @MainActor static func catchUp() {
+        guard Settings.shared.t.localOcr else { return }
+        let urls = Library.shared.items.values.filter { $0.type == .notebook || $0.type == .pdf }.map(\.url)
+        Task.detached(priority: .background) {
+            for u in urls {
+                let st = await MainActor.run { UIDevice.current.batteryState }
+                guard st == .charging || st == .full else { return }
+                let nb = NotebookFile.load(u), idx = OCR.load(u)
+                if nb.pages.contains(where: { OCR.stale($0, idx) }) { await OCR.index(u) }
             }
         }
     }
@@ -65,6 +90,22 @@ enum OCR {
     }
 }
 
+/// One notebook read at a time, in the background.
+actor IndexQueue {
+    static let shared = IndexQueue()
+    private var busy = false
+    private var waiting: [URL] = []
+    func run(_ u: URL) async {
+        if busy { if !waiting.contains(u) { waiting.append(u) }; return }
+        busy = true
+        await OCR.indexNow(u); await Brain.run(u)
+        while !waiting.isEmpty { let n = waiting.removeFirst(); await OCR.indexNow(n); await Brain.run(n) }
+        busy = false
+    }
+}
+
+extension Notification.Name { static let snIndexed = Notification.Name("snIndexed") }
+
 enum Search {
     static func run(_ q: String, docs: [Item]) -> [SearchHit] {
         let n = q.lowercased()
@@ -77,11 +118,22 @@ enum Search {
                 out.append(SearchHit(doc: it.id, name: it.name, type: it.type.rawValue, page: page, y: y, kind: kind, snippet: snip(s, n), where: w))
             }
             let pid = Dictionary(nb.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-            for (k, p) in OCR.load(u) { for l in p.lines where l.text.lowercased().contains(n) { add(pid[k], l.box[1], "Handwriting", l.text) } }
+            let qw = Words.split(n)
+            for (k, p) in OCR.load(u) {
+                for l in p.lines where l.text.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) { add(pid[k], l.box[1], "Handwriting", l.text) }
+            }
             if let d = try? Data(contentsOf: u.appendingPathComponent("text.json")), let texts = try? JSONDecoder().decode([String].self, from: d) {
                 for (i, t) in texts.enumerated() where t.lowercased().contains(n) { add(nb.pages.firstIndex { $0.pdf == i } ?? i, nil, "PDF text", t) }
             }
             for (i, p) in nb.pages.enumerated() { for o in p.images where o.kind == "text" && (o.text ?? "").lowercased().contains(n) { add(i, o.y, "Typed text", o.text ?? "") } }
+            if let a = Brain.load(u) {
+                let hay = ([a.title, a.summary] + a.tags).joined(separator: " ")
+                if hay.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: Set(Words.split(hay)))) { add(nil, nil, "Summary", a.summary.isEmpty ? a.title : a.summary) }
+                for (k, pg) in a.pages {
+                    let h = pg.title + " " + (pg.drawing ?? "")
+                    if h.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: Set(Words.split(h)))) { add(pid[k], nil, pg.drawing == nil ? "Page title" : "Drawing", pg.drawing ?? pg.title) }
+                }
+            }
             for e in nb.index where e.label.lowercased().contains(n) { add(e.page, e.y, e.kind == "bookmark" ? "Bookmark" : "Index", e.label) }
             for c in nb.comments where c.text.lowercased().contains(n) { add(c.page, c.y, "Comment", c.text) }
             for m in nb.chat where m.role == "assistant" && m.text.lowercased().contains(n) { add(nil, nil, "Claude", m.text) }

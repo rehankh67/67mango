@@ -3,3 +3,6 @@ build/
 dist/
 DerivedData/
 .DS_Store
+Pods/
+*.xcworkspace
+Podfile.lock

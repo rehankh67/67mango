@@ -84,6 +84,9 @@ struct ToolState: Codable, Equatable {
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
         graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy)
+        hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
+        ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
+        aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -101,7 +104,16 @@ struct ToolState: Codable, Equatable {
     var starred: [String] = []
     var graphs = true
     var starOnly = false
-    var energy = false                    // battery monitor readout                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
+    var energy = false                    // battery monitor readout
+    var hwEngine = "both"                 // both (Google + Apple) | apple
+    var hwWhen = "idle"                   // idle (after writing) | close | charging
+    var hwLang = "en-US"
+    var ai = true                         // Apple Intelligence features (on-device)
+    var aiTitles = true                   // name untitled notebooks
+    var aiPageTitles = true
+    var aiSummary = true
+    var aiTags = true
+    var aiDrawings = true                 // iPadOS 27: describe drawings                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
     var railList: [String] { railItems ?? RailItem.defaults }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }

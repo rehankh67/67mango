@@ -21,10 +21,29 @@ enum Exporter {
         return it.name
     }
 
+    static func textLayer(_ lines: [OCRLine], _ cg: CGContext) {
+        cg.saveGState()
+        cg.setTextDrawingMode(.invisible)
+        for l in lines where l.box.count == 4 && !l.text.isEmpty {
+            let w = l.box[2] - l.box[0], h = l.box[3] - l.box[1]
+            guard w > 2, h > 2 else { continue }
+            let f = UIFont.systemFont(ofSize: max(4, h * 0.8))
+            let s = NSAttributedString(string: l.text, attributes: [.font: f, .foregroundColor: UIColor.clear])
+            let tw = max(1, s.size().width)
+            cg.saveGState()
+            cg.translateBy(x: l.box[0], y: l.box[1])
+            cg.scaleBy(x: w / tw, y: 1)
+            s.draw(at: .zero)
+            cg.restoreGState()
+        }
+        cg.restoreGState()
+    }
+
     /// Vector PDF: original PDF pages stay vector, ink is drawn as paths on top.
     static func pdf(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions) -> Data {
         let src = nb.isPDF ? NotebookFile.pdf(pkg) : nil
         let scale: CGFloat = 612 / Ink.PW
+        let ocr = o.ink ? OCR.load(pkg) : [:]
         let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
         let data = r.pdfData { ctx in
             for i in pages where i < nb.pages.count {
@@ -42,6 +61,8 @@ enum Exporter {
                 if o.media { ObjectDraw.draw(p.images, pkg: pkg, ctx: cg) }
                 let st = p.strokes.filter { ($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink) }
                 StrokeDraw.drawInk(st, ctx: cg, k: scale * 2)
+                // the recognized handwriting as invisible text, so Files, Spotlight and any PDF app can search it
+                if let lines = ocr[p.id]?.lines, !lines.isEmpty { textLayer(lines, cg) }
                 cg.restoreGState()
             }
         }

@@ -92,8 +92,18 @@ final class EditorController: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             NotificationCenter.default.post(name: .snDocSaved, object: self.itemID)
             self.saveInBackground()
+            // read the new handwriting a few seconds after you stop writing
+            if self.t.localOcr && self.t.hwWhen == "idle" {
+                self.readTask?.cancel()
+                let u = self.pkg
+                self.readTask = Task.detached(priority: .utility) {
+                    try? await Task.sleep(for: .seconds(4))
+                    if !Task.isCancelled { await OCR.index(u) }
+                }
+            }
         }
     }
+    private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
     private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
     private func saveInBackground() {
@@ -128,11 +138,12 @@ final class EditorController: ObservableObject {
     func close() {
         flush()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
-        let nb = self.nb, u = pkg, keep = t.keepPDF
+        let nb = self.nb, u = pkg, keep = t.keepPDF, read = t.hwWhen != "charging"
+        readTask?.cancel()
         Task.detached(priority: .utility) {
             NotebookFile.writeThumb(nb, at: u)
-            if keep { Exporter.writeSibling(nb, pkg: u) }
-            await OCR.index(u)
+            if read { await OCR.index(u) }
+            if keep { Exporter.writeSibling(NotebookFile.load(u), pkg: u) }   // after reading, so the PDF copy carries the text
         }
     }
 
@@ -422,6 +433,44 @@ final class EditorController: ObservableObject {
         // while dragging, the selection draws on the live layer (smooth); the page redraws once on release
         if done { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.refreshSel() }
         if done, let mb = moveBefore { syncPlots(i); canvas?.refresh(i); push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
+    }
+
+    /// Reads the selected handwriting (both engines) and hands back the text.
+    func readSel() async -> String? {
+        guard let s = sel, s.page < nb.pages.count else { return nil }
+        var p = nb.pages[s.page]
+        p.strokes = p.strokes.filter { s.strokes.contains($0.id) }
+        p.images = []
+        guard !p.strokes.isEmpty else { return nil }
+        let nb = self.nb, u = pkg
+        let lines = await Task.detached(priority: .userInitiated) { await HW.read(p, nb: nb, pkg: u) }.value
+        let t = lines.sorted { abs($0.box[1] - $1.box[1]) > 10 ? $0.box[1] < $1.box[1] : $0.box[0] < $1.box[0] }.map(\.text).joined(separator: "\n")
+        return t.isEmpty ? nil : t
+    }
+    func copySelAsText() {
+        Task { @MainActor in
+            guard let t = await readSel() else { UIState.shared.say("Couldn’t read that"); return }
+            UIPasteboard.general.string = t
+            UIState.shared.say("Copied: \(t.prefix(40))\(t.count > 40 ? "…" : "")")
+        }
+    }
+    /// Swaps the selected handwriting for typed text in the same place (undo brings the ink back).
+    func convertSelToText() {
+        Task { @MainActor in
+            guard let s = sel, let t = await readSel() else { UIState.shared.say("Couldn’t read that"); return }
+            let i = s.page, before = snap(i)
+            let ink = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }
+            let hgt = ink.map { Geo.ptsBox($0.pts) }.map { $0[3] - $0[1] }.sorted()
+            let size = max(12, min(40, (hgt.isEmpty ? 18 : hgt[hgt.count / 2]) * 0.75))
+            var o = PageObject(kind: "text", x: s.box[0], y: s.box[1], w: max(60, s.box[2] - s.box[0]), h: max(size * 1.3, s.box[3] - s.box[1]),
+                               text: t, size: size, color: ink.first?.color ?? self.t.text.color)
+            o.autoW = false
+            nb.pages[i].strokes.removeAll { s.strokes.contains($0.id) }
+            nb.pages[i].images.append(o)
+            push(i, before, "Convert to text")
+            sel = nil
+            canvas?.refresh(i)
+        }
     }
 
     func delSel() {
