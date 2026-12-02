@@ -76,6 +76,11 @@ final class EditorController: ObservableObject {
         pdf = NotebookFile.pdf(item.url)
         // start reading PDF words so highlights can snap right away
         for p in nb.pages.compactMap(\.pdf).prefix(300) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
+        // pages not read yet (or read by an older version): read them in the background now, not later
+        if Settings.shared.t.localOcr && Settings.shared.t.hwWhen != "charging" && OCR.unread(item.url, nb) > 0 {
+            let u = item.url
+            Task.detached(priority: .utility) { try? await Task.sleep(for: .seconds(2)); await OCR.index(u) }
+        }
     }
 
     var set: Settings { Settings.shared }
