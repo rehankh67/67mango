@@ -371,6 +371,35 @@ struct ToolDef {
                 return ToolResult(text: "Imported as \(id).")
             } catch { return .fail((error as? Importer.Fail)?.text ?? "Import failed.") }
         },
+        ToolDef(name: "export_notebook", about: "Export a notebook as a PDF (ink, paper, pictures) and return it as base64. Big PDFs come in parts: call again with part 2, 3… until part == parts. Optional pages like \"1-3,5\".",
+                params: ["notebook": ["type": "string"], "pages": ["type": "string"], "part": ["type": "integer"]], required: ["notebook"]) { a in
+            guard let it = doc(a) else { return .fail("Not found.") }
+            let part = max(1, (a["part"] as? Int) ?? 1)
+            let key = it.id + "|" + (str(a, "pages") ?? "")
+            if part == 1 || Exports.cache[key] == nil {
+                editor(it.id)?.flush()
+                let nb = notebook(it)
+                var pages = Array(nb.pages.indices)
+                if let spec = str(a, "pages") {
+                    var pick: [Int] = []
+                    for r in spec.split(separator: ",") {
+                        let ends = r.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                        if ends.count == 2, ends[0] <= ends[1] { pick += Array(ends[0]...ends[1]).map { $0 - 1 } } else if let n = ends.first { pick.append(n - 1) }
+                    }
+                    pages = pick.filter { nb.pages.indices.contains($0) }
+                    if pages.isEmpty { return .fail("No such pages.") }
+                }
+                Exports.cache[key] = Exporter.pdf(nb, pkg: it.url, pages: pages, o: ExportOptions()).base64EncodedString()
+            }
+            let b = Exports.cache[key] ?? ""
+            let size = 700_000, total = max(1, (b.count + size - 1) / size)
+            guard part <= total else { return .fail("Only \(total) parts.") }
+            let lo = b.index(b.startIndex, offsetBy: (part - 1) * size), hi = b.index(lo, offsetBy: min(size, b.distance(from: lo, to: b.endIndex)))
+            if part == total { Exports.cache[key] = nil }
+            let out: [String: Any] = ["name": Exporter.fsafe(it.name) + ".pdf", "part": part, "parts": total, "data_base64": String(b[lo..<hi])]
+            let j = (try? JSONSerialization.data(withJSONObject: out)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return ToolResult(text: j)
+        },
         ToolDef(name: "rename", about: "Rename a notebook or folder.", params: ["notebook": ["type": "string"], "name": ["type": "string"]], required: ["notebook", "name"]) { a in
             guard let it = doc(a) ?? str(a, "notebook").flatMap({ q in lib.items.values.first { $0.name.lowercased() == q.lowercased() } }), let n = str(a, "name") else { return .fail("Not found.") }
             return lib.rename(it.id, to: n).map { ToolResult(text: "Renamed to \($0).") } ?? .fail("Couldn't rename.")
@@ -471,3 +500,6 @@ struct ToolDef {
         return t.run(args)
     }
 }
+
+/// PDFs being handed out in parts by export_notebook.
+@MainActor enum Exports { static var cache: [String: String] = [:] }
