@@ -30,9 +30,8 @@ jobs:
           SIM=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "sim $SIM"
           set +e
-          xcodebuild test -workspace HWREval.xcworkspace -scheme EvalTests -destination "id=$SIM" CODE_SIGNING_ALLOWED=NO 2>&1 | tee run.log | grep -E "MLKIT-|error:|Test Case|\*\* TEST" 
-          if ! grep -q "MLKIT-" run.log; then
-            echo "=== retry on an Intel (Rosetta) simulator ==="
-            xcodebuild test -workspace HWREval.xcworkspace -scheme EvalTests -destination "id=$SIM,arch=x86_64" EXCLUDED_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee run2.log | grep -E "MLKIT-|error:|Test Case|\*\* TEST"
-          fi
+          xcrun simctl boot "$SIM"; sleep 5
+          xcrun simctl spawn "$SIM" log stream --level debug --predicate 'eventMessage CONTAINS[c] "mlkit" OR eventMessage CONTAINS[c] "download" OR process == "HostApp"' > simlog.txt 2>&1 &
+          xcodebuild test -workspace HWREval.xcworkspace -scheme EvalTests -destination "id=$SIM" CODE_SIGN_IDENTITY="-" 2>&1 | tee run.log | grep -E "MLKIT-|error:|Test Case|\*\* TEST"
+          echo "=== simulator log ==="; grep -iE "mlkit|download|error|fail" simlog.txt | head -80
           exit 0
