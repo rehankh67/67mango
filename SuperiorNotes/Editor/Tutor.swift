@@ -136,8 +136,18 @@ struct TutorPanel: View {
     @Environment(\.pal) var pal
     @State private var text = ""
     @State private var open: String?
+    @AppStorage("sn.aiTab") private var tab = "tutor"
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) { Text("Tutor").tag("tutor"); Text("Assistant").tag("agent") }
+                .pickerStyle(.segmented).padding(.horizontal, 14).padding(.top, 12)
+            if tab == "agent" { AssistantView(ed: ed) } else { tutor }
+        }
+        .glassRect(22)
+    }
+
+    var tutor: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(Color(hex: "#c49bff"))
@@ -184,7 +194,6 @@ struct TutorPanel: View {
             }
             .padding(12)
         }
-        .glassRect(22)
     }
 
     func send() {
@@ -310,5 +319,68 @@ enum MarkDraw {
             let z = s.size(); s.draw(at: CGPoint(x: bc.midX - z.width / 2, y: bc.midY - z.height / 2))
         }
         UIGraphicsPopContext()
+    }
+}
+
+/// The Assistant tab: ask for anything the app can do ("make a quiz page from this lecture", "draw this circuit",
+/// "organize my ES 201 notes"), and watch the steps it takes.
+struct AssistantView: View {
+    @ObservedObject var ed: EditorController
+    @Environment(\.pal) var pal
+    @State private var text = ""
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "wand.and.stars").foregroundStyle(Color(hex: "#c49bff"))
+                Text("Assistant").font(.system(size: 16, weight: .bold))
+                Text(Settings.shared.t.cloudModel.isEmpty ? "no model" : Settings.shared.t.cloudModel).font(.system(size: 11, weight: .medium)).foregroundStyle(pal.mut).lineLimit(1)
+                Spacer()
+                Button { ed.clearAgent() } label: { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }.buttonStyle(.plain).accessibilityLabel("New chat")
+                Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 30, height: 30) }.buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)
+            Divider().overlay(pal.line)
+            ScrollViewReader { sp in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if ed.agent.isEmpty {
+                            Text(AI.ready ? "Ask for anything the app can do — it can read your pages, write in ink, draw diagrams, organize notebooks and use add-ons." : "Set up an AI service in Settings → AI service first.")
+                                .font(.system(size: 14)).foregroundStyle(pal.mut)
+                        }
+                        ForEach(ed.agent) { l in line(l) }
+                        if ed.agentBusy { HStack(spacing: 8) { ProgressView(); Text("Working…").foregroundStyle(pal.mut).font(.system(size: 14)) } }
+                        Color.clear.frame(height: 1).id("end")
+                    }
+                    .padding(14)
+                }
+                .onChange(of: ed.rev) { withAnimation { sp.scrollTo("end") } }
+            }
+            HStack(spacing: 8) {
+                TextField("Ask the assistant", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
+                    .padding(.horizontal, 12).padding(.vertical, 9).background(pal.field, in: RoundedRectangle(cornerRadius: 14))
+                    .onSubmit(send)
+                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color(hex: "#7b3fe4"), in: Circle()) }
+                    .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || ed.agentBusy)
+            }
+            .padding(12)
+        }
+    }
+    func send() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        text = ""
+        Task { await ed.runAgent(t) }
+    }
+    @ViewBuilder func line(_ l: AgentLine) -> some View {
+        switch l.role {
+        case "user":
+            HStack { Spacer(minLength: 30); Text(l.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(Color(hex: "#7b3fe4").opacity(0.22), in: RoundedRectangle(cornerRadius: 14)) }
+        case "tool":
+            Label(l.text, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(pal.mut)
+        case "error":
+            Label(l.text, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(pal.danger)
+        default:
+            Text(TeX.plain(l.text)).font(.system(size: 14)).textSelection(.enabled)
+        }
     }
 }

@@ -43,7 +43,9 @@ enum OCR {
         var idx = load(u)
         var changed = false
         for p in nb.pages where stale(p, idx) {
-            idx[p.id] = PageOCR(sig: sig(p), lines: await Fixer.fix(await HW.read(p, nb: nb, pkg: u)), v: version)
+            var lines = await Fixer.fix(await HW.read(p, nb: nb, pkg: u))
+            if await MainActor.run(body: { Settings.shared.t.cloudRead && AI.ready }) { lines = await CloudRead.check(p, nb: nb, pkg: u, lines) }
+            idx[p.id] = PageOCR(sig: sig(p), lines: lines, v: version)
             changed = true
         }
         let ids = Set(nb.pages.map(\.id))

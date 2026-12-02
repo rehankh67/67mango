@@ -65,8 +65,12 @@ struct ToolState: Codable, Equatable {
     var lastPaper = "eng"
     var keepPDF = true
     var claudeModel = "claude-sonnet-5-5"
-    var aiProvider = "anthropic"          // anthropic | openrouter
-    var orModel = "openrouter/auto"       // OpenRouter model id
+    var cloudProvider = "openrouter"      // AI service (see AI.providers)
+    var cloudModel = ""
+    var cloudBase = ""                    // custom service address
+    var cloudTutor = false                // tutor panel uses the AI service instead of Anthropic
+    var cloudRead = false                 // the AI service double-checks handwriting it can see
+    var cloudNotes = false                // titles, summaries, contents and fixes from the AI service
     var remoteOn = false                  // Claude connector (MCP through the cloud relay)
     var remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev"
     var remoteKey = ""
@@ -84,7 +88,8 @@ struct ToolState: Codable, Equatable {
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
-        aiProvider = v(.aiProvider, z.aiProvider); orModel = v(.orModel, z.orModel)
+        cloudProvider = v(.cloudProvider, z.cloudProvider); cloudModel = v(.cloudModel, z.cloudModel); cloudBase = v(.cloudBase, z.cloudBase)
+        cloudTutor = v(.cloudTutor, z.cloudTutor); cloudRead = v(.cloudRead, z.cloudRead); cloudNotes = v(.cloudNotes, z.cloudNotes)
         remoteOn = v(.remoteOn, z.remoteOn); remoteURL = v(.remoteURL, z.remoteURL); if remoteURL.isEmpty { remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev" }; remoteKey = v(.remoteKey, z.remoteKey)
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)

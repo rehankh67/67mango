@@ -70,7 +70,8 @@ enum Brain {
     /// Titles, summary and tags for one notebook, from its recognized handwriting (and drawings on iPadOS 27).
     static func run(_ u: URL) async {
         let t = await Settings.shared.t
-        guard t.ai, status.ok, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings else { return }
+        let cloud = await MainActor.run { t.cloudNotes && AI.ready }
+        guard (t.ai && status.ok) || cloud, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings || t.aiOutline else { return }
         let nb = NotebookFile.load(u), ocr = OCR.load(u)
         var a = load(u) ?? AINote()
         if a.v != OCR.version { a = AINote(); a.v = OCR.version }   // made from an older reading: start over
@@ -84,7 +85,7 @@ enum Brain {
             if text.count >= 12, t.aiPageTitles || t.aiOutline {
                 let lines = ocr[p.id]?.lines ?? []
                 let listing = lines.enumerated().map { "L\($0.offset + 1) \($0.element.text)" }.joined(separator: "\n")
-                let r = await ask(PageInfo.self, "One page of handwritten notes, line by line with references (may contain recognition mistakes):\n\(listing.prefix(1800))")
+                let r = await pageInfo("One page of handwritten notes, line by line with references (may contain recognition mistakes):\n\(listing.prefix(1800))", cloud: cloud)
                 pg.title = r?.title ?? ""; pg.summary = r?.summary
                 var seen = Set<String>()
                 pg.heads = (r?.headings ?? []).compactMap { h -> AIHeading? in
@@ -94,8 +95,11 @@ enum Brain {
                     guard tt.filter(\.isLetter).count >= 3, seen.insert(tt.lowercased()).inserted else { return nil }
                     return AIHeading(level: max(1, min(3, h.level)), title: tt, page: 0, y: lines[n - 1].box[1], box: lines[n - 1].box)
                 }.prefix(8).sorted { $0.y < $1.y }
-            } else if t.aiDrawings, p.strokes.count >= 8, canSee, let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 900, background: false).cgImage {
-                if let d = await look(img) { pg.title = d.title; pg.drawing = d.description }
+            } else if t.aiDrawings, p.strokes.count >= 8, canSee || cloud, let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 900, background: false).cgImage {
+                if cloud, let d = try? await AI.json("You describe drawings from a student's notes. Reply as JSON {\"title\": \"2-6 words\", \"description\": \"one sentence\"}.",
+                                                       [["type": "text", "text": "Describe this drawing."], AI.image(UIImage(cgImage: img)) ?? [:]]) {
+                    pg.title = Brain.clean(d["title"] as? String ?? ""); pg.drawing = d["description"] as? String
+                } else if !cloud, let d = await look(img) { pg.title = d.title; pg.drawing = d.description }
             }
             a.pages[p.id] = pg; changed = true
         }
@@ -112,7 +116,7 @@ enum Brain {
         let sig = "\(all.count):\(h)"
         if all.count >= 20, a.sig != sig, t.aiTitles || t.aiSummary || t.aiTags {
             let current = await MainActor.run { Library.shared.items.values.first { $0.url.standardizedFileURL == u.standardizedFileURL }?.name ?? "" }
-            if let info = await ask(NoteInfo.self, "Current name: \(current)\nHandwritten notes (may contain recognition mistakes):\n\(all.prefix(3000))") {
+            if let info = await noteInfo("Current name: \(current)\nHandwritten notes (may contain recognition mistakes):\n\(all.prefix(3000))", cloud: cloud) {
                 a.better = info.better
                 a.title = info.title; a.summary = info.summary
                 a.tags = Array(info.tags.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
@@ -173,6 +177,31 @@ enum Brain {
     static func clean(_ t: String) -> String {
         String(t.replacingOccurrences(of: "\"", with: "").replacingOccurrences(of: "/", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).prefix(60))
+    }
+
+    // MARK: one interface, two engines (Apple Intelligence on the iPad, or the AI service from Settings)
+    struct PI { var title: String; var summary: String; var headings: [(level: Int, title: String, line: String)] }
+    struct NI { var title: String; var summary: String; var tags: [String]; var others: [String]; var better: Bool }
+    static let titleRules = "A title names the topic the way a heading would; it never just repeats the first words (\"Bake a cake, 2 cups flour\" → \"Cake Recipe\"; \"torque = r x F\" → \"Torque\")."
+    static func pageInfo(_ prompt: String, cloud: Bool) async -> PI? {
+        if cloud {
+            guard let o = try? await AI.json("You title handwritten note pages. \(titleRules) Reply as JSON: {\"title\": \"2-5 words, Title Case\", \"summary\": \"one short sentence\", \"headings\": [{\"level\": 1, \"title\": \"...\", \"line\": \"L3\"}]} — headings are only real section titles (level 1) and their parts (level 2), spelled correctly; never list items or fragments.",
+                                             [["type": "text", "text": prompt]]) else { return nil }
+            let hs = ((o["headings"] as? [[String: Any]]) ?? []).map { (level: ($0["level"] as? NSNumber)?.intValue ?? 1, title: $0["title"] as? String ?? "", line: $0["line"] as? String ?? "") }
+            return PI(title: o["title"] as? String ?? "", summary: o["summary"] as? String ?? "", headings: hs)
+        }
+        guard let r = await ask(PageInfo.self, prompt) else { return nil }
+        return PI(title: r.title, summary: r.summary, headings: r.headings.map { (level: $0.level, title: $0.title, line: $0.line) })
+    }
+    static func noteInfo(_ prompt: String, cloud: Bool) async -> NI? {
+        if cloud {
+            guard let o = try? await AI.json("You title and summarize a student's handwritten notes. \(titleRules) Reply as JSON: {\"title\": \"2-5 words\", \"summary\": \"1-2 sentences\", \"tags\": [\"up to 4 lowercase topics\"], \"others\": [\"two other titles\"], \"better\": true if your title is clearly better than the current name}.",
+                                             [["type": "text", "text": prompt]]) else { return nil }
+            return NI(title: o["title"] as? String ?? "", summary: o["summary"] as? String ?? "", tags: o["tags"] as? [String] ?? [],
+                      others: o["others"] as? [String] ?? [], better: o["better"] as? Bool ?? false)
+        }
+        guard let r = await ask(NoteInfo.self, prompt) else { return nil }
+        return NI(title: r.title, summary: r.summary, tags: r.tags, others: r.others, better: r.better)
     }
 
     static func ask<T: Generable>(_ type: T.Type, _ prompt: String) async -> T? {
@@ -242,6 +271,17 @@ enum Fixer {
         }
         // 2. the sentence makes sense
         let t = await Settings.shared.t
+        let cloud = await MainActor.run { t.cloudNotes && AI.ready }
+        if cloud, t.aiFix {
+            let numbered = out.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
+            if let o = try? await AI.json("These lines were read from handwriting and may contain misreadings (\"foo\" for \"for\", \"Z\" for \"2\"). Correct only clear misreadings; keep wording, numbers, symbols and the line count. Reply as JSON {\"lines\": [\"line 1\", …]}.",
+                                          [["type": "text", "text": numbered]]), let ls = o["lines"] as? [String], ls.count == out.count {
+                for k in out.indices where ls[k] != out[k].text && allowed(from: out[k], to: ls[k]) {
+                    out[k].alts = (out[k].alts ?? []) + [out[k].text]; out[k].text = ls[k]; out[k].src = (out[k].src ?? "") + "+fixed"
+                }
+            }
+            return out
+        }
         guard t.ai, t.aiFix, Brain.status.ok else { return out }
         let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
         let numbered = out.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")

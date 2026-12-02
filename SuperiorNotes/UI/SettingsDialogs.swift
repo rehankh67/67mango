@@ -76,7 +76,7 @@ struct SettingsDialog: View {
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
-                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("claude", "Claude", "sparkle")]
+                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("ai", "AI service", "cloud"), ("claude", "Claude", "sparkle")]
 
     var body: some View {
         NavigationSplitView {
@@ -163,17 +163,12 @@ struct SettingsDialog: View {
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
         case "hw":
             HandwritingSettings()
+        case "ai":
+            CloudSettings()
         default:
-            Section("AI tutor") {
-                Picker("Provider", selection: $set.t.aiProvider) { Text("Anthropic").tag("anthropic"); Text("OpenRouter").tag("openrouter") }
-            }
-            if set.t.aiProvider == "openrouter" {
-                OpenRouterSettings()
-            } else {
-            Section("Anthropic") {
+            Section("Claude (Anthropic key)") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
-            }
             }
             Section { Toggle("Name new notebooks", isOn: $set.t.autoName) }
             ConnectorSettings()
@@ -453,52 +448,64 @@ struct AddonSettings: View {
     }
 }
 
-/// OpenRouter: one key, any model (Claude, GPT, Gemini, Llama, …) for the tutor panel and naming.
-struct OpenRouterSettings: View {
+
+/// Settings → AI service: one place for OpenRouter (or OpenAI, Gemini, Anthropic, Groq, …), the model, money left,
+/// and what the app should use it for.
+struct CloudSettings: View {
     @EnvironmentObject var set: Settings
     @State private var key = ""
-    @State private var models: [(id: String, name: String, price: String)] = []
+    @State private var models: [AI.Model] = []
     @State private var q = ""
     @State private var loading = false
+    @State private var bal: (left: Double, used: Double)?
     var body: some View {
+        let p = AI.provider
         Section {
-            SecureField("OpenRouter key (sk-or-…)", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .onChange(of: key) { _, v in set.openRouterKey = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            Picker("Service", selection: $set.t.cloudProvider) { ForEach(AI.providers) { Text($0.name).tag($0.id) } }
+            if p.id == "custom" {
+                TextField("Address, e.g. http://192.168.1.5:11434/v1", text: $set.t.cloudBase).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            SecureField(p.id == "custom" ? "Key (if it needs one)" : "\(p.name) key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onChange(of: key) { _, v in AI.setKey(v.trimmingCharacters(in: .whitespacesAndNewlines)); refresh() }
             NavigationLink {
                 List {
                     if loading { ProgressView() }
-                    let l = models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
-                    Button { set.t.orModel = "openrouter/auto" } label: { row("openrouter/auto", "Auto (OpenRouter picks)", "") }
-                    ForEach(l, id: \.id) { m in Button { set.t.orModel = m.id } label: { row(m.id, m.name, m.price) } }
+                    if models.isEmpty && !loading { Text("Add your key to see the models.").foregroundStyle(.secondary) }
+                    ForEach(models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }) { m in
+                        Button { set.t.cloudModel = m.id } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(m.name).foregroundStyle(Color.primary)
+                                    Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(m.price).font(.caption).foregroundStyle(.secondary)
+                                if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                            }
+                        }
+                    }
                 }
-                .searchable(text: $q)
-                .navigationTitle("Models that can see pages")
-                .task { await load() }
-            } label: { HStack { Text("Model"); Spacer(); Text(set.t.orModel).foregroundStyle(.secondary).lineLimit(1) } }
-        } header: { Text("OpenRouter") } footer: {
-            Text("Get a key at openrouter.ai/keys. The tutor needs a model that can see images; the list only shows those. You pay OpenRouter per use.")
+                .searchable(text: $q).navigationTitle("Model")
+                .task { loading = true; models = await AI.models(); loading = false }
+            } label: { HStack { Text("Model"); Spacer(); Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1) } }
+            if p.id == "openrouter" {
+                HStack { Text("Credit left"); Spacer(); Text(bal.map { String(format: "$%.2f", $0.left) } ?? "—").foregroundStyle(.secondary) }
+                HStack { Text("Used in total"); Spacer(); Text(bal.map { String(format: "$%.2f", $0.used) } ?? "—").foregroundStyle(.secondary) }
+            }
+            if AI.spent > 0 { HStack { Text("This session"); Spacer(); Text(String(format: "$%.4f", AI.spent)).foregroundStyle(.secondary) } }
+        } header: { Text("AI service") } footer: {
+            Text(p.keysURL.isEmpty ? "Any server that speaks the OpenAI chat format." : "Get a key at \(p.keysURL). For reading pages pick a model that “sees pages”; for the Assistant one with “tools”.")
         }
-        .onAppear { key = set.openRouterKey }
-    }
-    func row(_ id: String, _ name: String, _ price: String) -> some View {
-        HStack {
-            VStack(alignment: .leading) { Text(name).foregroundStyle(Color.primary); Text(id).font(.caption).foregroundStyle(.secondary) }
-            Spacer()
-            if !price.isEmpty { Text(price).font(.caption).foregroundStyle(.secondary) }
-            if set.t.orModel == id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        Section {
+            HStack { Label("Assistant", systemImage: "wand.and.stars"); Spacer(); Text("in the ✦ panel").foregroundStyle(.secondary) }
+            Toggle(isOn: $set.t.cloudTutor) { Label("Tutor (check my work)", systemImage: "graduationcap") }
+            Toggle(isOn: $set.t.cloudRead) { Label("Reading handwriting", systemImage: "text.viewfinder") }
+            Toggle(isOn: $set.t.cloudNotes) { Label("Titles, summaries, contents, fixes", systemImage: "list.bullet.indent") }
+        } header: { Text("Use it for") } footer: {
+            Text("Reading: after the iPad reads a page, the AI looks at the page itself and corrects the text (the best accuracy; costs a little per page). Titles etc.: instead of Apple Intelligence — works on any iPad. Everything else stays on the iPad.")
         }
+        .onAppear { key = AI.key(); refresh() }
+        .onChange(of: set.t.cloudProvider) { _, _ in key = AI.key(); models = []; refresh() }
     }
-    func load() async {
-        guard models.isEmpty, let u = URL(string: "https://openrouter.ai/api/v1/models") else { return }
-        loading = true; defer { loading = false }
-        guard let (d, _) = try? await URLSession.shared.data(from: u), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let arr = j["data"] as? [[String: Any]] else { return }
-        models = arr.compactMap { m in
-            guard let id = m["id"] as? String else { return nil }
-            let ins = ((m["architecture"] as? [String: Any])?["input_modalities"] as? [String]) ?? []
-            guard ins.contains("image") else { return nil }
-            let p = Double(((m["pricing"] as? [String: Any])?["prompt"] as? String) ?? "") ?? 0
-            return (id, m["name"] as? String ?? id, p > 0 ? String(format: "$%.2f/M", p * 1_000_000) : "free")
-        }.sorted { $0.name < $1.name }
-    }
+    func refresh() { Task { bal = await AI.balance() } }
 }

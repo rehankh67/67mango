@@ -1,0 +1,148 @@
+import UIKit
+
+/// Cloud AI through any OpenAI-style service: OpenRouter (hundreds of models with one key), OpenAI, Anthropic,
+/// Google Gemini, Groq, xAI, Mistral, DeepSeek, or your own server (Ollama, LM Studio…). Used by the Assistant
+/// (which can use every app tool, like the Claude connector), the tutor, reading handwriting and titles/contents.
+enum AI {
+    struct Provider: Identifiable, Hashable { let id: String; let name: String; let base: String; let keysURL: String }
+    static let providers: [Provider] = [
+        .init(id: "openrouter", name: "OpenRouter", base: "https://openrouter.ai/api/v1", keysURL: "openrouter.ai/keys"),
+        .init(id: "openai", name: "OpenAI", base: "https://api.openai.com/v1", keysURL: "platform.openai.com/api-keys"),
+        .init(id: "anthropic", name: "Anthropic", base: "https://api.anthropic.com/v1", keysURL: "console.anthropic.com"),
+        .init(id: "gemini", name: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", keysURL: "aistudio.google.com/apikey"),
+        .init(id: "groq", name: "Groq", base: "https://api.groq.com/openai/v1", keysURL: "console.groq.com/keys"),
+        .init(id: "xai", name: "xAI", base: "https://api.x.ai/v1", keysURL: "console.x.ai"),
+        .init(id: "mistral", name: "Mistral", base: "https://api.mistral.ai/v1", keysURL: "console.mistral.ai"),
+        .init(id: "deepseek", name: "DeepSeek", base: "https://api.deepseek.com/v1", keysURL: "platform.deepseek.com"),
+        .init(id: "custom", name: "Custom (Ollama, LM Studio, …)", base: "", keysURL: ""),
+    ]
+    enum Failure: LocalizedError {
+        case setup(String), http(Int, String), bad
+        var errorDescription: String? {
+            switch self {
+            case .setup(let s): return s
+            case .http(let c, let m): return "The AI service returned an error (\(c)): \(m)"
+            case .bad: return "The answer couldn't be read. Try again."
+            }
+        }
+    }
+    struct Usage { var prompt = 0, completion = 0, cost: Double? = nil }
+
+    @MainActor static var provider: Provider { providers.first { $0.id == Settings.shared.t.cloudProvider } ?? providers[0] }
+    @MainActor static var base: String {
+        let p = provider
+        return (p.id == "custom" ? Settings.shared.t.cloudBase : p.base).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+    }
+    @MainActor static func key(_ id: String? = nil) -> String { Keychain.read("ai-key-" + (id ?? Settings.shared.t.cloudProvider)) ?? "" }
+    @MainActor static func setKey(_ k: String, _ id: String? = nil) {
+        let n = "ai-key-" + (id ?? Settings.shared.t.cloudProvider)
+        if k.isEmpty { Keychain.delete(n) } else { Keychain.write(n, k) }
+    }
+    @MainActor static var ready: Bool { !base.isEmpty && (!key().isEmpty || provider.id == "custom") && !Settings.shared.t.cloudModel.isEmpty }
+    @MainActor static var spent: Double = 0          // this session, when the service reports cost
+
+    /// One chat request (OpenAI format). Returns the assistant message and usage.
+    static func chat(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, json: Bool = false, maxTokens: Int = 4000, model: String? = nil) async throws -> ([String: Any], Usage) {
+        let (b, k, m, pid) = await MainActor.run { (base, key(), model ?? Settings.shared.t.cloudModel, provider.id) }
+        guard !b.isEmpty else { throw Failure.setup("Choose an AI service in Settings → AI.") }
+        guard !m.isEmpty else { throw Failure.setup("Choose a model in Settings → AI.") }
+        guard !k.isEmpty || pid == "custom" else { throw Failure.setup("Add your \(pid == "openrouter" ? "OpenRouter" : "AI") key in Settings → AI.") }
+        var req = URLRequest(url: URL(string: b + "/chat/completions")!)
+        req.httpMethod = "POST"; req.timeoutInterval = 240
+        if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if pid == "openrouter" {
+            req.setValue("https://github.com/rehankh67/67mango", forHTTPHeaderField: "HTTP-Referer")
+            req.setValue("Superior Notes", forHTTPHeaderField: "X-Title")
+        }
+        var body: [String: Any] = ["model": m, "messages": messages, "max_tokens": maxTokens]
+        if let tools, !tools.isEmpty { body["tools"] = tools }
+        if json { body["response_format"] = ["type": "json_object"] }
+        if pid == "openrouter" { body["usage"] = ["include": true] }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let et = Energy.begin(); defer { Energy.end("Cloud AI (waiting)", et) }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard code == 200 else {
+            let msg = ((j?["error"] as? [String: Any])?["message"] as? String) ?? String(data: data, encoding: .utf8) ?? ""
+            throw Failure.http(code, String(msg.prefix(300)))
+        }
+        guard let msg = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) else { throw Failure.bad }
+        let u = j?["usage"] as? [String: Any]
+        let usage = Usage(prompt: (u?["prompt_tokens"] as? Int) ?? 0, completion: (u?["completion_tokens"] as? Int) ?? 0, cost: (u?["cost"] as? NSNumber)?.doubleValue)
+        if let c = usage.cost { await MainActor.run { spent += c } }
+        return (msg, usage)
+    }
+    static func text(_ msg: [String: Any]) -> String {
+        if let s = msg["content"] as? String { return s }
+        return ((msg["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
+    }
+    /// Ask for JSON back; returns the parsed object.
+    static func json(_ system: String, _ user: [Any], maxTokens: Int = 2000) async throws -> [String: Any] {
+        let (msg, _) = try await chat([["role": "system", "content": system], ["role": "user", "content": user]], json: true, maxTokens: maxTokens)
+        let t = text(msg)
+        guard let a = t.firstIndex(of: "{"), let b = t.lastIndex(of: "}"),
+              let o = try? JSONSerialization.jsonObject(with: Data(t[a...b].utf8)) as? [String: Any] else { throw Failure.bad }
+        return o
+    }
+    static func image(_ img: UIImage, quality: CGFloat = 0.8) -> [String: Any]? {
+        guard let d = img.jpegData(compressionQuality: quality) else { return nil }
+        return ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(d.base64EncodedString())"]]
+    }
+
+    // MARK: models and balance
+    struct Model: Identifiable, Hashable { let id: String; let name: String; let vision: Bool; let tools: Bool; let price: String }
+    static func models() async -> [Model] {
+        let (b, k) = await MainActor.run { (base, key()) }
+        guard !b.isEmpty, let u = URL(string: b + "/models") else { return [] }
+        var req = URLRequest(url: u)
+        if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization"); req.setValue(k, forHTTPHeaderField: "x-api-key"); req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version") }
+        guard let (d, _) = try? await URLSession.shared.data(for: req), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let arr = (j["data"] as? [[String: Any]]) ?? (j["models"] as? [[String: Any]]) else { return [] }
+        return arr.compactMap { m -> Model? in
+            guard var id = (m["id"] as? String) ?? (m["name"] as? String) else { return nil }
+            if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
+            let arch = m["architecture"] as? [String: Any]
+            let ins = (arch?["input_modalities"] as? [String]) ?? []
+            let params = (m["supported_parameters"] as? [String]) ?? []
+            let p = Double(((m["pricing"] as? [String: Any])?["prompt"] as? String) ?? "") ?? -1
+            return Model(id: id, name: (m["name"] as? String) ?? (m["display_name"] as? String) ?? id,
+                         vision: arch == nil ? true : ins.contains("image"), tools: params.isEmpty ? true : params.contains("tools"),
+                         price: p < 0 ? "" : p == 0 ? "free" : String(format: "$%.2f/M", p * 1_000_000))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    /// OpenRouter: money left on the account and what's been spent.
+    static func balance() async -> (left: Double, used: Double)? {
+        let (pid, k) = await MainActor.run { (provider.id, key()) }
+        guard pid == "openrouter", !k.isEmpty, let u = URL(string: "https://openrouter.ai/api/v1/credits") else { return nil }
+        var req = URLRequest(url: u); req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization")
+        guard let (d, _) = try? await URLSession.shared.data(for: req), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let data = j["data"] as? [String: Any] else { return nil }
+        let total = (data["total_credits"] as? NSNumber)?.doubleValue ?? 0, used = (data["total_usage"] as? NSNumber)?.doubleValue ?? 0
+        return (total - used, used)
+    }
+}
+
+/// Reading handwriting with a cloud model that can see: the iPad reads the page first (fast, free, with positions),
+/// then the model looks at the page and corrects each line. The iPad's guesses stay searchable.
+enum CloudRead {
+    static func check(_ p: Page, nb: Notebook, pkg: URL, _ lines: [OCRLine]) async -> [OCRLine] {
+        guard !lines.isEmpty else { return lines }
+        let img = PageRenderer.image(page: p, nb: nb, pkg: pkg, width: 1200, background: false)
+        guard let part = AI.image(img, quality: 0.7) else { return lines }
+        let listing = lines.enumerated().map { "\($0.offset + 1). [y \(Int($0.element.box[1]))–\(Int($0.element.box[3]))] \($0.element.text)" }.joined(separator: "\n")
+        let sys = "You read handwriting. You get a page image and what a recognizer read on each line (with each line's vertical position, in units of 1/800 of the page width). Return exactly what is written on each line, fixing misreadings. Keep the same number of lines in the same order; use math symbols as written (e.g. τ, σ, ∫, °). Reply as JSON {\"lines\": [\"…\", …]}."
+        guard let o = try? await AI.json(sys, [["type": "text", "text": listing], part], maxTokens: 3000),
+              let ls = o["lines"] as? [String], ls.count == lines.count else { return lines }
+        var out = lines
+        for k in out.indices {
+            let t = ls[k].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, t != out[k].text else { continue }
+            out[k].alts = (out[k].alts ?? []) + [out[k].text]
+            out[k].text = t
+            out[k].src = (out[k].src ?? "") + "+cloud"
+        }
+        return out
+    }
+}

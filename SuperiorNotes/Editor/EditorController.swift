@@ -59,6 +59,9 @@ final class EditorController: ObservableObject {
     var flyAnchor: CGRect = .zero          // rail button that opened the current panel (editor coordinates)
     var railFrames: [String: CGRect] = [:]
     func openFly(_ k: String?, from key: String) { flyAnchor = railFrames[key] ?? .zero; fly = k }          // axis settings / equation panel
+    @Published var agent: [AgentLine] = []          // the Assistant's conversation (this session)
+    @Published var agentBusy = false
+    var agentMsgs: [[String: Any]] = []
     @Published var aiBusy = false
     @Published var aiError: String?
     var undoS: [UndoOp] = []
