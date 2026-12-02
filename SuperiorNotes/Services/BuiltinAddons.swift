@@ -53,14 +53,21 @@ function analyze(P) {
     var t = Math.abs(hd(k, b) - hd(a, k)); if (t > Math.PI) t = 2 * Math.PI - t;
     return t;
   }
+  // tips (far from the wire) vs. cusps (back near the wire): a zigzag has sharp tips; arches have round tips and sharp cusps
+  var outS = 0, outN = 0, inS = 0, inN = 0;
   peaks.forEach(function (k) {
-    var small = turn(k, Math.max(3, seg * 0.18)), big = turn(k, seg * 0.45);
+    var small = turn(k, Math.max(2, seg * 0.18)), big = turn(k, seg * 0.4);
     if (big > 0.6 && small / big > 0.8) sharp++;
+    var r = big > 0.05 ? Math.min(1.6, small / big) : 0;
+    if (Math.abs(across[k]) >= amp * 0.5) { outS += r; outN++; } else { inS += r; inN++; }
   });
   // humps all on one side of the line (an inductor drawn as arches)
   var up = 0, dn = 0; for (i = 0; i < across.length; i++) { if (across[i] > amp * 0.25) up++; else if (across[i] < -amp * 0.25) dn++; }
   var oneSide = (up + dn) ? Math.max(up, dn) / (up + dn) : 0;
-  return { f: f, amp: amp, len: length(P), back: back, rev: rev, oneSide: oneSide, sharp: peaks.length ? sharp / peaks.length : 0 };
+  // how tightly packed the bumps are along the wire: a resistor's teeth are close together, a wave's are spread out
+  var spacing = peaks.length >= 2 ? Math.abs(along[peaks[peaks.length - 1]] - along[peaks[0]]) / (peaks.length - 1) : f.L;
+  var body = peaks.length >= 2 ? Math.abs(along[peaks[peaks.length - 1]] - along[peaks[0]]) / f.L : 0;
+  return { spacing: spacing, body: body, tips: outN ? outS / outN : 0, tipN: outN, cusps: inN ? inS / inN : 0, cuspN: inN, seg: seg, f: f, amp: amp, len: length(P), back: back, rev: rev, oneSide: oneSide, sharp: peaks.length ? sharp / peaks.length : 0 };
 }
 function straight(P) {
   var f = frame(P); if (f.L < 8) return null;
@@ -96,11 +103,18 @@ function onStroke(s) {
   if (!drawing || s.points.length < 2) return;
   var P = s.points, rec = s.recent || [], k = sens(), need = k >= 0.4 ? 3 : 4;
   var m = analyze(P), F = m.f;
-  if (F.L >= 30 && m.amp >= 4 && m.amp <= F.L * 0.45 && m.rev >= need) {
-    // loops go backwards along the line; arches stay on one side; a zigzag crosses with sharp corners (a smooth wave is left alone)
-    if (m.back > F.L * (0.6 - 0.25 * k)) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
-    if (m.oneSide > 0.85 && m.rev >= 5 && m.back < F.L * 0.2) return { replace: [{ points: coil(F, Math.max(3, Math.min(6, Math.round((m.rev + 1) / 2))), m.amp) }], label: 'Inductor' };
-    if (m.back < F.L * 0.2 && m.len > F.L * 1.04 && m.sharp >= 0.85 - 0.5 * k) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+  if (F.L >= 30 && m.amp >= 3.5 && m.amp <= F.L * 0.45 && m.rev >= need) {
+    var tipCut = 0.7 + (0.5 - k) * 0.3, steep = m.amp / m.spacing, adj = (0.5 - k) * 0.4;
+    // little loops run backwards along the wire: a coil
+    if (m.back > F.L * (0.1 + (0.5 - k) * 0.1)) return { replace: [{ points: coil(F, Math.max(3, Math.min(6, Math.round(m.rev / 2))), m.amp) }], label: 'Inductor' };
+    if (m.oneSide > 0.8) {
+      // bumps on one side: round tops (or cusps sharper than the tops) = arches = inductor; pointed tops = resistor
+      if (m.tipN >= 2 && (m.tips < tipCut || (m.cuspN && m.cusps > m.tips * 1.2)))
+        return { replace: [{ points: coil(F, Math.max(2, Math.min(6, m.tipN)), m.amp) }], label: 'Inductor' };
+      if (m.tipN >= 2 && m.tips >= tipCut && steep >= 0.75 + adj) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+    } else if (m.back < F.L * 0.1 && m.tips >= tipCut && steep >= 0.5 + adj) {
+      return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+    }
   }
   if (m.rev >= need && m.amp > 3.5) return;      // wavy but not clearly a part: leave it as you drew it
   var f = straight(P);

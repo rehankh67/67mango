@@ -189,3 +189,33 @@ struct EnergySheet: View {
         }
     }
 }
+
+
+/// Keeps a small readout in a corner of the screen (bottom right to start). Drag it and it settles in the
+/// nearest corner, which is remembered.
+struct MovableCorner<C: View>: View {
+    @ViewBuilder var content: C
+    @AppStorage("sn.hudCorner") private var corner = "br"
+    @State private var drag: CGSize = .zero
+    var body: some View {
+        GeometryReader { g in
+            let a: Alignment = ["tl": .topLeading, "tr": .topTrailing, "bl": .bottomLeading][corner] ?? .bottomTrailing
+            content
+                .offset(drag)
+                .scaleEffect(drag == .zero ? 1 : 1.04)
+                .gesture(
+                    DragGesture(minimumDistance: 6, coordinateSpace: .named("hud"))
+                        .onChanged { drag = $0.translation }
+                        .onEnded { v in
+                            let p = v.location
+                            let c = (p.y < g.size.height / 2 ? "t" : "b") + (p.x < g.size.width / 2 ? "l" : "r")
+                            withAnimation(.snappy) { corner = c; drag = .zero }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                )
+                .padding(.horizontal, 16).padding(.vertical, corner.hasPrefix("t") ? 70 : 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a)
+        }
+        .coordinateSpace(name: "hud")
+    }
+}

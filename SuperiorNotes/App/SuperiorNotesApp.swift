@@ -133,8 +133,7 @@ struct RootView: View {
                     .environment(\.pal, pal)
             }
             if set.t.energy || set.t.fullScreen {
-                VStack { Spacer(); HStack { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen); Spacer() } }
-                    .padding(.leading, 16).padding(.bottom, 20)
+                MovableCorner { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen) }
             }
             if let t = ui.toast {
                 VStack {

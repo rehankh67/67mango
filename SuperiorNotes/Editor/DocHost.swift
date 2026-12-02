@@ -45,10 +45,6 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if showsRail { rail(geo.size) }
-                // the study timer sits out of the way, bottom right (clear of a right-hand rail)
-                TimerSlot(s: ed.study)
-                    .padding(.trailing, set.t.railPos == "right" ? 82 : 16).padding(.bottom, set.t.railPos == "bottom" ? 84 : 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 HStack(spacing: 8) {
@@ -64,7 +60,8 @@ struct DocHost: View {
                         }
                         .buttonStyle(.plain).transition(.opacity)
                     }
-                    pill
+                    TimerSlot(s: ed.study)
+                    pill.fixedSize()
                 }
                 .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
                 .padding(.trailing, ed.fly == "ai" ? 380 : 16)
@@ -338,7 +335,6 @@ struct Rail: View {
                     if t.railColl["pre"] != true { presets }
                 }
             }
-            if withGrip { grip }
         }
         .padding(vertical ? .vertical : .horizontal, 8)
         // as tall as its buttons; scrolls only when the screen is too small for them
@@ -348,6 +344,9 @@ struct Rail: View {
         }
         .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
         .glassRect(24)
+        .contentShape(RoundedRectangle(cornerRadius: 24))
+        .simultaneousGesture(moveGesture)
+        .accessibilityHint("Hold and drag to move the toolbar")
     }
 
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
@@ -405,35 +404,28 @@ struct Rail: View {
     }
 
     /// Hold and drag to move the toolbar to another edge.
-    var grip: some View {
-        Image(systemName: vertical ? "line.3.horizontal" : "line.3.horizontal")
-            .rotationEffect(.degrees(vertical ? 0 : 90))
-            .font(.system(size: 13, weight: .bold)).foregroundStyle(pal.mut)
-            .frame(width: vertical ? 44 : 30, height: vertical ? 30 : 44).contentShape(Rectangle())
-            .gesture(
-                LongPressGesture(minimumDuration: 0.25)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
-                    .onChanged { v in
-                        if case .second(true, let d) = v {
-                            if ui.railDrag == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                            ui.railDrag = d?.translation ?? .zero
-                            ui.railDrop = d?.location
-                        }
+    /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
+    var moveGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.5)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
+            .onChanged { v in
+                if case .second(true, let d) = v, let d {
+                    if ui.railDrag == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                    ui.railDrag = d.translation
+                    ui.railDrop = d.location
+                }
+            }
+            .onEnded { _ in
+                if let p = ui.railDrop, ui.docSize.width > 0, let dr = ui.railDrag, hypot(dr.width, dr.height) > 40 {
+                    let W = ui.docSize.width, H = ui.docSize.height
+                    let ds: [(String, CGFloat)] = [("left", p.x), ("right", W - p.x), ("top", p.y), ("bottom", H - p.y)]
+                    if let best = ds.min(by: { $0.1 < $1.1 })?.0, best != set.t.railPos {
+                        withAnimation(.snappy) { set.t.railPos = best }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
-                    .onEnded { _ in
-                        if let p = ui.railDrop, ui.docSize.width > 0 {
-                            let W = ui.docSize.width, H = ui.docSize.height
-                            let ds: [(String, CGFloat)] = [("left", p.x), ("right", W - p.x), ("top", p.y), ("bottom", H - p.y)]
-                            if let best = ds.min(by: { $0.1 < $1.1 })?.0, best != set.t.railPos {
-                                withAnimation(.snappy) { set.t.railPos = best }
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            }
-                        }
-                        withAnimation(.snappy) { ui.railDrag = nil }; ui.railDrop = nil
-                    }
-            )
-            .contextMenu { Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar } }
-            .accessibilityLabel("Move toolbar")
+                }
+                withAnimation(.snappy) { ui.railDrag = nil }; ui.railDrop = nil
+            }
     }
 
     var arrowEdge: Edge { switch t.railPos { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
