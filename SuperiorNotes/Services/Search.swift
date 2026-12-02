@@ -33,7 +33,7 @@ enum OCR {
         let idx = load(u)
         return nb.pages.filter { stale($0, idx) }.count
     }
-    static let version = 5      // bump to re-read every page (5: slanted lines, noise filter)
+    static let version = 6      // bump to re-read every page (6: per-page contents)
     static func stale(_ p: Page, _ idx: [String: PageOCR]) -> Bool { !p.strokes.isEmpty && (idx[p.id]?.sig != sig(p) || idx[p.id]?.v != version) }
     static func index(_ u: URL) async { await IndexQueue.shared.run(u) }
     /// Reads every changed page of one notebook (called through IndexQueue, so only one runs at a time).

@@ -20,13 +20,15 @@ import FoundationModels
     var title: String
     @Guide(description: "One short sentence describing what is on this page.")
     var summary: String
+    @Guide(description: "This page's headings for a table of contents: section titles (level 1) and their parts like 'Ingredients' or 'Steps' (level 2), rarely level 3. Never list items, single words or fragments. Usually 1 to 5. Empty if the page has none.")
+    var headings: [Heading]
 }
 @Generable struct Heading {
     @Guide(description: "1 for a main topic, 2 for a subtopic under it, 3 for a detail under that.")
     var level: Int
     @Guide(description: "The heading, 1 to 6 words, in Title Case, spelled correctly in your own words (fix recognition mistakes like 'In redients' → 'Ingredients').")
     var title: String
-    @Guide(description: "Where it starts: the line reference exactly as given, like p2.L4.")
+    @Guide(description: "Where it starts: the line reference exactly as given, like L4.")
     var line: String
 }
 @Generable struct Contents {
@@ -40,7 +42,7 @@ import FoundationModels
     var description: String
 }
 
-struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil; var summary: String? = nil }
+struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil; var summary: String? = nil; var heads: [AIHeading]? = nil }
 struct AIHeading: Codable, Hashable { var level: Int; var title: String; var page: Int; var y: Double; var box: [Double]? = nil }
 struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil; var others: [String]? = nil
     var outline: [AIHeading]? = nil; var better: Bool? = nil; var offered: String? = nil }
@@ -79,9 +81,19 @@ enum Brain {
             let sig = OCR.sig(p)
             if a.pages[p.id]?.sig == sig { continue }
             var pg = AIPage(sig: sig, title: "")
-            if text.count >= 12, t.aiPageTitles {
-                let r = await ask(PageInfo.self, "Notes on one page, read from handwriting (may contain recognition mistakes):\n\(text.prefix(1500))")
+            if text.count >= 12, t.aiPageTitles || t.aiOutline {
+                let lines = ocr[p.id]?.lines ?? []
+                let listing = lines.enumerated().map { "L\($0.offset + 1) \($0.element.text)" }.joined(separator: "\n")
+                let r = await ask(PageInfo.self, "One page of handwritten notes, line by line with references (may contain recognition mistakes):\n\(listing.prefix(1800))")
                 pg.title = r?.title ?? ""; pg.summary = r?.summary
+                var seen = Set<String>()
+                pg.heads = (r?.headings ?? []).compactMap { h -> AIHeading? in
+                    let ref = h.line.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: "P\\d+\\.", with: "", options: .regularExpression)
+                    guard let n = Int(ref.dropFirst()), ref.hasPrefix("L"), n >= 1, n <= lines.count else { return nil }
+                    let tt = Brain.clean(h.title)
+                    guard tt.filter(\.isLetter).count >= 3, seen.insert(tt.lowercased()).inserted else { return nil }
+                    return AIHeading(level: max(1, min(3, h.level)), title: tt, page: 0, y: lines[n - 1].box[1], box: lines[n - 1].box)
+                }.prefix(8).sorted { $0.y < $1.y }
             } else if t.aiDrawings, p.strokes.count >= 8, canSee, let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 900, background: false).cgImage {
                 if let d = await look(img) { pg.title = d.title; pg.drawing = d.description }
             }
@@ -108,27 +120,10 @@ enum Brain {
                 a.sig = sig; changed = true
             }
         }
-        // contents (an index with levels), rebuilt as the notes grow
-        if t.aiOutline, a.sig == sig, a.outline == nil || changed, all.count >= 60 {
-            var refs: [String: (Int, [Double])] = [:], listing = ""
-            for (pi, p) in nb.pages.enumerated() {
-                for (li, l) in (ocr[p.id]?.lines ?? []).enumerated() where listing.count < 3200 {
-                    let r = "p\(pi + 1).L\(li + 1)"; refs[r] = (pi, l.box); listing += "\(r) \(l.text)\n"
-                }
-            }
-            if let c = await ask(Contents.self, "Make a table of contents (headings only, not every line) for these lines from handwritten notes, each with its reference:\n\(listing)") {
-                var seen = Set<String>()
-                let hs = c.headings.compactMap { h -> AIHeading? in
-                    guard let at = refs[h.line.trimmingCharacters(in: .whitespaces)] else { return nil }
-                    let t = Brain.clean(h.title)
-                    guard t.filter(\.isLetter).count >= 3, seen.insert("\(at.0)|\(t.lowercased())").inserted else { return nil }
-                    return AIHeading(level: max(1, min(3, h.level)), title: t, page: at.0, y: at.1[1], box: at.1)
-                }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
-                // a contents is a few headings per page, not the notes again
-                let perPage = Dictionary(grouping: hs, by: \.page)
-                a.outline = hs.filter { h in (perPage[h.page]?.count ?? 0) <= 8 || h.level <= 2 }
-                changed = true
-            }
+        // contents: every page's headings, in page order (each page is done on its own, so long notebooks work too)
+        if t.aiOutline {
+            let o = nb.pages.enumerated().flatMap { (pi, p) in (a.pages[p.id]?.heads ?? []).map { var h = $0; h.page = pi; return h } }
+            if o != (a.outline ?? []) { a.outline = o; changed = true }
         }
         guard changed else { return }
         save(a, u)
