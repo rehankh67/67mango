@@ -324,6 +324,7 @@ struct AssistantView: View {
     @State private var text = ""
     @AppStorage("sn.ai.tools") private var tools = true          // may write and draw on pages
     @AppStorage("sn.ai.dest") private var dest = "app"            // app · mcp
+    @State private var showModels = false
     static let chips: [(String, String)] = [("Check my work", "Check my work on this page. Mark mistakes right next to them (circle or underline, a short note in the margin) and say what's right."),
                                            ("Hint", "Give me one small hint for the problem I'm working on — don't solve it."),
                                            ("Explain", "Explain what's on this page simply, step by step."),
@@ -344,7 +345,7 @@ struct AssistantView: View {
                             ForEach(([set.t.cloudModel] + AI.recent.filter { $0 != set.t.cloudModel }).filter { !$0.isEmpty }, id: \.self) { m in
                                 Button { set.t.cloudModel = m; AI.remember(m) } label: { if m == set.t.cloudModel { Label(m, systemImage: "checkmark") } else { Text(m) } }
                             }
-                            Button("All models…", systemImage: "list.bullet") { UIState.shared.modal = .settings }
+                            Button("All models…", systemImage: "list.bullet") { showModels = true }
                         }
                         Toggle(isOn: $tools) { Label("Can write and draw on pages", systemImage: "pencil.and.scribble") }
                     }
@@ -395,6 +396,14 @@ struct AssistantView: View {
                     .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || ed.agentBusy)
             }
             .padding(12)
+        }
+        .sheet(isPresented: $showModels) {
+            NavigationStack {
+                Form { Section { ModelList(close: { showModels = false }) } }
+                    .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showModels = false } } }
+            }
+            .environmentObject(set)
         }
     }
     func go(_ t: String, show: String? = nil) {

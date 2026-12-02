@@ -562,42 +562,89 @@ struct Meter: View {
     }
 }
 
-/// The model list, shown inline under "Model": search (or type any id), good picks first, then everything.
+/// The model list, shown inline under "Model": search by name or maker ("deepseek", "claude", "free"), sort by
+/// price or newest, and see what each costs, how much it reads at once, and whether it sees pages and uses tools.
 struct ModelList: View {
     @EnvironmentObject var set: Settings
     var close: () -> Void
     @State private var models: [AI.Model] = []
     @State private var q = ""
     @State private var loading = true
-    static let picks = ["google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5", "openai/gpt-5-mini", "google/gemini-2.5-pro", "anthropic/claude-haiku-4.5", "openai/gpt-5"]
+    @State private var sort = "good"
+    @State private var onlyFit = false
+    @State private var open: String?
+    static let picks = ["google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5", "openai/gpt-5-mini", "google/gemini-2.5-pro", "anthropic/claude-haiku-4.5", "openai/gpt-5", "deepseek/deepseek-chat-v3.1"]
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search or type a model id", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .onSubmit { if !q.isEmpty { use(q) } }
+            TextField("Search: deepseek, claude, gemini, free…", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onSubmit { if !q.isEmpty, !models.contains(where: { $0.id == q }), q.contains("/") { use(q) } }
+            if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.borderless) }
         }
+        .task { if models.isEmpty { models = await AI.models(); loading = false } }
+        Picker("Sort", selection: $sort) { Text("Good picks").tag("good"); Text("Cheapest").tag("cheap"); Text("Newest").tag("new"); Text("A–Z").tag("name") }
+            .pickerStyle(.segmented)
+        Toggle("Only ones that see pages and use tools", isOn: $onlyFit)
         if loading { HStack { ProgressView(); Text("Loading models…").foregroundStyle(.secondary) } }
-        else if models.isEmpty { Text(AI.key().isEmpty && AI.provider.id != "custom" ? "Add your key above first." : "Couldn't load the list — type a model id above and press return.").foregroundStyle(.secondary) }
-        if !q.isEmpty && !models.contains(where: { $0.id == q }) {
+        else if models.isEmpty { Text(AI.key().isEmpty && AI.provider.id != "custom" ? "Add your key above first." : "Couldn't load the list. Type a full model id (like deepseek/deepseek-chat) and press return.").foregroundStyle(.secondary) }
+        if q.contains("/") && !models.contains(where: { $0.id == q }) {
             Button { use(q) } label: { Label("Use “\(q)”", systemImage: "keyboard") }
         }
-        let found = q.isEmpty ? (Self.picks.compactMap { id in models.first { $0.id == id } } + models.filter { !Self.picks.contains($0.id) }.prefix(40))
-                              : Array(models.filter { $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }.prefix(60))
-        ForEach(found) { m in
-            Button { use(m.id) } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
-                        Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let shown = list
+        ForEach(shown.prefix(80)) { m in row(m) }
+        if shown.count > 80 { Text("\(shown.count) match — keep typing to narrow it down").font(.caption).foregroundStyle(.secondary) }
+        else if !loading && !q.isEmpty && shown.isEmpty { Text("Nothing called “\(q)”").foregroundStyle(.secondary) }
+    }
+    var list: [AI.Model] {
+        let words = q.lowercased().split(separator: " ").map(String.init)
+        var l = models.filter { m in
+            let hay = (m.id + " " + m.name).lowercased() + (m.inPrice == 0 ? " free" : "")
+            return words.allSatisfy { hay.contains($0) } && (!onlyFit || (m.vision && m.tools))
+        }
+        switch sort {
+        case "cheap": l.sort { ($0.perPage ?? 9) < ($1.perPage ?? 9) }
+        case "new": l.sort { $0.created > $1.created }
+        case "name": break
+        default:
+            if q.isEmpty { l = Self.picks.compactMap { id in l.first { $0.id == id } } + l.filter { !Self.picks.contains($0.id) }.sorted { $0.created > $1.created } }
+            else { l.sort { $0.created > $1.created } }
+        }
+        return l
+    }
+    func row(_ m: AI.Model) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Button { use(m.id) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
+                            if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                        }
+                        HStack(spacing: 6) {
+                            if !m.price.isEmpty { Text(m.price + " per 1M") }
+                            if let c = m.contextText { Text("· " + c) }
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            if let pp = m.perPage { Text(pp == 0 ? "free" : pp < 0.001 ? "< $0.001 / page" : String(format: "≈ $%.3f / page", pp)).foregroundStyle(pp < 0.005 ? .green : pp < 0.03 ? .orange : .red) }
+                            Label(m.vision ? "sees pages" : "text only", systemImage: m.vision ? "eye" : "eye.slash").foregroundStyle(m.vision ? Color.secondary : Color.orange)
+                            Label(m.tools ? "tools" : "no tools", systemImage: m.tools ? "hammer" : "hammer.circle").foregroundStyle(m.tools ? Color.secondary : Color.orange)
+                        }
+                        .font(.caption2)
                     }
-                    Spacer()
-                    Text(m.price).font(.caption).foregroundStyle(.secondary)
-                    if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                if !m.about.isEmpty {
+                    Button { withAnimation { open = open == m.id ? nil : m.id } } label: { Image(systemName: open == m.id ? "info.circle.fill" : "info.circle") }.buttonStyle(.borderless)
                 }
             }
+            if open == m.id {
+                Text(m.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(m.about).font(.caption).foregroundStyle(.secondary).lineLimit(8)
+            }
         }
-        if q.isEmpty && models.count > found.count { Text("\(models.count) models — search to find others").font(.caption).foregroundStyle(.secondary) }
-        Color.clear.frame(height: 0).task { if models.isEmpty { models = await AI.models(); loading = false } }
+        .padding(.vertical, 2)
     }
     func use(_ id: String) { set.t.cloudModel = id.trimmingCharacters(in: .whitespaces); AI.remember(set.t.cloudModel); close() }
 }

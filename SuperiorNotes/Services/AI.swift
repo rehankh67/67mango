@@ -101,25 +101,50 @@ enum AI {
     }
 
     // MARK: models and balance
-    struct Model: Identifiable, Hashable { let id: String; let name: String; let vision: Bool; let tools: Bool; let price: String }
+    struct Model: Identifiable, Hashable {
+        let id: String; let name: String; let vision: Bool; let tools: Bool
+        var inPrice: Double? = nil, outPrice: Double? = nil      // $ per million tokens
+        var context: Int? = nil
+        var about: String = ""
+        var created: Double = 0
+        var price: String {
+            guard let i = inPrice else { return "" }
+            if i == 0 && (outPrice ?? 0) == 0 { return "free" }
+            return String(format: "$%.2f in · $%.2f out", i, outPrice ?? i)
+        }
+        var contextText: String? { context.map { $0 >= 1_000_000 ? String(format: "%.1fM", Double($0) / 1e6) : "\($0 / 1000)K" } }
+        /// cost of a typical page check (≈ 2,500 tokens in with the picture, 400 out)
+        var perPage: Double? { inPrice.map { ($0 * 2500 + (outPrice ?? $0) * 400) / 1_000_000 } }
+    }
+    @MainActor static var cachedModels: [String: [Model]] = [:]
     static func models() async -> [Model] {
         let (b, k) = await MainActor.run { (base, key()) }
+        if let c = await MainActor.run(body: { cachedModels[b] }), !c.isEmpty { return c }
         guard !b.isEmpty, let u = URL(string: b + "/models") else { return [] }
-        var req = URLRequest(url: u)
-        if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization"); req.setValue(k, forHTTPHeaderField: "x-api-key"); req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version") }
+        var req = URLRequest(url: u); req.timeoutInterval = 30
+        if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
+        if await MainActor.run(body: { provider.id == "anthropic" }) { req.setValue(k, forHTTPHeaderField: "x-api-key"); req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version") }
         guard let (d, _) = try? await URLSession.shared.data(for: req), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
               let arr = (j["data"] as? [[String: Any]]) ?? (j["models"] as? [[String: Any]]) else { return [] }
-        return arr.compactMap { m -> Model? in
+        func num(_ v: Any?) -> Double? { if let s = v as? String { return Double(s) }; return (v as? NSNumber)?.doubleValue }
+        let out = arr.compactMap { m -> Model? in
             guard var id = (m["id"] as? String) ?? (m["name"] as? String) else { return nil }
             if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
             let arch = m["architecture"] as? [String: Any]
             let ins = (arch?["input_modalities"] as? [String]) ?? []
             let params = (m["supported_parameters"] as? [String]) ?? []
-            let p = Double(((m["pricing"] as? [String: Any])?["prompt"] as? String) ?? "") ?? -1
-            return Model(id: id, name: (m["name"] as? String) ?? (m["display_name"] as? String) ?? id,
-                         vision: arch == nil ? true : ins.contains("image"), tools: params.isEmpty ? true : params.contains("tools"),
-                         price: p < 0 ? "" : p == 0 ? "free" : String(format: "$%.2f/M", p * 1_000_000))
+            let pr = m["pricing"] as? [String: Any]
+            var x = Model(id: id, name: (m["name"] as? String) ?? (m["display_name"] as? String) ?? id,
+                          vision: arch == nil ? true : ins.contains("image"), tools: params.isEmpty ? true : params.contains("tools"))
+            if let p = num(pr?["prompt"]), p >= 0 { x.inPrice = p * 1_000_000 }
+            if let c = num(pr?["completion"]), c >= 0 { x.outPrice = c * 1_000_000 }
+            x.context = (m["context_length"] as? NSNumber)?.intValue ?? ((m["top_provider"] as? [String: Any])?["context_length"] as? NSNumber)?.intValue
+            x.about = (m["description"] as? String) ?? ""
+            x.created = num(m["created"]) ?? 0
+            return x
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        await MainActor.run { cachedModels[b] = out }
+        return out
     }
     /// OpenRouter key usage: today / this week / this month and the key's limit.
     struct KeyUsage { var day: Double?, week: Double?, month: Double?, total: Double?, limit: Double?, left: Double?, label: String? }
