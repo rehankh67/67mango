@@ -52,7 +52,7 @@ struct ToolDef {
     @discardableResult
     static func edit(_ it: Item, page i: Int, _ label: String, _ f: (inout Page) -> Void) -> Bool {
         // whatever Claude or the Assistant adds floats above the page until you keep it
-        let g: (inout Page) -> Void = { p in
+        func g(_ p: inout Page) {
             let had = Set(p.strokes.map(\.id)), hadO = Set(p.images.map(\.id))
             f(&p)
             guard let b = floatBatch(it.id, i) else { return }
