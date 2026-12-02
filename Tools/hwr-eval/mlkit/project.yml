@@ -1,0 +1,32 @@
+name: HWREval
+options:
+  bundleIdPrefix: com.rehankh67.hwr
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    SWIFT_VERSION: "5.0"
+targets:
+  HostApp:
+    type: application
+    platform: iOS
+    sources: [Host]
+    info:
+      path: Host/Info.plist
+      properties:
+        UILaunchScreen: {}
+  EvalTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: HostApp
+schemes:
+  EvalTests:
+    build:
+      targets:
+        HostApp: all
+        EvalTests: [test]
+    test:
+      targets: [EvalTests]

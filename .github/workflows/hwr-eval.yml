@@ -1,0 +1,38 @@
+name: Handwriting recognition eval
+on:
+  push:
+    paths: ["Tools/hwr-eval/**", ".github/workflows/hwr-eval.yml"]
+  workflow_dispatch:
+jobs:
+  vision:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apple Vision on the crops
+        run: cd Tools/hwr-eval && swift vision.swift crops | tee vision.txt
+  mlkit:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode 26
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - name: Project and pods
+        run: |
+          brew install xcodegen
+          cd Tools/hwr-eval/mlkit
+          xcodegen generate
+          pod install --repo-update
+      - name: Google ML Kit digital ink on the strokes
+        run: |
+          cd Tools/hwr-eval/mlkit
+          SIM=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | grep -oE "[0-9A-F-]{36}")
+          echo "sim $SIM"
+          set +e
+          xcodebuild test -workspace HWREval.xcworkspace -scheme EvalTests -destination "id=$SIM" CODE_SIGNING_ALLOWED=NO 2>&1 | tee run.log | grep -E "MLKIT-|error:|Test Case|\*\* TEST" 
+          if ! grep -q "MLKIT-" run.log; then
+            echo "=== retry on an Intel (Rosetta) simulator ==="
+            xcodebuild test -workspace HWREval.xcworkspace -scheme EvalTests -destination "id=$SIM,arch=x86_64" EXCLUDED_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee run2.log | grep -E "MLKIT-|error:|Test Case|\*\* TEST"
+          fi
+          exit 0
