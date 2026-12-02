@@ -1,0 +1,13 @@
+torque
+inertia
+moment
+shear
+stress
+Laplace
+transform
+Rose-Hulman
+Friday
+kN
+remember
+units
+answer

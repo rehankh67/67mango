@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Apple Vision on the crops
-        run: cd Tools/hwr-eval && swift vision.swift crops | tee vision.txt
+        run: cd Tools/hwr-eval && swift vision.swift . | tee vision.txt
   mlkit:
     runs-on: macos-26
     timeout-minutes: 45
