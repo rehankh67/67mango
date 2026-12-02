@@ -71,7 +71,7 @@ struct SplitPane: View {
     @EnvironmentObject var lib: Library
     @Environment(\.pal) var pal
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topLeading) {
             if let it = lib.items[right] {
                 if right == left { RefView(item: it).background(DeskBackground()) }   // same notebook: a second view of it
                 else { DocHost(item: it, showsRail: false).id("R:" + right) }
@@ -81,7 +81,7 @@ struct SplitPane: View {
             }
             .buttonStyle(.glass).buttonBorderShape(.circle)
             .accessibilityLabel("Close right side")
-            .padding(.top, 14).padding(.trailing, 14)
+            .padding(.top, 14).padding(.leading, 14)
         }
     }
 }

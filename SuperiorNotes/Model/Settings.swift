@@ -94,7 +94,7 @@ struct ToolState: Codable, Equatable {
         tool = v(.tool, z.tool); if tool == "review" { tool = "pen" }   // Review was removed pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); aiSide = v(.aiSide, z.aiSide); aiWidth = v(.aiWidth, z.aiWidth); railAt2 = v(.railAt2, z.railAt2)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); bars = v(.bars, z.bars); aiSide = v(.aiSide, z.aiSide); aiWidth = v(.aiWidth, z.aiWidth); railAt2 = v(.railAt2, z.railAt2)
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
@@ -130,7 +130,8 @@ struct ToolState: Codable, Equatable {
     var graphs = true
     var starOnly = false
     var energy = false                    // battery monitor readout
- var dock: [String: DockPos] = [:]     // where each bar sits (toolbars, add-on bars, status, battery)
+ var bars: [String: GridRect] = [:]   // where each bar sits on the screen grid (cells)
+    var dock: [String: DockPos] = [:]     // where each bar sits (toolbars, add-on bars, status, battery)
     var aiSide = "right"                  // the AI panel docks on this side…
     var aiWidth: Double = 360             // …this wide
     var aiFloat = true                    // Claude's writing floats above the page until you keep it

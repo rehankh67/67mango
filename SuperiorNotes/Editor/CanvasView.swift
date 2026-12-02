@@ -591,16 +591,22 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
         // open comment cards get their own margin, so they never cover the page
         let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0)
-        if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
-        // the page keeps clear of the docked toolbars (every lane) and the AI panel
-        let t = Settings.shared.t
-        var ids = ["rail0"]
-        if t.railList.firstIndex(of: "|").map({ $0 < t.railList.count - 1 }) == true { ids.append("rail1") }
-        ids += Addons.shared.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }.map { "addon:" + $0.id }
-        let d = t.dockInsets(ids: ids, panel: nil)
+        let _ = ai
+        // the page keeps clear of the bars on the screen grid that sit along its edges (and the AI panel when open)
+        let me = convert(bounds, to: nil)
+        var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 18, b: CGFloat = 20
+        let near = 3 * BarGrid.cell
+        for f in UIState.shared.barFrames where f.intersects(me) {
+            if f.height >= f.width || f.height > me.height * 0.4 {
+                if f.minX - me.minX < near { l = max(l, f.maxX - me.minX + 8) }
+                else if me.maxX - f.maxX < near { r = max(r, me.maxX - f.minX + 8) }
+            } else {
+                if f.minY - me.minY < near { t = max(t, f.maxY - me.minY + 6) }
+                else if me.maxY - f.maxY < near { b = max(b, me.maxY - f.minY + 6) }
+            }
+        }
         let cm: CGFloat = ctrl?.cmOpens.isEmpty == false ? 330 : 0
-        let panel: CGFloat = ctrl?.fly == "ai" ? CGFloat(t.aiWidth) + 12 : 0
-        return (d.l + (t.aiSide == "left" ? panel : 0), d.r + cm + (t.aiSide == "left" ? 0 : panel), max(18, d.t), d.b)
+        return (min(l, me.width * 0.4), min(r + cm, me.width * 0.5), min(t, me.height * 0.3), min(b, me.height * 0.3))
     }
 
     override func layoutSubviews() {

@@ -44,22 +44,6 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
-                if showsRail {
-                    // every bar (both toolbars, add-on bars, the page/timer status, the battery readout) and the AI
-                    // panel, docked by one layout: lanes along each edge, never on top of each other
-                    DockLayout {
-                        ForEach(railParts, id: \.self) { p in
-                            Rail(ed: railTarget, vertical: set.t.dockPos("rail\(p)").vertical, part: p).dockItem("rail\(p)")
-                        }
-                        ForEach(addonBars) { a in AddonBar(a: a, vertical: set.t.dockPos("addon:" + a.id).vertical).dockItem("addon:" + a.id) }
-                        statusBar.dockItem("status")
-                        if set.t.energy || set.t.fullScreen { EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen).dockItem("hud") }
-                        if ed.fly == "ai" { AIPanelHost(ed: ed).dockPanel(set.t.aiSide) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onAppear { ui.docSize = geo.size }
-                    .onChange(of: geo.size) { ui.docSize = geo.size }
-                }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -118,10 +102,10 @@ struct DocHost: View {
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
-        .onChange(of: set.t.dock) { ed.canvas?.layoutPages() }
+        .onChange(of: ui.barFrames) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.aiWidth) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.aiSide) { ed.canvas?.layoutPages() }
-        .onChange(of: ed.fly == "ai") { _, v in ui.rightPanel = v ? 380 : 0 }
+        .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
@@ -279,8 +263,10 @@ struct SelPlace: ViewModifier {
 
 struct Rail: View {
     @ObservedObject var ed: EditorController
-    let vertical: Bool
     var part = 0
+    var cols = 1, rows = 8                            // its size on the screen grid
+    var arrow: Edge = .leading                         // which way its panels open
+    var vertical: Bool { rows >= cols }
 
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
@@ -300,7 +286,7 @@ struct Rail: View {
         let cut = items.firstIndex(of: "|")
         let head = cut.map { Array(items[..<$0]) } ?? items
         let tail = cut.map { Array(items[($0 + 1)...]) } ?? []
-        piece(part == 0 ? head : tail, all: items)
+        cells(part == 0 ? head : tail, all: items)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .confirmationDialog("Add", isPresented: $adding) {
             if UIPasteboard.general.hasImages {
@@ -332,26 +318,45 @@ struct Rail: View {
         }
     }
 
-    func piece(_ list: [String], all items: [String]) -> some View {
-        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+    /// Its buttons (and the brush presets after the tools) laid into its grid cells; what doesn't fit goes behind "+N".
+    func cells(_ list: [String], all items: [String]) -> some View {
+        var views: [AnyView] = []
         let lastTool = list.lastIndex { RailItem.tools.contains($0) }
-        let content = stack {
-            ForEach(Array(list.enumerated()), id: \.offset) { n, k in
-                item(k, items)
-                // the brush presets follow the tools
-                if n == lastTool && inkTool {
-                    collapseToggle
-                    if t.railColl["pre"] != true { presets }
-                }
+        for (n, k) in list.enumerated() where k != "|" {
+            views.append(AnyView(item(k, items)))
+            if n == lastTool && inkTool { views += presetViews }
+        }
+        let cap = max(1, cols * rows)
+        let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
+        return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
+            .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
+            .glassRect(18)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityHint("Hold to move or resize")
+    }
+    var presetViews: [AnyView] {
+        var v: [AnyView] = []
+        switch t.tool {
+        case "pencil":
+            if !t.presets.pencil.contains(where: { pencilMatch($0) }) { v.append(AnyView(current { set.t.presets.pencil.append(t.pencil); trim() })) }
+            for (i, p) in t.presets.pencil.enumerated() {
+                v.append(AnyView(PencilPreset(p: p, on: pencilMatch(p)) { set.t.pencil = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.pencil.count { set.t.presets.pencil[i] = t.pencil } }, delete: { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }) }))
+            }
+        case "hl":
+            if !t.presets.hl.contains(where: { hlMatch($0) }) { v.append(AnyView(current { set.t.presets.hl.append(t.hl); trim() })) }
+            for (i, p) in t.presets.hl.enumerated() {
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }))
+            }
+        default:
+            if !t.presets.pen.contains(where: { penMatch($0) }) { v.append(AnyView(current { set.t.presets.pen.append(t.pen); trim() })) }
+            for (i, p) in t.presets.pen.enumerated() {
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: penMatch(p)) { set.t.pen = p }
+                    .contextMenu { presetMenu(update: { if i < set.t.presets.pen.count { set.t.presets.pen[i] = t.pen } }, delete: { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }) }))
             }
         }
-        .padding(vertical ? .vertical : .horizontal, 8)
-        // as tall as its buttons; scrolls only when the screen is too small for them
-        return content
-        .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
-        .glassRect(24)
-        .contentShape(RoundedRectangle(cornerRadius: 24))
-        .accessibilityHint("Hold and drag to move the toolbar")
+        return v
     }
 
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
@@ -410,7 +415,7 @@ struct Rail: View {
 
     /// Hold and drag to move the toolbar to another edge.
     /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
-    var arrowEdge: Edge { switch t.dockPos("rail\(part)").edge { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
+    var arrowEdge: Edge { arrow }
 
     func toolTap(_ k: String) {
         if k == "image" { adding = true; return }
@@ -1604,17 +1609,16 @@ struct QuickPlace: ViewModifier {
 }
 
 
-/// An add-on's buttons as a toolbar, docked like the others (hold it to move it).
+/// An add-on's buttons as a toolbar on the grid (its icon first, then its buttons, in the cells it has).
 struct AddonBar: View {
     let a: Addon
-    var vertical = false
+    var cols = 6, rows = 1
+    var arrow: Edge = .bottom
     @Environment(\.pal) var pal
     var body: some View {
-        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
-        stack {
-            AddonIcon(symbol: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: vertical ? 44 : 24, height: vertical ? 26 : 44)
-                .accessibilityLabel(a.name)
-            ForEach(a.buttons ?? [], id: \.function) { b in
+        var views: [AnyView] = [AnyView(AddonIcon(symbol: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).accessibilityLabel(a.name))]
+        for b in a.buttons ?? [] {
+            views.append(AnyView(
                 Button { Addons.shared.press(a, b.function) } label: {
                     AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
                 }
@@ -1625,13 +1629,14 @@ struct AddonBar: View {
                     if !Settings.shared.t.quickList.contains(key) { Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] } }
                     Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
                 }
-            }
+            ))
         }
-        .padding(vertical ? .vertical : .horizontal, 6)
-        .frame(width: vertical ? 56 : nil, height: vertical ? nil : 52)
-        .glassRect(24)
-        .contentShape(RoundedRectangle(cornerRadius: 24))
-        .fixedSize()
+        let cap = max(1, cols * rows)
+        let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
+        return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
+            .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
+            .glassRect(18)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 }
 

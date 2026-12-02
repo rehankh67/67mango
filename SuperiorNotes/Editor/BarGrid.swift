@@ -1,0 +1,278 @@
+import SwiftUI
+
+/// A bar's place on the screen grid, in cells. Counted from the right (r) or bottom (b) edge when it sits in that
+/// half of the screen, so it stays put when the screen changes size (rotation, split view).
+struct GridRect: Codable, Equatable, Hashable {
+    var x: Int, y: Int, w: Int, h: Int
+    var r = false, b = false
+}
+
+/// Lays buttons into cells, row by row.
+struct CellGrid: Layout {
+    var cols: Int
+    var cell: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = max(1, (subviews.count + max(1, cols) - 1) / max(1, cols))
+        return CGSize(width: CGFloat(cols) * cell - 4, height: CGFloat(rows) * cell - 4)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let n = max(1, cols)
+        for (i, v) in subviews.enumerated() {
+            let c = i % n, r = i / n
+            let center = CGPoint(x: b.minX - 2 + (CGFloat(c) + 0.5) * cell, y: b.minY - 2 + (CGFloat(r) + 0.5) * cell)
+            v.place(at: center, anchor: .center, proposal: ProposedViewSize(width: cell - 6, height: cell - 6))
+        }
+    }
+}
+
+/// "+N": the buttons that didn't fit in a bar's cells.
+struct MoreCell: View {
+    let rest: [AnyView]
+    var arrow: Edge = .leading
+    @State private var open = false
+    @Environment(\.pal) var pal
+    var body: some View {
+        Button { open = true } label: {
+            Text("+\(rest.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.accentColor).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(rest.count) more")
+        .popover(isPresented: $open, arrowEdge: arrow) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(BarGrid.cell - 4), spacing: 0), count: min(5, rest.count)), spacing: 0) {
+                ForEach(rest.indices, id: \.self) { rest[$0].frame(width: BarGrid.cell - 4, height: BarGrid.cell - 4) }
+            }
+            .padding(8)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Every bar on one screen grid: the two toolbars, add-on toolbars and the AI panel can go anywhere and take any
+/// size in whole cells; the page number and the battery are fixed. Hold a bar to start arranging: drag it (the
+/// dashed box shows where it lands — green fits, red is blocked and it goes back) or drag its corner to resize.
+/// Nothing ever moves on its own.
+struct BarGrid: View {
+    let docID: String
+    static let cell: CGFloat = 54
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @EnvironmentObject var lib: Library
+    @ObservedObject var adds = Addons.shared
+    @Environment(\.pal) var pal
+    @State private var dragID: String?
+    @State private var off: CGSize = .zero
+    @State private var resizing = false
+    @State private var target: GridRect?
+    @State private var ok = false
+    @State private var tick = 0
+
+    struct M { let cols: Int, rows: Int, ox: CGFloat, oy: CGFloat }
+    func metrics(_ s: CGSize) -> M {
+        let c = max(6, Int((s.width - 8) / Self.cell)), r = max(6, Int((s.height - 8) / Self.cell))
+        return M(cols: c, rows: r, ox: (s.width - CGFloat(c) * Self.cell) / 2, oy: (s.height - CGFloat(r) * Self.cell) / 2)
+    }
+    /// the notebook the bars work on (the side you last touched, in split view)
+    var editor: EditorController? {
+        let _ = ui.focusTick, _ = tick
+        let main = Tools.editor(docID)
+        if lib.split != nil || ui.peek, let e = ui.editor, e !== main, !e.gone, ui.editors.contains(e) { return e }
+        return main
+    }
+    var railParts: [Int] { (set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false) ? [0, 1] : [0] }
+    var ids: [String] {
+        var l = ["status"]
+        if set.t.energy || set.t.fullScreen { l.append("hud") }
+        l += railParts.map { "rail\($0)" }
+        l += adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }.map { "addon:" + $0.id }
+        l.append("ai")
+        return l
+    }
+    func fixed(_ id: String) -> Bool { id == "status" || id == "hud" }
+
+    // MARK: rects
+    func stored(_ id: String, _ m: M) -> GridRect {
+        if let r = set.t.bars[id] { return r }
+        switch id {
+        case "status": return GridRect(x: 0, y: 0, w: 4, h: 1, r: true)
+        case "hud": return GridRect(x: 0, y: 0, w: 3, h: 1, r: true, b: true)
+        case "rail0": return GridRect(x: 0, y: 1, w: 1, h: min(m.rows - 2, 11))
+        case "rail1": return GridRect(x: 1, y: 1, w: 1, h: 5)
+        case "ai": return GridRect(x: 0, y: 1, w: 6, h: max(4, m.rows - 3), r: true)
+        default:
+            let n = (adds.list.first { "addon:" + $0.id == id }?.buttons?.count ?? 5) + 1
+            let w = min(n, m.cols - 8)
+            return GridRect(x: (m.cols - w) / 2, y: 0, w: w, h: 1, b: true)
+        }
+    }
+    /// column, row, width, height on this screen, kept inside it
+    func abs(_ g: GridRect, _ m: M) -> GridRect {
+        let w = min(g.w, m.cols), h = min(g.h, m.rows)
+        var c = g.r ? m.cols - g.x - w : g.x, r = g.b ? m.rows - g.y - h : g.y
+        c = min(max(0, c), m.cols - w); r = min(max(0, r), m.rows - h)
+        return GridRect(x: c, y: r, w: w, h: h)
+    }
+    func frame(_ a: GridRect, _ m: M) -> CGRect {
+        CGRect(x: m.ox + CGFloat(a.x) * Self.cell + 2, y: m.oy + CGFloat(a.y) * Self.cell + 2, width: CGFloat(a.w) * Self.cell - 4, height: CGFloat(a.h) * Self.cell - 4)
+    }
+    func fits(_ id: String, _ a: GridRect, _ m: M) -> Bool {
+        guard a.x >= 0, a.y >= 0, a.w >= 1, a.h >= 1, a.x + a.w <= m.cols, a.y + a.h <= m.rows else { return false }
+        for o in ids where o != id {
+            let b = abs(stored(o, m), m)
+            if a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h { return false }
+        }
+        return true
+    }
+    func arrow(_ a: GridRect, _ m: M) -> Edge {
+        if a.h >= a.w { return a.x + a.w / 2 < m.cols / 2 ? .leading : .trailing }
+        return a.y + a.h / 2 < m.rows / 2 ? .top : .bottom
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let m = metrics(g.size)
+            ZStack(alignment: .topLeading) {
+                if ui.arranging { gridLines(m).allowsHitTesting(false) }
+                if let e = editor {
+                    ForEach(ids, id: \.self) { id in bar(id, e, m) }
+                }
+                if let t = target, dragID != nil {
+                    let f = frame(t, m)
+                    RoundedRectangle(cornerRadius: 18).fill((ok ? Color.green : Color.red).opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ok ? Color.green : Color.red, style: StrokeStyle(lineWidth: 2, dash: [7, 5])))
+                        .frame(width: f.width, height: f.height).offset(x: f.minX, y: f.minY).allowsHitTesting(false)
+                }
+                if ui.arranging {
+                    Button { withAnimation(.snappy) { ui.arranging = false } } label: {
+                        Label("Done arranging", systemImage: "checkmark").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .frame(maxWidth: .infinity).padding(.top, m.oy + Self.cell + 6)
+                }
+            }
+            .onAppear { publish(g, m) }
+            .onChange(of: frameKey(m, g.size)) { publish(g, m) }
+        }
+        .task(id: docID) { while editor == nil { try? await Task.sleep(nanoseconds: 120_000_000); tick += 1 } }
+    }
+
+    func gridLines(_ m: M) -> some View {
+        Path { p in
+            for c in 0...m.cols { let x = m.ox + CGFloat(c) * Self.cell; p.move(to: CGPoint(x: x, y: m.oy)); p.addLine(to: CGPoint(x: x, y: m.oy + CGFloat(m.rows) * Self.cell)) }
+            for r in 0...m.rows { let y = m.oy + CGFloat(r) * Self.cell; p.move(to: CGPoint(x: m.ox, y: y)); p.addLine(to: CGPoint(x: m.ox + CGFloat(m.cols) * Self.cell, y: y)) }
+        }
+        .stroke(Color.accentColor.opacity(0.22), lineWidth: 1)
+    }
+
+    @ViewBuilder func bar(_ id: String, _ e: EditorController, _ m: M) -> some View {
+        let a = abs(stored(id, m), m), f = frame(a, m), moving = dragID == id
+        let w = moving && resizing ? max(Self.cell - 4, f.width + off.width) : f.width
+        let h = moving && resizing ? max(Self.cell - 4, f.height + off.height) : f.height
+        let showAI = id != "ai" || e.fly == "ai" || ui.arranging
+        if showAI {
+            content(id, e, a, m)
+                .frame(width: w, height: h, alignment: id == "status" || id == "hud" ? .trailing : .center)
+                .allowsHitTesting(!ui.arranging)
+                .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
+                .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
+                .scaleEffect(moving ? 1.02 : 1)
+                .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 14)
+                .zIndex(moving ? 10 : 0)
+                .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || ui.arranging ? .none : .all)
+        }
+    }
+
+    @ViewBuilder func content(_ id: String, _ e: EditorController, _ a: GridRect, _ m: M) -> some View {
+        switch id {
+        case "status": StatusPill(ed: e)
+        case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen)
+        case "ai":
+            if e.fly == "ai" { TutorPanel(ed: e) }
+            else { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).overlay(Text("AI panel").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)) }
+        case "rail0", "rail1": Rail(ed: e, part: id == "rail0" ? 0 : 1, cols: a.w, rows: a.h, arrow: arrow(a, m))
+        default:
+            if let ad = adds.list.first(where: { "addon:" + $0.id == id }) { AddonBar(a: ad, cols: a.w, rows: a.h, arrow: arrow(a, m)) }
+        }
+    }
+
+    /// While arranging: drag the bar to move it, drag the corner to resize it.
+    func arrangeOverlay(_ id: String, _ m: M) -> some View {
+        Color.white.opacity(0.001)
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
+            .gesture(DragGesture(minimumDistance: 1).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "arrow.down.right").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 24, height: 24).background(Color.accentColor, in: Circle()).padding(-6)
+                    .frame(width: 44, height: 44, alignment: .bottomTrailing).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 1).onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
+                    .accessibilityLabel("Resize")
+            }
+    }
+    /// Hold a bar (outside arranging): arranging starts and that bar follows your finger.
+    func holdToArrange(_ id: String, _ m: M) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.45)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { v in
+                guard case .second(true, let d) = v else { return }
+                if !ui.arranging { withAnimation(.snappy(duration: 0.2)) { ui.arranging = true } }
+                if let d { move(id, d.translation, m, resize: false) }
+            }
+            .onEnded { _ in end(id, m) }
+    }
+    func move(_ id: String, _ t: CGSize, _ m: M, resize: Bool) {
+        if dragID != id { dragID = id; resizing = resize }
+        off = t
+        let a = abs(stored(id, m), m)
+        var n = a
+        if resize {
+            n.w = max(1, Int(((CGFloat(a.w) * Self.cell + t.width) / Self.cell).rounded()))
+            n.h = max(1, Int(((CGFloat(a.h) * Self.cell + t.height) / Self.cell).rounded()))
+        } else {
+            n.x = a.x + Int((t.width / Self.cell).rounded()); n.y = a.y + Int((t.height / Self.cell).rounded())
+        }
+        if n != target { target = n; ok = fits(id, n, m) }
+    }
+    func end(_ id: String, _ m: M) {
+        if let n = target, dragID == id, ok, n != abs(stored(id, m), m) {
+            // remember it from the nearer side, so it stays put on other screen sizes
+            let r = n.x + n.w / 2 >= m.cols / 2, b = n.y + n.h / 2 >= m.rows / 2
+            set.t.bars[id] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b)
+        }
+        withAnimation(.snappy(duration: 0.22)) { dragID = nil; off = .zero; target = nil; resizing = false }
+    }
+
+    // MARK: the page keeps clear of the bars
+    func frameKey(_ m: M, _ s: CGSize) -> String {
+        let open = editor?.fly == "ai"
+        return ids.filter { !fixed($0) && ($0 != "ai" || open) }.map { "\($0):\(abs(stored($0, m), m))" }.joined() + "\(s)"
+    }
+    func publish(_ g: GeometryProxy, _ m: M) {
+        let o = g.frame(in: .global).origin, open = editor?.fly == "ai"
+        let fs = ids.filter { !fixed($0) && ($0 != "ai" || open) }.map { frame(abs(stored($0, m), m), m).offsetBy(dx: o.x, dy: o.y) }
+        if fs != ui.barFrames { ui.barFrames = fs }
+    }
+}
+
+/// Page number (tap: fit the page), the study timer, and the add-on drawing pill — fixed at the top right.
+struct StatusPill: View {
+    @ObservedObject var ed: EditorController
+    @ObservedObject var adds = Addons.shared
+    @Environment(\.pal) var pal
+    var body: some View {
+        HStack(spacing: 8) {
+            if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
+                Button { Addons.shared.press(a) } label: {
+                    HStack(spacing: 6) { AddonIcon(symbol: a.symbol).foregroundStyle(.green); Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor) }
+                        .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            TimerSlot(s: ed.study)
+            Button { ed.canvas?.resetZoom() } label: {
+                Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(Swift.abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")")
+                    .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
+                    .padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .fixedSize()
+    }
+}

@@ -57,6 +57,8 @@ final class UIState: ObservableObject {
     var railDrop: CGPoint?
     var railDragPart = 0
     @Published var railMoving = false
+    @Published var arranging = false                      // moving and resizing bars on the grid
+    @Published var barFrames: [CGRect] = []               // where the bars are (screen coordinates): the page keeps clear
     @Published var railLen: [CGFloat] = [0, 0]            // each toolbar's length along its edge (to keep them apart)
     @Published var rightPanel: CGFloat = 0                // width of a panel open on the right (AI, comments): corner readouts stay clear                     // a toolbar is being dragged: corner readouts step aside
     var docSize: CGSize = .zero
@@ -210,6 +212,8 @@ struct RootView: View {
                             SplitPane(left: id, right: s)
                         }
                     }
+                    // the bars sit on one grid over the whole screen, so split view doesn't move them
+                    BarGrid(docID: id)
                     PeekLayer()
                 }
                 // swipe in from the right edge for quick view
