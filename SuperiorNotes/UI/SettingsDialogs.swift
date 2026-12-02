@@ -72,7 +72,7 @@ struct SettingsDialog: View {
     @Environment(\.pal) var pal
     @State private var key = ""
     @State private var sec: String? = "general"
-    static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "Claude"), ("clip", "Clipboard"), ("index", "Index")]
+    static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "AI panel"), ("clip", "Clipboard"), ("index", "Index")]
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
@@ -170,21 +170,13 @@ struct SettingsDialog: View {
             HandwritingSettings()
             CloudSettings()
             Section {
-                Picker("Tutor uses", selection: $set.t.cloudTutor) { Text("Anthropic key").tag(false); Text("AI service").tag(true) }
-                if !set.t.cloudTutor {
-                    SecureField("Anthropic API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Picker("Model", selection: $set.t.claudeModel) { Text("Haiku").tag("claude-haiku-5-5"); Text("Sonnet").tag("claude-sonnet-5-5"); Text("Opus").tag("claude-opus-5-5") }
-                }
-                Toggle("Name new notebooks", isOn: $set.t.autoName)
-            } header: { Text("Tutor") } footer: { Text("The tutor checks your work in the ✦ panel. The Assistant there always uses the AI service.") }
-            Section {
                 Toggle(isOn: $set.t.aiFloat) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Float until I keep it"); Text("Claude's writing hovers above the page with Keep and ✕").font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 2) { Text("Float until I keep it"); Text("AI writing hovers above the page with Keep and ✕").font(.caption).foregroundStyle(.secondary) }
                 }
                 Toggle(isOn: $set.t.aiNatural) {
                     VStack(alignment: .leading, spacing: 2) { Text("Natural handwriting"); Text("Uneven letters and hand-drawn shapes instead of a font and a ruler").font(.caption).foregroundStyle(.secondary) }
                 }
-            } header: { Text("When Claude writes on your pages") }
+            } header: { Text("When AI writes on your pages") }
             ConnectorSettings()
         }
     }
@@ -394,6 +386,7 @@ struct HandwritingSettings: View {
             }
             if set.t.cloudNotes ? true : (ai.ok && set.t.ai) {
                 Toggle("Fix reading mistakes", isOn: $set.t.aiFix)
+                Toggle("Name new notebooks as I write", isOn: $set.t.autoName)
                 Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
                 Toggle("Suggest better names", isOn: $set.t.aiSuggest)
                 Toggle("Contents", isOn: $set.t.aiOutline)
@@ -420,16 +413,16 @@ struct ConnectorSettings: View {
     @ObservedObject var remote = Remote.shared
     var body: some View {
         Section {
-            Toggle("Connect to Claude", isOn: $set.t.remoteOn)
+            Toggle("Connect an AI app", isOn: $set.t.remoteOn)
             TextField("Server (https://…workers.dev)", text: $set.t.remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack { Text("Status"); Spacer(); Text(remote.state).foregroundStyle(remote.state == "Connected" ? Color.green : .secondary) }
             if let c = remote.lastCall { HStack { Text("Last request"); Spacer(); Text(c).foregroundStyle(.secondary) } }
             if !remote.connectorURL.isEmpty {
-                Button("Copy connector URL", systemImage: "doc.on.doc") { UIPasteboard.general.string = remote.connectorURL; ui.say("Copied — add it in Claude as a custom connector") }
-                Button("New secret key", systemImage: "key", role: .destructive) { set.t.remoteKey = ""; _ = remote.key; remote.restart(); ui.say("New key — update the connector in Claude") }
+                Button("Copy connector URL", systemImage: "doc.on.doc") { UIPasteboard.general.string = remote.connectorURL; ui.say("Copied — add it to your AI app as a custom connector") }
+                Button("New secret key", systemImage: "key", role: .destructive) { set.t.remoteKey = ""; _ = remote.key; remote.restart(); ui.say("New key — update the connector in your AI app") }
             }
-        } header: { Text("Claude connector") } footer: {
-            Text("Lets Claude read, search, organize and write on your notebooks with the same tools you use (pen, highlighter, text, shapes, eraser). In Claude: Settings → Connectors → Add custom connector, and paste the connector URL. The app must be open on the iPad while Claude works. The URL contains a secret key; don't share it.")
+        } header: { Text("AI connector (MCP)") } footer: {
+            Text("Lets any AI app that supports MCP connectors (Claude, ChatGPT, Cursor, …) read, search, organize and write on your notebooks with the same tools you use. Add a custom connector in that app and paste the URL. The app must be open on the iPad while the AI works. The URL contains a secret key; don't share it.")
         }
         .onChange(of: set.t.remoteOn) { _, _ in remote.restart() }
         .onChange(of: set.t.remoteURL) { _, _ in if set.t.remoteOn { remote.restart() } }
@@ -458,7 +451,7 @@ struct AddonSettings: View {
                 .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
             }
         } header: { Text("Add-ons") } footer: {
-            Text("Add-ons are small JavaScript programs that use the same tools Claude does. Ask Claude (with the connector on) to make one — for example “make an add-on button that boxes every heading on the page”. Buttons appear in the More menu in a notebook.")
+            Text("Add-ons are small JavaScript programs that use the same tools the AI does. Ask your AI (with the connector on) to make one — for example “make an add-on button that boxes every heading on the page”. Buttons appear in the More menu in a notebook.")
         }
         .sheet(item: $open) { a in
             NavigationStack {
@@ -512,21 +505,30 @@ struct CloudSettings: View {
                 .searchable(text: $q).navigationTitle("Model")
                 .task { loading = true; models = await AI.models(); loading = false }
             } label: { HStack { Text("Model"); Spacer(); Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1) } }
-            if p.id == "openrouter" {
-                HStack { Text("Credit left"); Spacer(); Text(bal.map { String(format: "$%.2f", $0.left) } ?? "—").foregroundStyle(.secondary) }
-                HStack { Text("Used in total"); Spacer(); Text(bal.map { String(format: "$%.2f", $0.used) } ?? "—").foregroundStyle(.secondary) }
+            if p.id == "openrouter", let b = bal {
+                // money on the account: one bar, used vs left
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Text("Credit"); Spacer(); Text(money(b.left) + " left of " + money(b.left + b.used)).foregroundStyle(.secondary).monospacedDigit() }
+                    Meter(used: b.used, total: b.left + b.used)
+                    HStack { Text("Used " + money(b.used)).font(.caption).foregroundStyle(.secondary); Spacer(); Text(b.left + b.used > 0 ? "\(Int((b.left / (b.left + b.used) * 100).rounded()))% left" : "").font(.caption).foregroundStyle(.secondary) }
+                }
+                .padding(.vertical, 2)
             }
             if AI.spent > 0 { HStack { Text("This session"); Spacer(); Text(String(format: "$%.4f", AI.spent)).foregroundStyle(.secondary) } }
         } header: { Text("AI service") } footer: {
-            Text(p.keysURL.isEmpty ? "Any server that speaks the OpenAI chat format." : "Get a key at \(p.keysURL). For reading pages pick a model that “sees pages”; for the Assistant one with “tools”.")
+            Text((p.keysURL.isEmpty ? "Any server that speaks the OpenAI chat format." : "Get a key at \(p.keysURL).") + " The tutor and the Assistant in the ✦ panel both use this. Pick a model that “sees pages” and has “tools”.")
         }
         Section {
             if let u = usage {
                 if let d = u.day { row("Today", d) }
                 if let w = u.week { row("This week", w) }
                 if let m = u.month { row("This month", m) }
-                if let l = u.limit { row("Key limit", l) }
-                if let l = u.left { row("Left on this key", l) }
+                if let l = u.limit, l > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { Text("This key's limit"); Spacer(); Text(money(u.left ?? 0) + " left of " + money(l)).foregroundStyle(.secondary).monospacedDigit() }
+                        Meter(used: l - (u.left ?? 0), total: l)
+                    }
+                }
             }
             ForEach(ledger.sorted { $0.value.cost > $1.value.cost }, id: \.key) { k, r in
                 HStack {
@@ -548,4 +550,20 @@ struct CloudSettings: View {
     func refresh() { Task { bal = await AI.balance(); usage = await AI.keyUsage() } }
     func money(_ v: Double) -> String { v < 0.01 && v > 0 ? String(format: "$%.4f", v) : String(format: "$%.2f", v) }
     func row(_ t: String, _ v: Double) -> some View { HStack { Text(t); Spacer(); Text(money(v)).monospacedDigit().foregroundStyle(.secondary) } }
+}
+
+/// A slim used-vs-total bar (credit, key limits).
+struct Meter: View {
+    let used: Double, total: Double
+    var body: some View {
+        let f = total > 0 ? min(1, max(0, used / total)) : 0
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.18))
+                Capsule().fill(f > 0.85 ? Color.red : f > 0.6 ? Color.orange : Color.accentColor).frame(width: max(6, g.size.width * f))
+            }
+        }
+        .frame(height: 8)
+        .accessibilityLabel("\(Int(f * 100)) percent used")
+    }
 }

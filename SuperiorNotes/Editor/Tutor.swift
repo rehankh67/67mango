@@ -122,7 +122,7 @@ extension EditorController {
         }
         let at = min(curPage + 1, nb.pages.count)
         nb.pages.insert(p, at: at)
-        pushStructural(before, "Claude's sheet")
+        pushStructural(before, "AI sheet")
         canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil) }
     }
@@ -151,7 +151,7 @@ struct TutorPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(Color(hex: "#c49bff"))
-                Text("Claude").font(.system(size: 16, weight: .bold))
+                Text("Tutor").font(.system(size: 16, weight: .bold))
                 Text(ed.scopeLabel).font(.system(size: 12, weight: .semibold)).foregroundStyle(pal.mut)
                 Spacer()
                 Menu {

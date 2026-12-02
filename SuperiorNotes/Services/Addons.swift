@@ -159,7 +159,7 @@ struct Addon: Codable, Identifiable, Hashable {
             ed.push(i, before, (d["label"] as? String) ?? a.name)
             ed.changed()
             ed.canvas?.refresh(i)
-            if let m = d["say"] as? String { UIState.shared.say(m) }
+            if let m = (d["say"] as? String) ?? (d["label"] as? String).flatMap({ $0 == "Wire" ? nil : $0 }) { UIState.shared.say(m) }
             return true
         }
         return false

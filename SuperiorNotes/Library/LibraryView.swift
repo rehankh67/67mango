@@ -484,7 +484,7 @@ struct ItemMenu: View {
             Button("Print or export…", systemImage: Icon.sf("share")) { ui.modal = .export(item.id, page: nil) }
         }
         if item.type == .notebook {
-            Button("Name with Claude", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }
+            Button("Name with AI", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }
         }
         Button("Show in Files", systemImage: "folder") { lib.showInFiles(item.id) }
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }

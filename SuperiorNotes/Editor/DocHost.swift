@@ -45,6 +45,10 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if showsRail { rail(geo.size) }
+                // the study timer sits out of the way, bottom right (clear of a right-hand rail)
+                TimerSlot(s: ed.study)
+                    .padding(.trailing, set.t.railPos == "right" ? 82 : 16).padding(.bottom, set.t.railPos == "bottom" ? 84 : 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
 
                 if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 HStack(spacing: 8) {
@@ -60,7 +64,6 @@ struct DocHost: View {
                         }
                         .buttonStyle(.plain).transition(.opacity)
                     }
-                    TimerSlot(s: ed.study)
                     pill
                 }
                 .frame(maxWidth: .infinity, alignment: .topTrailing).padding(.top, 16)
@@ -282,25 +285,16 @@ struct Rail: View {
     var inkTool: Bool { ["pen", "hl", "pencil"].contains(t.tool) }
 
     var body: some View {
-        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
-        ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
-            stack {
-                let items = t.railList
-                let lastTool = items.lastIndex { RailItem.tools.contains($0) }
-                ForEach(Array(items.enumerated()), id: \.offset) { n, k in
-                    item(k, items)
-                    // the brush presets follow the tools
-                    if n == lastTool && inkTool {
-                        collapseToggle
-                        if t.railColl["pre"] != true { presets }
-                    }
-                }
-                grip
-            }
-            .padding(vertical ? .vertical : .horizontal, 8)
+        // writing tools in one piece of glass, everything else in a second one: a real gap between them
+        let items = t.railList
+        let cut = items.firstIndex(of: "|")
+        let head = cut.map { Array(items[..<$0]) } ?? items
+        let tail = cut.map { Array(items[($0 + 1)...]) } ?? []
+        let outer = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        outer {
+            part(head, all: items, grip: tail.isEmpty)
+            if !tail.isEmpty { part(tail, all: items, grip: true).layoutPriority(-1) }
         }
-        .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
-        .glassRect(24)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .confirmationDialog("Add", isPresented: $adding) {
             if UIPasteboard.general.hasImages {
@@ -332,6 +326,30 @@ struct Rail: View {
         }
     }
 
+    func part(_ list: [String], all items: [String], grip withGrip: Bool) -> some View {
+        let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        let lastTool = list.lastIndex { RailItem.tools.contains($0) }
+        let content = stack {
+            ForEach(Array(list.enumerated()), id: \.offset) { n, k in
+                item(k, items)
+                // the brush presets follow the tools
+                if n == lastTool && inkTool {
+                    collapseToggle
+                    if t.railColl["pre"] != true { presets }
+                }
+            }
+            if withGrip { grip }
+        }
+        .padding(vertical ? .vertical : .horizontal, 8)
+        // as tall as its buttons; scrolls only when the screen is too small for them
+        return ViewThatFits(in: vertical ? .vertical : .horizontal) {
+            content
+            ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) { content }
+        }
+        .frame(width: vertical ? 60 : nil, height: vertical ? nil : 58)
+        .glassRect(24)
+    }
+
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
         switch k {
         case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
@@ -351,7 +369,7 @@ struct Rail: View {
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Redo")
         case "ai":
-            RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("Claude")
+            RailButton(on: ed.fly == "ai") { Ic(name: "spark", size: 21).foregroundStyle(Color(hex: "#c49bff")) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("AI")
         case "history":
             RailButton(on: ed.fly == "hist") { Ic(name: "history", size: 21) } action: { ed.fly = ed.fly == "hist" ? nil : "hist" }
                 .accessibilityLabel("History")
@@ -966,7 +984,7 @@ struct SelBar: View {
                 Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
                 Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
                 Button("Add to index", systemImage: "list.bullet.indent") { ed.addSelToIndex() }
-                Button("Ask Claude", systemImage: "sparkle") { ed.askAboutSelection() }
+                Button("Ask AI", systemImage: "sparkle") { ed.askAboutSelection() }
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }

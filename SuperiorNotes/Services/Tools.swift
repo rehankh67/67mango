@@ -213,7 +213,7 @@ struct ToolDef {
             let w = num(a, "width") ?? max(80, Double(Ink.PW) - 40 - x)
             let lines = Double(text.split(separator: "\n", omittingEmptySubsequences: false).count)
             let o = PageObject(kind: "text", x: x, y: y, w: w, h: max(size * 1.3, lines * size * 1.35), text: text, size: size, color: color(a, "#1d1d1f"))
-            edit(it, page: i, "Claude wrote") { $0.images.append(o) }
+            edit(it, page: i, "AI wrote") { $0.images.append(o) }
             return ToolResult(text: "Wrote on page \(i + 1) at \(Int(x)),\(Int(y)).")
         },
         ToolDef(name: "handwrite", about: "Write text in ink at x,y (top-left), in natural-looking handwriting (uneven, slanted, pressure). Prefer this over write_text in handwritten notes. What you write floats above the page until the user keeps it.",
@@ -235,7 +235,7 @@ struct ToolDef {
                 st.pts = pts
                 return st
             }
-            edit(it, page: i, "Claude wrote") { $0.strokes += made }
+            edit(it, page: i, "AI wrote") { $0.strokes += made }
             let bottom = made.map { Geo.ptsBox($0.pts)[3] }.max() ?? y
             return ToolResult(text: "Wrote in ink on page \(i + 1) (\(Int(x)),\(Int(y)) to y \(Int(bottom))).")
         },
@@ -261,7 +261,7 @@ struct ToolDef {
                 made.append(st)
             }
             guard !made.isEmpty else { return .fail("No points to draw.") }
-            edit(it, page: i, "Claude drew") { $0.strokes += made }
+            edit(it, page: i, "AI drew") { $0.strokes += made }
             return ToolResult(text: "Drew \(made.count) stroke\(made.count == 1 ? "" : "s") on page \(i + 1).")
         },
         ToolDef(name: "draw_shape", about: "Draw a shape by hand: line, arrow, rect, ellipse (x1,y1 to x2,y2 is the line or the bounding box). Looks hand-drawn (slight wobble, overshoot, loops that don't quite close) unless neat is true. Good for circling work, underlining, boxing an answer, arrows to a margin note.",
@@ -292,7 +292,7 @@ struct ToolDef {
                 st.pts = pts
                 return st
             }
-            edit(it, page: i, "Claude drew a shape") { $0.strokes += made }
+            edit(it, page: i, "AI drew a shape") { $0.strokes += made }
             return ToolResult(text: "Drew a \(str(a, "shape") ?? "line") on page \(i + 1).")
         },
         ToolDef(name: "highlight", about: "Highlight an area of a page (e.g. a line of handwriting from read_page).",
@@ -304,7 +304,7 @@ struct ToolDef {
             var st = Stroke(); st.tool = "hl"; st.color = color(a, "#ffd60a"); st.w = max(8, abs(y2 - y1)); st.cap = "flat"
             let cy = (y1 + y2) / 2
             st.pts = Geo.resample([min(x1, x2), cy, 0.5, max(x1, x2), cy, 0.5], 2)
-            edit(it, page: i, "Claude highlighted") { $0.strokes.insert(st, at: 0) }
+            edit(it, page: i, "AI highlighted") { $0.strokes.insert(st, at: 0) }
             return ToolResult(text: "Highlighted on page \(i + 1).")
         },
         ToolDef(name: "erase", about: "Erase ink and text boxes that lie inside a box on a page.",
@@ -316,7 +316,7 @@ struct ToolDef {
             let r = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
             func inside(_ b: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
             var n = 0
-            edit(it, page: i, "Claude erased") { p in
+            edit(it, page: i, "AI erased") { p in
                 let before = p.strokes.count + p.images.count
                 p.strokes.removeAll { inside(Geo.ptsBox($0.pts)) }
                 p.images.removeAll { inside([$0.x, $0.y, $0.x + $0.w, $0.y + $0.h]) }
@@ -360,6 +360,32 @@ struct ToolDef {
             if let ed = editor(it.id) { ed.nb.comments.append(c); ed.changed(); ed.canvas?.refreshMarks() }
             else { var nb = NotebookFile.load(it.url); nb.comments.append(c); NotebookFile.save(nb, at: it.url) }
             return ToolResult(text: "Comment added.")
+        },
+        ToolDef(name: "get_strokes", about: "The raw pen strokes on a page (or inside an area, or the newest ones): each with tool, colour, width and its points [x, y, pressure]. For studying how the user draws (e.g. to tune an add-on).",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"],
+                         "area": ["type": "array", "items": ["type": "number"], "description": "[x0, y0, x1, y1] (optional)"],
+                         "last": ["type": "integer", "description": "Only the newest N strokes (optional)"]], required: []) { a in
+            guard let it = doc(a) else { return .fail("Notebook not found.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb) else { return .fail("That page doesn't exist.") }
+            var ss = nb.pages[i].strokes
+            if let r = a["area"] as? [NSNumber], r.count == 4 {
+                let q = r.map(\.doubleValue)
+                ss = ss.filter { let b = Geo.ptsBox($0.pts); return b[0] >= q[0] - 2 && b[1] >= q[1] - 2 && b[2] <= q[2] + 2 && b[3] <= q[3] + 2 }
+            }
+            if let n = int(a, "last"), n > 0 { ss = Array(ss.suffix(n)) }
+            guard !ss.isEmpty else { return ToolResult(text: "No strokes there.") }
+            func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+            let out: [[String: Any]] = ss.prefix(60).map { s in
+                var d: [String: Any] = ["id": s.id, "tool": s.tool, "color": s.color, "width": r1(s.w),
+                                        "points": stride(from: 0, to: s.pts.count - 2, by: 3).map { [r1(s.pts[$0]), r1(s.pts[$0 + 1]), (s.pts[$0 + 2] * 100).rounded() / 100] }]
+                if s.shape == true { d["clean"] = true }
+                if let k = s.kind { d["kind"] = k }
+                if s.ai != nil { d["floating"] = true }
+                return d
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data()
+            return ToolResult(text: (ss.count > 60 ? "First 60 of \(ss.count) strokes.\n" : "") + (String(data: data, encoding: .utf8) ?? "[]"))
         },
         ToolDef(name: "get_selection", about: "What's selected on the iPad right now: its page, box and the handwriting inside it.", params: [:], required: []) { _ in
             guard case .doc(let id) = lib.view, let ed = editor(id), let sel = ed.sel else { return ToolResult(text: "Nothing is selected.") }

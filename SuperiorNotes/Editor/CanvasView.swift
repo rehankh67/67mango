@@ -192,7 +192,7 @@ final class FloatChip: UIView {
     required init?(coder: NSCoder) { fatalError() }
     func set(_ id: String) {
         batch = id
-        label.text = "✦ " + (id.split(separator: ":").first.map(String.init) ?? "Claude")
+        label.text = "✦ " + (id.split(separator: ":").first.map(String.init) ?? "AI")
         setNeedsLayout()
     }
     override var intrinsicContentSize: CGSize {
@@ -1196,25 +1196,31 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             c.clearSel()
             fingerLasso = (i, [Double(p.x), Double(p.y)])
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            // the menu (paste, text, …) appears while you're still holding; drag instead and it becomes a lasso
+            pageMenu(page: i, at: p, view: g.location(in: self))
+            menuUp = true
         case .changed:
             guard var fl = fingerLasso, fl.0 < pages.count else { return }
             let p = pagePoint(fl.0, pt); fl.1 += [Double(p.x), Double(p.y)]; fingerLasso = fl
+            if menuUp, hypot(Double(p.x) - fl.1[0], Double(p.y) - fl.1[1]) > 14 { editMenu.dismissMenu(); menuUp = false }
+            if menuUp { return }
             pages[fl.0].live.lasso = fl.1; pages[fl.0].live.setNeedsDisplay()
         default:
             isScrollEnabled = true
             if let fl = fingerLasso, fl.0 < pages.count {
                 pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay()
                 let b = Geo.ptsBox(stride(from: 0, to: fl.1.count - 1, by: 2).flatMap { [fl.1[$0], fl.1[$0 + 1], 0] })
-                if g.state == .ended && max(b[2] - b[0], b[3] - b[1]) < 14 {
-                    // just held still on empty paper: the menu (paste, text, …) instead of a lasso
-                    pageMenu(page: fl.0, at: CGPoint(x: fl.1[0], y: fl.1[1]), view: g.location(in: self))
+                if menuUp || max(b[2] - b[0], b[3] - b[1]) < 14 {
+                    // held still: the menu is already showing; leave it up
                 } else if g.state == .ended { c.finishLasso(fl.1, page: fl.0) }
             }
             fingerLasso = nil
+            menuUp = false
         }
     }
     // MARK: hold on empty paper → a menu
     private var menuSpot: (Int, CGPoint)?
+    private var menuUp = false
     private lazy var editMenu: UIEditMenuInteraction = { let m = UIEditMenuInteraction(delegate: self); addInteraction(m); return m }()
     func pageMenu(page i: Int, at p: CGPoint, view: CGPoint) {
         menuSpot = (i, p)
@@ -1233,7 +1239,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             items.append(UIAction(title: EditorController.clips.first == nil ? "Paste text" : "Paste text from other apps", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
         }
         if i < c.nb.pages.count, c.nb.pages[i].strokes.contains(where: { $0.ai != nil }) || c.nb.pages[i].images.contains(where: { $0.ai != nil }) {
-            items.append(UIMenu(title: "Claude's marks", image: UIImage(systemName: "sparkle"), children: [
+            items.append(UIMenu(title: "AI marks", image: UIImage(systemName: "sparkle"), children: [
                 UIAction(title: "Keep on this page", image: UIImage(systemName: "checkmark")) { _ in c.keepFloat(page: i) },
                 UIAction(title: "Remove from this page", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in c.removeFloat(page: i) },
             ]))

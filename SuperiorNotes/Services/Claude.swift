@@ -7,9 +7,9 @@ enum Claude {
         case noKey, http(Int, String), bad
         var errorDescription: String? {
             switch self {
-            case .noKey: return "Add your Claude API key in Global settings first."
-            case .http(let c, let m): return "Claude returned an error (\(c)): \(m)"
-            case .bad: return "Claude's answer couldn't be read. Try again."
+            case .noKey: return "Set up an AI service in Settings → AI & Handwriting first."
+            case .http(let c, let m): return "The AI returned an error (\(c)): \(m)"
+            case .bad: return "The answer couldn't be read. Try again."
             }
         }
     }
@@ -64,9 +64,9 @@ Leave out "sheet" or "draw" when not needed.
     ]
 
     static func post(_ body: [String: Any]) async throws -> String {
-        if await Settings.shared.t.cloudTutor { return try await cloud(body) }
+        // everything goes through the AI service chosen in Settings; an old Anthropic key still works if that isn't set up
         let key = await Settings.shared.apiKey
-        guard !key.isEmpty else { throw Failure.noKey }
+        if await AI.ready || key.isEmpty { return try await cloud(body) }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"; req.timeoutInterval = 240
         req.setValue(key, forHTTPHeaderField: "x-api-key")

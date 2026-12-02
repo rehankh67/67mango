@@ -142,7 +142,7 @@ enum Search {
             }
             for e in nb.index where e.label.lowercased().contains(n) { add(e.page, e.y, e.kind == "bookmark" ? "Bookmark" : "Index", e.label) }
             for c in nb.comments where c.text.lowercased().contains(n) { add(c.page, c.y, "Comment", c.text) }
-            for m in nb.chat where m.role == "assistant" && m.text.lowercased().contains(n) { add(nil, nil, "Claude", m.text) }
+            for m in nb.chat where m.role == "assistant" && m.text.lowercased().contains(n) { add(nil, nil, "AI", m.text) }
             if out.count >= 300 { break }
         }
         // one result per page: several matching lines, its title and its drawing note all point at the same place

@@ -63,6 +63,9 @@ struct Stroke: Codable, Equatable {
         raw = try? c.decode([Double].self, forKey: .raw)
         orig = try? c.decode(String.self, forKey: .orig)
         cm = try? c.decode(String.self, forKey: .cm)
+        ai = try? c.decode(String.self, forKey: .ai)
+        op = try? c.decode(Double.self, forKey: .op)
+        ps = try? c.decode(Double.self, forKey: .ps)
     }
 }
 

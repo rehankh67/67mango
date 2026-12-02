@@ -44,10 +44,10 @@ struct AddonStore: View {
                 } header: { Text("Discover") }
                 Section {
                     TextField("Describe it… e.g. “chemistry bonds and benzene rings”", text: $idea, axis: .vertical).lineLimit(2...5)
-                    Button { askClaude() } label: { Label("Ask Claude to make it", systemImage: "sparkle") }.disabled(idea.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { askClaude() } label: { Label("Make it with AI", systemImage: "sparkle") }.disabled(idea.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button { importing = true } label: { Label("Import from Files", systemImage: "square.and.arrow.down") }
                 } header: { Text("Make your own") } footer: {
-                    Text("Claude writes and installs it through the Superior Notes connector. Add-ons are small files — share one from its page and import it on another iPad.")
+                    Text("Copies a request to paste into any AI app that has your Superior Notes connector; it writes and installs the add-on for you. Add-ons are small files — share one from its page and import it on another iPad.")
                 }
             }
             .navigationTitle("Add-ons").navigationBarTitleDisplayMode(.inline)
@@ -69,9 +69,8 @@ struct AddonStore: View {
     }
     func askClaude() {
         let prompt = "Using my Superior Notes connector, make and install an add-on: \(idea). Read list_addons and get_addon for the built-in Circuits add-on to see how they work. Use handwrite for any labels."
-        var c = URLComponents(string: "https://claude.ai/new")!
-        c.queryItems = [URLQueryItem(name: "q", value: prompt)]
-        if let u = c.url { UIApplication.shared.open(u) }
+        UIPasteboard.general.string = prompt
+        UIState.shared.say("Request copied — paste it into your AI app (with the Superior Notes connector on)")
     }
 }
 
@@ -89,7 +88,7 @@ struct AddonRow: View {
                 }
                 Text(a.about.isEmpty ? "No description" : a.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 let n = (a.buttons ?? []).count + (a.button ? 1 : 0)
-                Text([n > 0 ? "\(n) button\(n == 1 ? "" : "s")" : nil, a.watchesStrokes ? "reads your strokes" : nil, (a.tools ?? []).isEmpty ? nil : "tools for Claude"].compactMap { $0 }.joined(separator: " · "))
+                Text([n > 0 ? "\(n) button\(n == 1 ? "" : "s")" : nil, a.watchesStrokes ? "reads your strokes" : nil, (a.tools ?? []).isEmpty ? nil : "tools for AI"].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
@@ -125,7 +124,7 @@ struct AddonDetail: View {
                         }
                     }
                     if let ts = a.tools, !ts.isEmpty {
-                        Section("Tools for Claude") { ForEach(ts, id: \.self) { t in VStack(alignment: .leading) { Text(t.name).font(.body.monospaced()); Text(t.about).font(.caption).foregroundStyle(.secondary) } } }
+                        Section("Tools for AI") { ForEach(ts, id: \.self) { t in VStack(alignment: .leading) { Text(t.name).font(.body.monospaced()); Text(t.about).font(.caption).foregroundStyle(.secondary) } } }
                     }
                     Section {
                         Button { share(a) } label: { Label("Share", systemImage: "square.and.arrow.up") }
