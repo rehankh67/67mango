@@ -382,6 +382,7 @@ final class EditorController: ObservableObject {
         return nb.pages[s.page].images.first { s.objects.contains($0.id) && $0.blob != nil }
     }
     var hasRail = true
+    weak var mirror: CanvasView?           // a second view of this notebook (split view, same notebook on both sides)
     @Published var moving = false       // scrolling, zooming or dragging something: menus step aside
     @Published var viewTick = 0          // the page view settled after a scroll or zoom (menus re-anchor then)
     let study = StudySession()

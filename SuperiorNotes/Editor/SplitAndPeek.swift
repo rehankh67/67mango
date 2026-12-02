@@ -73,7 +73,11 @@ struct SplitPane: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if let it = lib.items[right] {
-                if right == left { RefView(item: it).background(DeskBackground()) }   // same notebook: a second view of it
+                if right == left {
+                    // same notebook on both sides: a second view you can write in
+                    if let e = Tools.editor(left) { MirrorHost(ctrl: e).ignoresSafeArea(edges: .bottom).background(DeskBackground()) }
+                    else { RefView(item: it).background(DeskBackground()) }
+                }
                 else { DocHost(item: it, showsRail: false).id("R:" + right) }
             }
             Button { withAnimation(.snappy) { lib.split = nil } } label: {

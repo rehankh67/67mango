@@ -1609,28 +1609,48 @@ struct QuickPlace: ViewModifier {
 }
 
 
-/// An add-on's buttons as a toolbar on the grid (its icon first, then its buttons, in the cells it has).
+/// An add-on's buttons as a toolbar on the grid. Its first tile is a menu (condense to one tile, hide); condensed,
+/// the one tile opens all its buttons. A part button that's waiting for a tap on the page stays lit.
 struct AddonBar: View {
     let a: Addon
     var cols = 6, rows = 1
     var arrow: Edge = .bottom
+    var resize: ((Int, Int) -> Void)? = nil
+    @ObservedObject var adds = Addons.shared
     @Environment(\.pal) var pal
-    var body: some View {
-        var views: [AnyView] = [AnyView(AddonIcon(symbol: a.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).accessibilityLabel(a.name))]
-        for b in a.buttons ?? [] {
-            views.append(AnyView(
-                Button { Addons.shared.press(a, b.function) } label: {
-                    AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel(b.name)
-                .contextMenu {
-                    Text(b.name)
-                    let key = "addon:\(a.id):\(b.function)"
-                    if !Settings.shared.t.quickList.contains(key) { Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] } }
-                    Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
-                }
-            ))
+    func cell(_ b: Addon.Button) -> some View {
+        let on = adds.pending?.addon == a.id && adds.pending?.function == b.function
+        return Button { Addons.shared.press(a, b.function) } label: {
+            AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(on ? pal.acc : pal.ink)
+                .frame(width: 44, height: 44).background(on ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
         }
+        .buttonStyle(.plain).accessibilityLabel(b.name)
+        .contextMenu {
+            Text(b.name)
+            let key = "addon:\(a.id):\(b.function)"
+            if !Settings.shared.t.quickList.contains(key) { Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] } }
+        }
+    }
+    var menu: some View {
+        Menu {
+            if cols * rows == 1 {
+                ForEach(a.buttons ?? [], id: \.function) { b in
+                    Button { Addons.shared.press(a, b.function) } label: { Label { Text(b.name) } icon: { if let im = AddonIcon.uiImage(b.symbol) { Image(uiImage: im) } } }
+                }
+                Divider()
+                Button("Show all its buttons", systemImage: "rectangle.expand.vertical") { resize?(min(10, (a.buttons ?? []).count + 1), 1) }
+            } else {
+                Button("Condense to one tile", systemImage: "square.on.square") { resize?(1, 1) }
+            }
+            Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
+        } label: {
+            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(a.name)
+    }
+    var body: some View {
+        var views: [AnyView] = [AnyView(menu)]
+        if cols * rows > 1 { for b in a.buttons ?? [] { views.append(AnyView(cell(b))) } }
         let cap = max(1, cols * rows)
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
         return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }

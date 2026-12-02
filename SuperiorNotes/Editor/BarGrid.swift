@@ -89,8 +89,10 @@ struct BarGrid: View {
     func fixed(_ id: String) -> Bool { id == "status" || id == "hud" }
 
     // MARK: rects
+    /// split view keeps its own arrangement (starting from the normal one)
+    func key(_ id: String) -> String { lib.split != nil ? "split:" + id : id }
     func stored(_ id: String, _ m: M) -> GridRect {
-        if let r = set.t.bars[id] { return r }
+        if let r = set.t.bars[key(id)] ?? set.t.bars[id] { return r }
         switch id {
         case "status": return GridRect(x: 0, y: 0, w: 4, h: 1, r: true)
         case "hud": return GridRect(x: 0, y: 0, w: 3, h: 1, r: true, b: true)
@@ -164,32 +166,26 @@ struct BarGrid: View {
 
     @ViewBuilder func bar(_ id: String, _ e: EditorController, _ m: M) -> some View {
         let a = abs(stored(id, m), m), f = frame(a, m), moving = dragID == id
-        let w = moving && resizing ? max(Self.cell - 4, f.width + off.width) : f.width
-        let h = moving && resizing ? max(Self.cell - 4, f.height + off.height) : f.height
-        let showAI = id != "ai" || e.fly == "ai" || ui.arranging
-        if showAI {
-            content(id, e, a, m)
-                .frame(width: w, height: h, alignment: id == "status" || id == "hud" ? .trailing : .center)
-                .allowsHitTesting(!ui.arranging)
-                .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
-                .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
-                .scaleEffect(moving ? 1.02 : 1)
-                .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 14)
-                .zIndex(moving ? 10 : 0)
-                .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || ui.arranging ? .none : .all)
-        }
+        let w = f.width, h = f.height
+        content(id, e, a, m)
+            .frame(width: w, height: h, alignment: id == "status" || id == "hud" ? .trailing : .center)
+            .allowsHitTesting(!ui.arranging)
+            .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
+            .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
+            .scaleEffect(moving ? 1.02 : 1)
+            .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 14)
+            .zIndex(moving ? 10 : 0)
+            .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || ui.arranging ? .none : .all)
     }
 
     @ViewBuilder func content(_ id: String, _ e: EditorController, _ a: GridRect, _ m: M) -> some View {
         switch id {
         case "status": StatusPill(ed: e)
         case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen)
-        case "ai":
-            if e.fly == "ai" { TutorPanel(ed: e) }
-            else { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).overlay(Text("AI panel").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)) }
+        case "ai": AISlot(ed: e)
         case "rail0", "rail1": Rail(ed: e, part: id == "rail0" ? 0 : 1, cols: a.w, rows: a.h, arrow: arrow(a, m))
         default:
-            if let ad = adds.list.first(where: { "addon:" + $0.id == id }) { AddonBar(a: ad, cols: a.w, rows: a.h, arrow: arrow(a, m)) }
+            if let ad = adds.list.first(where: { "addon:" + $0.id == id }) { AddonBar(a: ad, cols: a.w, rows: a.h, arrow: arrow(a, m), resize: { w, h in setSize(id, w, h, m) }) }
         }
     }
 
@@ -197,19 +193,21 @@ struct BarGrid: View {
     func arrangeOverlay(_ id: String, _ m: M) -> some View {
         Color.white.opacity(0.001)
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
-            .gesture(DragGesture(minimumDistance: 1).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
             .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "arrow.down.right").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 24, height: 24).background(Color.accentColor, in: Circle()).padding(-6)
-                    .frame(width: 44, height: 44, alignment: .bottomTrailing).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 1).onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
+                // the white corner, like resizing a widget
+                CornerMark().stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .shadow(color: .black.opacity(0.35), radius: 2)
+                    .frame(width: 22, height: 22).padding(3)
+                    .frame(width: 56, height: 56, alignment: .bottomTrailing).contentShape(Rectangle())
+                    .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
                     .accessibilityLabel("Resize")
             }
     }
     /// Hold a bar (outside arranging): arranging starts and that bar follows your finger.
     func holdToArrange(_ id: String, _ m: M) -> some Gesture {
         LongPressGesture(minimumDuration: 0.45)
-            .sequenced(before: DragGesture(minimumDistance: 0))
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
             .onChanged { v in
                 guard case .second(true, let d) = v else { return }
                 if !ui.arranging { withAnimation(.snappy(duration: 0.2)) { ui.arranging = true } }
@@ -234,18 +232,27 @@ struct BarGrid: View {
         if let n = target, dragID == id, ok, n != abs(stored(id, m), m) {
             // remember it from the nearer side, so it stays put on other screen sizes
             let r = n.x + n.w / 2 >= m.cols / 2, b = n.y + n.h / 2 >= m.rows / 2
-            set.t.bars[id] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b)
+            set.t.bars[key(id)] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b)
         }
         withAnimation(.snappy(duration: 0.22)) { dragID = nil; off = .zero; target = nil; resizing = false }
     }
 
+    /// Condense or expand a bar in place (it keeps its corner; if the new size doesn't fit there, it says so).
+    func setSize(_ id: String, _ w: Int, _ h: Int, _ m: M) {
+        var n = abs(stored(id, m), m); n.w = w; n.h = h
+        if !fits(id, n, m) { n.x = max(0, min(n.x, m.cols - w)) }
+        guard fits(id, n, m) else { ui.say("No room for that here — hold the toolbar to move it first"); return }
+        let r = n.x + n.w / 2 >= m.cols / 2, b = n.y + n.h / 2 >= m.rows / 2
+        withAnimation(.snappy(duration: 0.22)) { set.t.bars[key(id)] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b) }
+    }
+
     // MARK: the page keeps clear of the bars
     func frameKey(_ m: M, _ s: CGSize) -> String {
-        let open = editor?.fly == "ai"
+        let open = ui.aiOpen
         return ids.filter { !fixed($0) && ($0 != "ai" || open) }.map { "\($0):\(abs(stored($0, m), m))" }.joined() + "\(s)"
     }
     func publish(_ g: GeometryProxy, _ m: M) {
-        let o = g.frame(in: .global).origin, open = editor?.fly == "ai"
+        let o = g.frame(in: .global).origin, open = ui.aiOpen
         let fs = ids.filter { !fixed($0) && ($0 != "ai" || open) }.map { frame(abs(stored($0, m), m), m).offsetBy(dx: o.x, dy: o.y) }
         if fs != ui.barFrames { ui.barFrames = fs }
     }
@@ -274,5 +281,35 @@ struct StatusPill: View {
             .buttonStyle(.plain)
         }
         .fixedSize()
+    }
+}
+
+
+/// The white rounded corner shown on a bar while arranging (drag it to resize).
+struct CornerMark: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 10))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - 10, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        return p
+    }
+}
+
+/// The AI panel's place on the grid: the panel when it's open, a dashed outline while arranging.
+struct AISlot: View {
+    @ObservedObject var ed: EditorController
+    @EnvironmentObject var ui: UIState
+    var body: some View {
+        Group {
+            if ed.fly == "ai" { TutorPanel(ed: ed) }
+            else if ui.arranging {
+                RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                    .overlay(Text("AI panel").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
+            } else { Color.clear.allowsHitTesting(false) }
+        }
+        .onAppear { if ui.aiOpen != (ed.fly == "ai") { ui.aiOpen = ed.fly == "ai" } }
+        .onChange(of: ed.fly) { _, f in if ui.aiOpen != (f == "ai") { ui.aiOpen = f == "ai" } }
     }
 }

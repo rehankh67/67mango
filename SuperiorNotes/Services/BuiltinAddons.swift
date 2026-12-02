@@ -180,11 +180,16 @@ function onHold(s) {
 // ---------- clean, labelled symbols in free space ----------
 function rot(q, deg) { var a = (deg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; }
 function spot(ctx, prefix) {
-  var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string';
-  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
-  var m = /Lowest used y: (\d+)/.exec(r.text), n = +(app.storage(prefix) || 0);
+  var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string', n = +(app.storage(prefix) || 0);
   if (prefix) app.storage(prefix, n + 1);
-  return { x: fixed ? +ctx.x : 90, y: fixed ? +ctx.y : (m ? +m[1] + 60 : 120), n: n + 1 };
+  if (fixed && ctx.tap) {       // tapped on the page: the part's middle goes there, on the grid
+    var c = snapPt([+ctx.x - PL / 2, +ctx.y], ctx);
+    return { x: c[0], y: c[1], n: n + 1 };
+  }
+  if (fixed) return { x: +ctx.x, y: +ctx.y, n: n + 1 };
+  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
+  var m = /Lowest used y: (\d+)/.exec(r.text);
+  return { x: 90, y: m ? +m[1] + 60 : 120, n: n + 1 };
 }
 function place(ctx, name, prefix, parts) {
   var p = spot(ctx, prefix), strokes = [];
@@ -192,7 +197,7 @@ function place(ctx, name, prefix, parts) {
   for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot([q[0] * k6, q[1] * k6], +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, width: lw() });
   if (prefix) app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + 46, y: p.y - 44, text: prefix + p.n, size: 13 });
-  app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed — move it with the lasso');
+  app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed');
 }
 function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
 // placed parts: 6 squares long (2-square body, 2-square leads), same as the ones you draw
@@ -222,19 +227,19 @@ function place_part(a) {
   f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '. Parts are ' + Math.round(PL) + ' long (leads at x and x+120 along the direction), drawn with rotation ' + (a.rotate || 0) + '.';
 }
 """#, button: true, tools: [.init(name: "place_part", about: "Place a clean circuit part at x,y (start of its left lead), rotate 0/90/180/270. Parts: resistor, capacitor, inductor, battery, voltage_source, current_source, ground, diode, led, switch, opamp, npn, vcc. Parts are 120 long; connect them with draw_shape lines.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
-            .init(name: "Resistor", symbol: "draw:resistor", function: "resistor"),
-            .init(name: "Capacitor", symbol: "draw:capacitor", function: "capacitor"),
-            .init(name: "Inductor", symbol: "draw:inductor", function: "inductor"),
-            .init(name: "Battery", symbol: "draw:battery", function: "battery"),
-            .init(name: "Voltage source", symbol: "draw:source", function: "source"),
-            .init(name: "Current source", symbol: "draw:isource", function: "isource"),
-            .init(name: "Diode", symbol: "draw:diode", function: "diode"),
-            .init(name: "LED", symbol: "draw:led", function: "led"),
-            .init(name: "Switch", symbol: "draw:switch", function: "sw"),
-            .init(name: "Op-amp", symbol: "draw:opamp", function: "opamp"),
-            .init(name: "NPN transistor", symbol: "draw:npn", function: "npn"),
-            .init(name: "Ground", symbol: "draw:ground", function: "ground"),
-            .init(name: "Supply rail", symbol: "draw:vcc", function: "vcc"),
+            .init(name: "Resistor", symbol: "draw:resistor", function: "resistor", place: true),
+            .init(name: "Capacitor", symbol: "draw:capacitor", function: "capacitor", place: true),
+            .init(name: "Inductor", symbol: "draw:inductor", function: "inductor", place: true),
+            .init(name: "Battery", symbol: "draw:battery", function: "battery", place: true),
+            .init(name: "Voltage source", symbol: "draw:source", function: "source", place: true),
+            .init(name: "Current source", symbol: "draw:isource", function: "isource", place: true),
+            .init(name: "Diode", symbol: "draw:diode", function: "diode", place: true),
+            .init(name: "LED", symbol: "draw:led", function: "led", place: true),
+            .init(name: "Switch", symbol: "draw:switch", function: "sw", place: true),
+            .init(name: "Op-amp", symbol: "draw:opamp", function: "opamp", place: true),
+            .init(name: "NPN transistor", symbol: "draw:npn", function: "npn", place: true),
+            .init(name: "Ground", symbol: "draw:ground", function: "ground", place: true),
+            .init(name: "Supply rail", symbol: "draw:vcc", function: "vcc", place: true),
         ], builtin: true, options: [.init(key: "sensitivity", name: "Recognition sensitivity", min: 0, max: 1, value: 0.5), .init(key: "width", name: "Line width", min: 1, max: 5, value: 2.2)]),
         Addon(id: "mechanics", name: "Mechanics", symbol: "scalemass",
               about: "Free body diagrams and statics: forces, moments, supports (pin, roller, fixed), beams, springs, pulleys, axes and dimension lines.",
@@ -287,18 +292,18 @@ function place_part(a) {
   f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '.';
 }
 """#, button: false, tools: [.init(name: "place_part", about: "Place a statics/FBD part at x,y, rotate in degrees. Parts: force, force_down, weight, moment, pin, roller, fixed, beam, spring, pulley, axes, dimension.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
-            .init(name: "Force →", symbol: "arrow.right", function: "force"),
-            .init(name: "Force ↓", symbol: "arrow.down", function: "forceDown"),
-            .init(name: "Weight", symbol: "arrow.down.to.line.compact", function: "weight"),
-            .init(name: "Moment", symbol: "arrow.clockwise", function: "moment"),
-            .init(name: "Pin support", symbol: "triangle", function: "pin"),
-            .init(name: "Roller", symbol: "circle.bottomhalf.filled", function: "roller"),
-            .init(name: "Fixed support", symbol: "rectangle.portrait.lefthalf.filled", function: "fixed"),
-            .init(name: "Beam", symbol: "rectangle", function: "beam"),
-            .init(name: "Spring", symbol: "water.waves", function: "spring"),
-            .init(name: "Pulley", symbol: "circle.circle", function: "pulley"),
-            .init(name: "Axes", symbol: "arrow.up.right", function: "axes"),
-            .init(name: "Dimension", symbol: "arrow.left.and.right", function: "dimension"),
+            .init(name: "Force →", symbol: "arrow.right", function: "force", place: true),
+            .init(name: "Force ↓", symbol: "arrow.down", function: "forceDown", place: true),
+            .init(name: "Weight", symbol: "arrow.down.to.line.compact", function: "weight", place: true),
+            .init(name: "Moment", symbol: "arrow.clockwise", function: "moment", place: true),
+            .init(name: "Pin support", symbol: "triangle", function: "pin", place: true),
+            .init(name: "Roller", symbol: "circle.bottomhalf.filled", function: "roller", place: true),
+            .init(name: "Fixed support", symbol: "rectangle.portrait.lefthalf.filled", function: "fixed", place: true),
+            .init(name: "Beam", symbol: "rectangle", function: "beam", place: true),
+            .init(name: "Spring", symbol: "water.waves", function: "spring", place: true),
+            .init(name: "Pulley", symbol: "circle.circle", function: "pulley", place: true),
+            .init(name: "Axes", symbol: "arrow.up.right", function: "axes", place: true),
+            .init(name: "Dimension", symbol: "arrow.left.and.right", function: "dimension", place: true),
         ], builtin: true),
         Addon(id: "logic", name: "Logic gates", symbol: "cpu",
               about: "Digital logic: AND, NAND, OR, NOR, XOR, NOT and buffer gates with leads.",
@@ -338,13 +343,13 @@ function place_part(a) {
   f(a); return 'Placed ' + a.part + ' gate at ' + a.x + ',' + a.y + ' (inputs on the left at y±12, output on the right).';
 }
 """#, button: false, tools: [.init(name: "place_part", about: "Place a logic gate at x,y (left end of the inputs), rotate in degrees. Gates: and, nand, or, nor, xor, not, buffer.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Gate name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
-            .init(name: "AND", symbol: "circle.lefthalf.filled", function: "AND"),
-            .init(name: "NAND", symbol: "circle.lefthalf.filled", function: "NAND"),
-            .init(name: "OR", symbol: "moon", function: "OR"),
-            .init(name: "NOR", symbol: "moon", function: "NOR"),
-            .init(name: "XOR", symbol: "moon.stars", function: "XOR"),
-            .init(name: "NOT", symbol: "play", function: "NOT"),
-            .init(name: "Buffer", symbol: "play", function: "BUF"),
+            .init(name: "AND", symbol: "circle.lefthalf.filled", function: "AND", place: true),
+            .init(name: "NAND", symbol: "circle.lefthalf.filled", function: "NAND", place: true),
+            .init(name: "OR", symbol: "moon", function: "OR", place: true),
+            .init(name: "NOR", symbol: "moon", function: "NOR", place: true),
+            .init(name: "XOR", symbol: "moon.stars", function: "XOR", place: true),
+            .init(name: "NOT", symbol: "play", function: "NOT", place: true),
+            .init(name: "Buffer", symbol: "play", function: "BUF", place: true),
         ], builtin: true),
         Addon(id: "date_stamp", name: "Date stamp", symbol: "calendar.badge.clock", about: "Writes today's date in ink at the top right of the page.", script: #"""
 function run(ctx) {

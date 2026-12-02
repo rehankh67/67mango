@@ -12,7 +12,7 @@ import JavaScriptCore
 struct Addon: Codable, Identifiable, Hashable {
     struct Tool: Codable, Hashable { var name: String; var about: String; var params: [String: String]? = nil }
     /// Extra buttons: each runs one function of the script with {notebook, page}.
-    struct Button: Codable, Hashable { var name: String; var symbol: String; var function: String }
+    struct Button: Codable, Hashable { var name: String; var symbol: String; var function: String; var place: Bool? = nil }   // place: waits for a tap on the page, then runs there
     var id: String
     var name: String
     var symbol: String = "puzzlepiece.extension"
@@ -237,7 +237,22 @@ struct Addon: Codable, Identifiable, Hashable {
         return ToolResult(text: text)
     }
     /// The button: runs run({notebook, page}) on the notebook on screen.
+    /// A part button was pressed: the next tap on the page puts it there.
+    @Published var pending: (addon: String, function: String, name: String)?
+    func place(at p: CGPoint, page i: Int, editor ed: EditorController) {
+        guard let w = pending, let a = list.first(where: { $0.id == w.addon }) else { pending = nil; return }
+        pending = nil
+        var ctx: [String: Any] = ["notebook": ed.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y), "tap": true]
+        if let g = ed.shapeCtx(i, [Double(p.x), Double(p.y), 0.5], free: false).gr { ctx["grid"] = ["gx": g.gx, "gy": g.gy, "ox": g.ox, "oy": g.oy] }
+        let r = run(a, function: w.function, args: ctx)
+        if r.isError { UIState.shared.say(r.text) }
+    }
     func press(_ a: Addon, _ fn: String = "run") {
+        if let b = (a.buttons ?? []).first(where: { $0.function == fn }), b.place == true {
+            pending = pending?.function == fn && pending?.addon == a.id ? nil : (a.id, fn, b.name)
+            if pending != nil { UIState.shared.say("Tap where the \(b.name.lowercased()) goes") }
+            return
+        }
         var ctx: [String: Any] = [:]
         if case .doc(let id) = Library.shared.view { ctx["notebook"] = id; ctx["page"] = (Tools.editor(id)?.curPage ?? 0) + 1 }
         let r = run(a, function: fn, args: ctx)

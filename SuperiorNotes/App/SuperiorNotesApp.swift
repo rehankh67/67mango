@@ -57,7 +57,8 @@ final class UIState: ObservableObject {
     var railDrop: CGPoint?
     var railDragPart = 0
     @Published var railMoving = false
-    @Published var arranging = false                      // moving and resizing bars on the grid
+    @Published var arranging = false
+    @Published var aiOpen = false                      // moving and resizing bars on the grid
     @Published var barFrames: [CGRect] = []               // where the bars are (screen coordinates): the page keeps clear
     @Published var railLen: [CGFloat] = [0, 0]            // each toolbar's length along its edge (to keep them apart)
     @Published var rightPanel: CGFloat = 0                // width of a panel open on the right (AI, comments): corner readouts stay clear                     // a toolbar is being dragged: corner readouts step aside

@@ -502,6 +502,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func endTextEditing() { textView?.resignFirstResponder() }
     func rebuild() {
         guard let c = ctrl else { return }
+        defer { if !Self.syncing, let t = twin { Self.syncing = true; t.rebuild(); Self.syncing = false } }
         // anything in progress refers to page numbers that are about to change
         endTextEditing()
         holdT?.cancel(); forceT?.cancel()
@@ -574,10 +575,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for o in fo { let b = [o.x, o.y, o.x + o.w, o.y + o.h]; if let g = groups[o.ai!] { groups[o.ai!] = [min(g[0], b[0]), min(g[1], b[1]), max(g[2], b[2]), max(g[3], b[3])] } else { groups[o.ai!] = b; order.append(o.ai!) } }
         pv.setFloatChips(order.compactMap { id in groups[id].map { (id, $0) } }, zoom: zoomScale)
     }
+    var isMirror = false
+    static var syncing = false
+    /// the other view of the same notebook, if there is one
+    var twin: CanvasView? { guard let c = ctrl else { return nil }; return isMirror ? c.canvas : c.mirror }
     func refresh(_ i: Int, rect: [Double]? = nil, keepHidden: Bool = false) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
         let pv = pages[i]
-        defer { refreshFloat(i) }
+        defer {
+            refreshFloat(i)
+            if !Self.syncing, let t = twin { Self.syncing = true; t.refresh(i, rect: rect); Self.syncing = false }
+        }
         // things mid-drag stay hidden from the tiles (they're on the live layer) whatever else refreshes
         pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
                               hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs)
@@ -840,6 +848,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func inkBegan(_ t: UITouch, _ e: UIEvent) {
         guard let c = ctrl else { return }
         let pt = t.location(in: content)
+        // a part button is waiting: this tap of the pencil says where it goes
+        if Addons.shared.pending != nil, let h = pageAt(pt) { Addons.shared.place(at: h.1, page: h.0, editor: c); cur = nil; return }
         snapped = nil
         if let h = handleHit(t), let base = c.shpStroke {
             cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3)
@@ -1144,6 +1154,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @objc func oneTap(_ g: UITapGestureRecognizer) {
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
+        if Addons.shared.pending != nil, let h = pageAt(pt) { Addons.shared.place(at: h.1, page: h.0, editor: c); return }
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
         if let s = c.sel {
             // a tap inside the selection keeps it; anywhere else drops it and acts on what was tapped
@@ -1560,6 +1571,20 @@ final class TextGrip: UIView {
     }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { touchesEnded(t, with: e) }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -10, dy: -10).contains(p) }
+}
+
+/// A second, writable view of a notebook that's already open (split view with the same notebook on both sides).
+struct MirrorHost: UIViewRepresentable {
+    let ctrl: EditorController
+    func makeUIView(context: Context) -> CanvasView {
+        let v = CanvasView(ctrl: ctrl)
+        v.isMirror = true
+        ctrl.mirror = v
+        CanvasView.syncing = true; v.rebuild(); CanvasView.syncing = false
+        return v
+    }
+    func updateUIView(_ v: CanvasView, context: Context) { v.applyTouchMode() }
+    static func dismantleUIView(_ v: CanvasView, coordinator: ()) { if v.ctrl?.mirror === v { v.ctrl?.mirror = nil } }
 }
 
 struct CanvasHost: UIViewRepresentable {
