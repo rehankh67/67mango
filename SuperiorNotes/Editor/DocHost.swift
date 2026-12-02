@@ -1110,6 +1110,20 @@ struct IndexFly: View {
                     }.buttonStyle(.plain)
                 }
             }
+            if let o = ai?.outline, !o.isEmpty {
+                Text("Contents").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 6)
+                ForEach(o, id: \.self) { h in
+                    Button { ed.canvas?.jump(page: h.page, y: max(0, h.y - 60)); ed.fly = nil } label: {
+                        HStack(spacing: 8) {
+                            Text(h.title).font(.system(size: h.level == 1 ? 15 : 14, weight: h.level == 1 ? .semibold : .regular))
+                                .foregroundStyle(h.level == 3 ? pal.mut : pal.ink).lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text("\(h.page + 1)").font(.system(size: 12)).monospacedDigit().foregroundStyle(pal.mut)
+                        }
+                        .padding(.leading, CGFloat(h.level - 1) * 16).padding(.vertical, 5).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
             Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)
             if let a = ai, !a.summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1127,7 +1141,12 @@ struct IndexFly: View {
                                 .foregroundStyle(j == ed.curPage ? .white : pal.ink)
                                 .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 8))
                             let lb = label(j)
-                            Text(lb.0).font(.system(size: 14)).lineLimit(1).foregroundStyle(lb.1 ? pal.ink : pal.mut)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(lb.0).font(.system(size: 14)).lineLimit(1).foregroundStyle(lb.1 ? pal.ink : pal.mut)
+                                if Settings.shared.t.aiDescribe, let d = ai?.pages[ed.nb.pages[j].id]?.summary, !d.isEmpty {
+                                    Text(d).font(.system(size: 12)).foregroundStyle(pal.mut).lineLimit(2)
+                                }
+                            }
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 3).contentShape(Rectangle())

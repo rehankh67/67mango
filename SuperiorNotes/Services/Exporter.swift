@@ -67,8 +67,19 @@ enum Exporter {
                 cg.restoreGState()
             }
         }
-        guard o.marks, !nb.index.isEmpty, let doc = PDFDocument(data: data) else { return data }
+        let aiOutline = o.marks ? (Brain.load(pkg)?.outline ?? []) : []
+        guard o.marks, !nb.index.isEmpty || !aiOutline.isEmpty, let doc = PDFDocument(data: data) else { return data }
         let root = PDFOutline()
+        // contents first, nested by level
+        var parents: [Int: PDFOutline] = [0: root]
+        for h in aiOutline {
+            guard let j = pages.firstIndex(of: h.page), let pg = doc.page(at: j) else { continue }
+            let ol = PDFOutline(); ol.label = h.title
+            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: pg.bounds(for: .mediaBox).height - CGFloat(h.y) * scale))
+            let parent = parents[h.level - 1] ?? parents[0]!
+            parent.insertChild(ol, at: parent.numberOfChildren)
+            parents[h.level] = ol
+        }
         for e in nb.index.sorted(by: { ($0.page, $0.y) < ($1.page, $1.y) }) {
             guard let j = pages.firstIndex(of: e.page), let pg = doc.page(at: j) else { continue }
             let ol = PDFOutline(); ol.label = e.label

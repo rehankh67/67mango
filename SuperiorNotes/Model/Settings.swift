@@ -86,7 +86,7 @@ struct ToolState: Codable, Equatable {
         graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy)
         hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
-        aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix)
+        aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var pressure = true       // Pencil pressure changes line width
@@ -114,7 +114,10 @@ struct ToolState: Codable, Equatable {
     var aiSummary = true
     var aiTags = true
     var aiDrawings = true                 // iPadOS 27: describe drawings
-    var aiFix = true                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
+    var aiFix = true
+    var aiSuggest = true                  // offer a better name when the model thinks it's clearly better
+    var aiOutline = true                  // contents with levels, kept up to date
+    var aiDescribe = true                 // descriptions under notebooks and pages                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
     var railList: [String] { railItems ?? RailItem.defaults }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }

@@ -12,10 +12,26 @@ import FoundationModels
     var tags: [String]
     @Guide(description: "Two other good titles, different in wording from the first.")
     var others: [String]
+    @Guide(description: "True only if your title would describe these notes clearly better than their current name.")
+    var better: Bool
 }
 @Generable struct PageInfo {
     @Guide(description: "A descriptive 2 to 5 word title naming what this page is about, in Title Case — not its first words. No quotes or trailing period.")
     var title: String
+    @Guide(description: "One short sentence describing what is on this page.")
+    var summary: String
+}
+@Generable struct Heading {
+    @Guide(description: "1 for a main topic, 2 for a subtopic under it, 3 for a detail under that.")
+    var level: Int
+    @Guide(description: "The heading, 2 to 6 words, in Title Case.")
+    var title: String
+    @Guide(description: "Where it starts: the line reference exactly as given, like p2.L4.")
+    var line: String
+}
+@Generable struct Contents {
+    @Guide(description: "A table of contents for the notes, in order, with levels. Only real topics; usually 3 to 15 entries.")
+    var headings: [Heading]
 }
 @Generable struct DrawingInfo {
     @Guide(description: "A 2 to 6 word title for what is drawn, e.g. 'Free body diagram of beam'.")
@@ -24,8 +40,10 @@ import FoundationModels
     var description: String
 }
 
-struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil }
-struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil; var others: [String]? = nil }
+struct AIPage: Codable { var sig: String; var title: String; var drawing: String? = nil; var summary: String? = nil }
+struct AIHeading: Codable, Hashable { var level: Int; var title: String; var page: Int; var y: Double }
+struct AINote: Codable { var sig: String = ""; var title: String = ""; var summary: String = ""; var tags: [String] = []; var pages: [String: AIPage] = [:]; var v: Int? = nil; var others: [String]? = nil
+    var outline: [AIHeading]? = nil; var better: Bool? = nil; var offered: String? = nil }
 
 enum Brain {
     static func load(_ u: URL) -> AINote? {
@@ -62,7 +80,8 @@ enum Brain {
             if a.pages[p.id]?.sig == sig { continue }
             var pg = AIPage(sig: sig, title: "")
             if text.count >= 12, t.aiPageTitles {
-                pg.title = await ask(PageInfo.self, "Notes on one page, read from handwriting (may contain recognition mistakes):\n\(text.prefix(1500))")?.title ?? ""
+                let r = await ask(PageInfo.self, "Notes on one page, read from handwriting (may contain recognition mistakes):\n\(text.prefix(1500))")
+                pg.title = r?.title ?? ""; pg.summary = r?.summary
             } else if t.aiDrawings, p.strokes.count >= 8, canSee, let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 900, background: false).cgImage {
                 if let d = await look(img) { pg.title = d.title; pg.drawing = d.description }
             }
@@ -80,11 +99,29 @@ enum Brain {
         for b in all.utf8 { h = (h &* 33) &+ UInt64(b) }
         let sig = "\(all.count):\(h)"
         if all.count >= 20, a.sig != sig, t.aiTitles || t.aiSummary || t.aiTags {
-            if let info = await ask(NoteInfo.self, "Handwritten notes (may contain recognition mistakes):\n\(all.prefix(3000))") {
+            let current = await MainActor.run { Library.shared.items.values.first { $0.url.standardizedFileURL == u.standardizedFileURL }?.name ?? "" }
+            if let info = await ask(NoteInfo.self, "Current name: \(current)\nHandwritten notes (may contain recognition mistakes):\n\(all.prefix(3000))") {
+                a.better = info.better
                 a.title = info.title; a.summary = info.summary
                 a.tags = Array(info.tags.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4))
                 a.others = info.others.map(Brain.clean).filter { !$0.isEmpty }
                 a.sig = sig; changed = true
+            }
+        }
+        // contents (an index with levels), rebuilt as the notes grow
+        if t.aiOutline, a.sig == sig, a.outline == nil || changed, all.count >= 60 {
+            var refs: [String: (Int, Double)] = [:], listing = ""
+            for (pi, p) in nb.pages.enumerated() {
+                for (li, l) in (ocr[p.id]?.lines ?? []).enumerated() where listing.count < 3200 {
+                    let r = "p\(pi + 1).L\(li + 1)"; refs[r] = (pi, l.box[1]); listing += "\(r) \(l.text)\n"
+                }
+            }
+            if let c = await ask(Contents.self, "Lines from handwritten notes, each with its reference:\n\(listing)") {
+                a.outline = c.headings.compactMap { h in
+                    guard let at = refs[h.line.trimmingCharacters(in: .whitespaces)] else { return nil }
+                    return AIHeading(level: max(1, min(3, h.level)), title: Brain.clean(h.title), page: at.0, y: at.1)
+                }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
+                changed = true
             }
         }
         guard changed else { return }
@@ -92,6 +129,16 @@ enum Brain {
         await MainActor.run { NotificationCenter.default.post(name: .snIndexed, object: u) }
         // name an untitled notebook — only when it isn't open (renaming an open notebook would close it)
         await MainActor.run { AICache.shared.reload(u) }
+        if t.aiSuggest, a.better == true, !a.title.isEmpty, a.offered != a.title {
+            let title = Brain.clean(a.title)
+            var b = a; b.offered = a.title; save(b, u)
+            await MainActor.run {
+                let lib = Library.shared
+                guard let it = lib.items.values.first(where: { $0.url.standardizedFileURL == u.standardizedFileURL }),
+                      !Brain.isDefault(it.name), it.name.lowercased() != title.lowercased() else { return }
+                UIState.shared.say("Better name for “\(it.name)”: \(title)", action: ("Rename", { _ = lib.rename(it.id, to: title) }))
+            }
+        }
         if t.aiTitles, !a.title.isEmpty {
             await MainActor.run {
                 let lib = Library.shared

@@ -353,6 +353,9 @@ struct Card: View {
                         ((lib.isStarred(item.id) ? Text(Image(systemName: "star.fill")).foregroundColor(.yellow) + Text(" ") : Text(""))
                          + Text(item.name).foregroundColor(pal.ink))
                             .font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10)
+                        if set.t.aiDescribe, let d = ai.info[item.id]?.summary, !d.isEmpty {
+                            Text(d).font(.system(size: 11)).foregroundStyle(pal.mut).multilineTextAlignment(.center).lineLimit(2).padding(.top, 2)
+                        }
                     } else { Color.clear.frame(height: 30).padding(.top, 10) }
                 }
                 .padding(.vertical, 6).padding(.horizontal, 4)

@@ -369,6 +369,9 @@ struct HandwritingSettings: View {
                 if set.t.ai {
                     Toggle("Fix reading mistakes", isOn: $set.t.aiFix)
                     Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
+                    Toggle("Suggest better names", isOn: $set.t.aiSuggest)
+                    Toggle("Contents", isOn: $set.t.aiOutline)
+                    Toggle("Show descriptions", isOn: $set.t.aiDescribe)
                     Toggle("Page titles", isOn: $set.t.aiPageTitles)
                     Toggle("Summaries", isOn: $set.t.aiSummary)
                     Toggle("Topic tags", isOn: $set.t.aiTags)
