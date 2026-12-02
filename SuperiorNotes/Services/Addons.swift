@@ -23,6 +23,8 @@ struct Addon: Codable, Identifiable, Hashable {
     var on: Bool = true
     var buttons: [Button]? = nil
     var builtin: Bool? = nil
+    /// Changed after install (by you or an AI): app updates leave it alone until you restore the original.
+    var edited: Bool? = nil
     /// Sliders the add-on offers (read in the script with app.option(key)).
     struct Option: Codable, Hashable { var key: String; var name: String; var min: Double = 0; var max: Double = 1; var value: Double = 0.5 }
     var options: [Option]? = nil
@@ -31,6 +33,8 @@ struct Addon: Codable, Identifiable, Hashable {
     func option(_ k: String) -> Double? { values?[k] ?? options?.first { $0.key == k }?.value }
     /// The script defines onStroke(s): called after each pen stroke; return {replace: [...]} to swap it for clean ink.
     var watchesStrokes: Bool { script.contains("function onStroke") }
+    /// The script defines onHold(s): called when you keep the pen still at the end of a stroke (like shape snapping).
+    var watchesHold: Bool { script.contains("function onHold") }
 }
 
 @MainActor final class Addons: ObservableObject {
@@ -47,7 +51,7 @@ struct Addon: Codable, Identifiable, Hashable {
         // the add-ons that come with the app: install new ones, update changed ones (keeping on/off)
         for b in Addons.builtins {
             let have = list.first { $0.id == b.id }
-            if have == nil || (have?.builtin != false && (have?.script != b.script || have?.buttons != b.buttons || have?.options != b.options) && (have?.builtin == true || ["circuits", "date_stamp", "box_it"].contains(b.id))) {
+            if have == nil || (have?.edited != true && have?.builtin != false && (have?.script != b.script || have?.buttons != b.buttons || have?.options != b.options) && (have?.builtin == true || ["circuits", "date_stamp", "box_it"].contains(b.id))) {
                 var x = b; x.on = have?.on ?? true; x.values = have?.values; x.store = have?.store; save(x)
             }
         }
@@ -76,6 +80,56 @@ struct Addon: Codable, Identifiable, Hashable {
     private var log: [String] = []
     private var failure: String?
     var hooks: Bool { list.contains { $0.on && $0.watchesStrokes } }
+    var holdHooks: Bool { list.contains { $0.on && $0.watchesHold } }
+    /// What an add-on made from a held stroke: shown while the pen is down, put on the page when it lifts.
+    struct HoldResult { var strokes: [Stroke]; var remove: Set<String>; var label: String?; var say: String? }
+    /// Asks add-ons with onHold about the stroke being drawn (pen still down, held still). The first that answers wins.
+    func onHold(_ pts: [Double], base st: Stroke, page i: Int, editor ed: EditorController) -> HoldResult? {
+        guard pts.count >= 6, i < ed.nb.pages.count else { return nil }
+        func xy(_ p: [Double]) -> [[Double]] { (0..<(p.count / 3)).map { [p[$0 * 3], p[$0 * 3 + 1]] } }
+        recent = recent.filter { Date().timeIntervalSince($0.t) < 8 && $0.doc == ed.itemID && $0.page == i }
+        let pageStrokes = ed.nb.pages[i].strokes
+        let rec: [[String: Any]] = recent.suffix(6).compactMap { r in pageStrokes.first { $0.id == r.id }.map { s in ["id": s.id, "points": xy(s.pts), "box": Geo.ptsBox(s.pts)] } }
+        let ctx = ed.shapeCtx(i, pts, free: false)
+        var ev: [String: Any] = ["points": xy(pts), "box": Geo.ptsBox(pts), "page": i + 1, "notebook": ed.itemID, "color": st.color, "width": st.w, "recent": rec,
+                                 "lock": ed.t.gridsnap]
+        if let g = ctx.gr { ev["grid"] = ["gx": g.gx, "gy": g.gy, "ox": g.ox, "oy": g.oy] }
+        for a in list where a.on && a.watchesHold {
+            let et = Energy.begin(); defer { Energy.end("Add-ons", et) }
+            guard let c = context(a), let f = c.objectForKeyedSubscript("onHold"), !f.isUndefined else { continue }
+            failure = nil
+            guard let r = f.call(withArguments: [ev]), r.isObject, let d = r.toDictionary() as? [String: Any],
+                  let rep = d["replace"] as? [[String: Any]], !rep.isEmpty, failure == nil else { continue }
+            let made: [Stroke] = rep.compactMap { x in
+                let P = Tools.points(x["points"])
+                guard !P.isEmpty else { return nil }
+                var ns = Stroke(); ns.tool = "pen"; ns.color = (x["color"] as? String) ?? st.color
+                ns.w = (x["width"] as? NSNumber)?.doubleValue ?? st.w; ns.shape = true; ns.pts = P
+                if (x["closed"] as? Bool) == true { ns.closed = true }
+                return ns
+            }
+            guard !made.isEmpty else { continue }
+            return HoldResult(strokes: made, remove: Set((d["remove"] as? [String]) ?? []), label: d["label"] as? String, say: d["say"] as? String)
+        }
+        return nil
+    }
+    /// Puts a hold result on the page in place of the stroke (one undo step).
+    func apply(_ h: HoldResult, page i: Int, editor ed: EditorController) {
+        guard i < ed.nb.pages.count else { return }
+        let before = ed.snap(i)
+        ed.nb.pages[i].strokes.removeAll { h.remove.contains($0.id) }
+        ed.nb.pages[i].strokes += h.strokes
+        recent.removeAll { h.remove.contains($0.id) }
+        for s in h.strokes { recent.append((s.id, ed.itemID, i, Date())) }
+        ed.push(i, before, h.label ?? "Add-on")
+        ed.changed(); ed.canvas?.refresh(i)
+        if let m = h.say ?? h.label { UIState.shared.say(m) }
+    }
+    /// Remembers a plain stroke you just drew (so several strokes can make one symbol).
+    func noteStroke(_ id: String, page i: Int, doc: String) {
+        recent = recent.filter { Date().timeIntervalSince($0.t) < 8 }
+        recent.append((id, doc, i, Date()))
+    }
     private func context(_ a: Addon) -> JSContext? {
         if let c = contexts[a.id], c.0 == a.script { return c.1 }
         guard let ctx = JSContext() else { return nil }
@@ -214,7 +268,9 @@ struct Addon: Codable, Identifiable, Hashable {
             Install or update an add-on. script is JavaScript. Besides app.call/app.say: app.mode(true|false) takes over pen drawing \
             (no shape snapping or scribble erase while on), app.option(key) reads one of its sliders, app.storage(key[, value]) keeps \
             values between runs. Prefer the 'handwrite' tool over write_text for labels — notes are handwritten. Define run(ctx) for its button (ctx.notebook, ctx.page = what's on screen), \
-            more buttons via buttons [{name, symbol, function}], and optionally onStroke(s) — called after every pen stroke with \
+            more buttons via buttons [{name, symbol, function}], optionally onHold(s) — called when the user holds the pen still at the end \
+            of a stroke, like shape snapping (s also has grid {gx, gy, ox, oy} when grid snapping is on, and lock); return {replace, remove?, label?} \
+            to turn it into clean ink — and optionally onStroke(s) — called after every pen stroke with \
             {points:[[x,y]…], box:[x0,y0,x1,y1], page, notebook, color, width, recent:[{id, points, box}] (strokes drawn in the last few \
             seconds), ends:[[x,y]] (ends of clean ink nearby)}; return {replace:[{points, width?, color?, closed?}], remove?:[ids of recent], label?, say?} \
             to swap the stroke for clean ink, or nothing to leave it. Keep onStroke fast. \
@@ -244,6 +300,16 @@ struct Addon: Codable, Identifiable, Hashable {
             c.exceptionHandler = { _, e in bad = e?.toString() }
             c.evaluateScript(script)
             if let bad { return .fail("The script has an error: \(bad)") }
+            // updating one that's already there (e.g. a built-in): keep what wasn't sent, and mark it as changed so app updates don't undo it
+            if let old = Addons.shared.list.first(where: { $0.id == ad.id }) {
+                ad.on = old.on; ad.values = old.values; ad.store = old.store; ad.builtin = old.builtin
+                if a["buttons"] == nil { ad.buttons = old.buttons }
+                if a["tools"] == nil { ad.tools = old.tools }
+                if a["symbol"] == nil { ad.symbol = old.symbol }
+                if a["about"] == nil { ad.about = old.about }
+                ad.options = old.options
+                if old.builtin == true { ad.edited = true }
+            }
             Addons.shared.save(ad)
             Remote.shared.announce()
             return ToolResult(text: "Installed \(ad.name) (\(ad.id)).")

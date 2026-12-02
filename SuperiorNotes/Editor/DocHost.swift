@@ -46,7 +46,7 @@ struct DocHost: View {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if showsRail { rail(geo.size) }
 
-                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.railPos == "right" ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
+                if ed.fly == "ai" { TutorPanel(ed: ed).frame(width: 352).frame(maxHeight: .infinity).padding(.vertical, 12).padding(.trailing, set.t.onSide("right") ? 82 : 12).frame(maxWidth: .infinity, alignment: .trailing) }
                 HStack(spacing: 8) {
                     if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
                         // an add-on is reading your pen strokes (e.g. circuit drawing): say so, and one tap ends it
@@ -96,7 +96,7 @@ struct DocHost: View {
                         else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
                     }
                     .modifier(SidePlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size,
-                                        leftSide: set.t.hand != "left", railLeft: set.t.railPos == "left", railRight: set.t.railPos == "right"))
+                                        leftSide: set.t.hand != "left", railLeft: set.t.onSide("left"), railRight: set.t.onSide("right")))
                     .transition(.opacity.combined(with: .move(edge: set.t.hand != "left" ? .leading : .trailing)))
                 }
             }
@@ -116,6 +116,7 @@ struct DocHost: View {
         .onChange(of: set.t.awake) { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
         .onChange(of: ed.fly) { old, new in
@@ -150,21 +151,30 @@ struct DocHost: View {
         .buttonStyle(.plain)
     }
 
+    /// The two toolbars (writing tools, and the rest), each at its own spot: one end of one edge.
     @ViewBuilder func rail(_ size: CGSize) -> some View {
-        railPlaced(size)
-            .offset(ui.railDrag ?? .zero)
-            .scaleEffect(ui.railDrag != nil ? 1.03 : 1)
-            .shadow(color: .black.opacity(ui.railDrag != nil ? 0.35 : 0), radius: 18)
-            .onAppear { ui.docSize = size }
-            .onChange(of: size) { ui.docSize = size }
+        let hasTail = set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false
+        ForEach(hasTail ? [0, 1] : [0], id: \.self) { p in
+            railPlaced(size, p)
+                .offset(ui.railDragPart == p ? (ui.railDrag ?? .zero) : .zero)
+                .scaleEffect(ui.railDragPart == p && ui.railDrag != nil ? 1.03 : 1)
+                .shadow(color: .black.opacity(ui.railDragPart == p && ui.railDrag != nil ? 0.35 : 0), radius: 18)
+        }
+        .onAppear { ui.docSize = size }
+        .onChange(of: size) { ui.docSize = size }
     }
-    @ViewBuilder func railPlaced(_ size: CGSize) -> some View {
-        let pos = set.t.railPos
-        switch pos {
-        case "right": Rail(ed: railTarget, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 12)
-        case "top": Rail(ed: railTarget, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 10)
-        case "bottom": Rail(ed: railTarget, vertical: false).frame(maxWidth: size.width - 24).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 10)
-        default: Rail(ed: railTarget, vertical: true).frame(maxHeight: size.height - 24).fixedSize(horizontal: true, vertical: false).padding(.top, 12).padding(.leading, 12)
+    @ViewBuilder func railPlaced(_ size: CGSize, _ p: Int) -> some View {
+        let side = set.t.side(p), end = set.t.slot(p) == "end"
+        let r = Rail(ed: railTarget, vertical: side == "left" || side == "right", part: p)
+        switch side {
+        case "right", "left":
+            r.frame(maxHeight: size.height / 2 - 18).fixedSize(horizontal: true, vertical: false)
+                .padding(side == "left" ? .leading : .trailing, 12).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: side == "left" ? .leading : .trailing, vertical: end ? .bottom : .top))
+        default:
+            r.frame(maxWidth: size.width / 2 - 18).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(side == "top" ? .top : .bottom, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: end ? .trailing : .leading, vertical: side == "top" ? .top : .bottom))
         }
     }
 }
@@ -174,6 +184,8 @@ struct FlyPlace: ViewModifier {
     let kind: String
     let anchor: CGRect
     @EnvironmentObject var set: Settings
+    /// the toolbar this panel opened from: the writing toolbar for pen/brush settings, the other one for the rest
+    var side: String { kind == "tool" || kind == "pre" ? set.t.railPos : set.t.railPos2 }
     /// Opens beside the rail button that opened it, kept on screen.
     func body(content: Content) -> some View {
         let w: CGFloat = kind == "tool" ? 262 : 300
@@ -181,14 +193,14 @@ struct FlyPlace: ViewModifier {
         func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
         return content.frame(width: w).frame(maxHeight: size.height - 24, alignment: .top).fixedSize(horizontal: false, vertical: true)
             .alignmentGuide(.leading) { d in
-                switch set.t.railPos {
+                switch side {
                 case "right": return -(size.width - 82 - d.width)
                 case "top", "bottom": return -cl(a.midX - d.width / 2, 12, size.width - d.width - 12)
                 default: return -82
                 }
             }
             .alignmentGuide(.top) { d in
-                switch set.t.railPos {
+                switch side {
                 case "top": return -78
                 case "bottom": return -(size.height - 78 - d.height)
                 default: return -cl(a.minY - 8, 12, size.height - d.height - 12)
@@ -269,6 +281,7 @@ struct SelPlace: ViewModifier {
 struct Rail: View {
     @ObservedObject var ed: EditorController
     let vertical: Bool
+    var part = 0
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
@@ -287,11 +300,7 @@ struct Rail: View {
         let cut = items.firstIndex(of: "|")
         let head = cut.map { Array(items[..<$0]) } ?? items
         let tail = cut.map { Array(items[($0 + 1)...]) } ?? []
-        let outer = vertical ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        outer {
-            part(head, all: items, grip: tail.isEmpty)
-            if !tail.isEmpty { part(tail, all: items, grip: true).layoutPriority(-1) }
-        }
+        piece(part == 0 ? head : tail, all: items)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
         .confirmationDialog("Add", isPresented: $adding) {
             if UIPasteboard.general.hasImages {
@@ -323,7 +332,7 @@ struct Rail: View {
         }
     }
 
-    func part(_ list: [String], all items: [String], grip withGrip: Bool) -> some View {
+    func piece(_ list: [String], all items: [String]) -> some View {
         let stack = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         let lastTool = list.lastIndex { RailItem.tools.contains($0) }
         let content = stack {
@@ -405,12 +414,14 @@ struct Rail: View {
 
     /// Hold and drag to move the toolbar to another edge.
     /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
+    /// Hold this toolbar's glass and drag: it settles at the nearest end of the nearest edge (2 spots per edge).
     var moveGesture: some Gesture {
         LongPressGesture(minimumDuration: 0.5)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("doc")))
             .onChanged { v in
                 if case .second(true, let d) = v, let d {
                     if ui.railDrag == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                    ui.railDragPart = part
                     ui.railDrag = d.translation
                     ui.railDrop = d.location
                 }
@@ -419,8 +430,16 @@ struct Rail: View {
                 if let p = ui.railDrop, ui.docSize.width > 0, let dr = ui.railDrag, hypot(dr.width, dr.height) > 40 {
                     let W = ui.docSize.width, H = ui.docSize.height
                     let ds: [(String, CGFloat)] = [("left", p.x), ("right", W - p.x), ("top", p.y), ("bottom", H - p.y)]
-                    if let best = ds.min(by: { $0.1 < $1.1 })?.0, best != set.t.railPos {
-                        withAnimation(.snappy) { set.t.railPos = best }
+                    if let side = ds.min(by: { $0.1 < $1.1 })?.0 {
+                        let slot = (side == "left" || side == "right") ? (p.y < H / 2 ? "start" : "end") : (p.x < W / 2 ? "start" : "end")
+                        withAnimation(.snappy) {
+                            // the other toolbar already there: it moves to the other end of that edge
+                            let o = 1 - part
+                            if set.t.side(o) == side && set.t.slot(o) == slot {
+                                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start" } else { set.t.railSlot2 = slot == "start" ? "end" : "start" }
+                            }
+                            if part == 0 { set.t.railPos = side; set.t.railSlot = slot } else { set.t.railPos2 = side; set.t.railSlot2 = slot }
+                        }
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
                 }
@@ -428,7 +447,7 @@ struct Rail: View {
             }
     }
 
-    var arrowEdge: Edge { switch t.railPos { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
+    var arrowEdge: Edge { switch t.side(part) { case "right": return .trailing; case "top": return .top; case "bottom": return .bottom; default: return .leading } }
 
     func toolTap(_ k: String) {
         if k == "image" { adding = true; return }

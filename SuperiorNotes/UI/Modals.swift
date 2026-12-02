@@ -642,25 +642,54 @@ struct SnippetDialog: View {
 }
 
 /// Pick what's in the toolbar and its order: drag to reorder, swipe or tap − to remove, tap + to add.
+/// The 8 places a toolbar can sit: each end of each edge.
+enum ToolbarSpots {
+    static let all: [(String, String)] = [("left.start", "Left, top"), ("left.end", "Left, bottom"), ("right.start", "Right, top"), ("right.end", "Right, bottom"),
+                                          ("top.start", "Top, left"), ("top.end", "Top, right"), ("bottom.start", "Bottom, left"), ("bottom.end", "Bottom, right")]
+    @MainActor static func binding(_ set: Settings, _ part: Int) -> Binding<String> {
+        Binding(get: { set.t.side(part) + "." + set.t.slot(part) }, set: { v in
+            let bits = v.split(separator: "."), side = String(bits[0]), slot = String(bits.count > 1 ? bits[1] : "start")
+            let o = 1 - part
+            if set.t.side(o) == side && set.t.slot(o) == slot {          // swap ends with the other toolbar
+                if o == 0 { set.t.railSlot = slot == "start" ? "end" : "start" } else { set.t.railSlot2 = slot == "start" ? "end" : "start" }
+            }
+            if part == 0 { set.t.railPos = side; set.t.railSlot = slot } else { set.t.railPos2 = side; set.t.railSlot2 = slot }
+        })
+    }
+}
+
+/// Toolbar → Customize: the two toolbars side by side as lists (writing tools, and everything else), where each sits,
+/// and what can be added.
 struct ToolbarCustomizer: View {
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
+    var parts: ([String], [String]) {
+        let l = set.t.railList
+        guard let c = l.firstIndex(of: "|") else { return (l, []) }
+        return (Array(l[..<c]), Array(l[(c + 1)...]))
+    }
+    func save(_ a: [String], _ b: [String]) { set.t.railItems = a + ["|"] + b }
     var body: some View {
-        let items = set.t.railList
+        let (a, b) = parts
         NavigationStack {
             List {
                 Section {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, k in row(k) }
-                        .onMove { from, to in var l = set.t.railList; l.move(fromOffsets: from, toOffset: to); set.t.railItems = l }
-                        .onDelete { idx in
-                            var l = set.t.railList
-                            for i in idx.sorted(by: >) where l[i] != "more" { l.remove(at: i) }
-                            set.t.railItems = l
-                        }
-                } header: { Text("In the toolbar") } footer: { Text("Hold the grip at the end of the toolbar and drag it to any edge to move it.") }
+                    Picker("Where", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                    ForEach(Array(a.enumerated()), id: \.offset) { _, k in row(k, from: 0) }
+                        .onMove { f, t in var x = a; x.move(fromOffsets: f, toOffset: t); save(x, b) }
+                        .onDelete { idx in var x = a; for i in idx.sorted(by: >) { x.remove(at: i) }; save(x, b) }
+                } header: { Text("Writing toolbar") }
+                Section {
+                    Picker("Where", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                    ForEach(Array(b.enumerated()), id: \.offset) { _, k in row(k, from: 1) }
+                        .onMove { f, t in var x = b; x.move(fromOffsets: f, toOffset: t); save(a, x) }
+                        .onDelete { idx in var x = b; for i in idx.sorted(by: >) where x[i] != "more" { x.remove(at: i) }; save(a, x) }
+                } header: { Text("Second toolbar") } footer: { Text("You can also hold either toolbar and drag it: it settles at the nearest end of the nearest edge.") }
                 Section("Add") {
-                    ForEach(RailItem.all.filter { !items.contains($0.0) || $0.0 == "|" }, id: \.0) { k, l, _ in
-                        Button { set.t.railItems = set.t.railList + [k] } label: {
+                    ForEach(RailItem.all.filter { $0.0 != "|" && !a.contains($0.0) && !b.contains($0.0) }, id: \.0) { k, l, _ in
+                        Button {
+                            if RailItem.tools.contains(k) { save(a + [k], b) } else { save(a, b + [k]) }
+                        } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.title3)
                                 icon(k)
@@ -669,20 +698,28 @@ struct ToolbarCustomizer: View {
                         }
                     }
                 }
-                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil } }
+                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end" } }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Toolbar").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Toolbars").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) } }
         }
     }
-    func row(_ k: String) -> some View {
-        HStack(spacing: 12) { icon(k); Text(RailItem.label(k)) }
-            .deleteDisabled(k == "more")
+    func row(_ k: String, from p: Int) -> some View {
+        HStack(spacing: 12) {
+            icon(k); Text(RailItem.label(k))
+            Spacer()
+            Button {
+                var (a, b) = parts
+                if p == 0 { a.removeAll { $0 == k }; b.insert(k, at: 0) } else { b.removeAll { $0 == k }; a.append(k) }
+                save(a, b)
+            } label: { Image(systemName: p == 0 ? "arrow.down.to.line" : "arrow.up.to.line").foregroundStyle(Color.accentColor) }
+            .buttonStyle(.borderless).accessibilityLabel(p == 0 ? "Move to the second toolbar" : "Move to the writing toolbar")
+        }
+        .deleteDisabled(k == "more")
     }
     @ViewBuilder func icon(_ k: String) -> some View {
-        if k == "|" { Rectangle().fill(.secondary).frame(width: 18, height: 2).frame(width: 26) }
-        else if ["timer", "addpage", "peek", "export"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
+        if ["timer", "addpage", "peek", "export", "addons"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
         else { Ic(name: RailItem.icon(k), size: 19).frame(width: 26) }
     }
 }

@@ -67,6 +67,7 @@ final class LiveLayer: UIView {
     var flash: CGRect?                   // a found word, briefly highlighted
     var floating: [Stroke] = []          // Claude's ink not kept yet: drawn lifted off the paper
     var floatObjs: [PageObject] = []
+    var extra: [Stroke] = []             // an add-on's clean part, shown while the pen is still down
 
     override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
     required init?(coder: NSCoder) { fatalError() }
@@ -87,6 +88,7 @@ final class LiveLayer: UIView {
             ctx.endTransparencyLayer()
             ctx.restoreGState()
         }
+        for s in extra { drawOne(s, ctx, dev) }
         if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
         if let f = flash {
             ctx.setFillColor(UIColor.systemYellow.withAlphaComponent(0.32).cgColor)
@@ -590,12 +592,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // open comment cards get their own margin, so they never cover the page
         let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0)
         if ctrl?.hasRail == false { return (20, 20 + ai, 18, 20) }
-        switch Settings.shared.t.railPos {
-        case "right": return (20 + ai, 96, 18, 20)
-        case "top": return (20, 20 + ai, 84, 20)
-        case "bottom": return (20, 20 + ai, 18, 84)
-        default: return (96, 20 + ai, 18, 20)
-        }
+        let t = Settings.shared.t
+        return (t.onSide("left") ? 96 : 20,
+                (t.onSide("right") ? 96 : 20) + ai,
+                t.onSide("top") ? 84 : 18,
+                t.onSide("bottom") ? 84 : 20)
     }
 
     override func layoutSubviews() {
@@ -889,6 +890,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     // MARK: hold to snap a shape
     private var strokeStart = Date()
+    var addonHold: Addons.HoldResult?
     func armHold() {
         if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
@@ -909,6 +911,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @discardableResult
     func snapShape(force: Bool) -> Bool {
         guard let c = ctrl, case .ink(let i, let s)? = cur, snapped == nil else { return true }
+        // add-ons first (circuit parts…): held at the end of a stroke, it turns into their clean symbol
+        if !force, Addons.shared.holdHooks, s.tool == "pen", let h = Addons.shared.onHold(s.pts, base: s, page: i, editor: c) {
+            addonHold = h; snapped = "addon"
+            pages[i].live.stroke = nil; pages[i].live.predicted = []; pages[i].live.extra = h.strokes; pages[i].live.setNeedsDisplay()
+            if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            return true
+        }
         let ctx = c.shapeCtx(i, s.pts, free: false)
         guard let r = Shapes.recognize(s.pts, force: force, ctx: ctx, xshapes: c.t.xshapes) else { return false }
         let ns = c.shapeFrom(s, r.0, r.1, page: i)
@@ -1047,9 +1056,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         switch cu {
         case .handle:
             if let s = c.shpStroke { c.applyShape(s, commit: true) }
+        case .ink(let i, _) where wasSnapped == "addon":
+            let h = addonHold; addonHold = nil
+            pages[i].live.extra = []; pages[i].live.stroke = nil; pages[i].live.predicted = []
+            if !cancelled, let h { Addons.shared.apply(h, page: i, editor: c) }
+            pages[i].live.setNeedsDisplay()
         case .ink(let i, let s) where wasSnapped != nil:
             pages[i].live.stroke = nil; pages[i].live.predicted = []
             if cancelled { pages[i].live.setNeedsDisplay(); return }
+            if Addons.shared.holdHooks { Addons.shared.noteStroke(s.id, page: i, doc: c.itemID) }
             pages[i].live.committed.append(s)
             c.commit(s, page: i)
             // a circle that snapped into an ellipse still works for circle-to-select
@@ -1083,6 +1098,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
+            if Addons.shared.holdHooks { Addons.shared.noteStroke(s.id, page: i, doc: c.itemID) }
             if s.tool == "pen" || s.tool == "pencil", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
                 pv.live.committed.removeAll { $0.id == s.id }
                 loopCand = nil; pv.live.setNeedsDisplay(); return

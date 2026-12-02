@@ -32,6 +32,10 @@ struct Gestures: Codable, Equatable {
 
 /// Everything adjustable, mirroring the prototype's `T` object. Saved as one JSON blob.
 struct ToolState: Codable, Equatable {
+    /// Toolbar pieces: 0 = writing tools, 1 = the rest. Each sits at one end of one edge.
+    func side(_ part: Int) -> String { part == 0 ? railPos : railPos2 }
+    func slot(_ part: Int) -> String { part == 0 ? railSlot : railSlot2 }
+    func onSide(_ s: String) -> Bool { railPos == s || railPos2 == s }
     var tool = "pen"
     var pen = PenCfg()
     var hl = HLCfg()
@@ -49,7 +53,10 @@ struct ToolState: Codable, Equatable {
     var eqAuto = true
     var cols = 1
     var tabsPos = "top"
-    var railPos = "left"
+    var railPos = "left"                  // writing toolbar: side
+    var railSlot = "start"                // … and which end of that side (start = top / left)
+    var railPos2 = "left"                 // second toolbar (undo, AI, add-ons, more)
+    var railSlot2 = "end"
     var smartOn = true
     var smart: [SmartRule] = [SmartRule(color: "#ff7fc4", label: "Problem"), SmartRule(color: "#ffd60a", label: "Answer")]
     var text = TextCfg()
@@ -83,7 +90,8 @@ struct ToolState: Codable, Equatable {
         tool = v(.tool, z.tool); if tool == "review" { tool = "pen" }   // Review was removed pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2)
+        if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)

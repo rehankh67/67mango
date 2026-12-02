@@ -123,7 +123,7 @@ struct EnergyHUD: View {
             .glassEffect(.regular.interactive(), in: Capsule())
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $open) { EnergySheet().presentationSizing(.form) }
+        .sheet(isPresented: $open) { StatusSheet().presentationSizing(.form) }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in tick += 1 }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in tick += 1 }
     }
@@ -217,5 +217,70 @@ struct MovableCorner<C: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a)
         }
         .coordinateSpace(name: "hud")
+    }
+}
+
+
+/// Tap the clock/battery readout: what's running right now — add-ons, the AI service and its money, the AI
+/// connector, and the battery.
+struct StatusSheet: View {
+    @ObservedObject var e = Energy.shared
+    @ObservedObject var adds = Addons.shared
+    @ObservedObject var remote = Remote.shared
+    @EnvironmentObject var set: Settings
+    @Environment(\.dismiss) var dismiss
+    @State private var battery = false
+    @State private var bal: (left: Double, used: Double)?
+    @State private var day: Double?
+    func money(_ v: Double) -> String { v > 0 && v < 0.01 ? String(format: "$%.4f", v) : String(format: "$%.2f", v) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("Battery", value: "\(Int((e.level * 100).rounded()))%" + (e.drainPerHour.map { String(format: " · −%.1f%%/h", $0) } ?? ""))
+                    LabeledContent("CPU", value: String(format: "%.0f%%", e.cpuNow))
+                    Button("Battery details") { battery = true }
+                } header: { Text("This iPad") }
+                Section {
+                    let on = adds.list.filter(\.on)
+                    if on.isEmpty { Text("No add-ons on").foregroundStyle(.secondary) }
+                    ForEach(on) { a in
+                        HStack(spacing: 10) {
+                            Image(systemName: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name)
+                                Text([a.watchesHold ? "turns held strokes into parts" : nil, a.watchesStrokes ? "reads every stroke" : nil,
+                                      (a.buttons ?? []).isEmpty ? nil : "\((a.buttons ?? []).count) buttons", a.edited == true ? "changed by you or an AI" : nil,
+                                      adds.drawMode == a.id ? "drawing mode on" : nil].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(get: { a.on }, set: { _ in adds.toggle(a.id); Remote.shared.announce() })).labelsHidden()
+                        }
+                    }
+                } header: { Text("Add-ons running") }
+                Section {
+                    LabeledContent("Service", value: AI.ready ? AI.provider.name + " · " + set.t.cloudModel : "Not set up")
+                    if let b = bal {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack { Text("Credit"); Spacer(); Text(money(b.left) + " left").foregroundStyle(.secondary).monospacedDigit() }
+                            Meter(used: b.used, total: b.left + b.used)
+                        }
+                    }
+                    if let d = day { LabeledContent("Spent today", value: money(d)) }
+                    if AI.spent > 0 { LabeledContent("This session", value: money(AI.spent)) }
+                    let l = Ledger.rows
+                    if !l.isEmpty { LabeledContent("All time (this iPad)", value: money(l.values.reduce(0) { $0 + $1.cost }) + " · \(l.values.reduce(0) { $0 + $1.calls }) requests") }
+                } header: { Text("AI") }
+                Section {
+                    LabeledContent("AI connector", value: set.t.remoteOn ? remote.state : "Off")
+                    if let c = remote.lastCall { LabeledContent("Last thing it did", value: c.replacingOccurrences(of: "_", with: " ")) }
+                }
+            }
+            .navigationTitle("Status").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $battery) { EnergySheet().presentationSizing(.form) }
+            .task { bal = await AI.balance(); day = await AI.keyUsage()?.day }
+        }
     }
 }

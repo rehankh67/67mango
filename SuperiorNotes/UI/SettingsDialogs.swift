@@ -99,7 +99,8 @@ struct SettingsDialog: View {
             Section("Look") {
                 Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
                 Picker("Tabs", selection: $set.t.tabsPos) { Text("Top").tag("top"); Text("Bottom").tag("bottom") }
-                Picker("Toolbar", selection: $set.t.railPos) { Text("Left").tag("left"); Text("Right").tag("right"); Text("Top").tag("top"); Text("Bottom").tag("bottom") }
+                Picker("Writing toolbar", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                Picker("Second toolbar", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
                 Picker("Writing hand", selection: $set.t.hand) { Text("Right").tag("right"); Text("Left").tag("left") }
             }
             Section("Pages") {

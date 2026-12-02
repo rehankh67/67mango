@@ -130,6 +130,11 @@ struct AddonDetail: View {
                         Button { share(a) } label: { Label("Share", systemImage: "square.and.arrow.up") }
                         Button { showScript.toggle() } label: { Label(showScript ? "Hide script" : "Show script", systemImage: "chevron.left.forwardslash.chevron.right") }
                         if showScript { Text(a.script).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }
+                        if a.edited == true, let orig = Addons.builtins.first(where: { $0.id == a.id }) {
+                            Button { var x = orig; x.on = a.on; x.values = a.values; x.store = a.store; adds.save(x); Remote.shared.announce(); dismiss() } label: {
+                                Label("Restore the original", systemImage: "arrow.uturn.backward")
+                            }
+                        }
                         Button(role: .destructive) { adds.remove(a.id); Remote.shared.announce(); dismiss() } label: { Label("Delete", systemImage: "trash") }
                     }
                 }

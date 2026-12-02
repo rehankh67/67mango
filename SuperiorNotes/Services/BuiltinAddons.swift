@@ -4,7 +4,7 @@ import Foundation
 extension Addons {
     static let builtins: [Addon] = [
         Addon(id: "circuits", name: "Circuits", symbol: "bolt.horizontal",
-              about: "Circuit drawing: zigzag → resistor, loops → inductor, two short lines → capacitor or battery, three stacked lines → ground, straight lines → clean wires joined to nearby ends. Buttons place labelled symbols (R1, C1…).",
+              about: "Draw a part and hold the pen still at the end, like shapes: zigzag → resistor, loops or bumps → inductor, two short lines → capacitor or battery, three stacked lines → ground. Every part comes out the same size and line width, lined up with the grid. Buttons place labelled parts (R1, C1…).",
               script: #"""
 // Circuits — electrical engineering drawing.
 // "Circuit drawing" (the Circuits button) on:
@@ -12,14 +12,17 @@ extension Addons {
 //   (one shorter → battery) · three stacked lines getting shorter → ground
 //   a straight line → a clean wire, straightened to horizontal/vertical and joined to nearby ends.
 // The other buttons place clean, labelled symbols (R1, C1, …) in free space; move them with the lasso.
-var drawing = false;
-
+// Works like the app's shapes: draw a part and keep the pen down for a moment at the end — it turns into a
+// clean symbol of the standard size, lined up with the grid. Every part on the page comes out the same size
+// and line width, so a whole circuit matches.
 function run(ctx) {
-  drawing = !drawing;
-  app.mode(drawing);        // while on, the app doesn't snap shapes or scribble-erase your pen strokes
-  app.say(drawing ? 'Circuit drawing on — zigzag, loops, plates, ground, wires' : 'Circuit drawing off');
+  app.say('Draw a resistor, coil, two plates or a ground and hold the pen still at the end — it turns into a clean part');
 }
 function sens() { var s = +app.option('sensitivity'); return isNaN(s) ? 0.5 : s; }
+function lw() { var w = +app.option('width'); return isNaN(w) || w <= 0 ? 2.2 : w; }
+// the standard sizes, in grid squares of engineering paper (18.8 units)
+var CELL = 18.82;
+function cellOf(s) { return s && s.grid ? Math.min(s.grid.gx, s.grid.gy) : CELL; }
 
 // ---------- geometry ----------
 function frame(P) {
@@ -66,8 +69,9 @@ function analyze(P) {
   var oneSide = (up + dn) ? Math.max(up, dn) / (up + dn) : 0;
   // how tightly packed the bumps are along the wire: a resistor's teeth are close together, a wave's are spread out
   var spacing = peaks.length >= 2 ? Math.abs(along[peaks[peaks.length - 1]] - along[peaks[0]]) / (peaks.length - 1) : f.L;
+  var bodyMid = peaks.length ? (along[peaks[0]] + along[peaks[peaks.length - 1]]) / 2 : f.L / 2;
   var body = peaks.length >= 2 ? Math.abs(along[peaks[peaks.length - 1]] - along[peaks[0]]) / f.L : 0;
-  return { spacing: spacing, body: body, tips: outN ? outS / outN : 0, tipN: outN, cusps: inN ? inS / inN : 0, cuspN: inN, seg: seg, f: f, amp: amp, len: length(P), back: back, rev: rev, oneSide: oneSide, sharp: peaks.length ? sharp / peaks.length : 0 };
+  return { bodyMid: bodyMid, spacing: spacing, body: body, tips: outN ? outS / outN : 0, tipN: outN, cusps: inN ? inS / inN : 0, cuspN: inN, seg: seg, f: f, amp: amp, len: length(P), back: back, rev: rev, oneSide: oneSide, sharp: peaks.length ? sharp / peaks.length : 0 };
 }
 function straight(P) {
   var f = frame(P); if (f.L < 8) return null;
@@ -98,67 +102,79 @@ function snapDir(f) {   // horizontal / vertical when close
 }
 function line(c, ang, half) { return [[c[0] - Math.cos(ang) * half, c[1] - Math.sin(ang) * half], [c[0] + Math.cos(ang) * half, c[1] + Math.sin(ang) * half]]; }
 
-// ---------- drawing ----------
-function onStroke(s) {
-  if (!drawing || s.points.length < 2) return;
-  var P = s.points, rec = s.recent || [], k = sens(), need = k >= 0.4 ? 3 : 4;
+// ---------- drawing: hold at the end of a stroke ----------
+function snapPt(p, s) {
+  if (!s.grid) return p;
+  var g = s.grid; return [g.ox + Math.round((p[0] - g.ox) / g.gx) * g.gx, g.oy + Math.round((p[1] - g.oy) / g.gy) * g.gy];
+}
+function lockAng(F, s) {
+  var ang = Math.atan2(F.uy, F.ux);
+  if (s.lock === false) return ang;
+  var q = Math.PI / 2, a90 = Math.round(ang / q) * q;
+  if (Math.abs(ang - a90) < 0.45) return a90;               // lock to horizontal / vertical
+  var q4 = Math.PI / 4; return Math.round(ang / q4) * q4;   // otherwise 45°
+}
+// a standard part laid along the wire you drew: body centred on your bumps, leads out to your ends (on the grid)
+function laid(kind, F, m, s) {
+  var C = cellOf(s), ang = lockAng(F, s), ux = Math.cos(ang), uy = Math.sin(ang);
+  var c = snapPt([F.a[0] + F.ux * m.bodyMid, F.a[1] + F.uy * m.bodyMid], s);
+  var B = 2 * C, half = B / 2;
+  function t(p) { return (p[0] - c[0]) * ux + (p[1] - c[1]) * uy; }
+  var ta = t(F.a), tb = t(F.b);
+  if (ta > tb) { var sw = ta; ta = tb; tb = sw; }
+  function sn(v) { return s.grid ? Math.round(v / C) * C : v; }
+  ta = Math.min(-half, sn(ta)); tb = Math.max(half, sn(tb));
+  var body = kind === 'Resistor' ? zigBody(B, 0.4 * C) : coilBody(B, 4);
+  var pts = [[ta, 0], [-half, 0]].concat(body).concat([[half, 0], [tb, 0]]);
+  return pts.map(function (q) { return [c[0] + q[0] * ux - q[1] * uy, c[1] + q[0] * uy + q[1] * ux]; });
+}
+function zigBody(B, A) { var o = []; for (var k = 0; k < 6; k++) o.push([-B / 2 + B * (k + 0.5) / 6, (k % 2 ? 1 : -1) * A]); return o; }
+function coilBody(B, n) {
+  var r = B / n / 2, o = [];
+  for (var k = 0; k < n; k++) { var cx = -B / 2 + r * (2 * k + 1); for (var j = 0; j <= 12; j++) { var th = Math.PI - Math.PI * j / 12; o.push([cx + r * Math.cos(th), -r * 1.15 * Math.sin(th)]); } }
+  return o;
+}
+function onHold(s) {
+  if (!s.points || s.points.length < 2) return;
+  var P = s.points, rec = s.recent || [], k = sens(), need = k >= 0.4 ? 3 : 4, W = lw();
   var m = analyze(P), F = m.f;
   if (F.L >= 30 && m.amp >= 3.5 && m.amp <= F.L * 0.45 && m.rev >= need) {
-    var tipCut = 0.7 + (0.5 - k) * 0.3, steep = m.amp / m.spacing, adj = (0.5 - k) * 0.4;
-    // little loops run backwards along the wire: a coil
-    if (m.back > F.L * (0.1 + (0.5 - k) * 0.1)) return { replace: [{ points: coil(F, Math.max(3, Math.min(6, Math.round(m.rev / 2))), m.amp) }], label: 'Inductor' };
-    if (m.oneSide > 0.8) {
-      // bumps on one side: round tops (or cusps sharper than the tops) = arches = inductor; pointed tops = resistor
-      if (m.tipN >= 2 && (m.tips < tipCut || (m.cuspN && m.cusps > m.tips * 1.2)))
-        return { replace: [{ points: coil(F, Math.max(2, Math.min(6, m.tipN)), m.amp) }], label: 'Inductor' };
-      if (m.tipN >= 2 && m.tips >= tipCut && steep >= 0.75 + adj) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
-    } else if (m.back < F.L * 0.1 && m.tips >= tipCut && steep >= 0.5 + adj) {
-      return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
-    }
-  }
-  if (m.rev >= need && m.amp > 3.5) return;      // wavy but not clearly a part: leave it as you drew it
-  var f = straight(P);
-  if (f) {
-    // several short straight strokes in a row → capacitor, battery, ground
-    var mine = { id: null, f: f };
-    var lines = [mine];
-    for (var i = rec.length - 1; i >= 0 && lines.length < 3; i--) {
-      var g = straight(rec[i].points);
-      if (!g || g.L > 70 || !parallel(f, g)) break;
-      var dm = Math.hypot(mid(f)[0] - mid(g)[0], mid(f)[1] - mid(g)[1]);
-      if (dm > Math.max(f.L, g.L) * 0.9) break;
-      lines.push({ id: rec[i].id, f: g });
-    }
-    if (f.L <= 70 && lines.length === 3) {
-      var ord = lines.slice().sort(function (a, b) { return b.f.L - a.f.L; });
-      var A = ord[0].f, ang = snapDir(A), c0 = mid(A), gap = Math.max(5, A.L * 0.2);
-      var dirx = -Math.sin(ang), diry = Math.cos(ang);
-      // stack direction: from the longest towards the shortest
-      var c2 = mid(ord[2].f); if ((c2[0] - c0[0]) * dirx + (c2[1] - c0[1]) * diry < 0) { dirx = -dirx; diry = -diry; }
-      var out = [0, 1, 2].map(function (k) { return { points: line([c0[0] + dirx * gap * k, c0[1] + diry * gap * k], ang, A.L / 2 * (1 - 0.33 * k)) }; });
-      return { replace: out, remove: [lines[1].id, lines[2].id], label: 'Ground' };
-    }
-    if (f.L <= 70 && lines.length >= 2) {
-      var g2 = lines[1].f, ang2 = snapDir(f), m1 = mid(f), m2 = mid(g2);
-      var half = Math.max(f.L, g2.L) / 2, battery = Math.min(f.L, g2.L) / Math.max(f.L, g2.L) < 0.7;
-      var c = [(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2], nx = -Math.sin(ang2), ny = Math.cos(ang2);
-      var sep = Math.max(8, Math.abs((m2[0] - m1[0]) * nx + (m2[1] - m1[1]) * ny)) / 2;
-      var longFirst = f.L >= g2.L ? m1 : m2, sgn = ((longFirst[0] - c[0]) * nx + (longFirst[1] - c[1]) * ny) >= 0 ? 1 : -1;
-      var p1 = line([c[0] + nx * sep * sgn, c[1] + ny * sep * sgn], ang2, half);
-      var p2 = line([c[0] - nx * sep * sgn, c[1] - ny * sep * sgn], ang2, battery ? half * 0.5 : half);
-      return { replace: [{ points: p1 }, { points: p2 }], remove: [lines[1].id], label: battery ? 'Battery' : 'Capacitor' };
-    }
-    if (f.L > 70) {
-      // a wire: straighten, square up, join to ends nearby
-      var a = f.a.slice(), b = f.b.slice(), ang3 = snapDir(f);
-      if (Math.abs(ang3 - Math.atan2(f.uy, f.ux)) > 1e-6) { var cm = mid(f); var w = line(cm, ang3, f.L / 2); a = w[0]; b = w[1]; }
-      var ends = s.ends || [];
-      function join(p) { var best = null, bd = 14; for (var k = 0; k < ends.length; k++) { var d = Math.hypot(ends[k][0] - p[0], ends[k][1] - p[1]); if (d < bd) { bd = d; best = ends[k]; } } return best || p; }
-      a = join(a); b = join(b);
-      return { replace: [{ points: [a, b] }], label: 'Wire' };
-    }
+    var tipCut = 0.7 + (0.5 - k) * 0.3, steep = m.amp / m.spacing, adj = (0.5 - k) * 0.4, kind = null;
+    if (m.back > F.L * (0.1 + (0.5 - k) * 0.1)) kind = 'Inductor';       // little loops
+    else if (m.oneSide > 0.8) {
+      if (m.tipN >= 2 && (m.tips < tipCut || (m.cuspN && m.cusps > m.tips * 1.2))) kind = 'Inductor';   // round bumps
+      else if (m.tipN >= 2 && m.tips >= tipCut && steep >= 0.75 + adj) kind = 'Resistor';
+    } else if (m.back < F.L * 0.1 && m.tips >= tipCut && steep >= 0.5 + adj) kind = 'Resistor';
+    if (kind) return { replace: [{ points: laid(kind, F, m, s), width: W }], label: kind };
     return;
   }
+  var f = straight(P);
+  if (!f || f.L > 3.2 * cellOf(s)) return;          // long lines: the app's own line snapping makes the wire
+  // short lines drawn one after another → capacitor / battery / ground
+  var lines = [{ id: null, f: f }];
+  for (var i = rec.length - 1; i >= 0 && lines.length < 3; i--) {
+    var g = straight(rec[i].points);
+    if (!g || g.L > 3.2 * cellOf(s) || !parallel(f, g)) break;
+    var dm = Math.hypot(mid(f)[0] - mid(g)[0], mid(f)[1] - mid(g)[1]);
+    if (dm > Math.max(f.L, g.L) * 0.9) break;
+    lines.push({ id: rec[i].id, f: g });
+  }
+  if (lines.length < 2) return;
+  var C = cellOf(s);
+  var ang = lockAng(lines[0].f, s), nx = -Math.sin(ang), ny = Math.cos(ang);
+  if (lines.length === 3) {
+    var ord = lines.slice().sort(function (a, b) { return b.f.L - a.f.L; });
+    var c0 = snapPt(mid(ord[0].f), s), c2 = mid(ord[2].f);
+    if ((c2[0] - c0[0]) * nx + (c2[1] - c0[1]) * ny < 0) { nx = -nx; ny = -ny; }
+    var gap = 0.4 * C, out = [0, 1, 2].map(function (j) { return { points: line([c0[0] + nx * gap * j, c0[1] + ny * gap * j], ang, C * (1 - 0.33 * j)), width: W }; });
+    return { replace: out, remove: [lines[1].id, lines[2].id], label: 'Ground' };
+  }
+  var g2 = lines[1].f, m1 = mid(f), m2 = mid(g2), battery = Math.min(f.L, g2.L) / Math.max(f.L, g2.L) < 0.7;
+  var cc = snapPt([(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2], s);
+  var longer = f.L >= g2.L ? m1 : m2, sg = ((longer[0] - cc[0]) * nx + (longer[1] - cc[1]) * ny) >= 0 ? 1 : -1, sep = 0.25 * C;
+  var p1 = line([cc[0] + nx * sep * sg, cc[1] + ny * sep * sg], ang, 0.95 * C);
+  var p2 = line([cc[0] - nx * sep * sg, cc[1] - ny * sep * sg], ang, battery ? 0.5 * C : 0.95 * C);
+  return { replace: [{ points: p1, width: W }, { points: p2, width: W }], remove: [lines[1].id], label: battery ? 'Battery' : 'Capacitor' };
 }
 
 // ---------- clean, labelled symbols in free space ----------
@@ -172,16 +188,19 @@ function spot(ctx, prefix) {
 }
 function place(ctx, name, prefix, parts) {
   var p = spot(ctx, prefix), strokes = [];
-  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
-  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
+  var k6 = parts.std ? 1 : PL / 120;
+  for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot([q[0] * k6, q[1] * k6], +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
+  app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, width: lw() });
   if (prefix) app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + 46, y: p.y - 44, text: prefix + p.n, size: 13 });
   app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed — move it with the lasso');
 }
 function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
-var H = { a: [0, 0], b: [120, 0], ux: 1, uy: 0, nx: 0, ny: 1, L: 120 };
+// placed parts: 6 squares long (2-square body, 2-square leads), same as the ones you draw
+var PL = 6 * CELL;
+function std(kind) { var B = 2 * CELL; var r = [[[0, 0], [2 * CELL, 0]].concat((kind === 'R' ? zigBody(B, 0.4 * CELL) : coilBody(B, 4)).map(function (q) { return [q[0] + 3 * CELL, q[1]]; })).concat([[4 * CELL, 0], [PL, 0]])]; r.std = true; return r; }
 
-function resistor(ctx)  { place(ctx, 'Resistor', 'R', [zig(H, 6, 12)]); }
-function inductor(ctx)  { place(ctx, 'Inductor', 'L', [coil(H, 4, 14)]); }
+function resistor(ctx)  { place(ctx, 'Resistor', 'R', std('R')); }
+function inductor(ctx)  { place(ctx, 'Inductor', 'L', std('L')); }
 function capacitor(ctx) { place(ctx, 'Capacitor', 'C', [[[0, 0], [52, 0]], [[52, -18], [52, 18]], [[68, -18], [68, 18]], [[68, 0], [120, 0]]]); }
 function battery(ctx)   { place(ctx, 'Battery', 'V', [[[0, 0], [55, 0]], [[55, -22], [55, 22]], [[65, -11], [65, 11]], [[65, 0], [120, 0]], [[40, -26], [48, -26]], [[44, -30], [44, -22]]]); }
 function source(ctx)    { place(ctx, 'Voltage source', 'V', [[[0, 0], [38, 0]], circle(60, 0, 22), [[82, 0], [120, 0]], [[54, -9], [66, -9]], [[60, -15], [60, -3]], [[54, 10], [66, 10]]]); }
@@ -200,7 +219,7 @@ function place_part(a) {
     current_source: isource, isource: isource, ground: ground, diode: diode, led: led, switch: sw, opamp: opamp, npn: npn, vcc: vcc };
   var f = fns[(a.part || '').toLowerCase()];
   if (!f) return 'Unknown part. Parts: ' + Object.keys(fns).join(', ');
-  f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '. Parts are 120 long (leads at x and x+120 along the direction), drawn with rotation ' + (a.rotate || 0) + '.';
+  f(a); return 'Placed ' + a.part + ' at ' + a.x + ',' + a.y + '. Parts are ' + Math.round(PL) + ' long (leads at x and x+120 along the direction), drawn with rotation ' + (a.rotate || 0) + '.';
 }
 """#, button: true, tools: [.init(name: "place_part", about: "Place a clean circuit part at x,y (start of its left lead), rotate 0/90/180/270. Parts: resistor, capacitor, inductor, battery, voltage_source, current_source, ground, diode, led, switch, opamp, npn, vcc. Parts are 120 long; connect them with draw_shape lines.", params: ["notebook": "Notebook (optional)", "page": "Page number", "part": "Part name", "x": "x", "y": "y", "rotate": "Degrees"])], on: true, buttons: [
             .init(name: "Resistor", symbol: "alternatingcurrent", function: "resistor"),
@@ -216,7 +235,7 @@ function place_part(a) {
             .init(name: "NPN transistor", symbol: "circle.circle", function: "npn"),
             .init(name: "Ground", symbol: "arrow.down.to.line", function: "ground"),
             .init(name: "Supply rail", symbol: "arrow.up.to.line", function: "vcc"),
-        ], builtin: true, options: [.init(key: "sensitivity", name: "Recognition sensitivity", min: 0, max: 1, value: 0.5)]),
+        ], builtin: true, options: [.init(key: "sensitivity", name: "Recognition sensitivity", min: 0, max: 1, value: 0.5), .init(key: "width", name: "Line width", min: 1, max: 5, value: 2.2)]),
         Addon(id: "mechanics", name: "Mechanics", symbol: "scalemass",
               about: "Free body diagrams and statics: forces, moments, supports (pin, roller, fixed), beams, springs, pulleys, axes and dimension lines.",
               script: #"""
