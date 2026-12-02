@@ -199,13 +199,13 @@ enum Keychain {
 
 /// Everything the toolbar can hold.
 enum RailItem {
-    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image", "|", "undo", "redo", "ai", "more"]
+    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image", "|", "undo", "redo", "ai", "addons", "more"]
     static let all: [(String, String, String)] = [
         ("pen", "Pen", "pen"), ("pencil", "Pencil", "pencil"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("|", "Divider", "minus"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "Claude", "spark"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
-        ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("more", "More", "more")]
+        ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
     static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
     static let tools: Set<String> = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image"]

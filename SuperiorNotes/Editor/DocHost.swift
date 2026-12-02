@@ -344,6 +344,10 @@ struct Rail: View {
             RailButton(on: ed.fly == "clip") { Ic(name: "clip", size: 21) } action: { ed.fly = ed.fly == "clip" ? nil : "clip" }
                 .accessibilityLabel("Clipboard")
                 .modifier(FlyPopover(ed: ed, kinds: ["clip"], active: true, edge: arrowEdge))
+        case "addons":
+            RailButton(on: ed.fly == "addons") { Image(systemName: "puzzlepiece.extension").font(.system(size: 18)) } action: { ed.fly = ed.fly == "addons" ? nil : "addons" }
+                .accessibilityLabel("Add-ons")
+                .modifier(FlyPopover(ed: ed, kinds: ["addons"], active: true, edge: arrowEdge))
         case "timer":
             RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
                 if ed.study.shown { ed.study.shown = false } else { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
@@ -355,7 +359,7 @@ struct Rail: View {
         case "export":
             RailButton(on: false) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) } action: { ed.flush(); ui.modal = .export(ed.itemID, page: nil) }.accessibilityLabel("Export")
         case "more":
-            let others = Set(["index", "clip"]).subtracting(items)
+            let others = Set(["index", "clip", "addons"]).subtracting(items)
             moreMenu.accessibilityLabel("More")
                 .modifier(FlyPopover(ed: ed, kinds: others, active: !others.isEmpty, edge: arrowEdge))
         default: EmptyView()
@@ -488,6 +492,7 @@ struct Rail: View {
         return Menu {
             Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
+            Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
@@ -691,6 +696,7 @@ struct FlyPanel: View {
                 switch kind {
                 case "index": IndexFly(ed: ed)
                 case "clip": ClipFly(ed: ed)
+                case "addons": AddonFly(ed: ed)
                 case "hist": HistFly(ed: ed)
                 default: toolFly
                 }
@@ -1433,3 +1439,42 @@ struct FlyPopover: ViewModifier {
     }
 }
 extension Edge { var opposite: Edge { switch self { case .leading: return .trailing; case .trailing: return .leading; case .top: return .bottom; case .bottom: return .top } } }
+
+/// The add-ons palette: every add-on's buttons as a grid of symbols, one tap each.
+struct AddonFly: View {
+    @ObservedObject var ed: EditorController
+    @ObservedObject var adds = Addons.shared
+    @Environment(\.pal) var pal
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            let on = adds.list.filter(\.on)
+            if on.isEmpty { Text("No add-ons turned on. Settings → Add-ons.").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            ForEach(on) { a in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: a.symbol).foregroundStyle(Color.accentColor)
+                        Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
+                        Spacer()
+                        if a.button { Button(a.watchesStrokes ? "Draw mode" : "Run") { Addons.shared.press(a) }.font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).controlSize(.small) }
+                    }
+                    if let bs = a.buttons, !bs.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 6)], spacing: 6) {
+                            ForEach(bs, id: \.self) { b in
+                                Button { Addons.shared.press(a, b.function) } label: {
+                                    VStack(spacing: 4) {
+                                        Image(systemName: b.symbol).font(.system(size: 18)).frame(height: 22)
+                                        Text(b.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                    }
+                                    .foregroundStyle(pal.ink).frame(maxWidth: .infinity).frame(height: 56)
+                                    .background(pal.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 320)
+    }
+}
