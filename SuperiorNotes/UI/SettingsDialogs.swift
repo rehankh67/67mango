@@ -475,6 +475,7 @@ struct CloudSettings: View {
     @State private var loading = false
     @State private var bal: (left: Double, used: Double)?
     @State private var usage: AI.KeyUsage?
+    @State private var picking = false
     @State private var ledger: [String: Ledger.Row] = [:]
     var body: some View {
         let p = AI.provider
@@ -485,27 +486,10 @@ struct CloudSettings: View {
             }
             SecureField(p.id == "custom" ? "Key (if it needs one)" : "\(p.name) key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .onChange(of: key) { _, v in AI.setKey(v.trimmingCharacters(in: .whitespacesAndNewlines)); refresh() }
-            NavigationLink {
-                List {
-                    if loading { ProgressView() }
-                    if models.isEmpty && !loading { Text("Add your key to see the models.").foregroundStyle(.secondary) }
-                    ForEach(models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }) { m in
-                        Button { set.t.cloudModel = m.id } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(m.name).foregroundStyle(Color.primary)
-                                    Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(m.price).font(.caption).foregroundStyle(.secondary)
-                                if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
-                            }
-                        }
-                    }
-                }
-                .searchable(text: $q).navigationTitle("Model")
-                .task { loading = true; models = await AI.models(); loading = false }
-            } label: { HStack { Text("Model"); Spacer(); Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1) } }
+            Button { picking = true } label: {
+                HStack { Text("Model").foregroundStyle(Color.primary); Spacer(); Text(set.t.cloudModel.isEmpty ? "Choose" : set.t.cloudModel).foregroundStyle(.secondary).lineLimit(1); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            }
+            .sheet(isPresented: $picking) { ModelPicker().environmentObject(set) }
             if p.id == "openrouter", let b = bal {
                 // money on the account: one bar, used vs left
                 VStack(alignment: .leading, spacing: 6) {
@@ -524,11 +508,15 @@ struct CloudSettings: View {
                 if let d = u.day { row("Today", d) }
                 if let w = u.week { row("This week", w) }
                 if let m = u.month { row("This month", m) }
-                if let l = u.limit, l > 0 {
+                // a key limit only matters when it's tighter than the money on the account
+                if let l = u.limit, l > 0, let kl = u.left, kl < (bal?.left ?? .infinity) {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack { Text("This key's limit"); Spacer(); Text(money(u.left ?? 0) + " left of " + money(l)).foregroundStyle(.secondary).monospacedDigit() }
-                        Meter(used: l - (u.left ?? 0), total: l)
+                        HStack { Text("This key's limit"); Spacer(); Text(money(kl) + " left of " + money(l)).foregroundStyle(.secondary).monospacedDigit() }
+                        Meter(used: l - kl, total: l)
                     }
+                }
+                if let left = bal?.left, let r = AI.burnPerDay(u), r > 0 {
+                    LabeledContent("Runs out in", value: AI.runway(left / r))
                 }
             }
             ForEach(ledger.sorted { $0.value.cost > $1.value.cost }, id: \.key) { k, r in
@@ -566,5 +554,52 @@ struct Meter: View {
         }
         .frame(height: 8)
         .accessibilityLabel("\(Int(f * 100)) percent used")
+    }
+}
+
+/// Choosing a model: its own sheet (so it works wherever Settings is shown), searchable, with good picks first
+/// and the option to type any model id.
+struct ModelPicker: View {
+    @EnvironmentObject var set: Settings
+    @Environment(\.dismiss) var dismiss
+    @State private var models: [AI.Model] = []
+    @State private var q = ""
+    @State private var loading = true
+    static let picks = ["google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5", "openai/gpt-5-mini", "google/gemini-2.5-pro", "anthropic/claude-haiku-4.5", "openai/gpt-5"]
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { HStack { ProgressView(); Text("Loading models…").foregroundStyle(.secondary) } }
+                if !loading && models.isEmpty {
+                    Text(AI.key().isEmpty && AI.provider.id != "custom" ? "Add your key first." : "Couldn't load the list — type a model id in the search field and use it below.").foregroundStyle(.secondary)
+                }
+                let found = models.filter { q.isEmpty || $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+                if !q.isEmpty && !models.contains(where: { $0.id == q }) {
+                    Button { set.t.cloudModel = q.trimmingCharacters(in: .whitespaces); dismiss() } label: { Label("Use “\(q)”", systemImage: "keyboard") }
+                }
+                if q.isEmpty {
+                    let good = Self.picks.compactMap { id in models.first { $0.id == id } }
+                    if !good.isEmpty { Section("Good for notes (sees pages, uses tools)") { ForEach(good) { row($0) } } }
+                }
+                Section(q.isEmpty ? "All models" : "\(found.count) found") { ForEach(found.prefix(400)) { row($0) } }
+            }
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or type a model id")
+            .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .task { models = await AI.models(); loading = false }
+        }
+    }
+    func row(_ m: AI.Model) -> some View {
+        Button { set.t.cloudModel = m.id; dismiss() } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
+                    Text(m.id + (m.vision ? " · sees pages" : "") + (m.tools ? " · tools" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(m.price).font(.caption).foregroundStyle(.secondary)
+                if set.t.cloudModel == m.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+            }
+        }
     }
 }

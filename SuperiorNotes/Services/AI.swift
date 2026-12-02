@@ -126,6 +126,20 @@ enum AI {
         func n(_ k: String) -> Double? { (x[k] as? NSNumber)?.doubleValue }
         return KeyUsage(day: n("usage_daily"), week: n("usage_weekly"), month: n("usage_monthly"), total: n("usage"), limit: n("limit"), left: n("limit_remaining"), label: x["label"] as? String)
     }
+    /// Spending per day, from the steadiest number there is: this week's average, else this month's, else today.
+    static func burnPerDay(_ u: KeyUsage) -> Double? {
+        if let w = u.week, w > 0 { return w / 7 }
+        if let m = u.month, m > 0 { return m / 30 }
+        if let d = u.day, d > 0 { return d }
+        return nil
+    }
+    static func runway(_ days: Double) -> String {
+        if days > 365 { return "over a year at this pace" }
+        if days >= 60 { return "about \(Int((days / 30).rounded())) months at this pace" }
+        if days >= 2 { return "about \(Int(days.rounded())) days at this pace" }
+        let h = days * 24
+        return h >= 2 ? "about \(Int(h.rounded())) hours at this pace" : "under 2 hours at this pace"
+    }
     /// OpenRouter: money left on the account and what's been spent.
     static func balance() async -> (left: Double, used: Double)? {
         let (pid, k) = await MainActor.run { (provider.id, key()) }

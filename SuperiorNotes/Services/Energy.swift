@@ -232,6 +232,7 @@ struct StatusSheet: View {
     @State private var battery = false
     @State private var bal: (left: Double, used: Double)?
     @State private var day: Double?
+    @State private var rate: Double?
     func money(_ v: Double) -> String { v > 0 && v < 0.01 ? String(format: "$%.4f", v) : String(format: "$%.2f", v) }
     var body: some View {
         NavigationStack {
@@ -268,6 +269,7 @@ struct StatusSheet: View {
                         }
                     }
                     if let d = day { LabeledContent("Spent today", value: money(d)) }
+                    if let b = bal, let r = rate, r > 0 { LabeledContent("Runs out in", value: AI.runway(b.left / r)) }
                     if AI.spent > 0 { LabeledContent("This session", value: money(AI.spent)) }
                     let l = Ledger.rows
                     if !l.isEmpty { LabeledContent("All time (this iPad)", value: money(l.values.reduce(0) { $0 + $1.cost }) + " · \(l.values.reduce(0) { $0 + $1.calls }) requests") }
@@ -280,7 +282,7 @@ struct StatusSheet: View {
             .navigationTitle("Status").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $battery) { EnergySheet().presentationSizing(.form) }
-            .task { bal = await AI.balance(); day = await AI.keyUsage()?.day }
+            .task { bal = await AI.balance(); let u = await AI.keyUsage(); day = u?.day; rate = u.flatMap(AI.burnPerDay) }
         }
     }
 }
