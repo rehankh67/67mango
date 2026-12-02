@@ -6,6 +6,7 @@ options:
 settings:
   base:
     CODE_SIGN_IDENTITY: "-"
+    GENERATE_INFOPLIST_FILE: YES
     CODE_SIGN_STYLE: Manual
     DEVELOPMENT_TEAM: ""
     SWIFT_VERSION: "5.0"

@@ -13,6 +13,12 @@ final class EvalTests: XCTestCase {
         let regions: [Region] = load("regions")
         let id = DigitalInkRecognitionModelIdentifier(forLanguageTag: "en-US")!
         let model = DigitalInkRecognitionModel(modelIdentifier: id)
+        // can the simulator reach Google at all?
+        let net = expectation(description: "net")
+        URLSession.shared.dataTask(with: URL(string: "https://dl.google.com/")!) { _, r, e in
+            print("MLKIT-DL|net|\((r as? HTTPURLResponse)?.statusCode ?? -1)|\(e.map { "\($0)" } ?? "")"); net.fulfill()
+        }.resume()
+        wait(for: [net], timeout: 30)
         let mm = ModelManager.modelManager()
         if !mm.isModelDownloaded(model) {
             for n in [NSNotification.Name.mlkitModelDownloadDidSucceed, .mlkitModelDownloadDidFail] {
