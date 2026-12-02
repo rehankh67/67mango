@@ -324,7 +324,7 @@ struct Rail: View {
         let lastTool = list.lastIndex { RailItem.tools.contains($0) }
         for (n, k) in list.enumerated() where k != "|" {
             views.append(AnyView(item(k, items)))
-            if n == lastTool && inkTool { views += presetViews }
+            if n == lastTool { views += presetViews }
         }
         let cap = max(1, cols * rows)
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
@@ -336,23 +336,27 @@ struct Rail: View {
     }
     var presetViews: [AnyView] {
         var v: [AnyView] = []
-        switch t.tool {
+        // the presets of the tool in use — or, with the eraser/select/text, of the last ink tool (tapping one switches back)
+        let kind = inkTool ? t.tool : (["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen")
+        func use(_ k: String) { if t.tool != k { ed.prevTool = t.tool; set.t.tool = k } }
+        let live = inkTool
+        switch kind {
         case "pencil":
-            if !t.presets.pencil.contains(where: { pencilMatch($0) }) { v.append(AnyView(current { set.t.presets.pencil.append(t.pencil); trim() })) }
+            if live, !t.presets.pencil.contains(where: { pencilMatch($0) }) { v.append(AnyView(current { set.t.presets.pencil.append(t.pencil); trim() })) }
             for (i, p) in t.presets.pencil.enumerated() {
-                v.append(AnyView(PencilPreset(p: p, on: pencilMatch(p)) { set.t.pencil = p }
+                v.append(AnyView(PencilPreset(p: p, on: live && pencilMatch(p)) { set.t.pencil = p; use("pencil") }
                     .contextMenu { presetMenu(update: { if i < set.t.presets.pencil.count { set.t.presets.pencil[i] = t.pencil } }, delete: { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }) }))
             }
         case "hl":
-            if !t.presets.hl.contains(where: { hlMatch($0) }) { v.append(AnyView(current { set.t.presets.hl.append(t.hl); trim() })) }
+            if live, !t.presets.hl.contains(where: { hlMatch($0) }) { v.append(AnyView(current { set.t.presets.hl.append(t.hl); trim() })) }
             for (i, p) in t.presets.hl.enumerated() {
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p }
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: live && hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p; use("hl") }
                     .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }))
             }
         default:
-            if !t.presets.pen.contains(where: { penMatch($0) }) { v.append(AnyView(current { set.t.presets.pen.append(t.pen); trim() })) }
+            if live, !t.presets.pen.contains(where: { penMatch($0) }) { v.append(AnyView(current { set.t.presets.pen.append(t.pen); trim() })) }
             for (i, p) in t.presets.pen.enumerated() {
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: penMatch(p)) { set.t.pen = p }
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: live && penMatch(p)) { set.t.pen = p; use("pen") }
                     .contextMenu { presetMenu(update: { if i < set.t.presets.pen.count { set.t.presets.pen[i] = t.pen } }, delete: { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }) }))
             }
         }
@@ -363,6 +367,7 @@ struct Rail: View {
         switch k {
         case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
                 .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
         case "|": sep
@@ -419,6 +424,8 @@ struct Rail: View {
 
     func toolTap(_ k: String) {
         if k == "image" { adding = true; return }
+        // the eraser is a toggle: tap again to go back to what you were writing with (hold it for its options)
+        if k == "eraser" && t.tool == "eraser" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -509,24 +516,11 @@ struct Rail: View {
         return Menu {
             Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
-            Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" }
+            // one way in to add-ons: the panel has all their buttons
+            if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
-            let adds = Addons.shared.list.filter { $0.on && ($0.button || !($0.buttons ?? []).isEmpty) }
-            if !adds.isEmpty {
-                Menu("Add-ons", systemImage: "puzzlepiece.extension") {
-                    ForEach(adds) { a in
-                        if (a.buttons ?? []).isEmpty { Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
-                        else {
-                            Menu(a.name, systemImage: a.symbol) {
-                                if a.button { Button(a.name, systemImage: a.symbol) { Addons.shared.press(a) } }
-                                ForEach(a.buttons ?? [], id: \.self) { b in Button(b.name, systemImage: b.symbol) { Addons.shared.press(a, b.function) } }
-                            }
-                        }
-                    }
-                }
-            }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
