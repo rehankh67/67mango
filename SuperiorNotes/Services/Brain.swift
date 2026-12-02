@@ -24,13 +24,13 @@ import FoundationModels
 @Generable struct Heading {
     @Guide(description: "1 for a main topic, 2 for a subtopic under it, 3 for a detail under that.")
     var level: Int
-    @Guide(description: "The heading, 2 to 6 words, in Title Case.")
+    @Guide(description: "The heading, 1 to 6 words, in Title Case, spelled correctly in your own words (fix recognition mistakes like 'In redients' → 'Ingredients').")
     var title: String
     @Guide(description: "Where it starts: the line reference exactly as given, like p2.L4.")
     var line: String
 }
 @Generable struct Contents {
-    @Guide(description: "A table of contents for the notes, in order, with levels. Only real topics; usually 3 to 15 entries.")
+    @Guide(description: "A table of contents: only real headings — each section's title (level 1) and its parts like 'Ingredients' or 'Steps' (level 2), rarely level 3. Never list items, ingredients, single words or fragments. Usually 2 to 6 per page.")
     var headings: [Heading]
 }
 @Generable struct DrawingInfo {
@@ -116,11 +116,17 @@ enum Brain {
                     let r = "p\(pi + 1).L\(li + 1)"; refs[r] = (pi, l.box[1]); listing += "\(r) \(l.text)\n"
                 }
             }
-            if let c = await ask(Contents.self, "Lines from handwritten notes, each with its reference:\n\(listing)") {
-                a.outline = c.headings.compactMap { h in
+            if let c = await ask(Contents.self, "Make a table of contents (headings only, not every line) for these lines from handwritten notes, each with its reference:\n\(listing)") {
+                var seen = Set<String>()
+                let hs = c.headings.compactMap { h -> AIHeading? in
                     guard let at = refs[h.line.trimmingCharacters(in: .whitespaces)] else { return nil }
-                    return AIHeading(level: max(1, min(3, h.level)), title: Brain.clean(h.title), page: at.0, y: at.1)
+                    let t = Brain.clean(h.title)
+                    guard t.filter(\.isLetter).count >= 3, seen.insert("\(at.0)|\(t.lowercased())").inserted else { return nil }
+                    return AIHeading(level: max(1, min(3, h.level)), title: t, page: at.0, y: at.1)
                 }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
+                // a contents is a few headings per page, not the notes again
+                let perPage = Dictionary(grouping: hs, by: \.page)
+                a.outline = hs.filter { h in (perPage[h.page]?.count ?? 0) <= 8 || h.level <= 2 }
                 changed = true
             }
         }
@@ -286,7 +292,11 @@ enum Fixer {
     /// Same number of words, and each changed word is another guess or one letter away.
     static func allowed(from l: OCRLine, to new: String) -> Bool {
         let a = l.text.split(separator: " ").map(String.init), b = new.split(separator: " ").map(String.init)
-        guard a.count == b.count, !b.isEmpty else { return false }
+        guard !b.isEmpty else { return false }
+        // words joined or split ("In redients" → "Ingredients"), or a few letters fixed: same letters, nearly
+        let la = Words.split(l.text).joined(), lb = Words.split(new).joined()
+        if abs(a.count - b.count) <= 2, lev(la, lb) <= max(2, la.count / 8) { return true }
+        guard a.count == b.count else { return false }
         let pool = l.words
         for (x, y) in zip(a, b) where x != y {
             let wx = Words.split(x).joined(), wy = Words.split(y).joined()

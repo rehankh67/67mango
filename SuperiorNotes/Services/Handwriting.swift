@@ -60,9 +60,16 @@ enum HW {
         for (i, b) in big {
             let c = (b[1] + b[3]) / 2, h = b[3] - b[1]
             var best = -1
+            var bestD = Double.infinity
             for (k, B) in bands.enumerated() {
-                let ov = min(b[3], B.y1) - max(b[1], B.y0)
-                if ov >= 0.35 * min(h, B.h) && abs(c - B.c) <= 0.8 * max(H, min(h, B.h)) && (best < 0 || abs(c - B.c) < abs(c - bands[best].c)) { best = k }
+                // a slanted line drifts: use the middle of this line's strokes close by on the left/right
+                let near = B.ids.filter { $0.1[0] <= b[2] + 4 * H && $0.1[2] >= b[0] - 4 * H }.map { ($0.1[1] + $0.1[3]) / 2 }
+                let lc = near.isEmpty ? B.c : med(near)
+                let ny0 = B.ids.filter { $0.1[0] <= b[2] + 4 * H && $0.1[2] >= b[0] - 4 * H }.map { $0.1[1] }.min() ?? B.y0
+                let ny1 = B.ids.filter { $0.1[0] <= b[2] + 4 * H && $0.1[2] >= b[0] - 4 * H }.map { $0.1[3] }.max() ?? B.y1
+                let ov = min(b[3], ny1) - max(b[1], ny0)
+                let d = abs(c - lc)
+                if ov >= 0.35 * min(h, B.h) && d <= 0.8 * max(H, min(h, B.h)) && d < bestD { best = k; bestD = d }
             }
             if best < 0 { bands.append(Band(ids: [(i, b)], y0: b[1], y1: b[3], c: c, h: h, cs: [c])) }
             else {
@@ -192,8 +199,16 @@ enum HW {
         }
         // anything Apple read that isn't on a line of strokes (writing inside pictures, odd layouts)
         page = page.enumerated().filter { !used.contains($0.offset) }.map(\.element)
-        // lines, arrows and underlines come back as "—", "___" or "->": not words
-        return (out + page).filter { $0.text.contains { $0.isLetter || $0.isNumber } }
+        // lines, arrows and underlines come back as "—", "___" or "->"; drawings as "lllllll" or "2111777777": not words
+        return out.filter { !noise($0.text) } + page.filter { !noise($0.text) && $0.text.count >= 4 }
+    }
+    static func noise(_ t: String) -> Bool {
+        let s = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.contains(where: { $0.isLetter || $0.isNumber }) else { return true }
+        if s.range(of: #"(.)\1{3,}"#, options: .regularExpression) != nil { return true }       // the same character 4+ times
+        let alnum = s.filter { $0.isLetter || $0.isNumber }.count
+        if Double(alnum) / Double(max(1, s.count)) < 0.4 { return true }
+        return false
     }
 }
 
