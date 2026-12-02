@@ -191,6 +191,24 @@ struct ToolDef {
             edit(it, page: i, "Claude wrote") { $0.images.append(o) }
             return ToolResult(text: "Wrote on page \(i + 1) at \(Int(x)),\(Int(y)).")
         },
+        ToolDef(name: "handwrite", about: "Write text in ink (a clean handwriting-style pen), like the user's own writing, at x,y (top-left). Prefer this over write_text in handwritten notes.",
+                params: ["notebook": ["type": "string"], "page": ["type": "integer"], "x": ["type": "number"], "y": ["type": "number"], "text": ["type": "string"],
+                         "size": ["type": "number", "description": "Capital letter height, default 18"], "color": ["type": "string"], "width": ["type": "number", "description": "Pen width, default 2"],
+                         "max_width": ["type": "number", "description": "Wrap after this width, default to the right margin"]], required: ["text", "x", "y"]) { a in
+            guard let it = doc(a), let text = str(a, "text") else { return .fail("Need a notebook and text.") }
+            let nb = notebook(it)
+            guard let i = pageIndex(a, nb) else { return .fail("No such page.") }
+            let x = num(a, "x") ?? 60, y = num(a, "y") ?? 60, size = num(a, "size") ?? 18
+            let lines = InkFont.strokes(text, x: x, y: y, size: size, maxWidth: num(a, "max_width") ?? max(60, Double(Ink.PW) - 40 - x))
+            let made: [Stroke] = lines.map { pts in
+                var st = Stroke(); st.tool = "pen"; st.color = color(a, "#1d1d1f"); st.w = num(a, "width") ?? max(1.4, size / 9); st.shape = true
+                st.pts = Geo.resample(pts.flatMap { [$0.0, $0.1, 0.5] }, 1.5)
+                return st
+            }
+            edit(it, page: i, "Claude wrote") { $0.strokes += made }
+            let bottom = lines.flatMap { $0 }.map(\.1).max() ?? y
+            return ToolResult(text: "Wrote in ink on page \(i + 1) (\(Int(x)),\(Int(y)) to y \(Int(bottom))).")
+        },
         ToolDef(name: "draw", about: "Draw ink strokes with the pen, pencil or highlighter. strokes = list of strokes, each a list of [x,y] points.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"],
                          "strokes": ["type": "array", "items": ["type": "array", "items": ["type": "array", "items": ["type": "number"]]]],

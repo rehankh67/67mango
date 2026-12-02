@@ -11,6 +11,7 @@ struct LibraryView: View {
     @State private var scanning = false
     @State private var shooting = false
     @ObservedObject var ai = AICache.shared
+    @State private var showStore = false
     @State private var hits: [SearchHit] = []
 
     var body: some View {
@@ -114,6 +115,12 @@ struct LibraryView: View {
                 Ic(name: "gear", size: 20).frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Settings")
             }
             .buttonStyle(.plain)
+            Button { showStore = true } label: {
+                Image(systemName: "puzzlepiece.extension").font(.system(size: 18, weight: .medium)).foregroundStyle(pal.ink)
+                    .frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Add-ons")
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
             Button { lib.showInFiles(folder) } label: {
                 Image(systemName: "folder").font(.system(size: 18, weight: .medium)).foregroundStyle(pal.ink)
                     .frame(width: 40, height: 40).glassRect(12, interactive: true).accessibilityLabel("Show in Files")

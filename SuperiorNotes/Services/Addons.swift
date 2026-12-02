@@ -23,6 +23,12 @@ struct Addon: Codable, Identifiable, Hashable {
     var on: Bool = true
     var buttons: [Button]? = nil
     var builtin: Bool? = nil
+    /// Sliders the add-on offers (read in the script with app.option(key)).
+    struct Option: Codable, Hashable { var key: String; var name: String; var min: Double = 0; var max: Double = 1; var value: Double = 0.5 }
+    var options: [Option]? = nil
+    var values: [String: Double]? = nil
+    var store: [String: String]? = nil         // app.storage(key[, value]) — kept between runs
+    func option(_ k: String) -> Double? { values?[k] ?? options?.first { $0.key == k }?.value }
     /// The script defines onStroke(s): called after each pen stroke; return {replace: [...]} to swap it for clean ink.
     var watchesStrokes: Bool { script.contains("function onStroke") }
 }
@@ -41,7 +47,9 @@ struct Addon: Codable, Identifiable, Hashable {
         // the add-ons that come with the app: install new ones, update changed ones (keeping on/off)
         for b in Addons.builtins {
             let have = list.first { $0.id == b.id }
-            if have == nil || (have?.builtin != false && have?.script != b.script && (have?.builtin == true || b.id == "circuits")) { var x = b; x.on = have?.on ?? true; save(x) }
+            if have == nil || (have?.builtin != false && (have?.script != b.script || have?.buttons != b.buttons || have?.options != b.options) && (have?.builtin == true || ["circuits", "date_stamp", "box_it"].contains(b.id))) {
+                var x = b; x.on = have?.on ?? true; x.values = have?.values; x.store = have?.store; save(x)
+            }
         }
     }
     func load() {
@@ -62,6 +70,9 @@ struct Addon: Codable, Identifiable, Hashable {
 
     // MARK: running
     private var contexts: [String: (String, JSContext)] = [:]       // add-on id → (script, context)
+    /// The add-on that has taken over pen drawing (e.g. Circuits' drawing mode): no shape snapping or scribble erase meanwhile.
+    @Published var drawMode: String?
+    func setValue(_ id: String, _ k: String, _ v: Double) { if var a = list.first(where: { $0.id == id }) { var vs = a.values ?? [:]; vs[k] = v; a.values = vs; save(a) } }
     private var log: [String] = []
     private var failure: String?
     var hooks: Bool { list.contains { $0.on && $0.watchesStrokes } }
@@ -75,7 +86,20 @@ struct Addon: Codable, Identifiable, Hashable {
         }
         let say: @convention(block) (String) -> Void = { UIState.shared.say($0) }
         let printf: @convention(block) (String) -> Void = { [weak self] in self?.log.append($0) }
+        let id = a.id
+        let mode: @convention(block) (Bool) -> Void = { on in
+            Addons.shared.drawMode = on ? id : (Addons.shared.drawMode == id ? nil : Addons.shared.drawMode)
+        }
+        let option: @convention(block) (String) -> Any = { k in Addons.shared.list.first { $0.id == id }?.option(k) ?? NSNull() }
+        let storage: @convention(block) (String, JSValue) -> Any = { k, v in
+            guard var x = Addons.shared.list.first(where: { $0.id == id }) else { return NSNull() }
+            if !v.isUndefined { var st = x.store ?? [:]; st[k] = v.isNull ? nil : v.toString(); x.store = st; Addons.shared.save(x); return v.toString() ?? NSNull() }
+            return x.store?[k] ?? NSNull()
+        }
         let app = JSValue(newObjectIn: ctx)!
+        app.setObject(mode, forKeyedSubscript: "mode" as NSString)
+        app.setObject(option, forKeyedSubscript: "option" as NSString)
+        app.setObject(storage, forKeyedSubscript: "storage" as NSString)
         app.setObject(call, forKeyedSubscript: "call" as NSString)
         app.setObject(say, forKeyedSubscript: "say" as NSString)
         ctx.setObject(app, forKeyedSubscript: "app" as NSString)
@@ -187,7 +211,9 @@ struct Addon: Codable, Identifiable, Hashable {
             return ToolResult(text: x.script)
         },
         ToolDef(name: "install_addon", about: """
-            Install or update an add-on. script is JavaScript. Define run(ctx) for its button (ctx.notebook, ctx.page = what's on screen), \
+            Install or update an add-on. script is JavaScript. Besides app.call/app.say: app.mode(true|false) takes over pen drawing \
+            (no shape snapping or scribble erase while on), app.option(key) reads one of its sliders, app.storage(key[, value]) keeps \
+            values between runs. Prefer the 'handwrite' tool over write_text for labels — notes are handwritten. Define run(ctx) for its button (ctx.notebook, ctx.page = what's on screen), \
             more buttons via buttons [{name, symbol, function}], and optionally onStroke(s) — called after every pen stroke with \
             {points:[[x,y]…], box:[x0,y0,x1,y1], page, notebook, color, width, recent:[{id, points, box}] (strokes drawn in the last few \
             seconds), ends:[[x,y]] (ends of clean ink nearby)}; return {replace:[{points, width?, color?, closed?}], remove?:[ids of recent], label?, say?} \
@@ -235,23 +261,5 @@ struct Addon: Codable, Identifiable, Hashable {
         },
     ]
 
-    /// Two examples so there's something to look at (and copy).
-    private func seed() {
-        save(Addon(id: "date_stamp", name: "Date stamp", symbol: "calendar.badge.clock", about: "Writes today's date at the top of the page.", script: """
-            function run(ctx) {
-              var d = new Date();
-              var s = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-              app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: 560, y: 24, text: s, size: 14, color: 'gray', width: 220 });
-              app.say('Stamped ' + s);
-            }
-            """))
-        save(Addon(id: "box_it", name: "Box the page title", symbol: "rectangle.dashed", about: "Draws a box around the first line of handwriting.", script: """
-            function run(ctx) {
-              var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
-              var m = /\\n  (\\d+),(\\d+),(\\d+),(\\d+): /.exec(r.text);
-              if (!m) { app.say('No handwriting read on this page yet'); return; }
-              app.call('draw_shape', { notebook: ctx.notebook, page: ctx.page, shape: 'rect', x1: +m[1] - 8, y1: +m[2] - 6, x2: +m[3] + 8, y2: +m[4] + 6, color: 'blue' });
-            }
-            """))
-    }
+    private func seed() {}
 }

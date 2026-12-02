@@ -499,16 +499,33 @@ final class EditorController: ObservableObject {
         rev += 1
         return c
     }
+    /// Paste a picture or text copied in another app, at a spot on the page.
+    func pasteSystem(page i: Int, x: Double, y: Double) {
+        guard i < nb.pages.count else { return }
+        if let s = UIPasteboard.general.string, !s.isEmpty {
+            let before = snap(i)
+            let size = t.text.size
+            nb.pages[i].images.append(PageObject(kind: "text", x: x, y: y, w: max(120, Double(Ink.PW) - 40 - x), h: size * 1.35 * Double(s.split(separator: "\n").count + 1), text: s, size: size, color: t.text.color))
+            push(i, before, "Paste"); changed(); canvas?.refresh(i)
+        }
+    }
+    func selectAllOnPage(_ i: Int) {
+        guard i < nb.pages.count else { return }
+        let p = nb.pages[i]
+        guard !(p.strokes.isEmpty && p.images.isEmpty) else { return }
+        select(i, Set(p.strokes.map(\.id)), Set(p.images.map(\.id)))
+    }
     func cut() { copy(quiet: true); delSel(); UIState.shared.say("Cut") }
     func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
-    func paste(_ c: ClipData? = nil, atView: Bool = true) {
+    func paste(_ c: ClipData? = nil, atView: Bool = true, at spot: (Int, Double, Double)? = nil) {
         guard let data = c ?? Self.clips.first, !(data.ss.isEmpty && data.ims.isEmpty) else { return }
-        let i = min(sel?.page ?? cp, nb.pages.count - 1)
+        let i = min(spot?.0 ?? sel?.page ?? cp, nb.pages.count - 1)
         guard i >= 0 else { return }
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)
         var dx = 24.0, dy = 24.0
-        if atView, let cv = canvas {
+        if let s = spot { dx = s.1 - (b[0] + b[2]) / 2; dy = s.2 - (b[1] + b[3]) / 2 }
+        else if atView, let cv = canvas {
             let ctr = cv.visibleCenter(page: i)
             dx = Geo.clamp(ctr.x, 40, Double(Ink.PW) - 40) - (b[0] + b[2]) / 2
             dy = Geo.clamp(ctr.y, 40, nb.pages[i].height - 40) - (b[1] + b[3]) / 2

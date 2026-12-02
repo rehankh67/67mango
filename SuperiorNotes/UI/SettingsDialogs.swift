@@ -76,7 +76,7 @@ struct SettingsDialog: View {
     static let pact: [(String, String)] = [("system", "iPad setting"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
-                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("addons", "Add-ons", "puzzlepiece.extension"), ("claude", "Claude", "sparkle")]
+                                                    ("hw", "Handwriting & AI", "text.viewfinder"), ("claude", "Claude", "sparkle")]
 
     var body: some View {
         NavigationSplitView {
@@ -163,8 +163,6 @@ struct SettingsDialog: View {
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
         case "hw":
             HandwritingSettings()
-        case "addons":
-            AddonSettings()
         default:
             Section("Claude") {
                 SecureField("API key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()

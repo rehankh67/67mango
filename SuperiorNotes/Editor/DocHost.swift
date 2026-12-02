@@ -1444,18 +1444,25 @@ extension Edge { var opposite: Edge { switch self { case .leading: return .trail
 struct AddonFly: View {
     @ObservedObject var ed: EditorController
     @ObservedObject var adds = Addons.shared
+    @State private var showStore = false
     @Environment(\.pal) var pal
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             let on = adds.list.filter(\.on)
-            if on.isEmpty { Text("No add-ons turned on. Settings → Add-ons.").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            if on.isEmpty { Text("No add-ons turned on.").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            Button { showStore = true } label: { Label("Get more add-ons", systemImage: "puzzlepiece.extension") }.font(.system(size: 13, weight: .semibold))
+                .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
             ForEach(on) { a in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: a.symbol).foregroundStyle(Color.accentColor)
                         Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
                         Spacer()
-                        if a.button { Button(a.watchesStrokes ? "Draw mode" : "Run") { Addons.shared.press(a) }.font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).controlSize(.small) }
+                        if a.button {
+                            let active = adds.drawMode == a.id
+                            Button(a.watchesStrokes ? (active ? "Drawing on" : "Draw mode") : "Run") { Addons.shared.press(a) }
+                                .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).tint(active ? .green : .accentColor).controlSize(.small)
+                        }
                     }
                     if let bs = a.buttons, !bs.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 6)], spacing: 6) {

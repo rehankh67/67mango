@@ -16,8 +16,10 @@ var drawing = false;
 
 function run(ctx) {
   drawing = !drawing;
-  app.say(drawing ? 'Circuit drawing on' : 'Circuit drawing off');
+  app.mode(drawing);        // while on, the app doesn't snap shapes or scribble-erase your pen strokes
+  app.say(drawing ? 'Circuit drawing on — zigzag, loops, plates, ground, wires' : 'Circuit drawing off');
 }
+function sens() { var s = +app.option('sensitivity'); return isNaN(s) ? 0.5 : s; }
 
 // ---------- geometry ----------
 function frame(P) {
@@ -33,13 +35,23 @@ function analyze(P) {
     amp = Math.max(amp, Math.abs(across[i]));
     if (i && along[i] < along[i - 1]) back += along[i - 1] - along[i];
   }
-  var h = amp * 0.5, dir = 0, ext = across[0], rev = 0;
+  var h = amp * 0.5, dir = 0, ext = across[0], exti = 0, rev = 0, peaks = [];
   for (i = 1; i < across.length; i++) {
     var v = across[i];
-    if (dir === 0) { if (Math.abs(v - ext) > h) { dir = v > ext ? 1 : -1; ext = v; } continue; }
-    if ((v - ext) * dir > 0) ext = v; else if (Math.abs(v - ext) > h) { rev++; dir = -dir; ext = v; }
+    if (dir === 0) { if (Math.abs(v - ext) > h) { dir = v > ext ? 1 : -1; ext = v; exti = i; } continue; }
+    if ((v - ext) * dir > 0) { ext = v; exti = i; } else if (Math.abs(v - ext) > h) { rev++; peaks.push(exti); dir = -dir; ext = v; exti = i; }
   }
-  return { f: f, amp: amp, len: length(P), back: back, rev: rev };
+  // how sharp each turn is: direction ~amp/2 before vs after the peak (zigzag corners are sharp, waves are round)
+  var sharp = 0, reach = Math.max(2.5, 0.12 * length(P) / (rev + 1));
+  peaks.forEach(function (k) {
+    var a = k, b = k, d = 0;
+    while (a > 0 && d < reach) { d += Math.hypot(P[a][0] - P[a - 1][0], P[a][1] - P[a - 1][1]); a--; }
+    d = 0; while (b < P.length - 1 && d < reach) { d += Math.hypot(P[b + 1][0] - P[b][0], P[b + 1][1] - P[b][1]); b++; }
+    var ux = P[k][0] - P[a][0], uy = P[k][1] - P[a][1], vx = P[b][0] - P[k][0], vy = P[b][1] - P[k][1];
+    var cs = (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1);
+    if (cs < 0.2) sharp++;
+  });
+  return { f: f, amp: amp, len: length(P), back: back, rev: rev, sharp: peaks.length ? sharp / peaks.length : 0 };
 }
 function straight(P) { var f = frame(P); return f.L > 8 && length(P) < f.L * 1.12 ? f : null; }
 function at(f, t, o) { return [f.a[0] + f.ux * t + f.nx * o, f.a[1] + f.uy * t + f.ny * o]; }
@@ -111,10 +123,11 @@ function onStroke(s) {
     }
     return;
   }
-  var m = analyze(P), F = m.f;
+  var m = analyze(P), F = m.f, k = sens(), need = k > 0.75 ? 3 : 4;
   if (F.L < 30 || m.amp < 4 || m.amp > F.L * 0.45) return;
-  if (m.rev >= 4 && m.back > F.L * 0.5) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
-  if (m.rev >= 4 && m.back < F.L * 0.2 && m.len > F.L * 1.6) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
+  // loops go backwards along the line; a zigzag only goes forwards, with sharp corners (a smooth wave is left alone)
+  if (m.rev >= need && m.back > F.L * (0.6 - 0.25 * k)) return { replace: [{ points: coil(F, 4, m.amp) }], label: 'Inductor' };
+  if (m.rev >= need && m.back < F.L * 0.2 && m.len > F.L * 1.5 && m.sharp >= 0.75 - 0.4 * k) return { replace: [{ points: zig(F, 6, Math.min(m.amp, 14)) }], label: 'Resistor' };
 }
 
 // ---------- clean, labelled symbols in free space ----------
@@ -122,15 +135,15 @@ function rot(q, deg) { var a = (deg || 0) * Math.PI / 180, c = Math.cos(a), s = 
 function spot(ctx, prefix) {
   var fixed = typeof ctx.x === 'number' || typeof ctx.x === 'string';
   var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
-  var m = /Lowest used y: (\d+)/.exec(r.text), n = 0, re = new RegExp(': ' + prefix + '(\\d+)', 'g'), k;
-  while ((k = re.exec(r.text))) n = Math.max(n, +k[1]);
+  var m = /Lowest used y: (\d+)/.exec(r.text), n = +(app.storage(prefix) || 0);
+  if (prefix) app.storage(prefix, n + 1);
   return { x: fixed ? +ctx.x : 90, y: fixed ? +ctx.y : (m ? +m[1] + 60 : 120), n: n + 1 };
 }
 function place(ctx, name, prefix, parts) {
   var p = spot(ctx, prefix), strokes = [];
   for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes });
-  if (prefix) app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + 44, y: p.y - 46, text: prefix + p.n, size: 14, width: 60 });
+  if (prefix) app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + 46, y: p.y - 44, text: prefix + p.n, size: 13 });
   app.say(name + (prefix ? ' ' + prefix + p.n : '') + ' placed — move it with the lasso');
 }
 function circle(cx, cy, r) { var o = []; for (var k = 0; k <= 40; k++) { var t = k / 40 * 2 * Math.PI; o.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } return o; }
@@ -172,7 +185,7 @@ function place_part(a) {
             .init(name: "NPN transistor", symbol: "circle.circle", function: "npn"),
             .init(name: "Ground", symbol: "arrow.down.to.line", function: "ground"),
             .init(name: "Supply rail", symbol: "arrow.up.to.line", function: "vcc"),
-        ], builtin: true),
+        ], builtin: true, options: [.init(key: "sensitivity", name: "Recognition sensitivity", min: 0, max: 1, value: 0.5)]),
         Addon(id: "mechanics", name: "Mechanics", symbol: "scalemass",
               about: "Free body diagrams and statics: forces, moments, supports (pin, roller, fixed), beams, springs, pulleys, axes and dimension lines.",
               script: #"""
@@ -189,7 +202,7 @@ function place(ctx, name, parts, labels) {
   var p = spot(ctx), strokes = [];
   for (var i = 0; i < parts.length; i++) strokes.push(parts[i].map(function (q) { q = rot(q, +ctx.rotate || 0); return [p.x + q[0], p.y + q[1]]; }));
   app.call('draw', { notebook: ctx.notebook, page: ctx.page, strokes: strokes, color: arguments[4] || 'black' });
-  (labels || []).forEach(function (l) { app.call('write_text', { notebook: ctx.notebook, page: ctx.page, x: p.x + l[0], y: p.y + l[1], text: l[2], size: 15, width: 60, color: l[3] || 'black' }); });
+  (labels || []).forEach(function (l) { app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: p.x + l[0], y: p.y + l[1], text: l[2], size: 14, color: l[3] || 'black' }); });
   app.say(name + ' placed — move it with the lasso');
 }
 function arrow(x1, y1, x2, y2, h) {
@@ -283,5 +296,21 @@ function place_part(a) {
             .init(name: "NOT", symbol: "play", function: "NOT"),
             .init(name: "Buffer", symbol: "play", function: "BUF"),
         ], builtin: true),
+        Addon(id: "date_stamp", name: "Date stamp", symbol: "calendar.badge.clock", about: "Writes today's date in ink at the top right of the page.", script: #"""
+function run(ctx) {
+  var d = new Date();
+  var s = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  app.call('handwrite', { notebook: ctx.notebook, page: ctx.page, x: 620, y: 24, text: s, size: 13, color: 'gray' });
+  app.say('Stamped ' + s);
+}
+"""#, builtin: true),
+        Addon(id: "box_it", name: "Box the title", symbol: "rectangle.dashed", about: "Draws a box around the first line of handwriting on the page.", script: #"""
+function run(ctx) {
+  var r = app.call('read_page', { notebook: ctx.notebook, page: ctx.page });
+  var m = /\n  (\d+),(\d+),(\d+),(\d+): /.exec(r.text);
+  if (!m) { app.say('No handwriting read on this page yet'); return; }
+  app.call('draw_shape', { notebook: ctx.notebook, page: ctx.page, shape: 'rect', x1: +m[1] - 8, y1: +m[2] - 6, x2: +m[3] + 8, y2: +m[4] + 6, color: 'blue' });
+}
+"""#, builtin: true),
     ]
 }

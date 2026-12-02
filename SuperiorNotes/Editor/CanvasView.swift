@@ -288,7 +288,7 @@ final class InkGesture: UIGestureRecognizer {
 }
 
 /// The scrolling, zooming page stack with all ink input.
-final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UITextViewDelegate {
+final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UITextViewDelegate, UIEditMenuInteractionDelegate {
     weak var ctrl: EditorController?
     let content = UIView()
     var pages: [PageView] = []
@@ -792,6 +792,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: hold to snap a shape
     private var strokeStart = Date()
     func armHold() {
+        if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, c.t.tool != "pencil", snapped == nil else { return }
         let k = c.t.holdTime == "fast" ? 0.7 : c.t.holdTime == "slow" ? 1.45 : 1
@@ -975,7 +976,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     }
                 }
             }
-            if c.t.scribble, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
+            if c.t.scribble, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
@@ -1100,9 +1101,46 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pages[fl.0].live.lasso = fl.1; pages[fl.0].live.setNeedsDisplay()
         default:
             isScrollEnabled = true
-            if let fl = fingerLasso, fl.0 < pages.count { pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay(); if g.state == .ended { c.finishLasso(fl.1, page: fl.0) } }
+            if let fl = fingerLasso, fl.0 < pages.count {
+                pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay()
+                let b = Geo.ptsBox(stride(from: 0, to: fl.1.count - 1, by: 2).flatMap { [fl.1[$0], fl.1[$0 + 1], 0] })
+                if g.state == .ended && max(b[2] - b[0], b[3] - b[1]) < 14 {
+                    // just held still on empty paper: the menu (paste, text, …) instead of a lasso
+                    pageMenu(page: fl.0, at: CGPoint(x: fl.1[0], y: fl.1[1]), view: g.location(in: self))
+                } else if g.state == .ended { c.finishLasso(fl.1, page: fl.0) }
+            }
             fingerLasso = nil
         }
+    }
+    // MARK: hold on empty paper → a menu
+    private var menuSpot: (Int, CGPoint)?
+    private lazy var editMenu: UIEditMenuInteraction = { let m = UIEditMenuInteraction(delegate: self); addInteraction(m); return m }()
+    func pageMenu(page i: Int, at p: CGPoint, view: CGPoint) {
+        menuSpot = (i, p)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: view))
+    }
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let c = ctrl, let (i, p) = menuSpot else { return nil }
+        var items: [UIMenuElement] = []
+        if EditorController.clips.first != nil {
+            items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.paste(at: (i, Double(p.x), Double(p.y))) })
+        }
+        if UIPasteboard.general.hasStrings {
+            items.append(UIAction(title: EditorController.clips.first == nil ? "Paste text" : "Paste text from other apps", image: UIImage(systemName: "doc.on.clipboard")) { _ in c.pasteSystem(page: i, x: Double(p.x), y: Double(p.y)) })
+        }
+        items.append(UIAction(title: "Select all", image: UIImage(systemName: "checkmark.circle")) { _ in c.selectAllOnPage(i) })
+        items.append(UIAction(title: "Text", image: UIImage(systemName: "textformat")) { _ in c.beginText(i, x: Double(p.x), y: Double(p.y)) })
+        items.append(UIAction(title: "Add page after", image: UIImage(systemName: "doc.badge.plus")) { _ in c.addPage(after: i) })
+        let adds = Addons.shared.list.filter { $0.on }.flatMap { a in (a.buttons ?? []).prefix(6).map { (a, $0) } }
+        if !adds.isEmpty {
+            items.append(UIMenu(title: "Add-ons", image: UIImage(systemName: "puzzlepiece.extension"), children: adds.map { a, b in
+                UIAction(title: b.name, image: UIImage(systemName: b.symbol)) { _ in
+                    _ = Addons.shared.run(a, function: b.function, args: ["notebook": c.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y)])
+                }
+            }))
+        }
+        return UIMenu(children: items)
     }
     func clearHover() { for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() } }
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
