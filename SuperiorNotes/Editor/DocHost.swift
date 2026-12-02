@@ -1003,7 +1003,16 @@ struct IndexFly: View {
     func title(_ j: Int) -> String? {
         let p = ed.nb.pages[j]
         if let t = ai?.pages[p.id]?.title, !t.isEmpty { return t }
-        return ocr[p.id]?.lines.first?.text
+        return ocr[p.id]?.lines.first { $0.text.contains { $0.isLetter || $0.isNumber } }?.text
+    }
+    /// What to show next to a page number: its title, or why there isn't one yet.
+    func label(_ j: Int) -> (String, Bool) {
+        if let t = title(j) { return (t, true) }
+        let p = ed.nb.pages[j]
+        if p.strokes.isEmpty && p.images.isEmpty && p.pdf == nil { return ("Blank", false) }
+        if p.pdf != nil && p.strokes.isEmpty { return ("PDF page", false) }
+        if OCR.stale(p, ocr) { return ("Reading…", false) }
+        return ("Drawing", false)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1098,11 +1107,20 @@ struct IndexFly: View {
                             Text("\(j + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 28, height: 28)
                                 .foregroundStyle(j == ed.curPage ? .white : pal.ink)
                                 .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 8))
-                            Text(title(j) ?? "—").font(.system(size: 14)).lineLimit(1).foregroundStyle(title(j) == nil ? pal.mut : pal.ink)
+                            let lb = label(j)
+                            Text(lb.0).font(.system(size: 14)).lineLimit(1).foregroundStyle(lb.1 ? pal.ink : pal.mut)
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 3).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    .contextMenu {
+                        let lines = ocr[ed.nb.pages[j].id]?.lines ?? []
+                        if lines.isEmpty { Text("Nothing read on this page yet") }
+                        else {
+                            Section("Read from your handwriting") { ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { Text($0.element.text) } }
+                            Button("Copy text", systemImage: "doc.on.doc") { UIPasteboard.general.string = lines.map(\.text).joined(separator: "\n") }
+                        }
+                    }
                 }
             } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 4)], spacing: 4) {

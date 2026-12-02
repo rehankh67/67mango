@@ -158,7 +158,8 @@ enum HW {
                 let hx = min(o.box[2], L.box[2]) - max(o.box[0], L.box[0])
                 if ov > 0.4 * min(o.box[3] - o.box[1], L.box[3] - L.box[1]) && hx > 0 { pg.append(o.text); pg += o.alts ?? []; used.insert(k) }
             }
-            let text = g.first.flatMap { $0.isEmpty ? nil : $0 } ?? a.first.flatMap { $0.isEmpty ? nil : $0 } ?? pg.first ?? ""
+            func real(_ c: [String]) -> String? { c.first { $0.contains { $0.isLetter || $0.isNumber } } }
+            let text = real(g) ?? real(a) ?? real(pg) ?? ""
             guard !text.isEmpty else { continue }
             var seen = Set<String>(), alts: [String] = []
             for c in g + a + pg where !c.isEmpty && seen.insert(c.lowercased()).inserted { alts.append(c) }
@@ -167,7 +168,8 @@ enum HW {
         }
         // anything Apple read that isn't on a line of strokes (writing inside pictures, odd layouts)
         page = page.enumerated().filter { !used.contains($0.offset) }.map(\.element)
-        return out + page
+        // lines, arrows and underlines come back as "—", "___" or "->": not words
+        return (out + page).filter { $0.text.contains { $0.isLetter || $0.isNumber } }
     }
 }
 
