@@ -113,6 +113,7 @@ jobs:
   testflight:
     # Signed build to TestFlight. Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
+    needs: build          # after the main build, so it gets that Mac instead of queueing for another
     runs-on: xcode-27
     timeout-minutes: 45
     env:
