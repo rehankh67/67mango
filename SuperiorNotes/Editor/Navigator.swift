@@ -223,6 +223,6 @@ struct EdgeTab: View {
             if d > 24 { open() }
         })
         .accessibilityElement().accessibilityLabel(unread > 0 ? "Open AI panel, new reply" : "Open AI panel").accessibilityAddTraits(.isButton)
-        .accessibilityAction(perform: open)
+        .accessibilityAction { open() }
     }
 }
