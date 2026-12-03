@@ -262,7 +262,7 @@ final class EditorController: ObservableObject {
         let before = snap(i)
         // cutting part of a longer stroke needs a clearly on-ink scribble; whole strokes under it go either way
         let partial = Set(cut.add.isEmpty ? [] : nb.pages[i].strokes.filter { cut.remove.contains($0.id) && !Geo.scribbleWhole($0, P) }.map(\.id))
-        let cutOK = cov >= 0.3 || cr >= 4
+        let cutOK = cov >= 0.25 || cr >= 3
         nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) && (cutOK || !partial.contains($0.id)) }
         if cutOK { nb.pages[i].strokes += cut.add }
         guard cutOK || cut.remove.count > partial.count else { return false }

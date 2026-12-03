@@ -259,7 +259,11 @@ enum Geo {
             guard m > 0, inB > 0 else { continue }
             let f = Double(inB) / Double(m)
             if f >= 0.6 || (touched && f >= 0.45) { remove.insert(s.id); continue }
-            // partly under it: cut away the covered part of freehand ink (shapes stay whole)
+            // scribbling across a word or a letter takes the whole stroke, not a block out of it.
+            // Only ink much bigger than the scribble (a long line, a big diagram edge) gets trimmed.
+            let span = max(b[2] - b[0], b[3] - b[1])
+            if touched && (span < 3.5 * max(sz, max(sb[2] - sb[0], sb[3] - sb[1])) || s.kind != nil || s.shape == true) { remove.insert(s.id); continue }
+            // partly under it: cut away the covered part of freehand ink
             if touched, s.kind == nil, s.shape != true {
                 let parts = splitBy(s, inside).outs
                 remove.insert(s.id); add += parts
