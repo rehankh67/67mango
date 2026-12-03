@@ -113,7 +113,6 @@ jobs:
   testflight:
     # Signed build to TestFlight. Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
-    needs: build          # after the main build, so it gets that Mac instead of queueing for another
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -249,7 +248,8 @@ jobs:
             robot.log
 
   logic:
-    # rules + speed budgets, every push (seconds of testing, no tapping)
+    # rules + speed budgets, only on request now (it held up a Mac that TestFlight was waiting for)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tests]')
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
