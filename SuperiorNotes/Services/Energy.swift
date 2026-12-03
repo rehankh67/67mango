@@ -103,7 +103,7 @@ final class Energy: ObservableObject {
 /// The small readout in the corner. Tap for the full panel.
 struct EnergyHUD: View {
     @ObservedObject var e = Energy.shared
-    var detail = true          // drain and CPU (battery monitor on)
+    var detail = true          // drain rate (battery monitor on); the CPU figure stays in the full panel
     var clock = false          // full screen: the time too, since the status bar is hidden
     @State private var open = false
     var body: some View {
@@ -115,7 +115,6 @@ struct EnergyHUD: View {
                 Image(systemName: symbol)
                 Text("\(Int((level * 100).rounded()))%")
                 if detail, let d = e.drainPerHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
-                if detail { Text("CPU \(String(format: "%.0f", e.cpuNow))%").foregroundStyle(.secondary) }
             }
             .font(.system(size: 13, weight: .semibold).monospacedDigit())
             .foregroundStyle(Color.primary)

@@ -166,7 +166,7 @@ struct DocHost: View {
         .fixedSize()
     }
     var pill: some View {
-        Button { ed.canvas?.resetZoom() } label: {
+        Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
             OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
                 .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
                 .padding(.horizontal, 12).padding(.vertical, 6)
