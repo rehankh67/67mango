@@ -229,7 +229,12 @@ struct PeekLayer: View {
                 if let u = URL(string: a) { lastURL = a; src = .web(u) }
             }
         }
-        .onAppear { if src == nil, let d = docs.first(where: { $0.id != activeID }) { src = .doc(d.id) } }
+        .onAppear {
+            if lib.split != nil { lib.split = nil }    // split view is retired; the side window does this now
+            if let p = ui.peekOpen { src = .doc(p); ui.peekOpen = nil }
+            else if src == nil, let d = docs.first(where: { $0.id != activeID }) { src = .doc(d.id) }
+        }
+        .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
     }
     var activeID: String? { if case .doc(let id) = lib.view { return id }; return nil }
 }

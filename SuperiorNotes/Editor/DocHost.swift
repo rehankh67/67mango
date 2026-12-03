@@ -45,6 +45,25 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
+                if ed.hasRail {
+                    let left = set.t.aiSide == "left"
+                    // the index slides in on the side away from the AI panel
+                    if ed.fly == "index" {
+                        Navigator(ed: ed)
+                            .frame(width: 320, height: max(300, geo.size.height - 28))
+                            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .shadow(color: .black.opacity(0.22), radius: 16, y: 4)
+                            .alignmentGuide(.leading) { _ in left ? -(geo.size.width - 332) : -12 }
+                            .alignmentGuide(.top) { _ in -14 }
+                            .transition(.move(edge: left ? .trailing : .leading).combined(with: .opacity))
+                    }
+                    // the AI panel's pull tab: a slim arrow on its edge; tap or pull it out
+                    if ed.fly != "ai" {
+                        EdgeTab(left: left, unread: ed.aiUnread) { withAnimation(.easeOut(duration: 0.26)) { ed.fly = "ai" } }
+                            .alignmentGuide(.leading) { _ in left ? 0 : -(geo.size.width - 22) }
+                            .alignmentGuide(.top) { _ in -(geo.size.height * 0.42) }
+                    }
+                }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -53,7 +72,7 @@ struct DocHost: View {
                 }
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
-                    CommentPop(ed: ed, id: m.id).id(m.id).fixedSize()
+                    CommentPop(ed: ed, id: m.id).id(m.id).fixedSize(horizontal: false, vertical: true)
                         .alignmentGuide(.leading) { _ in -m.x }
                         .alignmentGuide(.top) { _ in -m.y }
                 }
@@ -91,7 +110,8 @@ struct DocHost: View {
             .animation(.easeOut(duration: 0.16), value: menuKey)
         }
         .onAppear {
-            ui.editor = ed; ui.editors.add(ed)
+            // the side window doesn't take over undo/redo and the toolbar just by opening
+            if !ed.inPeek || ui.editor == nil { ui.editor = ed }; ui.editors.add(ed)
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
             // otherwise pick up on the page you left off on
             else { let p = LastPage.get(item.url); if p > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if ed.curPage == 0 { ed.canvas?.jump(page: p, y: nil) } } } }
@@ -111,7 +131,7 @@ struct DocHost: View {
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
-        .onChange(of: ed.cmOpens.isEmpty) { withAnimation(.snappy) { ed.canvas?.layoutPages() }; ed.canvas?.refreshPins() }
+        .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
@@ -127,7 +147,8 @@ struct DocHost: View {
         let w: CGFloat = 300, h: CGFloat = 236, gap: CGFloat = 10
         var out: [Card] = [], bottom: CGFloat = -1e9
         for p in pins {
-            let x = min(p.pt.x + 30, size.width - w - 12)
+            // beside the marker: to its right if there's room, otherwise to its left (over the page edge)
+            let x = p.pt.x + 30 + w <= size.width - 12 ? p.pt.x + 30 : max(12, p.pt.x - w - 16)
             let y = max(p.pt.y - 22, bottom + gap)
             out.append(Card(id: p.id, x: x, y: y)); bottom = y + h
         }
@@ -1440,7 +1461,7 @@ struct FlyPopover: ViewModifier {
     @EnvironmentObject var set: Settings
     func body(content: Content) -> some View {
         content.popover(isPresented: Binding(
-            get: { active && ed.fly.map { kinds.contains($0) } == true },
+            get: { active && ed.fly != "index" && ed.fly.map { kinds.contains($0) } == true },   // the index is its own side panel
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
         ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)

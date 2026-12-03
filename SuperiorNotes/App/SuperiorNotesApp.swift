@@ -48,6 +48,7 @@ final class UIState: ObservableObject {
     weak var editor: EditorController? { didSet { if oldValue !== editor { focusTick &+= 1 } } }   // the one being used (last touched)
     @Published var focusTick = 0                        // the rail follows the side in use
     @Published var peek = false                         // quick view open
+    @Published var peekOpen: String?                    // a notebook asked to show in the side window
     // library: choosing several items, renaming in place
     @Published var picking = false
     @Published var picked: Set<String> = []

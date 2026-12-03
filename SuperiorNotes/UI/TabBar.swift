@@ -25,11 +25,17 @@ struct TabBar: View {
                                 else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split) }
                             }
                         }
-                        .padding(4)
+                        .padding(.vertical, 4)
                     }
-                    .onChange(of: active) { if let a = active { withAnimation { sp.scrollTo(a) } } }
+                    // tabs scroll inside the capsule's rounded ends instead of poking out of a square box
+                    .contentMargins(.horizontal, 6, for: .scrollContent)
+                    .scrollClipDisabled(false)
+                    .onChange(of: active) { if let a = active { withAnimation(.snappy) { sp.scrollTo(a, anchor: .center) } } }
+                    .onAppear { if let a = active { sp.scrollTo(a, anchor: .center) } }
                 }
                 .frame(height: 48)
+                .clipShape(Capsule())
+                .contentShape(Capsule())
                 .glassEffect(.regular, in: Capsule())
 
                 Button { withAnimation(.snappy) { ui.peek.toggle() } } label: {
@@ -80,12 +86,12 @@ struct DocTab: View {
             .disabled(!on)
             .padding(.trailing, 3)
         }
-        .background(on ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
+        .background { if on { Capsule().fill(.fill.secondary).frame(height: 40) } }
+        .contentShape(.contextMenuPreview, Capsule())
         .id(item.id)
         .contextMenu {
             AIMenu(item: item)
-            if lib.split == item.id { Button("Close right side", systemImage: "rectangle.righthalf.inset.filled") { lib.split = nil } }
-            else { Button("Open on the right", systemImage: "rectangle.split.2x1") { lib.openSplit(item.id) } }
+            Button("Open in side window", systemImage: "sidebar.right") { lib.openSplit(item.id) }
             Button("Close tab", systemImage: "xmark") { lib.closeTab(item.id) }
         }
     }
@@ -133,6 +139,7 @@ struct GroupCluster: View {
         }
         .padding(2)
         .background(gc.opacity(0.22), in: Capsule())
+        .contentShape(.contextMenuPreview, Capsule())
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { var last: String?; for u in urls { last = lib.importPDF(u, in: group.id) }; if let last { lib.openDoc(last) } }
         }

@@ -37,6 +37,7 @@ final class EditorController: ObservableObject {
     @Published var sel: Selection?
     @Published var fly: String?            // tool | index | clip | hist | ai
     @Published var rev = 0
+    @Published var aiUnread = 0               // AI replies waiting (shown on the AI pull tab instead of popping the panel open)
     @Published var undoN = 0
     @Published var redoN = 0
     var pull: CGFloat = 0               // overscroll for pull-to-add-page (drawn by the canvas itself)

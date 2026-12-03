@@ -262,7 +262,8 @@ struct BarGrid: View {
     }
     func publish(_ g: GeometryProxy, _ m: M) {
         let o = g.frame(in: .global).origin, open = ui.aiOpen
-        let fs = ids.filter { !fixed($0) && ($0 != "ai" || open) }.map { frame(abs(stored($0, m), m), m).offsetBy(dx: o.x, dy: o.y) }
+        let _ = open
+        let fs = ids.filter { !fixed($0) && $0 != "ai" }.map { frame(abs(stored($0, m), m), m).offsetBy(dx: o.x, dy: o.y) }
         if fs != ui.barFrames { ui.barFrames = fs }
     }
 }
@@ -312,13 +313,15 @@ struct AISlot: View {
     @EnvironmentObject var ui: UIState
     var body: some View {
         Group {
-            if ed.fly == "ai" { TutorPanel(ed: ed) }
+            // slides in from its edge and fades, rather than snapping in at full size
+            if ed.fly == "ai" { TutorPanel(ed: ed).transition(.move(edge: Settings.shared.t.aiSide == "left" ? .leading : .trailing).combined(with: .opacity)) }
             else if ui.arranging {
                 RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay(Text("AI panel").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
             } else { Color.clear.allowsHitTesting(false) }
         }
+        .animation(.easeOut(duration: 0.26), value: ed.fly == "ai")
         .onAppear { if ui.aiOpen != (ed.fly == "ai") { ui.aiOpen = ed.fly == "ai" } }
-        .onChange(of: ed.fly) { _, f in if ui.aiOpen != (f == "ai") { ui.aiOpen = f == "ai" } }
+        .onChange(of: ed.fly) { _, f in if ui.aiOpen != (f == "ai") { ui.aiOpen = f == "ai" }; if f == "ai" { ed.aiUnread = 0 } }
     }
 }

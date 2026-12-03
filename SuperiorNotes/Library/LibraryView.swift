@@ -16,7 +16,16 @@ struct LibraryView: View {
     @State private var showStore = false
     @State private var hits: [SearchHit] = []
 
+    @AppStorage("lib.tree") private var tree = false
     var body: some View {
+        HStack(spacing: 0) {
+            if tree {
+                FileTree()
+                    .padding(.top, 26).padding(.horizontal, 12).padding(.bottom, 12)
+                    .frame(width: 290)
+                    .background(Color(uiColor: .secondarySystemBackground).opacity(0.9))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
         GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -35,6 +44,8 @@ struct LibraryView: View {
             .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
             .animation(.snappy(duration: 0.22), value: ui.picking)
         }
+        }
+        .animation(.easeOut(duration: 0.22), value: tree)
         .onAppear { lib.cleanTrash() }
         .onChange(of: folder) { ui.picking = false; ui.picked = [] }
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
@@ -88,6 +99,11 @@ struct LibraryView: View {
     // MARK: header: crumbs, search, sort, settings, new
     func header(width: CGFloat) -> some View {
         HStack(spacing: 10) {
+            Button { tree.toggle() } label: {
+                Image(systemName: "sidebar.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                    .foregroundStyle(tree ? Color.accentColor : pal.ink)
+            }
+            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide all folders" : "Show all folders")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     crumb("Library", id: nil, last: folder == nil)
@@ -504,6 +520,7 @@ struct ItemMenu: View {
     var body: some View {
         AIMenu(item: item)
         Button("Open", systemImage: "arrow.up.forward.app") { lib.openAny(item.id) }
+        if item.isDoc && !lib.tabs.isEmpty { Button("Open in side window", systemImage: "sidebar.right") { lib.openSplit(item.id) } }
         Button(lib.isStarred(item.id) ? "Unstar" : "Star", systemImage: lib.isStarred(item.id) ? "star.slash" : "star") { lib.toggleStar(item.id) }
         Button("Rename", systemImage: Icon.sf("rename")) { ui.renaming = item.id }
         Button("Select", systemImage: "checkmark.circle") { ui.picking = true; ui.picked = [item.id] }

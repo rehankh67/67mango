@@ -202,10 +202,12 @@ final class Library: ObservableObject {
     }
     private func release(_ id: String) { openEditors(id).forEach { $0.flush() } }
     private func retire(_ id: String) { openEditors(id).forEach { $0.gone = true } }
-    /// Shows a notebook on the right half of the screen.
+    /// Shows a notebook in the side window (split view is retired: one place for a second notebook).
     func openSplit(_ id: String) {
-        addTab(id); split = id
+        split = nil
         if case .library = view { go(.doc(tabs.first { $0 != id } ?? id)) }
+        UIState.shared.peekOpen = id
+        withAnimation(.snappy) { UIState.shared.peek = true }
     }
     func rename(_ id: String, to name: String) -> String? {
         guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }

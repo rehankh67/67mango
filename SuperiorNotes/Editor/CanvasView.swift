@@ -24,13 +24,16 @@ final class PageTiles: UIView {
         tl.levelsOfDetailBias = 3
         tl.tileSize = CGSize(width: 512, height: 512)
         backgroundColor = .white
-        isOpaque = true
+        // not opaque: an opaque tiled layer shows uninitialised (black) tiles for a frame while they
+        // redraw — after a resize, a zoom, or the first stroke on a page. That was the black flicker.
+        isOpaque = false
         isUserInteractionEnabled = false
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        guard bounds.width > 0 else { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect); return }
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         lock.lock(); let s = _snap, v = _version; lock.unlock()
         defer { let f = onDrawn; DispatchQueue.main.async { f?(v) } }
@@ -452,11 +455,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         dtapG = dtap
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.45; hold.allowableMovement = 8; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
+        editGs = [ink, two, three, dtap, tap, hold]
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         content.addGestureRecognizer(hover)
 
         let pi = UIPencilInteraction(delegate: self)
         addInteraction(pi)
+        pencilI = pi
         applyTouchMode()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -489,10 +494,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     private weak var dtapG: UIGestureRecognizer?
+    private var editGs: [UIGestureRecognizer] = []      // everything except scrolling and zooming
+    private weak var pencilI: UIPencilInteraction?
     func applyTouchMode() {
-        // a disabled double-tap doesn't make single taps wait
-        dtapG?.isEnabled = Settings.shared.t.g.dtap != "none"
         let view = ctrl?.viewOnly == true
+        // reading only: no ink, undo/redo taps, holds, selection or Pencil double-tap/squeeze — just scroll and zoom
+        for g in editGs { g.isEnabled = !view }
+        pencilI?.isEnabled = !view
+        if view, let c = ctrl { c.quick = nil; if c.sel != nil { c.clearSel() } }
+        // a disabled double-tap doesn't make single taps wait
+        dtapG?.isEnabled = !view && Settings.shared.t.g.dtap != "none"
         let fingerDraws = Settings.shared.t.g.finger == "draw" && !view
         panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
         var types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
@@ -600,9 +611,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
-        // open comment cards get their own margin, so they never cover the page
-        let ai: CGFloat = (ctrl?.fly == "ai" ? 364 : 0) + (ctrl?.cmOpens.isEmpty == false ? 330 : 0)
-        let _ = ai
         // the page keeps clear of the bars on the screen grid that sit along its edges (and the AI panel when open)
         let me = convert(bounds, to: nil)
         var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 18, b: CGFloat = 20
@@ -616,8 +624,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 else if me.maxY - f.maxY < near { b = max(b, me.maxY - f.minY + 6) }
             }
         }
-        let cm: CGFloat = ctrl?.cmOpens.isEmpty == false ? 330 : 0
-        return (min(l, me.width * 0.4), min(r + cm, me.width * 0.5), min(t, me.height * 0.3), min(b, me.height * 0.3))
+        // (opening a comment used to widen this margin, which resized every page and re-rendered every
+        // tile, PDFs included — long enough to look frozen. Comment cards now float beside their marker.)
+        return (min(l, me.width * 0.4), min(r, me.width * 0.5), min(t, me.height * 0.3), min(b, me.height * 0.3))
     }
 
     override func layoutSubviews() {
@@ -1334,8 +1343,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// Only one canvas answers the Pencil's tap or squeeze: the one it's hovering over, or with no hover
     /// the one last written on (so the quick view and split view don't each open their own menu).
     func ownsPencil(_ at: CGPoint?) -> Bool {
-        guard let c = ctrl, window != nil else { return false }
-        if let at { return bounds.contains(at) && !c.viewOnly }
+        guard let c = ctrl, let w = window else { return false }
+        // the quick view sits on top of the main page, so "inside my bounds" is true for both:
+        // ask the window which view is actually under the Pencil
+        if let at {
+            guard bounds.contains(at), !c.viewOnly else { return false }
+            return w.hitTest(convert(at, to: w), with: nil)?.isDescendant(of: self) == true
+        }
         if c.inPeek || c.viewOnly { return false }
         if let e = UIState.shared.editor, !e.gone, e !== c, e.canvas?.window != nil, !e.inPeek { return false }
         return true

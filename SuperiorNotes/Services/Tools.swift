@@ -454,7 +454,7 @@ struct ToolDef {
             guard let t = str(a, "text") else { return .fail("Give text.") }
             if case .doc(let id) = lib.view, let e = editor(id) {
                 e.agent.append(AgentLine(role: "assistant", text: t)); e.rev += 1
-                if e.fly != "ai" { e.fly = "ai" }
+                if e.fly != "ai" { e.aiUnread += 1 }   // a dot on the AI tab; the panel doesn't jump open
             }
             UIState.shared.say("New message from your AI")
             return ToolResult(text: "Shown in the app.")
