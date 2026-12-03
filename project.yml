@@ -20,7 +20,8 @@ targets:
           - "Info.plist"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.rehankh67.superiornotes
+        PRODUCT_BUNDLE_IDENTIFIER: com.rehankh67.superiornotes$(BUNDLE_SUFFIX)   # TestFlight adds .<team> (the ID SideStore registered)
+        BUNDLE_SUFFIX: ""
         PRODUCT_NAME: SuperiorNotes
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
