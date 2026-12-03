@@ -28,7 +28,9 @@ struct TabBar: View {
                         .padding(.vertical, 4)
                     }
                     // tabs scroll inside the capsule's rounded ends instead of poking out of a square box
-                    .contentMargins(.horizontal, 6, for: .scrollContent)
+                    // room past the first and last tab so they never sit flush against the capsule's ends
+                    .contentMargins(.leading, 10, for: .scrollContent)
+                    .contentMargins(.trailing, 18, for: .scrollContent)
                     .scrollClipDisabled(false)
                     .onChange(of: active) { if let a = active { withAnimation(.snappy) { sp.scrollTo(a, anchor: .center) } } }
                     .onAppear { if let a = active { sp.scrollTo(a, anchor: .center) } }
@@ -38,7 +40,7 @@ struct TabBar: View {
                 .contentShape(Capsule())
                 .glassEffect(.regular, in: Capsule())
 
-                Button { withAnimation(.snappy) { ui.peek.toggle() } } label: {
+                Button { withAnimation(Motion.panel) { ui.peek.toggle() } } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                         .foregroundStyle(ui.peek ? Color.accentColor : .primary)
                 }

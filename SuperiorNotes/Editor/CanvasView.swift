@@ -72,8 +72,48 @@ final class LiveLayer: UIView {
     var floatObjs: [PageObject] = []
     var extra: [Stroke] = []             // an add-on's clean part, shown while the pen is still down
 
-    override init(frame: CGRect) { super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw }
+    override init(frame: CGRect) {
+        super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw
+        isHidden = true      // starts parked: nothing to draw yet
+    }
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: memory — each page has one of these, sized to the whole page at the zoomed resolution
+    // (hundreds of MB at high zoom). An empty one is hidden with its image freed, so only the page
+    // you're actually writing on holds one; before, every page kept a full bitmap and redrew it on
+    // every zoom, and iOS dropping those images showed as black flashes.
+    var isEmpty: Bool {
+        stroke == nil && committed.isEmpty && objs.isEmpty && lasso.isEmpty && eraser == nil && selBox == nil && hover == nil
+            && marks.isEmpty && notes.isEmpty && handles.isEmpty && moveHandle == nil && flash == nil
+            && floating.isEmpty && floatObjs.isEmpty && extra.isEmpty
+    }
+    private var parked = true
+    override func setNeedsDisplay() {
+        if isEmpty {
+            if !parked { parked = true; isHidden = true; layer.contents = nil }
+            return
+        }
+        if parked { parked = false; isHidden = false }
+        super.setNeedsDisplay()
+    }
+    override func setNeedsDisplay(_ r: CGRect) {
+        if isEmpty || parked { setNeedsDisplay(); return }   // coming back from parked: draw it all
+        super.setNeedsDisplay(r)
+    }
+    /// Repaint just this part (in page units): the hover dot, eraser ring and lasso only touch a small area.
+    func dirty(_ r: CGRect) {
+        guard !r.isNull, !r.isInfinite, bounds.width > 0 else { setNeedsDisplay(); return }
+        let k = bounds.width / Ink.PW
+        setNeedsDisplay(CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).insetBy(dx: -4, dy: -4))
+    }
+    var hoverRect: CGRect { hover.map { CGRect(x: $0.0.x - $0.1 - 3, y: $0.0.y - $0.1 - 3, width: $0.1 * 2 + 6, height: $0.1 * 2 + 6) } ?? .null }
+    var eraserRect: CGRect { eraser.map { CGRect(x: $0.x - eraserR - 4, y: $0.y - eraserR - 4, width: eraserR * 2 + 8, height: eraserR * 2 + 8) } ?? .null }
+    var lassoRect: CGRect {
+        guard lasso.count >= 2 else { return .null }
+        var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+        var j = 0; while j + 1 < lasso.count { x0 = min(x0, lasso[j]); x1 = max(x1, lasso[j]); y0 = min(y0, lasso[j + 1]); y1 = max(y1, lasso[j + 1]); j += 2 }
+        return CGRect(x: x0 - 6, y: y0 - 6, width: x1 - x0 + 12, height: y1 - y0 + 12)
+    }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
@@ -325,7 +365,8 @@ final class PageView: UIView {
         addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins); addSubview(chips)
         layer.cornerRadius = 3
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
-        tiles.layer.cornerRadius = 3; tiles.clipsToBounds = true
+        // (no rounded clip on the tiles: a 3 pt corner is invisible, but clipping forced an extra
+        // off-screen drawing pass for every page on every scroll frame)
         num.font = .systemFont(ofSize: 11); num.textColor = UIColor(hex: "#8e9196"); num.text = "\(index + 1)"
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -699,7 +740,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { settle() }
     /// The live ink layer draws at screen resolution for the current zoom (otherwise writing looks soft or pixelated).
     func updateLiveScale() {
-        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
+        // ink being drawn is sharp up to 2× zoom; past that it's the finished tiles that matter, and a
+        // full-page layer at 4× would be ~330 MB
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * min(zoomScale, 2)
         for p in pages where abs(p.live.contentScaleFactor - s) > 0.01 { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
     }
     override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
@@ -894,8 +937,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case "eraser":
             c.eraseBegin(); cur = .erase(page: i)
             pages[i].live.eraserR = CGFloat(c.t.er.r)
-            c.eraseAt(i, Double(p.x), Double(p.y)); pages[i].live.eraser = p; pages[i].live.setNeedsDisplay()
-        case "image": cur = nil
+            c.eraseAt(i, Double(p.x), Double(p.y)); pages[i].live.eraser = p; pages[i].live.dirty(pages[i].live.eraserRect)
+        case "image": cur = nil; c.askPicture = true     // the picture tool asks what to add instead of doing nothing
         default:
             var s = Stroke()
             s.tool = tool
@@ -1019,16 +1062,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 let pt = ct.location(in: content)
                 guard let hit = pageAt(pt) else { continue }
                 let (pi, p) = hit
-                if pi != i { pages[i].live.eraser = nil; pages[i].live.setNeedsDisplay(); cur = .erase(page: pi) }
+                if pi != i { let old = pages[i].live.eraserRect; pages[i].live.eraser = nil; pages[i].live.dirty(old); cur = .erase(page: pi) }
                 c.eraseAt(pi, Double(p.x), Double(p.y))
                 pages[pi].live.eraserR = CGFloat(c.t.er.r)
+                let was = pages[pi].live.eraserRect
                 pages[pi].live.eraser = p
-                pages[pi].live.setNeedsDisplay()
+                pages[pi].live.dirty(was.union(pages[pi].live.eraserRect))
             }
         case .lasso(let i, var poly):
             for ct in all { let p = pagePoint(i, ct.location(in: content)); poly += [Double(p.x), Double(p.y)] }
             cur = .lasso(page: i, poly: poly)
-            pages[i].live.lasso = poly; pages[i].live.setNeedsDisplay()
+            pages[i].live.lasso = poly; pages[i].live.dirty(pages[i].live.lassoRect)   // the outline only grows: its box covers old and new
         case .move(let base, let ss, let os, let start, let resize):
             let pv = pages[base.page], k = pv.bounds.width / Ink.PW
             let p = t.location(in: pv)
@@ -1320,12 +1364,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         return UIMenu(children: items)
     }
-    func clearHover() { for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() } }
+    func clearHover() { for p in pages where p.live.hover != nil { let r = p.live.hoverRect; p.live.hover = nil; p.live.dirty(r) } }
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
         Awake.shared.pencil()
-        clearHover()
-        guard Settings.shared.t.hoverPreview, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
+        guard Settings.shared.t.hoverPreview, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { clearHover(); return }
+        for (j, pv) in pages.enumerated() where j != hit.0 && pv.live.hover != nil { let r = pv.live.hoverRect; pv.live.hover = nil; pv.live.dirty(r) }
         let (i, p) = hit
         let tool = c.t.tool
         let r: CGFloat, col: String
@@ -1334,9 +1378,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case "hl": r = CGFloat(c.t.hl.w / 2); col = c.t.hl.color
         case "pencil": r = CGFloat(max(1.5, c.t.pencil.w / 2)); col = "#55575c"
         case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6)); col = c.t.pen.color
-        default: return
+        default: clearHover(); return
         }
-        pages[i].live.hover = (p, r, col); pages[i].live.setNeedsDisplay()
+        let was = pages[i].live.hoverRect
+        pages[i].live.hover = (p, r, col)
+        pages[i].live.dirty(was.union(pages[i].live.hoverRect))
     }
 
     /// Opens the quick menu (tools and presets) where the pencil is hovering, or mid-screen if it isn't.

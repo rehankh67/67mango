@@ -8,6 +8,7 @@ struct Selection: Equatable {
     var objects: Set<String>
     var box: [Double]
     var tx: [TextWord]? = nil       // PDF words inside the lasso
+    var area = false                // a lassoed patch of the page with nothing of yours in it (for a picture of it)
 }
 
 struct UndoOp {
@@ -37,7 +38,8 @@ final class EditorController: ObservableObject {
     @Published var sel: Selection?
     @Published var fly: String?            // tool | index | clip | hist | ai
     @Published var rev = 0
-    @Published var aiUnread = 0               // AI replies waiting (shown on the AI pull tab instead of popping the panel open)
+    @Published var askPicture = false       // open the Add picture menu (from the ring, a gesture or the picture tool)
+    @Published var aiUnread = 0               // AI replies waiting (a dot on the AI button instead of popping the panel open)
     @Published var undoN = 0
     @Published var redoN = 0
     var pull: CGFloat = 0               // overscroll for pull-to-add-page (drawn by the canvas itself)
@@ -94,8 +96,7 @@ final class EditorController: ObservableObject {
 
     // MARK: saving
     func changed() {
-        objectWillChange.send()
-        rev += 1
+        rev += 1        // (published: this alone tells the views; a second explicit signal made them all rebuild twice per stroke)
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
@@ -369,7 +370,41 @@ final class EditorController: ObservableObject {
         else if !tx.isEmpty {
             let b = [tx.map(\.x0).min()!, tx.map(\.y0).min()!, tx.map(\.x1).max()!, tx.map(\.y1).max()!]
             sel = Selection(page: i, strokes: [], objects: [], box: b, tx: tx); canvas?.refresh(i)
+        } else {
+            // nothing of yours inside: select the patch itself, so it can be copied or shared as a picture
+            var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
+            var j = 0; while j + 1 < poly.count { x0 = min(x0, poly[j]); x1 = max(x1, poly[j]); y0 = min(y0, poly[j + 1]); y1 = max(y1, poly[j + 1]); j += 2 }
+            guard x1 - x0 > 12, y1 - y0 > 12 else { return }
+            sel = Selection(page: i, strokes: [], objects: [], box: [x0, y0, x1, y1], area: true); canvas?.refresh(i)
         }
+    }
+
+    /// A picture of everything inside the selection's box: the paper or PDF, pictures and all ink,
+    /// selected or not (a screenshot of that part of the page).
+    func areaImage() -> UIImage? {
+        guard let s = sel, s.page < nb.pages.count else { return nil }
+        let b = s.box
+        guard b.allSatisfy({ $0.isFinite }), b[2] > b[0], b[3] > b[1] else { return nil }
+        let r = CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1])
+        let k: CGFloat = min(3, 2400 / max(r.width, r.height))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        let pg = nb.pages[s.page]
+        return UIGraphicsImageRenderer(size: CGSize(width: r.width * k, height: r.height * k), format: fmt).image { rc in
+            let ctx = rc.cgContext
+            ctx.setFillColor(UIColor.white.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: r.width * k, height: r.height * k))
+            ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -r.minX, y: -r.minY)
+            PageRenderer.drawBackground(page: pg, nb: nb, pdf: pdf, ctx: ctx, k: k)
+            ObjectDraw.draw(pg.images, pkg: pkg, ctx: ctx)
+            StrokeDraw.drawInk(pg.strokes, ctx: ctx, k: k)
+        }
+    }
+    func copyArea() { if let im = areaImage() { UIPasteboard.general.image = im; UIState.shared.say("Picture copied") } }
+    /// Drops a picture of the area onto the page beside it, ready to move.
+    func areaToPicture() {
+        guard let s = sel, let im = areaImage() else { return }
+        let b = s.box, p = s.page
+        clearSel()
+        addImage(im, page: p, at: CGPoint(x: min(Double(Ink.PW) - 40, b[2] + (b[2] - b[0]) / 2 + 16), y: (b[1] + b[3]) / 2))
     }
 
     func select(_ i: Int, _ ss: Set<String>, _ objs: Set<String>) {
@@ -924,7 +959,7 @@ final class EditorController: ObservableObject {
     // MARK: objects
     /// A picture on the page: centred where you are (or where you held your finger), then selected to move/resize/crop.
     func addImage(_ img: UIImage, page: Int? = nil, at spot: CGPoint? = nil) {
-        guard img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
+        guard img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) else { UIState.shared.say("Couldn't add that picture"); return }
         let i = min(page ?? cp, nb.pages.count - 1), H = nb.pages[i].height
         // screenshots are big: a snippet starts at half the page width at most
         var w = min(Double(Ink.PW) * (spot == nil ? 0.6 : 0.5), Double(img.size.width)), h = w * Double(img.size.height / img.size.width)

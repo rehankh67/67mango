@@ -174,6 +174,8 @@ struct DocThumb: View {
     let item: Item
     var height: CGFloat = 150
     @State private var img: UIImage?
+    /// Covers already decoded, so scrolling the library or coming back to it doesn't read and decode them again.
+    static let cache = NSCache<NSString, UIImage>()
 
     var body: some View {
         Group {
@@ -182,13 +184,17 @@ struct DocThumb: View {
         }
         .frame(width: (height * Ink.PW / Ink.PH).rounded(), height: height)
         .task(id: item.modified) {
-            let u = item.url
-            let tu = NotebookFile.thumbURL(u)
-            let fresh = (try? FileManager.default.attributesOfItem(atPath: tu.path))?[.modificationDate] as? Date
-            if let fresh, fresh >= item.modified.addingTimeInterval(-1), let i = UIImage(contentsOfFile: tu.path) { img = i; return }
+            let u = item.url, mod = item.modified
+            let key = "\(u.path)|\(mod.timeIntervalSince1970)" as NSString
+            if let c = DocThumb.cache.object(forKey: key) { img = c; return }
+            // read, decode and (if stale) redraw off the main thread, so the library scrolls smoothly
             let made = await Task.detached(priority: .utility) { () -> UIImage? in
-                let nb = NotebookFile.load(u); NotebookFile.writeThumb(nb, at: u); return UIImage(contentsOfFile: tu.path)
+                let tu = NotebookFile.thumbURL(u)
+                let fresh = (try? FileManager.default.attributesOfItem(atPath: tu.path))?[.modificationDate] as? Date
+                if !(fresh.map { $0 >= mod.addingTimeInterval(-1) } ?? false) { NotebookFile.writeThumb(NotebookFile.load(u), at: u) }
+                return UIImage(contentsOfFile: tu.path)?.preparingForDisplay()
             }.value
+            if let made { DocThumb.cache.setObject(made, forKey: key) }
             img = made
         }
     }

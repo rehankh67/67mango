@@ -45,15 +45,16 @@ struct FileTree: View {
             line(it, depth: depth, path: nil)
             if !it.isDoc && opened.contains(it.id) {
                 ForEach(sorted(lib.kids(it.id)), id: \.id) { row($0, depth: depth + 1) }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
-        })
+        }.clipped())
     }
 
     func line(_ it: Item, depth: Int, path: String?) -> some View {
         let folder = !it.isDoc, open = opened.contains(it.id), on = it.id == current
         return HStack(spacing: 6) {
             if folder {
-                Button { withAnimation(.easeOut(duration: 0.15)) { toggle(it.id) } } label: {
+                Button { withAnimation(Motion.tree) { toggle(it.id) } } label: {
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(pal.mut)
                         .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 22, height: 30).contentShape(Rectangle())
                 }

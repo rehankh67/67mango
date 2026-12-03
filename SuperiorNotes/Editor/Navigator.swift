@@ -20,7 +20,7 @@ struct Navigator: View {
                 Text(lib.items[ed.itemID]?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
                 Text("\(ed.nb.pages.count) pages").font(.system(size: 12, weight: .medium)).foregroundStyle(pal.mut)
-                Button { withAnimation(.easeOut(duration: 0.2)) { ed.fly = nil } } label: {
+                Button { withAnimation(Motion.panel) { ed.fly = nil } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close index")
@@ -44,14 +44,9 @@ struct Navigator: View {
                 Picker("Show", selection: $tab) {
                     Text("Pages").tag("pages")
                     Text("Index").tag("index")
-                    Text("Files").tag("files")
                 }
                 .pickerStyle(.segmented)
-                switch tab {
-                case "pages": pages
-                case "files": FileTree(current: ed.itemID) { it in ed.fly = nil; lib.openAny(it.id) }
-                default: ScrollView { IndexFly(ed: ed).padding(.horizontal, 2) }.scrollBounceBehavior(.basedOnSize)
-                }
+                if tab == "pages" { pages } else { ScrollView { IndexFly(ed: ed).padding(.horizontal, 2) }.scrollBounceBehavior(.basedOnSize) }
             }
         }
         .padding(12)
@@ -113,7 +108,7 @@ struct Navigator: View {
         searching = true
         try? await Task.sleep(nanoseconds: 220_000_000)     // wait for typing to pause
         if Task.isCancelled { return }
-        ed.flush()
+        // (no save first: that blocked the screen on every keystroke; search reads what's saved, at most a few seconds old)
         let docs = everywhere ? lib.allDocs : lib.items[ed.itemID].map { [$0] } ?? []
         let r = await Task.detached(priority: .userInitiated) { Search.run(n, docs: docs) }.value
         if Task.isCancelled { return }
@@ -192,37 +187,9 @@ struct PageThumb: View {
     }
 }
 
-/// A slim tab on the screen edge with an arrow: tap it or pull it inward to slide the AI panel out.
-/// A dot shows when the AI has sent a reply you haven't seen.
-struct EdgeTab: View {
-    let left: Bool
-    let unread: Int
-    let open: () -> Void
-    @State private var pull: CGFloat = 0
-    var body: some View {
-        ZStack {
-            UnevenRoundedRectangle(topLeadingRadius: left ? 0 : 10, bottomLeadingRadius: left ? 0 : 10, bottomTrailingRadius: left ? 10 : 0, topTrailingRadius: left ? 10 : 0, style: .continuous)
-                .fill(.regularMaterial)
-                .overlay(UnevenRoundedRectangle(topLeadingRadius: left ? 0 : 10, bottomLeadingRadius: left ? 0 : 10, bottomTrailingRadius: left ? 10 : 0, topTrailingRadius: left ? 10 : 0, style: .continuous)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
-            Image(systemName: left ? "chevron.compact.right" : "chevron.compact.left")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-            if unread > 0 { Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(y: -22) }
-        }
-        .frame(width: 18 + pull, height: 64)
-        .shadow(color: .black.opacity(0.12), radius: 4, x: left ? 1 : -1)
-        .offset(x: left ? 0 : -pull)
-        .frame(width: 22, alignment: left ? .leading : .trailing)
-        .contentShape(Rectangle().inset(by: -10))
-        .onTapGesture(perform: open)
-        .gesture(DragGesture(minimumDistance: 4).onChanged { v in
-            pull = max(0, min(30, left ? v.translation.width : -v.translation.width))
-        }.onEnded { v in
-            let d = left ? v.translation.width : -v.translation.width
-            withAnimation(.easeOut(duration: 0.18)) { pull = 0 }
-            if d > 24 { open() }
-        })
-        .accessibilityElement().accessibilityLabel(unread > 0 ? "Open AI panel, new reply" : "Open AI panel").accessibilityAddTraits(.isButton)
-        .accessibilityAction { open() }
-    }
+/// One feel for panels and sidebars: a soft spring, slow enough to follow, with no bounce.
+enum Motion {
+    static let panel = Animation.spring(response: 0.42, dampingFraction: 0.92)
+    static let tree = Animation.spring(response: 0.34, dampingFraction: 0.9)
+    static func slide(_ e: Edge) -> AnyTransition { .move(edge: e).combined(with: .opacity) }
 }

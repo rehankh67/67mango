@@ -45,25 +45,6 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
-                if ed.hasRail {
-                    let left = set.t.aiSide == "left"
-                    // the index slides in on the side away from the AI panel
-                    if ed.fly == "index" {
-                        Navigator(ed: ed)
-                            .frame(width: 320, height: max(300, geo.size.height - 28))
-                            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .shadow(color: .black.opacity(0.22), radius: 16, y: 4)
-                            .alignmentGuide(.leading) { _ in left ? -(geo.size.width - 332) : -12 }
-                            .alignmentGuide(.top) { _ in -14 }
-                            .transition(.move(edge: left ? .trailing : .leading).combined(with: .opacity))
-                    }
-                    // the AI panel's pull tab: a slim arrow on its edge; tap or pull it out
-                    if ed.fly != "ai" {
-                        EdgeTab(left: left, unread: ed.aiUnread) { withAnimation(.easeOut(duration: 0.26)) { ed.fly = "ai" } }
-                            .alignmentGuide(.leading) { _ in left ? 0 : -(geo.size.width - 22) }
-                            .alignmentGuide(.top) { _ in -(geo.size.height * 0.42) }
-                    }
-                }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -132,6 +113,15 @@ struct DocHost: View {
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
+        // one panel on the right at a time: opening the AI window or the index closes the side window, and back
+        .onChange(of: ed.fly) { _, f in
+            guard ed.hasRail, f == "ai" || f == "index", ui.peek else { return }
+            withAnimation(Motion.panel) { ui.peek = false }
+        }
+        .onChange(of: ui.peek) { _, p in
+            guard ed.hasRail, p, ed.fly == "ai" || ed.fly == "index" else { return }
+            withAnimation(Motion.panel) { ed.fly = nil }
+        }
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
@@ -312,13 +302,17 @@ struct Rail: View {
         let tail = cut.map { Array(items[($0 + 1)...]) } ?? []
         cells(part == 0 ? head : tail, all: items)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
-        .confirmationDialog("Add", isPresented: $adding) {
+        // one menu for the whole editor: the writing toolbar presents it, whichever button asked
+        .onChange(of: ed.askPicture) { _, a in if a && part == 0 { ed.askPicture = false; adding = true } }
+        .confirmationDialog("Add a picture", isPresented: $adding) {
             if UIPasteboard.general.hasImages {
                 Button("Paste picture") { if let img = UIPasteboard.general.image { ed.addImage(img.normalizedUp()) } }
             }
-            Button("Photo library") { picking = true }
-            Button("Take photo") { shooting = true }
-            Button("Scan document") { scanning = true }
+            // open the next screen once this menu has finished closing: presenting while it closes
+            // is silently dropped by iOS sometimes (the "tapped Photo library and nothing happened" bug)
+            Button("Photo library") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { picking = true } }
+            Button("Take photo") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { shooting = true } }
+            Button("Scan document") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scanning = true } }
         }
         .fullScreenCover(isPresented: $scanning) {
             ScannerView { imgs in
@@ -336,7 +330,11 @@ struct Rail: View {
         .onChange(of: photo) {
             guard let p = photo else { return }
             Task {
-                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d) { ed.addImage(img.normalizedUp()) }
+                if let d = try? await p.loadTransferable(type: Data.self), let img = await Task.detached(priority: .userInitiated, operation: { UIImage.downsampled(d) }).value {
+                    ed.addImage(img)
+                } else {
+                    UIState.shared.say("That photo couldn't be loaded. If it's in iCloud, wait a moment and try again.")
+                }
                 photo = nil
             }
         }
@@ -407,13 +405,17 @@ struct Rail: View {
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Redo")
         case "ai":
-            RailButton(on: ed.fly == "ai") { Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 19, weight: .medium)) } action: { ed.fly = ed.fly == "ai" ? nil : "ai" }.accessibilityLabel("AI")
+            RailButton(on: ed.fly == "ai") {
+                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 19, weight: .medium))
+                    .overlay(alignment: .topTrailing) { if ed.aiUnread > 0 { Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(x: 4, y: -3) } }   // a reply is waiting
+            } action: { withAnimation(Motion.panel) { ed.fly = ed.fly == "ai" ? nil : "ai" } }
+            .accessibilityLabel(ed.aiUnread > 0 ? "AI, new reply" : "AI")
         case "history":
             RailButton(on: ed.fly == "hist") { Ic(name: "history", size: 21) } action: { ed.fly = ed.fly == "hist" ? nil : "hist" }
                 .accessibilityLabel("History")
                 .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrowEdge))
         case "index":
-            RailButton(on: ed.fly == "index") { Ic(name: "index", size: 21) } action: { ed.fly = ed.fly == "index" ? nil : "index" }
+            RailButton(on: ed.fly == "index") { Ic(name: "index", size: 21) } action: { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } }
                 .accessibilityLabel("Index")
                 .modifier(FlyPopover(ed: ed, kinds: ["index"], active: true, edge: arrowEdge))
         case "clip":
@@ -431,7 +433,7 @@ struct Rail: View {
         case "addpage":
             RailButton(on: false) { Image(systemName: "doc.badge.plus").font(.system(size: 18)) } action: { ed.addPage(after: ed.curPage) }.accessibilityLabel("Add page")
         case "peek":
-            RailButton(on: ui.peek) { Image(systemName: "sidebar.right").font(.system(size: 18)) } action: { withAnimation(.snappy) { ui.peek.toggle() } }.accessibilityLabel("Quick view")
+            RailButton(on: ui.peek) { Image(systemName: "sidebar.right").font(.system(size: 18)) } action: { withAnimation(Motion.panel) { ui.peek.toggle() } }.accessibilityLabel("Quick view")
         case "export":
             RailButton(on: false) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) } action: { ed.flush(); ui.modal = .export(ed.itemID, page: nil) }.accessibilityLabel("Export")
         case "more":
@@ -447,7 +449,7 @@ struct Rail: View {
     var arrowEdge: Edge { arrow }
 
     func toolTap(_ k: String) {
-        if k == "image" { adding = true; return }
+        if k == "image" { ed.askPicture = true; return }
         // the eraser is a toggle: tap again to go back to what you were writing with (hold it for its options)
         if k == "eraser" && t.tool == "eraser" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
@@ -538,7 +540,7 @@ struct Rail: View {
         let i = ed.curPage
         let pg = i < ed.nb.pages.count ? ed.nb.pages[i] : Page()
         return Menu {
-            Button("Index", systemImage: Icon.sf("index")) { ed.fly = "index" }
+            Button("Index", systemImage: Icon.sf("index")) { withAnimation(Motion.panel) { ed.fly = "index" } }
             Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
             // one way in to add-ons: the panel has all their buttons
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
@@ -936,6 +938,12 @@ struct SelBar: View {
         GlassEffectContainer(spacing: 6) {
             HStack(spacing: 6) {
                 HStack(spacing: 0) {
+                    if ed.sel?.area == true {
+                        icon("doc.on.doc", "Copy as picture") { ed.copyArea(); ed.clearSel() }
+                        icon("photo.badge.plus", "Add as a picture") { ed.areaToPicture() }
+                        icon("square.and.arrow.up", "Share") { if let im = ed.areaImage() { ui.share = ShareItems(items: [im]) } }
+                        icon("xmark", "Done") { ed.clearSel() }
+                    }
                     if hasText && !hasInk {
                         icon("doc.on.doc", "Copy text") { ed.copySelText() }
                         icon("highlighter", "Highlight") { ed.highlightSelText() }
@@ -951,17 +959,19 @@ struct SelBar: View {
                                     .environmentObject(set).environment(\.pal, pal)
                             }
                     }
-                    more
+                    if ed.sel?.area != true { more }
                 }
                 .padding(.horizontal, 4)
                 .glassEffect(.regular, in: Capsule())
 
+                if ed.sel?.area != true {
                 Button(role: .destructive) { ed.delSel() } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Circle())
                 .accessibilityLabel("Delete")
+                }
             }
         }
     }
@@ -985,6 +995,7 @@ struct SelBar: View {
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
+                Button("Copy everything here as a picture", systemImage: "camera.viewfinder") { ed.copyArea() }
 
                 Divider()
                 Toggle(isOn: Binding(get: { set.t.wmode == "scale" }, set: { set.t.wmode = $0 ? "scale" : "keep" })) { Label("Scale line width with size", systemImage: "arrow.up.left.and.arrow.down.right") }
@@ -1608,9 +1619,9 @@ struct QuickMenu: View {
         switch k {
         case "undo": ed.undo()
         case "redo": ed.redo()
-        case "ai": ed.fly = "ai"
+        case "ai": withAnimation(Motion.panel) { ed.fly = "ai" }
         case "addpage": ed.addPage(after: ed.cp)
-        case "image": if UIPasteboard.general.hasImages, let img = UIPasteboard.general.image { ed.addImage(img.normalizedUp()) } else { tool("image") }
+        case "image": ed.askPicture = true     // the Add picture menu (paste is one of its choices), not a silent paste of an old clipboard
         default: tool(k)
         }
     }

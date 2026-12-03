@@ -173,13 +173,40 @@ enum HW {
     }
 
     // MARK: one page, all engines
+    // Lines already read, by their exact ink. Writing one new line used to re-read every line on the
+    // page (a page picture plus two recognisers per line, 60+ passes on a full page) at every pause;
+    // now only lines whose ink changed are read again.
+    private static var done: [Int: OCRLine] = [:]
+    private static let doneLock = NSLock()
+    static func lineKey(_ p: Page, _ L: Line) -> Int {
+        var h = Hasher()
+        h.combine(lang); h.combine(engine)
+        for i in L.ids { h.combine(p.strokes[i].id); h.combine(p.strokes[i].pts.count) }
+        h.combine(Int(L.box[0])); h.combine(Int(L.box[1]))
+        return h.finalize()
+    }
+
     static func read(_ p: Page, nb: Notebook, pkg: URL) async -> [OCRLine] {
         let both = engine == "both"
-        var page = applePage(p, nb: nb, pkg: pkg)
+        let ls = lines(p)
+        let keys = ls.map { lineKey(p, $0) }
+        doneLock.lock(); let known = keys.map { done[$0] }; doneLock.unlock()
+        // the whole-page picture is only needed for new lines, or writing inside pictures
+        let allKnown = !known.contains { $0 == nil }
+        var page = allKnown && p.images.isEmpty ? [] : applePage(p, nb: nb, pkg: pkg)
         var used = Set<Int>()
         var out: [OCRLine] = []
         var before = ""
-        for L in lines(p) {
+        for (n, L) in ls.enumerated() {
+            if let k = known[n] {
+                // unchanged line: keep its reading, and keep Apple's page lines on it from counting as extras
+                for (j, o) in page.enumerated() {
+                    let ov = min(o.box[3], L.box[3]) - max(o.box[1], L.box[1])
+                    if ov > 0.4 * min(o.box[3] - o.box[1], L.box[3] - L.box[1]) && min(o.box[2], L.box[2]) > max(o.box[0], L.box[0]) { used.insert(j) }
+                }
+                out.append(k); before += " " + k.text
+                continue
+            }
             let g = both ? await google(p, L, before: before) : []
             let a = appleLine(p, L)
             // Apple's whole-page lines that sit on this line of writing
@@ -194,8 +221,10 @@ enum HW {
             guard !text.isEmpty else { continue }
             var seen = Set<String>(), alts: [String] = []
             for c in g + a + pg where !c.isEmpty && seen.insert(c.lowercased()).inserted { alts.append(c) }
-            out.append(OCRLine(text: text, box: L.box, alts: alts, src: g.isEmpty ? "apple" : "google+apple"))
+            let line = OCRLine(text: text, box: L.box, alts: alts, src: g.isEmpty ? "apple" : "google+apple")
+            out.append(line)
             before += " " + text
+            doneLock.lock(); if done.count > 4000 { done.removeAll() }; done[keys[n]] = line; doneLock.unlock()
         }
         // anything Apple read that isn't on a line of strokes (writing inside pictures, odd layouts)
         page = page.enumerated().filter { !used.contains($0.offset) }.map(\.element)

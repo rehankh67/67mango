@@ -168,7 +168,7 @@ struct PaperPicker: View {
         .onChange(of: photo) {
             guard let p = photo else { return }
             Task {
-                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage(data: d), let n = Backgrounds.add(img.normalizedUp()) { paper = n; tick += 1 }
+                if let d = try? await p.loadTransferable(type: Data.self), let img = UIImage.downsampled(d), let n = Backgrounds.add(img) { paper = n; tick += 1 }
                 photo = nil
             }
         }

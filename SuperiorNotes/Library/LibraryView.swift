@@ -24,7 +24,7 @@ struct LibraryView: View {
                     .padding(.top, 26).padding(.horizontal, 12).padding(.bottom, 12)
                     .frame(width: 290)
                     .background(Color(uiColor: .secondarySystemBackground).opacity(0.9))
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(Motion.slide(.leading))
             }
         GeometryReader { geo in
             ScrollView {
@@ -45,7 +45,7 @@ struct LibraryView: View {
             .animation(.snappy(duration: 0.22), value: ui.picking)
         }
         }
-        .animation(.easeOut(duration: 0.22), value: tree)
+        .animation(Motion.panel, value: tree)
         .onAppear { lib.cleanTrash() }
         .onChange(of: folder) { ui.picking = false; ui.picked = [] }
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
@@ -98,12 +98,15 @@ struct LibraryView: View {
 
     // MARK: header: crumbs, search, sort, settings, new
     func header(width: CGFloat) -> some View {
-        HStack(spacing: 10) {
+        // narrower (explorer open, side by side with another app): labels become icons so nothing crowds
+        let compact = width < 900
+        return HStack(spacing: 10) {
+            // the folder explorer (its own icon: the notebook's side-window button uses a sidebar)
             Button { tree.toggle() } label: {
-                Image(systemName: "sidebar.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                Image(systemName: "list.triangle").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                     .foregroundStyle(tree ? Color.accentColor : pal.ink)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide all folders" : "Show all folders")
+            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     crumb("Library", id: nil, last: folder == nil)
@@ -119,7 +122,7 @@ struct LibraryView: View {
                 TextField("Search", text: $lib.query).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
             }
-            .padding(.horizontal, 12).frame(width: min(240, width * 0.3), height: 40)
+            .padding(.horizontal, 12).frame(width: compact ? min(180, width * 0.24) : min(240, width * 0.3), height: 40)
             .glassRect(12)
             // one toolbar capsule: each control its own clear spot, nothing blends into its neighbour
             HStack(spacing: 0) {
@@ -136,9 +139,10 @@ struct LibraryView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: set.t.starOnly ? "star.fill" : "arrow.up.arrow.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(set.t.starOnly ? .yellow : pal.ink)
-                        Text(ui.topic.map { "#" + $0 } ?? (set.t.sort == "name" ? "Name" : "Recent")).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                        if !compact { Text(ui.topic.map { "#" + $0 } ?? (set.t.sort == "name" ? "Name" : "Recent")).font(.system(size: 15, weight: .medium)).lineLimit(1) }
                     }
-                    .foregroundStyle(ui.topic != nil ? Color.accentColor : pal.ink).padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+                    .foregroundStyle(ui.topic != nil ? Color.accentColor : pal.ink).padding(.horizontal, compact ? 12 : 14).frame(height: 40).contentShape(Rectangle())
+                    .accessibilityLabel("Sort and filter")
                 }
                 .buttonStyle(.plain)
                 bar
@@ -149,7 +153,7 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 bar
                 headIcon("puzzlepiece.extension", "Add-ons") { showStore = true }
-                headIcon("folder", "Show in Files") { lib.showInFiles(folder) }
+                if !compact { headIcon("folder", "Show in Files") { lib.showInFiles(folder) } }
                 Button { ui.modal = .settings } label: {
                     Ic(name: "gear", size: 19).frame(width: 44, height: 40).contentShape(Rectangle()).accessibilityLabel("Settings")
                 }
@@ -160,7 +164,11 @@ struct LibraryView: View {
             .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
             // straight into a fresh notebook with your usual paper and size
             Button { quickWrite() } label: {
-                Label("Write", systemImage: "square.and.pencil").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 6).frame(height: 30)
+                Group {
+                    if compact { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }
+                    else { Label("Write", systemImage: "square.and.pencil").padding(.horizontal, 6).frame(height: 30) }
+                }
+                .font(.system(size: 16, weight: .semibold))
             }
             .buttonStyle(.glassProminent)
             .accessibilityLabel("New notebook now")
@@ -178,6 +186,7 @@ struct LibraryView: View {
                     linking = true
                 }
                 Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: folder) }
+                if compact { Divider(); Button("Show in Files", systemImage: "folder") { lib.showInFiles(folder) } }
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
             }

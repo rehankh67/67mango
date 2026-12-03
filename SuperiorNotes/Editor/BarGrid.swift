@@ -313,15 +313,21 @@ struct AISlot: View {
     @EnvironmentObject var ui: UIState
     var body: some View {
         Group {
-            // slides in from its edge and fades, rather than snapping in at full size
-            if ed.fly == "ai" { TutorPanel(ed: ed).transition(.move(edge: Settings.shared.t.aiSide == "left" ? .leading : .trailing).combined(with: .opacity)) }
+            // the AI window and the index share this reserved box, so neither covers the clock or page number;
+            // each slides in from its edge
+            if ed.fly == "ai" { TutorPanel(ed: ed).transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing)) }
+            else if ed.fly == "index" {
+                Navigator(ed: ed)
+                    .background { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)).shadow(color: .black.opacity(0.2), radius: 14, y: 4) }
+                    .transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing))
+            }
             else if ui.arranging {
                 RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                    .overlay(Text("AI panel").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
+                    .overlay(Text("AI and index").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
             } else { Color.clear.allowsHitTesting(false) }
         }
-        .animation(.easeOut(duration: 0.26), value: ed.fly == "ai")
-        .onAppear { if ui.aiOpen != (ed.fly == "ai") { ui.aiOpen = ed.fly == "ai" } }
-        .onChange(of: ed.fly) { _, f in if ui.aiOpen != (f == "ai") { ui.aiOpen = f == "ai" }; if f == "ai" { ed.aiUnread = 0 } }
+        .animation(Motion.panel, value: ed.fly == "ai" || ed.fly == "index")
+        .onAppear { let o = ed.fly == "ai" || ed.fly == "index"; if ui.aiOpen != o { ui.aiOpen = o } }
+        .onChange(of: ed.fly) { _, f in let o = f == "ai" || f == "index"; if ui.aiOpen != o { ui.aiOpen = o }; if f == "ai" { ed.aiUnread = 0 } }
     }
 }

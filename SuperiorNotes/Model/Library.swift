@@ -207,7 +207,7 @@ final class Library: ObservableObject {
         split = nil
         if case .library = view { go(.doc(tabs.first { $0 != id } ?? id)) }
         UIState.shared.peekOpen = id
-        withAnimation(.snappy) { UIState.shared.peek = true }
+        withAnimation(Motion.panel) { UIState.shared.peek = true }
     }
     func rename(_ id: String, to name: String) -> String? {
         guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }

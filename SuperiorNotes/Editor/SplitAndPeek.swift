@@ -169,7 +169,7 @@ struct PeekLayer: View {
                                 .buttonStyle(.glass).buttonBorderShape(.circle)
                                 .accessibilityLabel(writes ? "Writing on — tap to only read" : "Reading only — tap to write")
                             }
-                            Button { withAnimation(.snappy) { ui.peek = false } } label: {
+                            Button { withAnimation(Motion.panel) { ui.peek = false } } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                             }
                             .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
@@ -198,18 +198,21 @@ struct PeekLayer: View {
                 }
                 .frame(width: width(geo.size.width))
                 .frame(maxHeight: .infinity)
-                // a content pane, not a control: solid, so it never fogs or refracts the page behind
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 20, y: 6)
+                // a content pane, not a control: solid, so it never fogs or refracts the page behind.
+                // The shadow belongs to the background shape only, so writing inside doesn't recompute it every frame.
+                .background {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(uiColor: .secondarySystemBackground))
+                        .shadow(color: .black.opacity(0.35), radius: 20, y: 6)
+                }
                 .padding(.vertical, 4).padding(.trailing, 4)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
-                    if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(.snappy) { ui.peek = false } }
+                    if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(Motion.panel) { ui.peek = false } }
                 })
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         }
-        .animation(.snappy(duration: 0.22), value: ui.peek)
+        .animation(Motion.panel, value: ui.peek)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { r in
             guard case .success(let u) = r else { return }
             // keep a private copy so it still opens later

@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
+import ImageIO
 
 /// Brings PDFs and pictures in from a link or from bytes the AI connector sends.
 @MainActor
@@ -82,5 +83,22 @@ enum Importer {
         let whole = (1...total).reduce(into: Data()) { d, i in d.append(got[i] ?? Data()) }
         parts[key] = nil
         return try file(whole, name: name, folder: folder)
+    }
+}
+
+extension UIImage {
+    /// Decodes a photo straight to a sensible size, upright. Going through a full-size image first
+    /// (a 48 MP photo is ~190 MB decoded) could fail or run out of memory, which looked like
+    /// "the picture just didn't import".
+    static func downsampled(_ data: Data, maxPixel: CGFloat = 3000) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return UIImage(data: data) }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,      // applies the photo's rotation
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) { return UIImage(cgImage: cg) }
+        return UIImage(data: data)?.normalizedUp()
     }
 }
