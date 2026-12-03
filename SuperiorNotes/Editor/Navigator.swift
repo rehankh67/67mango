@@ -15,6 +15,9 @@ struct Navigator: View {
     @State private var scrub: Int?
 
     var body: some View {
+        OnDoc(pulse: ed.pulse) { content }
+    }
+    var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(lib.items[ed.itemID]?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)

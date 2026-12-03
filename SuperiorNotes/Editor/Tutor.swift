@@ -39,8 +39,8 @@ extension EditorController {
         let history = nb.chat
         objectWillChange.send()
         nb.chat.append(TutorMsg(role: "user", text: shown, scope: scopeLabel))
-        aiBusy = true; aiError = nil; rev += 1
-        defer { aiBusy = false; rev += 1 }
+        aiBusy = true; aiError = nil; chatRev += 1
+        defer { aiBusy = false; chatRev += 1 }
         do {
             let r = try await Claude.tutor(images: [("YOUR WORK, \(scopeLabel)", img, units)], history: history, prompt: prompt)
             let msgID = UID.make()
@@ -179,7 +179,7 @@ struct TutorPanel: View {
                     }
                     .padding(14)
                 }
-                .onChange(of: ed.rev) { withAnimation { sp.scrollTo("end") } }
+                .onChange(of: ed.chatRev) { withAnimation { sp.scrollTo("end") } }
             }
             HStack(spacing: 8) {
                 TextField("Ask about \(ed.scopeLabel.lowercased())", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
@@ -380,7 +380,7 @@ struct AssistantView: View {
                     }
                     .padding(14)
                 }
-                .onChange(of: ed.rev) { withAnimation { sp.scrollTo("end") } }
+                .onChange(of: ed.chatRev) { withAnimation { sp.scrollTo("end") } }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -414,7 +414,7 @@ struct AssistantView: View {
             Inbox.add(t, notebook: ed.itemID, page: ed.curPage + 1)
             ed.agent.append(AgentLine(role: "user", text: show ?? t))
             ed.agent.append(AgentLine(role: "tool", text: "Sent — your connected AI sees it next time it checks your notes"))
-            ed.rev += 1
+            ed.chatRev += 1
             return
         }
         Task { await ed.runAgent(t, tools: tools) }

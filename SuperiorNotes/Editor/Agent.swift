@@ -24,7 +24,7 @@ extension EditorController {
         guard !agentBusy else { return }
         agent.append(AgentLine(role: "user", text: text))
         agentBusy = true
-        defer { agentBusy = false; rev += 1 }
+        defer { agentBusy = false; chatRev += 1 }
         if agentMsgs.isEmpty { agentMsgs = [["role": "system", "content": Self.agentRules]] }
         flush()
         var content: [Any] = [["type": "text", "text": "On screen: notebook \(itemID), page \(curPage + 1) of \(nb.pages.count).\n\n\(text)"]]
@@ -44,7 +44,7 @@ extension EditorController {
                     guard let self else { return }
                     if lv.at == nil { self.agent.append(AgentLine(role: "assistant", text: t)); lv.at = self.agent.count - 1 }
                     else if let k = lv.at, k < self.agent.count { self.agent[k].text = t }
-                    if Date().timeIntervalSince(lv.last) > 0.25 { lv.last = Date(); self.rev += 1 }
+                    if Date().timeIntervalSince(lv.last) > 0.25 { lv.last = Date(); self.chatRev += 1 }
                 }
                 let live = lv.at
                 let said = AI.text(msg).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,7 +68,7 @@ extension EditorController {
                     agent.append(AgentLine(role: r.isError ? "error" : "tool", text: Self.describe(name, args, r)))
                     agentMsgs.append(["role": "tool", "tool_call_id": id, "content": String(r.text.prefix(12000))])
                     if let im = r.image, let part = AI.image(im, quality: 0.55) { pics.append(part); agent.append(AgentLine(role: "seen", text: "Read " + (args["notebook"] as? String ?? "the page") + ((args["page"] as? NSNumber).map { ", page \($0)" } ?? ""), img: im)) }
-                    rev += 1
+                    chatRev += 1
                 }
                 if !pics.isEmpty { agentMsgs.append(["role": "user", "content": [["type": "text", "text": "(Pictures of the pages read above.)"]] + pics]) }
             }

@@ -25,12 +25,35 @@ struct CmPin: Equatable, Identifiable { var id: String; var pt: CGPoint; var col
 struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var src: URL? = nil; var t = Date() }   // src: folder holding the pictures' files
 
 /// The notebook being edited: data, undo, tools and everything the rail and canvas share.
+/// The notebook's contents changed: ink added or erased, a page added, undo. This fires on every
+/// stroke, so it lives apart from the editor's other state: only views that show the notebook's
+/// contents (page count, index, history, thumbnails, comments) watch it, and the toolbars, panels
+/// and the editor shell no longer rebuild while you write.
+@MainActor
+final class DocPulse: ObservableObject {
+    let pulse = DocPulse()
+    var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
+    @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
+    // counts live on the pulse; the toolbar only needs to know when undo/redo become possible or not
+    var undoN: Int { get { pulse.undoN } set { if pulse.undoN != newValue { pulse.undoN = newValue }; if canUndo != (newValue > 0) { canUndo = newValue > 0 } } }
+    var redoN: Int { get { pulse.redoN } set { if pulse.redoN != newValue { pulse.redoN = newValue }; if canRedo != (newValue > 0) { canRedo = newValue > 0 } } }
+    @Published var canUndo = false
+    @Published var canRedo = false
+}
+
+/// Rebuilds its content when the notebook's contents change (see DocPulse).
+struct OnDoc<Content: View>: View {
+    @ObservedObject var pulse: DocPulse
+    @ViewBuilder var content: () -> Content
+    var body: some View { content() }
+}
+
 @MainActor
 final class EditorController: ObservableObject {
     let pkg: URL
     let itemID: String
     /// Not @Published: ink changes many times a second and must not rebuild the SwiftUI chrome.
-    /// UI that shows notebook data refreshes through `rev` (bumped by `changed()`) or an explicit objectWillChange.
+    /// UI that shows notebook data watches `pulse` (bumped by `changed()`), through OnDoc.
     var nb: Notebook
     let pdf: CGPDFDocument?
     @Published var curPage = 0
@@ -96,7 +119,7 @@ final class EditorController: ObservableObject {
 
     // MARK: saving
     func changed() {
-        rev += 1        // (published: this alone tells the views; a second explicit signal made them all rebuild twice per stroke)
+        rev += 1        // tells only the views that show the notebook (DocPulse), not the whole editor
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))

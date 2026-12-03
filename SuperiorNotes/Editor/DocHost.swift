@@ -167,7 +167,7 @@ struct DocHost: View {
     }
     var pill: some View {
         Button { ed.canvas?.resetZoom() } label: {
-            Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")")
+            OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
                 .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .glass(Capsule())
@@ -395,13 +395,13 @@ struct Rail: View {
         case "|": sep
         case "undo":
             RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
-                .disabled(ed.undoN == 0).opacity(ed.undoN == 0 ? 0.3 : 1)
+                .disabled(!ed.canUndo).opacity(ed.canUndo ? 1 : 0.3)
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Undo")
                 .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: !items.contains("history"), edge: arrowEdge))
         case "redo":
             RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
-                .disabled(ed.redoN == 0).opacity(ed.redoN == 0 ? 0.3 : 1)
+                .disabled(!ed.canRedo).opacity(ed.canRedo ? 1 : 0.3)
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Redo")
         case "ai":
@@ -1093,6 +1093,7 @@ struct IndexFly: View {
         return ("Drawing", false)
     }
     var body: some View {
+        OnDoc(pulse: ed.pulse) {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(pal.mut)
@@ -1123,6 +1124,7 @@ struct IndexFly: View {
         }
         .onAppear(perform: load)
         .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { n in if (n.object as? URL)?.standardizedFileURL == ed.pkg.standardizedFileURL { load() } }
+        }
     }
     @ViewBuilder var indexBody: some View {
         let kinds = ["all"] + Array(Set(ed.nb.index.map { $0.kind == "smart" ? ($0.label.components(separatedBy: " ").dropLast().joined(separator: " ")) : $0.kind })).sorted()
@@ -1248,6 +1250,7 @@ struct ClipFly: View {
     @Environment(\.pal) var pal
     @State private var filter = "all"
     var body: some View {
+        OnDoc(pulse: ed.pulse) {
         let colls = store.collections
         let f = colls.contains(filter) ? filter : "all"
         let shown = store.all.filter { f == "all" || $0.coll == f }
@@ -1277,7 +1280,8 @@ struct ClipFly: View {
                 }
             }
         }
-        .id(ed.rev)
+        .id(ed.pulse.rev)
+        }
     }
     var none: some View { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 4) }
     func h(_ s: String) -> some View { Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10) }
@@ -1320,6 +1324,7 @@ struct HistFly: View {
     }
 
     var body: some View {
+        OnDoc(pulse: ed.pulse) {
         VStack(alignment: .leading, spacing: 2) {
             Text("History").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 8)
             if ed.undoS.isEmpty && ed.redoS.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
@@ -1343,6 +1348,7 @@ struct HistFly: View {
             }
         }
         .id(ed.undoN * 1000 + ed.redoN)
+        }
     }
     func row(_ label: String, _ t: Date, n: Int, cur: Bool, fut: Bool, expanded: Bool = false, toggle: (() -> Void)? = nil) -> some View {
         HStack(spacing: 8) {
