@@ -168,6 +168,29 @@ enum Brain {
         for n in [a.title] + (a.others ?? []) { let c = clean(n); if !c.isEmpty, seen.insert(c.lowercased()).inserted { out.append(c) } }
         return out
     }
+    /// A fresh name on request (Rename → Generate): a suggestion already made, or one made now from the
+    /// handwriting, or from a picture of the first page when there's no text (a PDF, a drawing).
+    @MainActor static func generate(_ it: Item, fresh: Bool = false) async -> String? {
+        if !fresh, let n = names(it).first { return n }
+        let u = it.url, t = Settings.shared.t
+        let cloud = AI.ready && (t.cloudNotes || !status.ok)
+        let text = await Task.detached(priority: .userInitiated) { () -> String in
+            let nb = NotebookFile.load(u), ocr = OCR.load(u)
+            return nb.pages.compactMap { ocr[$0.id]?.lines.map(\.text).joined(separator: " ") }.joined(separator: "\n")
+        }.value
+        if text.count >= 12, cloud || status.ok,
+           let i = await noteInfo("Current name: \(it.name)\nNotes (may contain recognition mistakes):\n\(text.prefix(3000))", cloud: cloud) {
+            let c = clean(i.title); if !c.isEmpty { return c }
+        }
+        guard AI.ready else { UIState.shared.say(status.ok ? "Nothing written to name it by yet" : "Set up the AI service in Settings to name this"); return nil }
+        let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            let nb = NotebookFile.load(u); guard let p = nb.pages.first else { return nil }
+            return PageRenderer.image(page: p, nb: nb, pkg: u, width: 900)
+        }.value
+        guard let img, let n = try? await Claude.title(for: img) else { return nil }
+        let c = clean(n); return c.isEmpty ? nil : c
+    }
+
     /// The suggested name for a notebook, if it has a default name and the model came up with something.
     @MainActor static func suggestion(_ it: Item) -> String? {
         guard it.type == .notebook || it.type == .pdf, isDefault(it.name) || Exporter.unnamed(it.name) else { return nil }

@@ -214,6 +214,7 @@ final class Library: ObservableObject {
         let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
         do {
             try fm.moveItem(at: it.url, to: dest)
+            LastPage.move(it.url, dest)
             retire(id)
             let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
             if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
@@ -231,7 +232,7 @@ final class Library: ObservableObject {
         release(id)
         let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
         let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
-        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; LastPage.move(it.url, dest)
         retire(id)
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }

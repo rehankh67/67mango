@@ -107,7 +107,7 @@ struct SettingsDialog: View {
                 Picker("Layout", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("1 page").tag(1); Text("2 pages").tag(2) }
                 Toggle("Page numbers", isOn: $set.t.pageNums)
                 Toggle("Comment markers", isOn: $set.t.showComments)
-                Toggle("Keep screen on", isOn: $set.t.awake)
+                Picker("Keep screen on", selection: $set.t.awakeMode) { Text("While using the Pencil").tag("pencil"); Text("Always in notebooks").tag("always"); Text("Never").tag("off") }
                 Toggle("Haptics", isOn: $set.t.haptics)
             }
             Section {

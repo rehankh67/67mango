@@ -76,7 +76,9 @@ enum NotebookFile {
     /// Renders the first page into thumb.png for library cards.
     static func writeThumb(_ nb: Notebook, at u: URL) {
         let et = Energy.begin(); defer { Energy.end("Thumbnails", et) }
-        guard let p = nb.pages.first else { return }
+        guard !nb.pages.isEmpty else { return }
+        // the page you were last on, so the library shows where you left off
+        let p = nb.pages[min(max(0, LastPage.get(u)), nb.pages.count - 1)]
         let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 360)
         try? img.pngData()?.write(to: thumbURL(u), options: .atomic)
     }
@@ -100,5 +102,25 @@ enum PDFDraw {
         ctx.interpolationQuality = .high
         ctx.drawPDFPage(page)
         ctx.restoreGState()
+    }
+}
+
+/// The page each notebook was last left on (by its path inside Documents, which survives app updates).
+enum LastPage {
+    static let key = "sn.lastPage"
+    static func id(_ u: URL) -> String {
+        let p = u.standardizedFileURL.path
+        if let r = p.range(of: "/Documents/") { return String(p[r.upperBound...]) }
+        return p
+    }
+    static func get(_ u: URL) -> Int { (UserDefaults.standard.dictionary(forKey: key)?[id(u)] as? Int) ?? 0 }
+    static func set(_ u: URL, _ page: Int) {
+        var d = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        if (d[id(u)] as? Int) == page { return }
+        d[id(u)] = page; UserDefaults.standard.set(d, forKey: key)
+    }
+    static func move(_ from: URL, _ to: URL) {
+        var d = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        if let v = d.removeValue(forKey: id(from)) { d[id(to)] = v; UserDefaults.standard.set(d, forKey: key) }
     }
 }

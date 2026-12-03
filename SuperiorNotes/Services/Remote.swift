@@ -78,11 +78,13 @@ import UIKit
               let id = o["id"] as? String, let name = o["name"] as? String else { return }
         let args = o["args"] as? [String: Any] ?? [:]
         lastCall = name
-        Tools.source = "AI"
-        let r = Tools.run(name, args)
-        Tools.source = nil
-        let reply: [String: Any] = ["id": id, "result": ["content": r.content, "isError": r.isError]]
-        if let d = try? JSONSerialization.data(withJSONObject: reply), let t = String(data: d, encoding: .utf8) { task?.send(.string(t)) { _ in } }
+        Task { @MainActor in
+            Tools.source = "AI"
+            let r = await Tools.runAsync(name, args)
+            Tools.source = nil
+            let reply: [String: Any] = ["id": id, "result": ["content": r.content, "isError": r.isError]]
+            if let d = try? JSONSerialization.data(withJSONObject: reply), let t = String(data: d, encoding: .utf8) { self.task?.send(.string(t)) { _ in } }
+        }
     }
     private func dropped() {
         task = nil

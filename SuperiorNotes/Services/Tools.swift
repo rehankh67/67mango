@@ -20,6 +20,8 @@ struct ToolDef {
     let about: String
     let params: [String: [String: Any]]      // JSON-schema properties
     let required: [String]
+    /// Tools that need the network (uploading an export) finish here; `run` is the instant fallback.
+    var later: (@MainActor ([String: Any]) async -> ToolResult)? = nil
     let run: @MainActor ([String: Any]) -> ToolResult
     var schema: [String: Any] {
         ["name": name, "description": about, "inputSchema": ["type": "object", "properties": params, "required": required]]
@@ -371,8 +373,27 @@ struct ToolDef {
                 return ToolResult(text: "Imported as \(id).")
             } catch { return .fail((error as? Importer.Fail)?.text ?? "Import failed.") }
         },
-        ToolDef(name: "export_notebook", about: "Export a notebook as a PDF (ink, paper, pictures) and return it as base64. Big PDFs come in parts: call again with part 2, 3… until part == parts. Optional pages like \"1-3,5\".",
-                params: ["notebook": ["type": "string"], "pages": ["type": "string"], "part": ["type": "integer"]], required: ["notebook"]) { a in
+        ToolDef(name: "export_notebook", about: "Export a notebook as a PDF (ink, paper, pictures). Returns a download link (good for an hour) you can fetch or give to the user. Optional pages like \"1-3,5\". as: \"base64\" returns the bytes in the reply instead, in parts (call again with part 2, 3… until part == parts).",
+                params: ["notebook": ["type": "string"], "pages": ["type": "string"], "as": ["type": "string", "enum": ["link", "base64"]], "part": ["type": "integer"]], required: ["notebook"],
+                later: { a in
+            guard str(a, "as") != "base64", let it = doc(a) else { return run("export_notebook", a.merging(["as": "base64"]) { $1 }) }
+            guard Remote.shared.state == "Connected", !Remote.shared.base.isEmpty else { return run("export_notebook", a.merging(["as": "base64"]) { $1 }) }
+            let first = run("export_notebook", a.merging(["as": "base64", "part": 1]) { $1 })
+            guard !first.isError, let j = try? JSONSerialization.jsonObject(with: Data(first.text.utf8)) as? [String: Any], let parts = j["parts"] as? Int else { return first }
+            var b64 = j["data_base64"] as? String ?? ""
+            if parts > 1 { for k in 2...parts { let r = run("export_notebook", a.merging(["as": "base64", "part": k]) { $1 }); if let jj = try? JSONSerialization.jsonObject(with: Data(r.text.utf8)) as? [String: Any] { b64 += jj["data_base64"] as? String ?? "" } } }
+            guard let data = Data(base64Encoded: b64) else { return .fail("Export failed.") }
+            let name = (j["name"] as? String ?? it.name + ".pdf")
+            var c = URLComponents(string: Remote.shared.base + "/up/" + Remote.shared.key)
+            c?.queryItems = [URLQueryItem(name: "dir", value: "out"), URLQueryItem(name: "name", value: name)]
+            guard let url = c?.url else { return .fail("No connector address.") }
+            var req = URLRequest(url: url); req.httpMethod = "POST"; req.setValue("application/pdf", forHTTPHeaderField: "Content-Type"); req.timeoutInterval = 45
+            do {
+                let (d, _) = try await URLSession.shared.upload(for: req, from: data)
+                guard let o = try JSONSerialization.jsonObject(with: d) as? [String: Any], let link = o["link"] as? String else { return .fail("Upload failed.") }
+                return ToolResult(text: "\(name) (\(data.count / 1024) KB): \(link)\nThe link works for an hour.")
+            } catch { return .fail("Couldn't upload the PDF: \(error.localizedDescription)") }
+        }) { a in
             guard let it = doc(a) else { return .fail("Not found.") }
             let part = max(1, (a["part"] as? Int) ?? 1)
             let key = it.id + "|" + (str(a, "pages") ?? "")
@@ -497,6 +518,11 @@ struct ToolDef {
     static var everything: [ToolDef] { all + Addons.manage + Addons.shared.tools }
     static func run(_ name: String, _ args: [String: Any]) -> ToolResult {
         guard let t = everything.first(where: { $0.name == name }) else { return .fail("Unknown tool \(name).") }
+        return t.run(args)
+    }
+    static func runAsync(_ name: String, _ args: [String: Any]) async -> ToolResult {
+        guard let t = everything.first(where: { $0.name == name }) else { return .fail("Unknown tool \(name).") }
+        if let l = t.later { return await l(args) }
         return t.run(args)
     }
 }

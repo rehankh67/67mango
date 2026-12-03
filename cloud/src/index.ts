@@ -8,10 +8,14 @@
  * The iPad keeps a WebSocket open while the app is on screen and sends its tool list when it connects.
  * Claude's tool calls are forwarded to the iPad, which runs them on the real notebooks and answers.
  * The key is a long random secret made by the app; anyone without it gets nothing.
+ *
+ * Files: POST bytes to /up/<key>?name=…&folder=… and they're imported into the app (the iPad fetches
+ * them from /dl/<key>/<id>). The app uses the same store for exports, so an AI gets a link instead of
+ * megabytes of base64 in a tool call. Files are deleted after an hour.
  */
 export interface Env { HUB: DurableObjectNamespace }
 
-const KEY = /^\/(mcp|ipad)\/([A-Za-z0-9_-]{24,64})\/?$/
+const KEY = /^\/(mcp|ipad|up|dl)\/([A-Za-z0-9_-]{24,64})(?:\/([A-Za-z0-9-]{8,64}))?\/?$/
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -30,8 +34,11 @@ export class Hub {
   constructor(private state: DurableObjectState, _env: Env) {}
 
   async fetch(req: Request): Promise<Response> {
-    const kind = new URL(req.url).pathname.split("/")[1]
+    const url = new URL(req.url)
+    const [, kind, key, fid] = url.pathname.match(KEY) ?? []
     if (kind === "ipad") return this.ipad(req)
+    if (kind === "up") return this.upload(req, url, key)
+    if (kind === "dl") return this.download(req, fid)
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
     if (req.method === "DELETE") return new Response(null, { status: 204, headers: CORS })
     if (req.method === "GET") return new Response("Method Not Allowed", { status: 405, headers: CORS })   // no server-sent stream
@@ -39,7 +46,8 @@ export class Hub {
     try { body = await req.json() } catch { return this.json(err(null, -32700, "Parse error")) }
     const batch = Array.isArray(body) ? body : [body]
     const out: unknown[] = []
-    for (const m of batch) { const r = await this.handle(m); if (r) out.push(r) }
+    const up = `${url.origin}/up/${key}`
+    for (const m of batch) { const r = await this.handle(m, up); if (r) out.push(r) }
     if (!out.length) return new Response(null, { status: 202, headers: CORS })
     return this.json(Array.isArray(body) ? out : out[0])
   }
@@ -48,7 +56,7 @@ export class Hub {
     return new Response(JSON.stringify(v), { headers: { "Content-Type": "application/json", "Mcp-Session-Id": "superior-notes", ...CORS } })
   }
 
-  private async handle(m: any): Promise<unknown | null> {
+  private async handle(m: any, up = ""): Promise<unknown | null> {
     if (!m || m.id === undefined || m.id === null) return null          // notifications need no answer
     switch (m.method) {
       case "initialize":
@@ -58,10 +66,17 @@ export class Hub {
           serverInfo: { name: "superior-notes", version: "1.0.0" },
           instructions: "Tools for the user's Superior Notes iPad app: read, search, organize and write on handwritten notebooks. " +
             "Pages are 800 units wide (about 1035 tall); x grows right, y grows down. Start with list_notebooks or search, read a page " +
-            "before writing on it, and put new writing in empty space. The app must be open on the iPad.",
+            "before writing on it, and put new writing in empty space. The app must be open on the iPad. " +
+            `To put a PDF or picture you have as a file into the app, don't paste it as base64: POST the raw bytes to ${up}?name=<name>&folder=<folder> ` +
+            "(for example curl --data-binary @file.pdf). It's imported right away. export_notebook returns a download link.",
         })
       case "ping": return ok(m.id, {})
-      case "tools/list": return ok(m.id, { tools: (await this.state.storage.get<unknown[]>("tools")) ?? [] })
+      case "tools/list": {
+        const tools = ((await this.state.storage.get<any[]>("tools")) ?? []).map(t => t?.name === "import_file" && up
+          ? { ...t, description: `${t.description} Have the file itself (an upload, a file in your sandbox)? POST its raw bytes to ${up}?name=<name>&folder=<folder> instead, e.g. curl --data-binary @file.pdf "${up}?name=HW%201&folder=ES201".` }
+          : t)
+        return ok(m.id, { tools })
+      }
       case "tools/call": return ok(m.id, await this.call(m.params?.name, m.params?.arguments ?? {}))
       case "resources/list": return ok(m.id, { resources: [] })
       case "prompts/list": return ok(m.id, { prompts: [] })
@@ -79,6 +94,54 @@ export class Hub {
     })
     ws.send(JSON.stringify({ id, name, args }))
     return answer
+  }
+
+  // MARK: files
+  private static CH = 512 * 1024
+  private async upload(req: Request, url: URL, key: string): Promise<Response> {
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
+    if (req.method !== "POST" && req.method !== "PUT") return new Response(`POST a PDF or picture here: ${url.origin}/up/${key}?name=<name>&folder=<folder>`, { status: 405, headers: CORS })
+    const buf = new Uint8Array(await req.arrayBuffer())
+    if (!buf.length) return this.json({ error: "Empty body: send the file's bytes (curl --data-binary @file.pdf)." })
+    if (buf.length > 40 * 1024 * 1024) return new Response("Too big (40 MB max)", { status: 413, headers: CORS })
+    const q = url.searchParams, id = crypto.randomUUID()
+    const name = q.get("name") || "Imported", folder = q.get("folder") || "", dir = q.get("dir") === "out" ? "out" : "in"
+    const n = Math.ceil(buf.length / Hub.CH)
+    const puts: Record<string, unknown> = { [`m:${id}`]: { name, type: req.headers.get("Content-Type") || "", n, size: buf.length, at: Date.now(), dir } }
+    for (let i = 0; i < n; i++) puts[`f:${id}:${i}`] = buf.slice(i * Hub.CH, (i + 1) * Hub.CH)
+    const keys = Object.keys(puts)
+    for (let i = 0; i < keys.length; i += 100) await this.state.storage.put(Object.fromEntries(keys.slice(i, i + 100).map(k => [k, puts[k]])))
+    if (!(await this.state.storage.getAlarm())) await this.state.storage.setAlarm(Date.now() + 3600_000)
+    const link = `${url.origin}/dl/${key}/${id}`
+    if (dir === "in" && q.get("import") !== "0") {
+      if (!this.state.getWebSockets()[0]) return this.json({ link, imported: false, note: "Superior Notes isn't open on the iPad; call import_file with this url once it is." })
+      const r: any = await this.call("import_file", { name, url: link, ...(folder ? { folder } : {}), ...(q.get("open") === "1" ? { open: true } : {}) })
+      return this.json({ link, imported: !r?.isError, result: r?.content?.[0]?.text ?? "" })
+    }
+    return this.json({ link, size: buf.length })
+  }
+
+  private async download(req: Request, id?: string): Promise<Response> {
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
+    const meta = id ? await this.state.storage.get<any>(`m:${id}`) : undefined
+    if (!meta) return new Response("Gone (links last an hour)", { status: 404, headers: CORS })
+    const parts = await this.state.storage.get<Uint8Array>(Array.from({ length: meta.n }, (_, i) => `f:${id}:${i}`))
+    const out = new Uint8Array(meta.size); let o = 0
+    for (let i = 0; i < meta.n; i++) { const c = parts.get(`f:${id}:${i}`); if (c) { out.set(new Uint8Array(c), o); o += c.byteLength } }
+    const type = meta.type || (out[0] === 0x25 && out[1] === 0x50 ? "application/pdf" : "application/octet-stream")
+    const file = String(meta.name).replace(/[^\w .()-]/g, "_") + (type.includes("pdf") && !/\.pdf$/i.test(meta.name) ? ".pdf" : "")
+    return new Response(out, { headers: { "Content-Type": type, "Content-Disposition": `inline; filename="${file}"`, ...CORS } })
+  }
+
+  async alarm() {
+    const metas = await this.state.storage.list<any>({ prefix: "m:" })
+    let left = false
+    for (const [k, m] of metas) {
+      if (Date.now() - m.at < 3600_000) { left = true; continue }
+      const id = k.slice(2)
+      await this.state.storage.delete([k, ...Array.from({ length: m.n }, (_, i) => `f:${id}:${i}`)])
+    }
+    if (left) await this.state.storage.setAlarm(Date.now() + 600_000)
   }
 
   private ipad(req: Request): Response {

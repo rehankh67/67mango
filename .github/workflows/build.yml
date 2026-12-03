@@ -110,6 +110,50 @@ jobs:
           name: build-log
           path: build.log
 
+  testflight:
+    # Signed build to TestFlight. Turns itself on once these repository secrets exist:
+    #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - id: k
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$TEAM_ID" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "TestFlight secrets not set yet; skipping."; fi
+      - if: steps.k.outputs.ok == 'true'
+        uses: actions/checkout@v4
+      - if: steps.k.outputs.ok == 'true'
+        name: Archive, sign and upload to TestFlight
+        run: |
+          set -o pipefail
+          XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1); sudo xcode-select -s "$XC"
+          brew install xcodegen; xcodegen generate; pod install
+          mkdir -p keys; printf '%s' "$ASC_KEY_P8" > "keys/AuthKey_$ASC_KEY_ID.p8"
+          AUTH="-allowProvisioningUpdates -authenticationKeyPath $PWD/keys/AuthKey_$ASC_KEY_ID.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
+          xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/SN.xcarchive \
+            DEVELOPMENT_TEAM=$TEAM_ID CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            $AUTH archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log || { grep -E "error:" archive.log | sort -u | head -60; exit 1; }
+          cat > ExportOptions.plist <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath build/SN.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/export $AUTH
+          rm -rf keys
+
   screens:
     # simulator screenshots + stress test: only on request (slow)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[screens]')

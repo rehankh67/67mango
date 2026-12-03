@@ -123,60 +123,91 @@ struct PeekLayer: View {
         }
     }
 
+    @AppStorage("peek.w") private var savedW: Double = 0
+    @AppStorage("peek.write") private var writes = false
+    @State private var dragW: CGFloat?
+
+    func width(_ full: CGFloat) -> CGFloat {
+        let w = dragW ?? (savedW > 0 ? CGFloat(savedW) : full * 0.46)
+        return min(max(w, 340), full * 0.8)
+    }
+    var peekDoc: String? { if case .doc(let id) = src, id != activeID, id != lib.split, lib.items[id]?.type != .link { return id }; return nil }
+
     var body: some View {
+        GeometryReader { geo in
         HStack(spacing: 0) {
             Spacer(minLength: 0)
             if ui.peek {
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Menu {
-                            Section("Notebooks") { ForEach(docs.prefix(30)) { d in Button(d.name, systemImage: Icon.sf(d.type.rawValue)) { src = .doc(d.id) } } }
-                            Divider()
-                            Button("From Files…", systemImage: "folder") { importing = true }
-                            Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
-                        } label: {
-                            Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.headline).lineLimit(1)
-                                .padding(.horizontal, 14).frame(height: 40)
-                        }
-                        .buttonStyle(.glass)
-                        Spacer(minLength: 0)
-                        Button { withAnimation(.snappy) { ui.peek = false } } label: {
-                            Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
-                        }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
-                    }
-                    Group {
-                        switch src {
-                        case .doc(let id):
-                            if let it = lib.items[id] {
-                                // a notebook already open on screen is shown read-only (one editor per notebook); anything else is editable
-                                if id == activeID || id == lib.split || it.type == .link { RefView(item: it, compact: true).id(id) }
-                                else { DocHost(item: it, showsRail: false).id("P:" + id).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+                HStack(spacing: 0) {
+                    // drag the edge to make it wider or narrower
+                    Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 4, height: 44)
+                        .frame(width: 14).frame(maxHeight: .infinity).contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace: .global)
+                            .onChanged { g in dragW = geo.size.width - g.location.x - 6 }
+                            .onEnded { _ in if let d = dragW { savedW = Double(min(max(d, 340), geo.size.width * 0.8)) }; dragW = nil })
+                        .accessibilityLabel("Resize quick view")
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            Menu {
+                                Section("Notebooks") { ForEach(docs.prefix(30)) { d in Button(d.name, systemImage: Icon.sf(d.type.rawValue)) { src = .doc(d.id) } } }
+                                Divider()
+                                Button("From Files…", systemImage: "folder") { importing = true }
+                                Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
+                            } label: {
+                                Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    .padding(.horizontal, 10).frame(height: 30)
                             }
-                        case .file(let u): FileRef(url: u).id(u)
-                        case .web(let u): WebRef(url: u).id(u).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        case nil:
-                            ContentUnavailableView {
-                                Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
-                            } actions: {
-                                Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass)
+                            .buttonStyle(.glass)
+                            Spacer(minLength: 0)
+                            if let id = peekDoc {
+                                Button {
+                                    writes.toggle()
+                                    Tools.editor(id).map { e in if e.inPeek { e.viewOnly = !writes } }
+                                } label: {
+                                    Image(systemName: writes ? "pencil" : "pencil.slash").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
+                                }
+                                .buttonStyle(.glass).buttonBorderShape(.circle)
+                                .accessibilityLabel(writes ? "Writing on — tap to only read" : "Reading only — tap to write")
+                            }
+                            Button { withAnimation(.snappy) { ui.peek = false } } label: {
+                                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
+                        }
+                        Group {
+                            switch src {
+                            case .doc(let id):
+                                if let it = lib.items[id] {
+                                    // a notebook already open on screen is shown read-only (one editor per notebook); anything else can be written on
+                                    if id == activeID || id == lib.split || it.type == .link { RefView(item: it, compact: true).id(id) }
+                                    else { DocHost(item: it, showsRail: false, peek: true).id("P:" + id).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)) }
+                                }
+                            case .file(let u): FileRef(url: u).id(u)
+                            case .web(let u): WebRef(url: u).id(u).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            case nil:
+                                ContentUnavailableView {
+                                    Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
+                                } actions: {
+                                    Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass)
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.vertical, 5).padding(.trailing, 5)
                 }
-                .padding(12)
-                .frame(width: 440)
+                .frame(width: width(geo.size.width))
                 .frame(maxHeight: .infinity)
                 // a content pane, not a control: solid, so it never fogs or refracts the page behind
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 24, y: 8)
-                .padding(.vertical, 10).padding(.trailing, 10)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: 20, y: 6)
+                .padding(.vertical, 4).padding(.trailing, 4)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
                     if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(.snappy) { ui.peek = false } }
                 })
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
+        }
         }
         .animation(.snappy(duration: 0.22), value: ui.peek)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { r in

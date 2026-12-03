@@ -45,8 +45,8 @@ final class Energy: ObservableObject {
         timer?.invalidate(); timer = nil
         if enabled {
             reset()
-            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.sample() }
-            t.tolerance = 1
+            let t = Timer(timeInterval: 15, repeats: true) { [weak self] _ in self?.sample() }
+            t.tolerance = 5
             RunLoop.main.add(t, forMode: .common); timer = t
         }
     }

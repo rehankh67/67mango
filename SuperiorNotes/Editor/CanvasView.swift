@@ -347,6 +347,7 @@ final class InkGesture: UIGestureRecognizer {
             return
         }
         touch = t
+        if t.type == .pencil { Awake.shared.pencil() }
         canvas?.clearHover()
         state = .began
         c.inkBegan(t, event)
@@ -491,9 +492,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func applyTouchMode() {
         // a disabled double-tap doesn't make single taps wait
         dtapG?.isEnabled = Settings.shared.t.g.dtap != "none"
-        let fingerDraws = Settings.shared.t.g.finger == "draw"
+        let view = ctrl?.viewOnly == true
+        let fingerDraws = Settings.shared.t.g.finger == "draw" && !view
         panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
-        let types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        var types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        if view { types.append(NSNumber(value: UITouch.TouchType.pencil.rawValue)) }   // reading: the Pencil scrolls
         if panGestureRecognizer.allowedTouchTypes != types { panGestureRecognizer.allowedTouchTypes = types }
     }
 
@@ -818,6 +821,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func accepts(_ t: UITouch) -> Bool {
         if selHit(t) != nil || handleHit(t) != nil { return true }
+        if ctrl?.viewOnly == true { return false }
         if t.type == .pencil { return true }
         if t.type == .direct { return Settings.shared.t.g.finger == "draw" }
         return false
@@ -1310,6 +1314,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func clearHover() { for p in pages where p.live.hover != nil { p.live.hover = nil; p.live.setNeedsDisplay() } }
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
+        Awake.shared.pencil()
         clearHover()
         guard Settings.shared.t.hoverPreview, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { return }
         let (i, p) = hit
@@ -1326,6 +1331,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     /// Opens the quick menu (tools and presets) where the pencil is hovering, or mid-screen if it isn't.
+    /// Only one canvas answers the Pencil's tap or squeeze: the one it's hovering over, or with no hover
+    /// the one last written on (so the quick view and split view don't each open their own menu).
+    func ownsPencil(_ at: CGPoint?) -> Bool {
+        guard let c = ctrl, window != nil else { return false }
+        if let at { return bounds.contains(at) && !c.viewOnly }
+        if c.inPeek || c.viewOnly { return false }
+        if let e = UIState.shared.editor, !e.gone, e !== c, e.canvas?.window != nil, !e.inPeek { return false }
+        return true
+    }
+
     func quickMenu(_ at: CGPoint?) {
         guard let c = ctrl else { return }
         let p = at.map { convert($0, to: nil) } ?? CGPoint(x: window?.bounds.midX ?? 400, y: window?.bounds.midY ?? 400)
@@ -1334,7 +1349,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     // MARK: Apple Pencil double-tap / squeeze
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        guard let c = ctrl else { return }
+        guard let c = ctrl, ownsPencil(tap.hoverPose?.location) else { return }
         if Settings.shared.t.g.ptap == "quick" { quickMenu(tap.hoverPose?.location); return }
         if let a = Settings.shared.t.g.ptap, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredTapAction {
@@ -1345,7 +1360,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard squeeze.phase == .ended, let c = ctrl else { return }
+        guard squeeze.phase == .ended, let c = ctrl, ownsPencil(squeeze.hoverPose?.location) else { return }
         if (Settings.shared.t.g.psq ?? "quick") == "quick" { quickMenu(squeeze.hoverPose?.location); return }
         if let a = Settings.shared.t.g.psq, a != "system" { c.runGest(a); return }
         switch UIPencilInteraction.preferredSqueezeAction {

@@ -153,7 +153,8 @@ struct BarGrid: View {
             .onAppear { publish(g, m) }
             .onChange(of: frameKey(m, g.size)) { publish(g, m) }
         }
-        .task(id: docID) { while editor == nil { try? await Task.sleep(nanoseconds: 120_000_000); tick += 1 } }
+        // wait briefly for the notebook to open (a link or a closed tab never gets an editor: stop after 3 s)
+        .task(id: docID) { var n = 0; while editor == nil && n < 25 { try? await Task.sleep(nanoseconds: 120_000_000); tick += 1; n += 1 } }
     }
 
     func gridLines(_ m: M) -> some View {
@@ -168,7 +169,8 @@ struct BarGrid: View {
         let a = abs(stored(id, m), m), f = frame(a, m), moving = dragID == id
         let w = f.width, h = f.height
         content(id, e, a, m)
-            .frame(width: w, height: h, alignment: id == "status" || id == "hud" ? .trailing : .center)
+            .frame(width: w, height: h, alignment: id == "hud" ? .bottomTrailing : id == "status" ? .trailing : .center)
+            .offset(y: id == "hud" ? min(m.oy, 10) + 2 : 0)     // the clock sits low in its corner
             .allowsHitTesting(!ui.arranging)
             .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
             .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))

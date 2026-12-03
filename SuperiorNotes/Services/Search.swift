@@ -21,7 +21,7 @@ struct OCRLine: Codable {
     /// All the words this line might say.
     var words: Set<String> { Set(([text] + (alts ?? [])).flatMap(Words.split)) }
 }
-struct PageOCR: Codable { var sig: String; var lines: [OCRLine]; var v: Int? = nil }
+struct PageOCR: Codable { var sig: String; var lines: [OCRLine]; var v: Int? = nil; var cloud: Bool? = nil }
 
 /// Free on-device handwriting index (Apple Vision). Re-reads only pages whose ink changed.
 enum OCR {
@@ -37,19 +37,28 @@ enum OCR {
     }
     static let version = 6      // bump to re-read every page (6: per-page contents)
     static func stale(_ p: Page, _ idx: [String: PageOCR]) -> Bool { p.strokes.contains { $0.ai == nil } && (idx[p.id]?.sig != sig(p) || idx[p.id]?.v != version) }
-    static func index(_ u: URL) async { await IndexQueue.shared.run(u) }
+    /// `final`: you're done with the notebook (closed it) — the only time the AI service is asked to
+    /// double-check the reading. While writing, only the free on-device reader runs.
+    static func index(_ u: URL, final: Bool = false) async { await IndexQueue.shared.run(u, final: final) }
     /// Reads every changed page of one notebook (called through IndexQueue, so only one runs at a time).
-    static func indexNow(_ u: URL) async {
+    static func indexNow(_ u: URL, final: Bool = false) async {
         guard await Settings.shared.t.localOcr else { return }
         let nb = NotebookFile.load(u)
         var idx = load(u)
         var changed = false
-        for p0 in nb.pages where stale(p0, idx) {
+        let cloud = await MainActor.run(body: { final && Settings.shared.t.cloudRead && AI.ready && !Power.low })
+        for p0 in nb.pages {
             let p = own(p0)
-            var lines = await Fixer.fix(await HW.read(p, nb: nb, pkg: u))
-            if await MainActor.run(body: { Settings.shared.t.cloudRead && AI.ready }) { lines = await CloudRead.check(p, nb: nb, pkg: u, lines) }
-            idx[p.id] = PageOCR(sig: sig(p), lines: lines, v: version)
-            changed = true
+            if stale(p0, idx) {
+                var lines = await Fixer.fix(await HW.read(p, nb: nb, pkg: u))
+                if cloud { lines = await CloudRead.check(p, nb: nb, pkg: u, lines) }
+                idx[p.id] = PageOCR(sig: sig(p), lines: lines, v: version, cloud: cloud)
+                changed = true
+            } else if cloud, let o = idx[p.id], o.cloud != true, !o.lines.isEmpty {
+                // read on the iPad while you wrote; the AI double-checks it now that you're done
+                idx[p.id] = PageOCR(sig: o.sig, lines: await CloudRead.check(p, nb: nb, pkg: u, o.lines), v: o.v, cloud: true)
+                changed = true
+            }
         }
         let ids = Set(nb.pages.map(\.id))
         let kept = idx.filter { ids.contains($0.key) }
@@ -65,7 +74,7 @@ enum OCR {
             for u in urls {
                 try? FileManager.default.removeItem(at: u.appendingPathComponent("ocr.json"))
                 try? FileManager.default.removeItem(at: u.appendingPathComponent("ai.json"))
-                await OCR.index(u)
+                await OCR.index(u, final: true)
             }
         }
     }
@@ -78,7 +87,7 @@ enum OCR {
                 let st = await MainActor.run { UIDevice.current.batteryState }
                 guard st == .charging || st == .full else { return }
                 let nb = NotebookFile.load(u), idx = OCR.load(u)
-                if nb.pages.contains(where: { OCR.stale($0, idx) }) { await OCR.index(u) }
+                if nb.pages.contains(where: { OCR.stale($0, idx) }) { await OCR.index(u, final: true) }
             }
         }
     }
@@ -101,12 +110,23 @@ actor IndexQueue {
     static let shared = IndexQueue()
     private var busy = false
     private var waiting: [URL] = []
-    func run(_ u: URL) async {
+    private var finals: Set<URL> = []
+    private var thought: [URL: Date] = [:]
+    func run(_ u: URL, final: Bool = false) async {
+        if final { finals.insert(u) }
         if busy { if !waiting.contains(u) { waiting.append(u) }; return }
         busy = true
-        await OCR.indexNow(u); await Brain.run(u)
-        while !waiting.isEmpty { let n = waiting.removeFirst(); await OCR.indexNow(n); await Brain.run(n) }
+        await one(u)
+        while !waiting.isEmpty { await one(waiting.removeFirst()) }
         busy = false
+    }
+    /// Titles, summaries and tags (which may call the AI service) at most every few minutes while you
+    /// write, and once when you close the notebook; never in Low Power Mode.
+    private func one(_ u: URL) async {
+        let f = finals.remove(u) != nil
+        await OCR.indexNow(u, final: f)
+        if await MainActor.run(body: { Power.low }) { return }
+        if f || Date().timeIntervalSince(thought[u] ?? .distantPast) > 300 { thought[u] = Date(); await Brain.run(u) }
     }
 }
 

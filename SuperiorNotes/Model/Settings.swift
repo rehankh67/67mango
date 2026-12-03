@@ -107,7 +107,7 @@ struct ToolState: Codable, Equatable {
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
-        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural); awakeMode = c.contains(.awakeMode) ? v(.awakeMode, z.awakeMode) : (awake ? "always" : z.awakeMode)
         hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
@@ -117,7 +117,8 @@ struct ToolState: Codable, Equatable {
     var pressure = true       // Pencil pressure changes line width
     var hoverPreview = true   // dot where the Pencil will land
     var pageNums = true
-    var awake = false         // keep the screen on while writing
+    var awake = false         // keep the screen on while writing (old switch; see awakeMode)
+    var awakeMode = "pencil"  // pencil: on while the Pencil is in use · always: in notebooks · off: the iPad decides
     var haptics = true
     var holdTime = "normal"   // hold-to-snap: fast / normal / slow
     var hand = "right"        // writing hand: panels open on the other side

@@ -13,10 +13,11 @@ struct DocHost: View {
     @ObservedObject private var adds = Addons.shared
     @State private var opened = Date()
 
-    init(item: Item, showsRail: Bool = true) {
+    init(item: Item, showsRail: Bool = true, peek: Bool = false) {
         self.item = item
         self.showsRail = showsRail
-        let e = EditorController(item: item); e.hasRail = showsRail
+        let e = EditorController(item: item); e.hasRail = showsRail; e.inPeek = peek
+        if peek { e.viewOnly = !UserDefaults.standard.bool(forKey: "peek.write") }
         _ed = StateObject(wrappedValue: e)
     }
     /// The editor the rail works on: the side last touched (split view), otherwise this one.
@@ -92,13 +93,15 @@ struct DocHost: View {
         .onAppear {
             ui.editor = ed; ui.editors.add(ed)
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
+            // otherwise pick up on the page you left off on
+            else { let p = LastPage.get(item.url); if p > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if ed.curPage == 0 { ed.canvas?.jump(page: p, y: nil) } } } }
         }
-        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; UIApplication.shared.isIdleTimerDisabled = false }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = set.t.awake; opened = Date(); _ = Counters.since }
+        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; Awake.shared.closed() }
+        .onAppear { Awake.shared.opened(); opened = Date(); _ = Counters.since }
         .onDisappear { Counters.add("openSeconds", Date().timeIntervalSince(opened)) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Counters.add("openSeconds", Date().timeIntervalSince(opened)); opened = Date() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in opened = Date() }
-        .onChange(of: set.t.awake) { UIApplication.shared.isIdleTimerDisabled = set.t.awake }
+        .onChange(of: set.t.awakeMode) { Awake.shared.update() }
         .onChange(of: set.t.pageNums) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }

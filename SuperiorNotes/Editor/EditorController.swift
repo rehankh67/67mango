@@ -102,7 +102,7 @@ final class EditorController: ObservableObject {
             NotificationCenter.default.post(name: .snDocSaved, object: self.itemID)
             self.saveInBackground()
             // read the new handwriting a few seconds after you stop writing
-            if self.t.localOcr && self.t.hwWhen == "idle" {
+            if self.t.localOcr && self.t.hwWhen == "idle" && !Power.low {
                 self.readTask?.cancel()
                 let u = self.pkg
                 self.readTask = Task.detached(priority: .utility) {
@@ -145,13 +145,14 @@ final class EditorController: ObservableObject {
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
+        if !inPeek || hasRail { LastPage.set(pkg, cp) }
         flush()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
         let nb = self.nb, u = pkg, keep = t.keepPDF, read = t.hwWhen != "charging"
         readTask?.cancel()
         Task.detached(priority: .utility) {
             NotebookFile.writeThumb(nb, at: u)
-            if read { await OCR.index(u) }
+            if read { await OCR.index(u, final: true) }
             if keep { Exporter.writeSibling(NotebookFile.load(u), pkg: u) }   // after reading, so the PDF copy carries the text
         }
     }
@@ -382,6 +383,8 @@ final class EditorController: ObservableObject {
         return nb.pages[s.page].images.first { s.objects.contains($0.id) && $0.blob != nil }
     }
     var hasRail = true
+    var inPeek = false                  // the quick-view panel
+    @Published var viewOnly = false { didSet { canvas?.applyTouchMode() } }   // Pencil scrolls instead of writing
     weak var mirror: CanvasView?           // a second view of this notebook (split view, same notebook on both sides)
     @Published var moving = false       // scrolling, zooming or dragging something: menus step aside
     @Published var viewTick = 0          // the page view settled after a scroll or zoom (menus re-anchor then)
@@ -435,7 +438,15 @@ final class EditorController: ObservableObject {
         let st = PDFText.hlStroke(PDFText.lines(tx).map { [$0.words.first!.x0, $0.words.last!.x1, $0.y0, $0.y1] }, base: base)
         clearSel(); commit(st, page: s.page); canvas?.refresh(s.page)
     }
-    func clearSel() { cropping = nil; if let s = sel { sel = nil; canvas?.refresh(s.page) } }
+    func clearSel() {
+        cropping = nil
+        if let s = sel { sel = nil; canvas?.refresh(s.page) }
+        // a selection that switched you to Select hands you back the tool you had once it's done
+        if let r = selReturn { selReturn = nil; if t.tool == "lasso" { set.t.tool = r } }
+    }
+    /// Select for this one selection only (pasting, adding a picture); clearSel puts the old tool back.
+    var selReturn: String?
+    func tempLasso() { if t.tool != "lasso" { selReturn = t.tool; set.t.tool = "lasso" } }
     var cp: Int { max(0, min(curPage, nb.pages.count - 1)) }
 
     var selStrokes: [Stroke] { guard let s = sel else { return [] }; return nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) } }
@@ -576,7 +587,7 @@ final class EditorController: ObservableObject {
         nb.pages[i].strokes += ss; nb.pages[i].images += ims
         syncPlots(i)
         push(i, before, "Pasted")
-        if t.tool != "lasso" { set.t.tool = "lasso" }
+        tempLasso()
         select(i, Set(ss.map(\.id)), Set(ims.map(\.id)))
     }
 
@@ -923,7 +934,7 @@ final class EditorController: ObservableObject {
         let before = snap(i)
         nb.pages[i].images.append(o)
         push(i, before, "Added image")
-        set.t.tool = "lasso"
+        tempLasso()
         select(i, [], [o.id])
     }
     func textAt(_ i: Int, _ x: Double, _ y: Double) -> PageObject? {

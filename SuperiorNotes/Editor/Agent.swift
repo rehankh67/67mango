@@ -63,7 +63,7 @@ extension EditorController {
                     let raw = f["arguments"] as? String ?? "{}"
                     let args = (try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]) ?? [:]
                     Tools.source = "Assistant"
-                    let r = Tools.run(name, args)
+                    let r = await Tools.runAsync(name, args)
                     Tools.source = nil
                     agent.append(AgentLine(role: r.isError ? "error" : "tool", text: Self.describe(name, args, r)))
                     agentMsgs.append(["role": "tool", "tool_call_id": id, "content": String(r.text.prefix(12000))])

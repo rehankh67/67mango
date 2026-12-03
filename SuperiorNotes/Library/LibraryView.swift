@@ -362,6 +362,7 @@ struct Card: View {
     }
 
     @State private var draft = ""
+    @State private var naming = false
     @FocusState private var typing: Bool
     var picked: Bool { ui.picked.contains(item.id) }
 
@@ -392,14 +393,28 @@ struct Card: View {
             .overlay(alignment: .bottom) {
                 // rename right on the tile
                 if ui.renaming == item.id {
-                    TextField("Name", text: $draft).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
-                        .focused($typing).submitLabel(.done)
+                    HStack(spacing: 2) {
+                        TextField("Name", text: $draft).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
+                            .focused($typing).submitLabel(.done)
+                        if item.isDoc {
+                            Button {
+                                naming = true
+                                Task { if let n = await Brain.generate(item) { draft = n }; naming = false; typing = true }
+                            } label: {
+                                Group { if naming { ProgressView().controlSize(.small) } else { Image(systemName: "sparkles") } }
+                                    .font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Color.accentColor).disabled(naming)
+                            .accessibilityLabel("Generate a name")
+                        }
+                    }
                         .padding(.horizontal, 10).frame(height: 34)
                         .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .padding(.bottom, 4)
                         .onAppear { draft = item.name; typing = true }
                         .onSubmit(commitRename)
-                        .onChange(of: typing) { _, f in if !f { commitRename() } }
+                        // (a beat later, so tapping Generate doesn't count as leaving the field)
+                        .onChange(of: typing) { _, f in if !f { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if !typing && !naming { commitRename() } } } }
                 }
             }
             .contextMenu { if !ui.picking { ItemMenu(item: item) } }
@@ -446,7 +461,12 @@ struct Card: View {
         case .group: GroupArt(group: item)
         case .notebook: DocThumb(item: item).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .shadow(color: .black.opacity(0.3), radius: 1, y: 1).shadow(color: .black.opacity(0.28), radius: 12, y: 10)
-        case .pdf: PDFArt()
+        case .pdf: DocThumb(item: item).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                Text("PDF").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 2).background(Color(hex: "#e5372c"), in: RoundedRectangle(cornerRadius: 4)).padding(6)
+            }
+            .shadow(color: .black.opacity(0.3), radius: 1, y: 1).shadow(color: .black.opacity(0.28), radius: 12, y: 10)
         case .link: LinkArt()
         }
     }
@@ -551,6 +571,7 @@ struct AIMenu: View {
                         ForEach(names, id: \.self) { n in Button(n) { _ = lib.rename(item.id, to: n) } }
                         Divider()
                         Button("Type a name…", systemImage: "pencil") { ui.renameText = names.first ?? item.name; ui.renameAsk = item.id }
+                        Button("Generate a new name", systemImage: "sparkles") { Task { if let n = await Brain.generate(item, fresh: true) { ui.renameText = n; ui.renameAsk = item.id } } }
                     } label: { Label("Rename", systemImage: "sparkles") }
                 }
                 if !a.tags.isEmpty {
@@ -563,6 +584,7 @@ struct AIMenu: View {
             }
         } else {
             Button("Rename…", systemImage: "pencil") { ui.renameText = item.name; ui.renameAsk = item.id }
+            if item.isDoc { Button("Generate a name", systemImage: "sparkles") { Task { if let n = await Brain.generate(item) { ui.renameText = n; ui.renameAsk = item.id } } } }
         }
     }
 }
