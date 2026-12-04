@@ -786,7 +786,7 @@ struct FlyPanel: View {
                     }.buttonStyle(.plain)
                 }
             }
-            .padding(3).glassEffect(.regular.interactive(), in: Capsule()).padding(.bottom, 12)
+            .padding(3).glassEffect(Glass.sn(interactive: true), in: Capsule()).padding(.bottom, 12)
             slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2, sample: .pencil(t.pencil.grade, tip: t.pencil.tip))
             Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
             presetsEditor
@@ -810,7 +810,7 @@ struct FlyPanel: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        .padding(3).glassEffect(.regular.interactive(), in: Capsule())
+                        .padding(3).glassEffect(Glass.sn(interactive: true), in: Capsule())
                     }
                 }
                 .frame(width: 252)
@@ -962,14 +962,14 @@ struct SelBar: View {
                     if ed.sel?.area != true { more }
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(Glass.sn(), in: Capsule())
 
                 if ed.sel?.area != true {
                 Button(role: .destructive) { ed.delSel() } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
+                .glassEffect(Glass.sn(interactive: true), in: Circle())
                 .accessibilityLabel("Delete")
                 }
             }
@@ -991,7 +991,7 @@ struct SelBar: View {
                 Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
                 Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
                 Button("Add to index", systemImage: "list.bullet.indent") { ed.addSelToIndex() }
-                Button("Ask AI", systemImage: "sparkle") { ed.askAboutSelection() }
+                if !set.t.aiOff { Button("Ask AI", systemImage: "sparkle") { ed.askAboutSelection() } }
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }

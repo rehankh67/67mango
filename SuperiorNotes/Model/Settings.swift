@@ -28,6 +28,11 @@ struct Presets: Codable, Equatable {
 struct Gestures: Codable, Equatable {
     var tap = "edit", dtap = "none", hold = "lasso", tap2 = "undo", tap3 = "redo", finger = "scroll"
     var ptap: String? = nil, psq: String? = nil   // Pencil double-tap / squeeze (nil = follow iPad setting)
+    // added later, so optional (older saved settings don't have them); nil = nothing
+    var dtap2: String? = nil      // two-finger double tap
+    var dtap3: String? = nil      // three-finger double tap
+    var hold2: String? = nil      // two-finger touch and hold
+    var hold3: String? = nil      // three-finger touch and hold
 }
 
 /// Everything adjustable, mirroring the prototype's `T` object. Saved as one JSON blob.
@@ -112,8 +117,13 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
+        aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
+    var aiOff = false         // one switch for every AI feature (panel, smart features, AI service, connector)
+    var lite = "auto"         // Lighter mode: off | auto (Low Power Mode or a hot iPad) | on
+    var maxZoom = 4.0         // how far pages zoom in
+    var undoSteps = 150       // how many steps Undo remembers (each one keeps a copy of the pages it changed)
     var pressure = true       // Pencil pressure changes line width
     var hoverPreview = true   // dot where the Pencil will land
     var pageNums = true
@@ -151,8 +161,8 @@ struct ToolState: Codable, Equatable {
     var aiSuggest = true                  // offer a better name when the model thinks it's clearly better
     var aiOutline = true                  // contents with levels, kept up to date
     var aiDescribe = true                 // descriptions under notebooks and pages                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
-    var railList: [String] { railItems ?? RailItem.defaults }
-    var quickList: [String] { quickItems ?? QuickItem.defaults }              // how new graphs start: whatever was last chosen
+    var railList: [String] { (railItems ?? RailItem.defaults).filter { !aiOff || $0 != "ai" } }
+    var quickList: [String] { (quickItems ?? QuickItem.defaults).filter { !aiOff || $0 != "ai" } }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }
 }
@@ -180,11 +190,12 @@ struct GraphPrefs: Codable, Equatable {
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
-    @Published var t: ToolState { didSet { if t != oldValue { save() } } }
+    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t) } } }
     private let key = "sn.tools.v1"
 
     init() {
         if let d = UserDefaults.standard.data(forKey: key), let s = try? JSONDecoder().decode(ToolState.self, from: d) { t = s } else { t = ToolState() }
+        Power.sync(t)
         // write any pending change before the app is suspended
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveNow() }

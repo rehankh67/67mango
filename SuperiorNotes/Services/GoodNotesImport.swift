@@ -31,7 +31,7 @@ struct ImportBar: View {
                 if !p.current.isEmpty { Text(p.current).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
             }
             .padding(.horizontal, 16).padding(.vertical, 12).frame(width: 340)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .glassEffect(Glass.sn(), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Importing from GoodNotes, \(p.done) of \(p.total)")

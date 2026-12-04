@@ -74,101 +74,106 @@ struct SettingsDialog: View {
     @State private var sec: String? = "general"
     @State private var gnPick = false
     @ObservedObject private var importing = ImportProgress.shared
-    static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "AI panel"), ("clip", "Clipboard"), ("index", "Index")]
-    static let pact: [(String, String)] = [("system", "iPad setting"), ("quick", "Quick menu at the pencil"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
+    /// What a finger gesture can do.
+    static func gact(ai: Bool) -> [(String, String)] {
+        var l: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Switch to the last tool"),
+                                     ("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
+                                     ("selall", "Select everything on the page"), ("next", "Next page"), ("prev", "Previous page"), ("addpage", "Add a page after this one"),
+                                     ("zoomio", "Zoom in / zoom back out"), ("zoom", "Reset zoom"), ("two", "One or two pages side by side"),
+                                     ("index", "Pages & index"), ("clip", "Clipboard"), ("peek", "Side window"),
+                                     ("finger", "Switch finger: draw / scroll"), ("read", "Reading only on / off"), ("lite", "Lighter mode on / off")]
+        if ai { l.insert(("claude", "AI panel"), at: 17) }
+        return l
+    }
+    static func pact(ai: Bool) -> [(String, String)] {
+        [("system", "Same as the iPad setting"), ("quick", "Quick menu at the Pencil"), ("eraser", "Eraser"), ("last", "Switch to the last tool"),
+         ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Select"), ("opts", "Tool options"), ("undo", "Undo"), ("redo", "Redo"),
+         ("zoomio", "Zoom in / zoom back out"), ("none", "Nothing")]
+    }
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
+                                                    ("perf", "Performance & Battery", "gauge.with.dots.needle.33percent"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
-
-    var body: some View {
-        NavigationSplitView {
-            List(selection: $sec) {
-                ForEach(Self.secs, id: \.0) { k, l, ic in Label(l, systemImage: ic).tag(k) }
-            }
-            .navigationTitle("Settings")
-        } detail: {
-            Form { section }
-                .formStyle(.grouped)
-                .navigationTitle(Self.secs.first { $0.0 == sec }?.1 ?? "")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
-        }
-        .onAppear { key = set.apiKey }
-        .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
-        }
-    }
 
     @ViewBuilder var section: some View {
         switch sec ?? "general" {
         case "general":
-            Section("Look") {
-                Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
-                Picker("Tabs", selection: $set.t.tabsPos) { Text("Top").tag("top"); Text("Bottom").tag("bottom") }
-                Picker("Writing toolbar", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
-                Picker("Second toolbar", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
-                Picker("Writing hand", selection: $set.t.hand) { Text("Right").tag("right"); Text("Left").tag("left") }
-            }
-            Section("Pages") {
-                Picker("Layout", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("1 page").tag(1); Text("2 pages").tag(2) }
-                Toggle("Page numbers", isOn: $set.t.pageNums)
-                Toggle("Comment markers", isOn: $set.t.showComments)
-                Picker("Keep screen on", selection: $set.t.awakeMode) { Text("While using the Pencil").tag("pencil"); Text("Always in notebooks").tag("always"); Text("Never").tag("off") }
-                Toggle("Haptics", isOn: $set.t.haptics)
-            }
             Section {
-                Toggle(isOn: $set.t.fullScreen) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Full screen"); Text("Hides the status bar; time and battery move to the corner").font(.caption).foregroundStyle(.secondary) }
-                }
-                Toggle("Battery monitor", isOn: $set.t.energy)
-            } footer: { Text("Shows battery drain and the app's processor use in the corner. Tap it for details.") }
+                Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
+                Picker("Notebook tabs", selection: $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
+                Picker("Writing tools toolbar", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                Picker("Other buttons toolbar", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
+                Picker("I write with my", selection: $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
+            } header: { Text("Look") } footer: { Text("Panels open on the side away from your writing hand, so your hand doesn't cover them.") }
+            Section {
+                Picker("Pages on screen", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
+                Sw("Page numbers", "A small number under each page", $set.t.pageNums)
+                Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
+                Picker("Keep the screen on", selection: $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }
+                Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
+                Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
+            } header: { Text("Notebooks") }
         case "writing":
-            Section("Apple Pencil") {
-                Toggle("Pressure", isOn: $set.t.pressure)
-                Toggle("Hover preview", isOn: $set.t.hoverPreview)
-                Toggle("Circle to select", isOn: $set.t.loopSel)
-                Toggle("Scribble to erase", isOn: $set.t.scribble)
-            }
-            Section("New notebooks") {
+            Section {
+                Sw("Pressure", "Press harder for a thicker line", $set.t.pressure)
+                Sw("Hover preview", "A dot shows where the Pencil will land before it touches", $set.t.hoverPreview)
+                Sw("Circle to select", "Draw a loop around writing and hold to select it", $set.t.loopSel)
+                Sw("Scribble to erase", "Scribble over writing to rub it out", $set.t.scribble)
+            } header: { Text("Apple Pencil") }
+            Section {
+                Picker("Lines stay the same width when resized", selection: $set.t.wmode) { Text("Yes").tag("keep"); Text("No, they scale too").tag("scale") }
+                Picker("Select picks up", selection: $set.t.sel) { Text("Whole strokes it touches").tag("stroke"); Text("Cut strokes at the loop's edge").tag("precision") }
+            } header: { Text("Selecting") }
+            Section {
                 Picker("Paper", selection: $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
-            }
+            } header: { Text("New notebooks") } footer: { Text("You can change the paper of any page later from its menu.") }
         case "shapes":
-            Section("Shapes") {
-                Toggle("Hold to snap", isOn: $set.t.holdShape)
-                Picker("Hold time", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
-                Toggle("Snap to grid", isOn: $set.t.gridsnap)
-                Toggle("More shapes", isOn: $set.t.xshapes)
-                Toggle("Graphs from L shapes", isOn: $set.t.graphs)
-            }
+            Section {
+                Sw("Hold to snap", "Hold the Pencil still at the end of a line to turn it into a clean shape", $set.t.holdShape)
+                Picker("How long to hold", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
+                Sw("Snap to the grid", "Shapes line up with grid and dot paper", $set.t.gridsnap)
+                Sw("More shapes", "Also recognise stars, arrows, hexagons and more", $set.t.xshapes)
+                Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
+            } header: { Text("Shapes") }
             Section {
                 Toggle("Shapes", isOn: dots("shape"))
                 Toggle("Graphs and curves", isOn: dots("graph"))
                 Toggle("Selections and pictures", isOn: dots("select"))
             } header: { Text("Resize dots") } footer: { Text("With dots off, drag inside an item to move it.") }
-            Section("Graphs") { Toggle("Open graph panel", isOn: $set.t.eqAuto) }
+            Section { Sw("Open the graph panel", "Show the equation panel when a new graph is made", $set.t.eqAuto) } header: { Text("Graphs") }
         case "hl":
-            Section("Highlighter") { Toggle("Snap to PDF text", isOn: Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) }
-            Section("Index rules") { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) }
+            Section { Sw("Snap to PDF text", "Highlights on a PDF follow its lines of text", Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) } header: { Text("Highlighter") }
+            Section { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) } header: { Text("Index rules") } footer: { Text("Highlight with one of these colours and the writing under it goes into the notebook's index under that name.") }
         case "gestures":
-            Section("Finger") {
-                PickRow(label: "One finger", options: [("scroll", "Scroll"), ("draw", "Draw")], value: $set.t.g.finger)
-                PickRow(label: "Tap", options: [("edit", "Edit"), ("none", "Nothing")], value: $set.t.g.tap)
-                PickRow(label: "Double tap", options: Self.gact, value: $set.t.g.dtap)
-                PickRow(label: "Hold", options: [("lasso", "Select"), ("none", "Nothing")], value: $set.t.g.hold)
-                PickRow(label: "Two-finger tap", options: Self.gact, value: $set.t.g.tap2)
-                PickRow(label: "Three-finger tap", options: Self.gact, value: $set.t.g.tap3)
-            }
-            Section("Apple Pencil") {
-                PickRow(label: "Double tap", options: Self.pact, value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
-                PickRow(label: "Squeeze", options: Self.pact, value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
-            }
+            let acts = Self.gact(ai: !set.t.aiOff)
+            Section {
+                PickRow(label: "One finger on the page", options: [("scroll", "Scrolls"), ("draw", "Draws (two fingers scroll)")], value: $set.t.g.finger)
+                PickRow(label: "Tap", options: [("edit", "Edits what you tap"), ("none", "Nothing")], value: $set.t.g.tap)
+                PickRow(label: "Double tap", options: acts, value: $set.t.g.dtap)
+                PickRow(label: "Touch and hold", options: [("lasso", "Selects what's there"), ("none", "Nothing")], value: $set.t.g.hold)
+            } header: { Text("One finger") }
+            Section {
+                PickRow(label: "Tap", options: acts, value: $set.t.g.tap2)
+                PickRow(label: "Double tap", options: acts, value: opt(\.dtap2))
+                PickRow(label: "Touch and hold", options: acts, value: opt(\.hold2))
+            } header: { Text("Two fingers") } footer: { Text("Pinching and dragging with two fingers always zooms and scrolls.") }
+            Section {
+                PickRow(label: "Tap", options: acts, value: $set.t.g.tap3)
+                PickRow(label: "Double tap", options: acts, value: opt(\.dtap3))
+                PickRow(label: "Touch and hold", options: acts, value: opt(\.hold3))
+            } header: { Text("Three fingers") } footer: { Text("The iPad also uses three-finger swipes for its own undo and redo. Taps and holds here work alongside them.") }
+            Section {
+                PickRow(label: "Double tap", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
+                PickRow(label: "Squeeze", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
+            } header: { Text("Apple Pencil") } footer: { Text("Squeeze needs Apple Pencil Pro.") }
         case "files":
-            Section("Library") {
-                Picker("Sort", selection: $set.t.sort) { Text("Recent").tag("recent"); Text("Name").tag("name") }
-                Toggle("PDF copy in Files", isOn: $set.t.keepPDF)
+            Section {
+                Picker("Sort", selection: $set.t.sort) { Text("Most recent first").tag("recent"); Text("By name").tag("name") }
+                Sw("Keep a PDF copy in Files", "Each notebook also saves as a PDF you can open from the Files app", $set.t.keepPDF)
                 Button { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ui.modal = .trash } } label: {
                     HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
                 }
-            }
+            } header: { Text("Library") }
             Section {
                 Button { gnPick = true } label: { Label("Import from GoodNotes…", systemImage: "square.and.arrow.down.on.square") }
                     .disabled(importing.active)
@@ -177,20 +182,64 @@ struct SettingsDialog: View {
                 Text("Choose a GoodNotes backup (.zip) or .goodnotes files. Notebooks keep their pages, PDFs, pictures and folders, and the handwriting stays editable ink. They go in a new GoodNotes folder in your library.")
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
+        case "perf":
+            Section {
+                Picker("Lighter mode", selection: $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
+                HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+            } header: { Text("Lighter mode") } footer: {
+                Text("For older or slower iPads, and to save battery: ink being written draws at normal sharpness instead of extra-sharp, pictures and page previews are kept smaller in memory, handwriting is read when you close a notebook instead of while you write, smart features wait until you're done, Undo keeps up to 40 steps, the hover dot is off and animations are quicker. Automatic turns it on in Low Power Mode or when the iPad gets hot.")
+            }
+            Section {
+                Picker("Undo remembers", selection: $set.t.undoSteps) { Text("40 steps").tag(40); Text("80 steps").tag(80); Text("150 steps").tag(150); Text("300 steps").tag(300) }
+                Picker("Zoom in up to", selection: $set.t.maxZoom) { Text("3×").tag(3.0); Text("4×").tag(4.0); Text("6×").tag(6.0); Text("8×").tag(8.0) }
+                Button("Free up memory now", systemImage: "memorychip") {
+                    NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+                    ui.say("Memory freed")
+                }
+            } header: { Text("Memory") } footer: { Text("Each Undo step keeps a copy of the pages it changed, so fewer steps use less memory on big notebooks. Zoom applies to notebooks you open next.") }
+            Section {
+                Sw("Battery monitor", "Battery drain in the corner of notebooks; tap it for details", $set.t.energy)
+            } header: { Text("Battery") }
         case "stats":
             StatsView()
         default:
-            HandwritingSettings()
-            CloudSettings()
             Section {
-                Toggle(isOn: $set.t.aiFloat) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Float until I keep it"); Text("AI writing hovers above the page with Keep and ✕").font(.caption).foregroundStyle(.secondary) }
+                Toggle(isOn: Binding(get: { !set.t.aiOff }, set: { set.t.aiOff = !$0 })) {
+                    VStack(alignment: .leading, spacing: 2) { Text("Use AI"); Text("The AI panel, smart names and summaries, the AI service and the AI connector").font(.caption).foregroundStyle(.secondary) }
                 }
-                Toggle(isOn: $set.t.aiNatural) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Natural handwriting"); Text("Uneven letters and hand-drawn shapes instead of a font and a ruler").font(.caption).foregroundStyle(.secondary) }
-                }
-            } header: { Text("When AI writes on your pages") }
-            ConnectorSettings()
+            } footer: { Text(set.t.aiOff ? "All AI is off: nothing is sent to an AI service, nothing runs Apple Intelligence, and the AI buttons are hidden. Handwriting reading for search is separate and stays on this iPad." : "Turn this off to switch every AI feature off at once.") }
+            .onChange(of: set.t.aiOff) { _, _ in Remote.shared.restart() }
+            HandwritingSettings()
+            if !set.t.aiOff {
+                CloudSettings()
+                Section {
+                    Sw("Float until I keep it", "AI writing hovers above the page with Keep and ✕", $set.t.aiFloat)
+                    Sw("Natural handwriting", "Uneven letters and hand-drawn shapes instead of a font and a ruler", $set.t.aiNatural)
+                } header: { Text("When AI writes on your pages") }
+                ConnectorSettings()
+            }
+        }
+    }
+
+    var liteNow: String {
+        if !Power.lite { return "Off" }
+        if set.t.lite == "on" { return "On" }
+        return Power.low ? "On (Low Power Mode)" : "On (iPad is hot)"
+    }
+    /// A gesture added later (stored as optional): nil reads as Nothing.
+    func opt(_ k: WritableKeyPath<Gestures, String?>) -> Binding<String> {
+        Binding(get: { set.t.g[keyPath: k] ?? "none" }, set: { set.t.g[keyPath: k] = $0 == "none" ? nil : $0 })
+    }
+}
+
+/// A switch with a short line under it saying what it does.
+struct Sw: View {
+    let title: String, sub: String
+    @Binding var on: Bool
+    init(_ title: String, _ sub: String, _ on: Binding<Bool>) { self.title = title; self.sub = sub; self._on = on }
+    var body: some View {
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 2) { Text(title); Text(sub).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
@@ -361,22 +410,26 @@ struct HandwritingSettings: View {
     var body: some View {
         let ai = Brain.status
         Section {
-            Toggle("Read handwriting", isOn: $set.t.localOcr)
+            Sw("Read handwriting", "Makes your writing searchable; it never leaves this iPad unless you turn on the double-check", $set.t.localOcr)
             if set.t.localOcr {
                 Picker("Recognition", selection: $set.t.hwEngine) { Text("Google + Apple").tag("both"); Text("Apple only").tag("apple") }
-                Picker("When", selection: $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
+                Picker("Read it", selection: $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
                 Picker("Language", selection: $set.t.hwLang) { ForEach(Self.langs, id: \.0) { Text($0.1).tag($0.0) } }
-                Toggle(isOn: $set.t.cloudRead) {
+                if !set.t.aiOff { Toggle(isOn: $set.t.cloudRead) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Double-check with the AI service")
                         Text(AI.ready ? "Best accuracy · a little cost per page" : "Set up the AI service below first").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .disabled(!AI.ready && !set.t.cloudRead)
+                .disabled(!AI.ready && !set.t.cloudRead) }
             }
         } header: { Text("Handwriting") } footer: {
             Text(set.t.hwEngine == "both" ? "Google reads your strokes and Apple reads the page; every guess is kept so search finds your words even when one of them misreads. Everything stays on this iPad." : "Apple reads the page on this iPad. Smaller, a little less accurate.")
         }
+        .onReceive(NotificationCenter.default.publisher(for: .mlkitModelDownloadDidSucceed)) { _ in google = HW.googleReady() }
+        .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
+        .onChange(of: set.t.hwLang) { _, _ in google = HW.googleReady(); HW.prepare() }
+        .onChange(of: set.t.localOcr) { _, _ in HW.prepare() }
         if set.t.localOcr && set.t.hwEngine == "both" {
             Section {
                 HStack {
@@ -391,6 +444,7 @@ struct HandwritingSettings: View {
         if set.t.localOcr {
             Section { Button("Read all notebooks again") { OCR.rebuildAll(); ui.say("Reading your notebooks again") } }
         }
+        if !set.t.aiOff {
         Section {
             Picker("Done by", selection: $set.t.cloudNotes) { Text("This iPad").tag(false); Text("AI service").tag(true) }
             if !set.t.cloudNotes {
@@ -398,24 +452,21 @@ struct HandwritingSettings: View {
                 if ai.ok { Toggle("On", isOn: $set.t.ai) }
             }
             if set.t.cloudNotes ? true : (ai.ok && set.t.ai) {
-                Toggle("Fix reading mistakes", isOn: $set.t.aiFix)
-                Toggle("Name new notebooks as I write", isOn: $set.t.autoName)
-                Toggle("Name untitled notebooks", isOn: $set.t.aiTitles)
-                Toggle("Suggest better names", isOn: $set.t.aiSuggest)
-                Toggle("Contents", isOn: $set.t.aiOutline)
-                Toggle("Show descriptions", isOn: $set.t.aiDescribe)
-                Toggle("Page titles", isOn: $set.t.aiPageTitles)
-                Toggle("Summaries", isOn: $set.t.aiSummary)
-                Toggle("Topic tags", isOn: $set.t.aiTags)
-                if Brain.canSee || set.t.cloudNotes { Toggle("Describe drawings", isOn: $set.t.aiDrawings) }
+                Sw("Fix reading mistakes", "Corrects words the handwriting reader got wrong, using the sentence around them", $set.t.aiFix)
+                Sw("Name new notebooks as I write", "An untitled notebook gets a name once there's enough writing", $set.t.autoName)
+                Sw("Name untitled notebooks", "Gives older untitled notebooks a name from what's in them", $set.t.aiTitles)
+                Sw("Suggest better names", "Offers a new name when it's clearly better than the current one", $set.t.aiSuggest)
+                Sw("Contents", "A table of contents with headings, kept up to date", $set.t.aiOutline)
+                Sw("Show descriptions", "A one-line description under notebooks and pages", $set.t.aiDescribe)
+                Sw("Page titles", "A short title for each page, shown in Pages & index", $set.t.aiPageTitles)
+                Sw("Summaries", "A few sentences on what a notebook covers", $set.t.aiSummary)
+                Sw("Topic tags", "Tags like \"thermo\" or \"lab\" for search", $set.t.aiTags)
+                if Brain.canSee || set.t.cloudNotes { Sw("Describe drawings", "Diagrams and sketches become searchable too", $set.t.aiDrawings) }
             }
         } header: { Text("Smart features") } footer: {
             Text(set.t.cloudNotes ? "Titles, contents and summaries come from your AI service — works on any iPad, small cost per notebook." : "Runs on this iPad, offline, free. Uses what was read from your handwriting to title and summarize your notes.")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mlkitModelDownloadDidSucceed)) { _ in google = HW.googleReady() }
-        .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
-        .onChange(of: set.t.hwLang) { _, _ in google = HW.googleReady(); HW.prepare() }
-        .onChange(of: set.t.localOcr) { _, _ in HW.prepare() }
+        }
     }
 }
 

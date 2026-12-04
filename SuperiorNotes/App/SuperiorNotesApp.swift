@@ -26,7 +26,11 @@ struct SuperiorNotesApp: App {
                 .environment(\.pal, set.pal)
                 .preferredColorScheme(set.dark ? .dark : .light)
                 .tint(set.pal.acc)
-                .onAppear { Snapshot.startIfNeeded() }
+                .onAppear {
+                    Snapshot.startIfNeeded()
+                    Memory.start()
+                    Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); ImageCache.clear(); PDFText.clear() }
+                }
         }
     }
 }
@@ -155,7 +159,7 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
-                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .glassEffect(Glass.sn(interactive: true), in: Capsule())
                     .padding(.bottom, 28)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))

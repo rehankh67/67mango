@@ -67,7 +67,7 @@ struct TimerPill: View {
                     .accessibilityLabel("Timer options")
                 }
                 .padding(.horizontal, 6)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(Glass.sn(), in: Capsule())
             }
         }
     }

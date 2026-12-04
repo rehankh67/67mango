@@ -71,7 +71,7 @@ enum Brain {
     static func run(_ u: URL) async {
         let t = await Settings.shared.t
         let cloud = await MainActor.run { t.cloudNotes && AI.ready }
-        guard (t.ai && status.ok) || cloud, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings || t.aiOutline else { return }
+        guard !t.aiOff, (t.ai && status.ok) || cloud, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings || t.aiOutline else { return }
         let nb = NotebookFile.load(u), ocr = OCR.load(u)
         var a = load(u) ?? AINote()
         if a.v != OCR.version { a = AINote(); a.v = OCR.version }   // made from an older reading: start over
@@ -171,6 +171,7 @@ enum Brain {
     /// A fresh name on request (Rename → Generate): a suggestion already made, or one made now from the
     /// handwriting, or from a picture of the first page when there's no text (a PDF, a drawing).
     @MainActor static func generate(_ it: Item, fresh: Bool = false) async -> String? {
+        if Power.aiOff { return nil }
         if !fresh, let n = names(it).first { return n }
         let u = it.url, t = Settings.shared.t
         let cloud = AI.ready && (t.cloudNotes || !status.ok)
@@ -305,7 +306,7 @@ enum Fixer {
             }
             return out
         }
-        guard t.ai, t.aiFix, Brain.status.ok else { return out }
+        guard !t.aiOff, t.ai, t.aiFix, Brain.status.ok else { return out }
         let et = Energy.begin(); defer { Energy.end("Apple Intelligence", et) }
         let numbered = out.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n")
         let s = LanguageModelSession(instructions: """

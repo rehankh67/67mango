@@ -38,7 +38,7 @@ enum AI {
         let n = "ai-key-" + (id ?? Settings.shared.t.cloudProvider)
         if k.isEmpty { Keychain.delete(n) } else { Keychain.write(n, k) }
     }
-    @MainActor static var ready: Bool { !base.isEmpty && (!key().isEmpty || provider.id == "custom") && !Settings.shared.t.cloudModel.isEmpty }
+    @MainActor static var ready: Bool { !Power.aiOff && !base.isEmpty && (!key().isEmpty || provider.id == "custom") && !Settings.shared.t.cloudModel.isEmpty }
     @MainActor static var spent: Double = 0
     /// Models you've picked lately (quick switching in the AI panel).
     @MainActor static var recent: [String] { UserDefaults.standard.stringArray(forKey: "sn.ai.recent") ?? [] }

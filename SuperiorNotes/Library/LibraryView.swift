@@ -273,7 +273,7 @@ struct LibraryView: View {
                 }
                 .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 48)
                 .buttonStyle(.plain).foregroundStyle(Color.primary)
-                .glassEffect(.regular.interactive(), in: Capsule())
+                .glassEffect(Glass.sn(interactive: true), in: Capsule())
                 HStack(spacing: 0) {
                     Text(ids.isEmpty ? "Pick items" : "\(ids.count) picked").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).foregroundStyle(Color.primary)
                     act(allStarred ? "star.slash" : "star", allStarred ? "Unstar" : "Star") {
@@ -288,7 +288,7 @@ struct LibraryView: View {
                     act("trash", "Delete", red: true) { lib.trashWithUndo(ids); ui.picked = []; ui.picking = false }
                 }
                 .padding(.horizontal, 6)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(Glass.sn(), in: Capsule())
                 .disabled(ids.isEmpty)
             }
         }
@@ -431,7 +431,7 @@ struct Card: View {
                     HStack(spacing: 2) {
                         TextField("Name", text: $draft).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.center)
                             .focused($typing).submitLabel(.done)
-                        if item.isDoc {
+                        if item.isDoc && !Settings.shared.t.aiOff {
                             Button {
                                 naming = true
                                 Task { if let n = await Brain.generate(item) { draft = n }; naming = false; typing = true }
@@ -620,7 +620,7 @@ struct AIMenu: View {
             }
         } else {
             Button("Rename…", systemImage: "pencil") { ui.renameText = item.name; ui.renameAsk = item.id }
-            if item.isDoc { Button("Generate a name", systemImage: "sparkles") { Task { if let n = await Brain.generate(item) { ui.renameText = n; ui.renameAsk = item.id } } } }
+            if item.isDoc && !Settings.shared.t.aiOff { Button("Generate a name", systemImage: "sparkles") { Task { if let n = await Brain.generate(item) { ui.renameText = n; ui.renameAsk = item.id } } } }
         }
     }
 }

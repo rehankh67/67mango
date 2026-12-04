@@ -44,4 +44,35 @@ final class Awake {
 /// and handwriting is read when you close a notebook rather than every time you pause.
 enum Power {
     static var low: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+    static var hot: Bool { ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
+    // copies of two settings that background threads read (Settings itself lives on the main thread)
+    nonisolated(unsafe) static var liteSetting = "auto"
+    nonisolated(unsafe) static var aiOff = false
+    nonisolated(unsafe) static var undoSteps = 150
+    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps) }
+    /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
+    /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode or when the iPad is hot.
+    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot)) }
+    /// Background work that isn't needed right now (reading handwriting while you write, smart features).
+    static var quiet: Bool { low || lite }
+    /// Undo depth: Lighter mode keeps fewer steps (each one holds a copy of the pages it changed).
+    static var undoLimit: Int { lite ? min(undoSteps, 40) : undoSteps }
+}
+
+/// Frees caches when iOS says memory is low, so the app gives memory back instead of being closed.
+@MainActor
+enum Memory {
+    static var purgers: [() -> Void] = []
+    static func onLow(_ f: @escaping () -> Void) { purgers.append(f) }
+    static func purge() { for f in purgers { f() } }
+    private static var started = false
+    static func start() {
+        guard !started else { return }; started = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { purge() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { purge() }
+        }
+    }
 }

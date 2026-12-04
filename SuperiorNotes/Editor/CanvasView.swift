@@ -21,7 +21,7 @@ final class PageTiles: UIView {
         super.init(frame: .zero)
         let tl = layer as! CATiledLayer
         tl.levelsOfDetail = 5
-        tl.levelsOfDetailBias = 3
+        tl.levelsOfDetailBias = Power.lite ? 2 : 3     // Lighter mode: one less level of extra-sharp zoom tiles
         tl.tileSize = CGSize(width: 512, height: 512)
         backgroundColor = .white
         // not opaque: an opaque tiled layer shows uninitialised (black) tiles for a frame while they
@@ -464,7 +464,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         super.init(frame: .zero)
         delegate = self
         backgroundColor = .clear
-        minimumZoomScale = 0.5; maximumZoomScale = 4
+        minimumZoomScale = 0.5; maximumZoomScale = CGFloat(max(2, min(10, Settings.shared.t.maxZoom)))
         showsHorizontalScrollIndicator = false
         alwaysBounceVertical = true
         delaysContentTouches = false
@@ -497,6 +497,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.45; hold.allowableMovement = 8; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
         editGs = [ink, two, three, dtap, tap, hold]
+        // more finger gestures (each does nothing until you pick an action in Settings → Gestures)
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let dtap2 = UITapGestureRecognizer(target: self, action: #selector(dTap2)); dtap2.numberOfTouchesRequired = 2; dtap2.numberOfTapsRequired = 2; dtap2.allowedTouchTypes = fingers
+        let dtap3 = UITapGestureRecognizer(target: self, action: #selector(dTap3)); dtap3.numberOfTouchesRequired = 3; dtap3.numberOfTapsRequired = 2; dtap3.allowedTouchTypes = fingers
+        let hold2 = UILongPressGestureRecognizer(target: self, action: #selector(hold2(_:))); hold2.numberOfTouchesRequired = 2; hold2.minimumPressDuration = 0.5; hold2.allowableMovement = 12; hold2.allowedTouchTypes = fingers
+        let hold3 = UILongPressGestureRecognizer(target: self, action: #selector(hold3(_:))); hold3.numberOfTouchesRequired = 3; hold3.minimumPressDuration = 0.5; hold3.allowableMovement = 14; hold3.allowedTouchTypes = fingers
+        for g in [dtap2, dtap3, hold2, hold3] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
+        twoG = two; threeG = three; dtap2G = dtap2; dtap3G = dtap3
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         content.addGestureRecognizer(hover)
 
@@ -506,8 +514,20 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         applyTouchMode()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(lowMemory), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// iOS is short of memory: let go of the drawn tiles of pages that aren't on screen (they redraw
+    /// when you scroll back) and of live layers with nothing on them.
+    @objc func lowMemory() {
+        let vis = CGRect(origin: contentOffset, size: bounds.size).insetBy(dx: 0, dy: -bounds.height)
+        for p in pages {
+            let f = content.convert(p.frame, to: self)
+            if !f.intersects(vis) { p.tiles.layer.contents = nil; p.tiles.setNeedsDisplay() }
+            if p.live.isEmpty { p.live.setNeedsDisplay() }
+        }
+    }
 
     /// Keeps the text box you're typing in above the keyboard.
     @objc func keyboard(_ n: Notification) {
@@ -535,6 +555,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     private weak var dtapG: UIGestureRecognizer?
+    private weak var twoG: UIGestureRecognizer?, threeG: UIGestureRecognizer?, dtap2G: UIGestureRecognizer?, dtap3G: UIGestureRecognizer?
     private var editGs: [UIGestureRecognizer] = []      // everything except scrolling and zooming
     private weak var pencilI: UIPencilInteraction?
     func applyTouchMode() {
@@ -742,7 +763,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func updateLiveScale() {
         // ink being drawn is sharp up to 2× zoom; past that it's the finished tiles that matter, and a
         // full-page layer at 4× would be ~330 MB
-        let s = (window?.screen.scale ?? UIScreen.main.scale) * min(zoomScale, 2)
+        // Lighter mode: screen resolution at 1×, a quarter of the memory
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * min(zoomScale, Power.lite ? 1 : 2)
         for p in pages where abs(p.live.contentScaleFactor - s) > 0.01 { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
     }
     override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
@@ -885,6 +907,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
         return touch.type != .pencil
+    }
+    /// A two-finger tap waits to see whether it's a two-finger double tap, but only when that has an
+    /// action (otherwise Undo would lag for nothing). Same for three fingers.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf o: UIGestureRecognizer) -> Bool {
+        let gs = Settings.shared.t.g
+        if g === twoG && o === dtap2G { return (gs.dtap2 ?? "none") != "none" }
+        if g === threeG && o === dtap3G { return (gs.dtap3 ?? "none") != "none" }
+        return false
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
         if g === ink || o === ink { return false }
@@ -1220,6 +1250,25 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: finger gestures
     @objc func twoTap() { ctrl?.runGest(Settings.shared.t.g.tap2) }
     @objc func threeTap() { ctrl?.runGest(Settings.shared.t.g.tap3) }
+    @objc func dTap2() { multi(Settings.shared.t.g.dtap2) }
+    @objc func dTap3() { multi(Settings.shared.t.g.dtap3) }
+    @objc func hold2(_ g: UILongPressGestureRecognizer) { if g.state == .began { multi(Settings.shared.t.g.hold2) } }
+    @objc func hold3(_ g: UILongPressGestureRecognizer) { if g.state == .began { multi(Settings.shared.t.g.hold3) } }
+    /// The newer gestures stay on while reading only, but then just do things that don't change the page.
+    private func multi(_ a: String?) {
+        guard let a, a != "none", let c = ctrl else { return }
+        if c.viewOnly && !EditorController.readSafe.contains(a) { return }
+        if t2haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        c.runGest(a)
+    }
+    private var t2haptic: Bool { Settings.shared.t.haptics }
+    /// Zoom in to 2× around the middle of the screen, or back out to fit.
+    func zoomToggle() {
+        if zoomScale > 1.05 { setZoomScale(1, animated: true); return }
+        let mid = CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale)
+        let s = min(2, maximumZoomScale), w = bounds.width / s, h = bounds.height / s
+        zoom(to: CGRect(x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h), animated: true)
+    }
     @objc func dTap() { let a = Settings.shared.t.g.dtap; if a != "none" { ctrl?.runGest(a) } }
     @objc func oneTap(_ g: UITapGestureRecognizer) {
         guard let c = ctrl else { return }
@@ -1368,7 +1417,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
         Awake.shared.pencil()
-        guard Settings.shared.t.hoverPreview, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { clearHover(); return }
+        guard Settings.shared.t.hoverPreview, !Power.lite, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { clearHover(); return }
         for (j, pv) in pages.enumerated() where j != hit.0 && pv.live.hover != nil { let r = pv.live.hoverRect; pv.live.hover = nil; pv.live.dirty(r) }
         let (i, p) = hit
         let tool = c.t.tool

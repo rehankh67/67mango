@@ -54,7 +54,7 @@ final class EditorController: ObservableObject {
     @Published var curPage = 0
     @Published var zoom: CGFloat = 1
     @Published var sel: Selection?
-    @Published var fly: String?            // tool | index | clip | hist | ai
+    @Published var fly: String? { didSet { if fly == "ai" && Power.aiOff { fly = nil; UIState.shared.say("AI is turned off in Settings") } } }   // tool | index | clip | hist | ai
     let pulse = DocPulse()
     var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
     @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
@@ -127,7 +127,7 @@ final class EditorController: ObservableObject {
             NotificationCenter.default.post(name: .snDocSaved, object: self.itemID)
             self.saveInBackground()
             // read the new handwriting a few seconds after you stop writing
-            if self.t.localOcr && self.t.hwWhen == "idle" && !Power.low {
+            if self.t.localOcr && self.t.hwWhen == "idle" && !Power.quiet {   // Lighter mode: read when you close it instead
                 self.readTask?.cancel()
                 let u = self.pkg
                 self.readTask = Task.detached(priority: .utility) {
@@ -186,7 +186,7 @@ final class EditorController: ObservableObject {
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String) {
         undoS.append(UndoOp(pages: befores, label: label, t: Date()))
-        if undoS.count > 150 { undoS.removeFirst() }
+        while undoS.count > Power.undoLimit { undoS.removeFirst() }
         redoS = []
         undoN = undoS.count; redoN = 0
         changed()
@@ -194,7 +194,7 @@ final class EditorController: ObservableObject {
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil) {
         undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta))
-        if undoS.count > 150 { undoS.removeFirst() }
+        while undoS.count > Power.undoLimit { undoS.removeFirst() }
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
     }
@@ -215,7 +215,7 @@ final class EditorController: ObservableObject {
             inv = UndoOp(pages: back, label: op.label, t: op.t)
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
-        if redo { undoS.append(inv); if undoS.count > 150 { undoS.removeFirst() } } else { redoS.append(inv) }
+        if redo { undoS.append(inv); while undoS.count > Power.undoLimit { undoS.removeFirst() } } else { redoS.append(inv) }
         sel = nil
         undoN = undoS.count; redoN = redoS.count
         changed()
@@ -1044,6 +1044,8 @@ final class EditorController: ObservableObject {
     }
 
     // MARK: gestures (configurable in settings)
+    /// Gesture actions that don't change the page (allowed while reading only).
+    static let readSafe: Set<String> = ["read", "next", "prev", "zoomio", "zoom", "index", "peek", "two", "lite", "clip"]
     func runGest(_ a: String) {
         func tool(_ x: String) { if t.tool != x { prevTool = t.tool; set.t.tool = x } }
         switch a {
@@ -1056,6 +1058,23 @@ final class EditorController: ObservableObject {
         case "claude": fly = "ai"
         case "clip", "index": fly = fly == a ? nil : a
         case "opts": fly = fly == "tool" ? nil : "tool"
+        case "pencil", "text": tool(a)
+        case "next": canvas?.jump(page: min(nb.pages.count - 1, cp + 1), y: nil)
+        case "prev": canvas?.jump(page: max(0, cp - 1), y: nil)
+        case "addpage": addPage(after: cp)
+        case "selall": selectAllOnPage(cp)
+        case "zoomio": canvas?.zoomToggle()
+        case "finger":
+            set.t.g.finger = t.g.finger == "draw" ? "scroll" : "draw"
+            canvas?.applyTouchMode()
+            UIState.shared.say(t.g.finger == "draw" ? "Finger draws" : "Finger scrolls")
+        case "read":
+            viewOnly.toggle()
+            UIState.shared.say(viewOnly ? "Reading only — the Pencil scrolls" : "Writing on")
+        case "peek": withAnimation(Motion.panel) { UIState.shared.peek.toggle() }
+        case "lite":
+            set.t.lite = Power.lite ? "off" : "on"
+            UIState.shared.say(Power.lite ? "Lighter mode on" : "Lighter mode off")
         default: break
         }
     }

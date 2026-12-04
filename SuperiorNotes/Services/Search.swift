@@ -46,7 +46,7 @@ enum OCR {
         let nb = NotebookFile.load(u)
         var idx = load(u)
         var changed = false
-        let cloud = await MainActor.run(body: { final && Settings.shared.t.cloudRead && AI.ready && !Power.low })
+        let cloud = await MainActor.run(body: { final && Settings.shared.t.cloudRead && AI.ready && !Power.low && !Power.aiOff })
         for p0 in nb.pages {
             let p = own(p0)
             if stale(p0, idx) {
@@ -125,7 +125,8 @@ actor IndexQueue {
     private func one(_ u: URL) async {
         let f = finals.remove(u) != nil
         await OCR.indexNow(u, final: f)
-        if await MainActor.run(body: { Power.low }) { return }
+        // smart features: never with AI off or in Low Power Mode; in Lighter mode only once you close the notebook
+        if Power.aiOff || Power.low || (Power.lite && !f) { return }
         if f || Date().timeIntervalSince(thought[u] ?? .distantPast) > 300 { thought[u] = Date(); await Brain.run(u) }
     }
 }

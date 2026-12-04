@@ -395,14 +395,15 @@ enum ImageCache {
         let key = pkg.path + "/" + name
         lock.lock(); if let i = c[key] { lock.unlock(); return i }; lock.unlock()
         let u = pkg.appendingPathComponent("images").appendingPathComponent(name)
-        guard let i = downsample(u, max: 2400) else { return nil }
+        guard let i = downsample(u, max: Power.lite ? 1600 : 2400) else { return nil }
         lock.lock()
         if c[key] == nil { order.append(key) }
         c[key] = i
-        while order.count > 40 { c[order.removeFirst()] = nil }
+        while order.count > (Power.lite ? 12 : 40) { c[order.removeFirst()] = nil }
         lock.unlock()
         return i
     }
+    static func clear() { lock.lock(); c.removeAll(); order.removeAll(); lock.unlock() }
     static func downsample(_ u: URL, max px: CGFloat) -> UIImage? {
         guard let src = CGImageSourceCreateWithURL(u as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,

@@ -172,7 +172,7 @@ struct PageThumb: View {
     let page: Page
     let rev: Int
     @State private var img: UIImage?
-    static let cache = NSCache<NSString, UIImage>()
+    static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 160; c.totalCostLimit = 120 << 20; return c }()
     var key: String { "\(pkg.path)|\(page.id)|\(OCR.sig(page))|\(page.strokes.count)|\(page.images.count)" }
     var body: some View {
         let aspect = CGFloat(page.height) / Ink.PW
@@ -184,8 +184,9 @@ struct PageThumb: View {
         .task(id: key) {
             if let c = PageThumb.cache.object(forKey: key as NSString) { img = c; return }
             let k = key, p = page, n = nb, u = pkg
-            let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: 640) }.value
-            PageThumb.cache.setObject(r, forKey: k as NSString)
+            let w: CGFloat = Power.lite ? 360 : 640
+            let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: w) }.value
+            PageThumb.cache.setObject(r, forKey: k as NSString, cost: Int(r.size.width * r.size.height * r.scale * r.scale * 4))
             img = r
         }
     }
@@ -193,7 +194,8 @@ struct PageThumb: View {
 
 /// One feel for panels and sidebars: a soft spring, slow enough to follow, with no bounce.
 enum Motion {
-    static let panel = Animation.spring(response: 0.42, dampingFraction: 0.92)
-    static let tree = Animation.spring(response: 0.34, dampingFraction: 0.9)
+    // Lighter mode: short and simple, so slower iPads don't drop frames mid-animation
+    static var panel: Animation { Power.lite ? .easeOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.92) }
+    static var tree: Animation { Power.lite ? .easeOut(duration: 0.14) : .spring(response: 0.34, dampingFraction: 0.9) }
     static func slide(_ e: Edge) -> AnyTransition { .move(edge: e).combined(with: .opacity) }
 }

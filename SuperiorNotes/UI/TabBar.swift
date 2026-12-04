@@ -38,7 +38,7 @@ struct TabBar: View {
                 .frame(height: 48)
                 .clipShape(Capsule())
                 .contentShape(Capsule())
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(Glass.sn(), in: Capsule())
 
                 Button { withAnimation(Motion.panel) { ui.peek.toggle() } } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)

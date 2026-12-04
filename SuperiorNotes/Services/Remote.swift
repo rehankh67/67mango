@@ -25,7 +25,7 @@ import UIKit
     var connectorURL: String { base.isEmpty ? "" : "\(base)/mcp/\(key)" }
 
     func start() {
-        wanted = settings.remoteOn && !base.isEmpty
+        wanted = settings.remoteOn && !settings.aiOff && !base.isEmpty
         guard wanted, task == nil, let u = URL(string: base.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://") + "/ipad/\(key)") else {
             if !wanted { state = "Off" }
             return

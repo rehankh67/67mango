@@ -14,6 +14,7 @@ enum PDFText {
     private static let q = DispatchQueue(label: "pdftext", qos: .utility)
 
     static func key(_ pkg: URL, _ p: Int) -> String { pkg.path + "#\(p)" }
+    static func clear() { lock.lock(); cache.removeAll(); lock.unlock() }
 
     /// Cached words, or nil while they're being worked out (`ready` is called on the main queue when done).
     static func words(pkg: URL, pdfPage p: Int, ready: (() -> Void)? = nil) -> [TextWord]? {

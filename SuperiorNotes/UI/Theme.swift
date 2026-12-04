@@ -78,8 +78,17 @@ struct GlassBG<S: Shape>: ViewModifier {
     var interactive = false
     @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
-        // Plain system glass: no tint, no extra background — iPadOS adapts it to whatever is behind.
-        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        content.glassEffect(Glass.sn(interactive: interactive), in: shape)
+    }
+}
+
+extension Glass {
+    /// The app's glass: system glass with a light tint in the app's own colour scheme. Plain glass
+    /// adapts to what's behind it, so over a white page (zoomed in) a dark-mode toolbar went pale while
+    /// its icons stayed white and nearly disappeared; the tint keeps bars readable over any page.
+    @MainActor static func sn(interactive: Bool = false) -> Glass {
+        let g = Glass.regular.tint(Settings.shared.dark ? Color(white: 0.1).opacity(0.55) : Color.white.opacity(0.45))
+        return interactive ? g.interactive() : g
     }
 }
 extension View {

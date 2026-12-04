@@ -37,12 +37,12 @@ struct ShapeBar: View {
                     Button { ed.shapeAction("x") } label: { icon("checkmark") }.buttonStyle(.plain).accessibilityLabel("Done")
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(Glass.sn(), in: Capsule())
 
                 Button(role: .destructive) { ed.shapeAction("del") } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
-                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Delete shape")
+                .buttonStyle(.plain).glassEffect(Glass.sn(interactive: true), in: Circle()).accessibilityLabel("Delete shape")
             }
         }
     }
@@ -179,7 +179,7 @@ struct MathPanel<C: View>: View {
         }
         .padding(16)
         .frame(width: 330)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .glassEffect(Glass.sn(), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }
 
