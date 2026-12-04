@@ -286,7 +286,7 @@ struct Rail: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var picking = false
-    @State private var heldTool = false       // a hold just opened a tool's options: the release isn't a tap
+    @State private var heldAt: Date?          // when a hold opened the eraser's options (its release isn't a tap)
     @State private var adding = false
     @State private var scanning = false
     @State private var shooting = false
@@ -390,7 +390,7 @@ struct Rail: View {
         switch k {
         case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldTool = true; if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldAt = Date(); if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
                 .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
         case "|": sep
@@ -451,11 +451,11 @@ struct Rail: View {
 
     func toolTap(_ k: String) {
         if k == "image" { ed.askPicture = true; return }
-        // holding the eraser opened its options; letting go must not also count as a tap (that switched
-        // straight back to the pen and closed the options, so the eraser couldn't be changed)
-        if heldTool { heldTool = false; return }
-        // the eraser can be a toggle: tap again to go back to what you were writing with (hold for its options)
-        if k == "eraser" && t.tool == "eraser" && t.eraserTap == "back" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
+        // holding the eraser just opened its options: the release right after isn't a tap. Only right
+        // after — a flag that waited for the release swallowed the next real tap when the release didn't come.
+        if let h = heldAt { heldAt = nil; if Date().timeIntervalSince(h) < 1.5 { return } }
+        // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
+        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -948,10 +948,6 @@ struct SelBar: View {
                         icon("square.and.arrow.up", "Share") { if let im = ed.areaImage() { ui.share = ShareItems(items: [im]) } }
                         icon("xmark", "Done") { ed.clearSel() }
                     }
-                    if hasText && !hasInk {
-                        icon("doc.on.doc", "Copy text") { ed.copySelText() }
-                        icon("highlighter", "Highlight") { ed.highlightSelText() }
-                    }
                     if hasInk {
                         icon("doc.on.doc", "Copy") { ed.copy() }
                         icon("scissors", "Cut") { ed.cut() }
@@ -959,11 +955,11 @@ struct SelBar: View {
                         if ed.selPicture != nil { icon("crop", "Crop") { ed.cropping = ed.selPicture?.id } }
                         icon("paintpalette", "Style") { styling.toggle() }
                             .popover(isPresented: $styling, arrowEdge: .bottom) {
-                                SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover)
+                                SelStyle(ed: ed).frame(width: 290).popGlass().presentationCompactAdaptation(.popover)
                                     .environmentObject(set).environment(\.pal, pal)
                             }
                     }
-                    if ed.sel?.area != true { more }
+                    if ed.sel?.area != true || hasText { more }
                 }
                 .padding(.horizontal, 4)
                 .glassEffect(Glass.sn(), in: Capsule())
@@ -983,7 +979,7 @@ struct SelBar: View {
     var more: some View {
         Menu {
             if hasText {
-                Button("Copy text", systemImage: "doc.on.doc") { ed.copySelText() }
+                Button("Copy PDF text", systemImage: "doc.on.doc") { ed.copySelText() }
                 Button("Highlight text", systemImage: "highlighter") { ed.highlightSelText() }
             }
             if hasInk && ed.sel?.strokes.isEmpty == false && set.t.localOcr {
@@ -992,6 +988,7 @@ struct SelBar: View {
                 Divider()
             }
             if hasInk {
+                Button("Copy picture of this area", systemImage: "photo.on.rectangle") { ed.copyArea() }
                 Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
                 Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }
                 Button("Add to index", systemImage: "list.bullet.indent") { ed.addSelToIndex() }
@@ -1488,6 +1485,7 @@ struct FlyPopover: ViewModifier {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
                 .frame(width: ed.fly == "tool" ? (["pen", "hl"].contains(set.t.tool) ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
+                .popGlass()
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
                 .environment(\.pal, pal)

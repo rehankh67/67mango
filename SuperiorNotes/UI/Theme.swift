@@ -87,7 +87,19 @@ enum UIK {
     static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
     static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
     static let field: CGFloat = 12    // fields, chips and bubbles inside panels
+    /// The one tint on every glass surface. Strong enough that glass looks the same over the white page
+    /// as over the dark desk (a light tint let bars over the page go grey while bars over the desk stayed dark).
+    @MainActor static var tint: Color { Settings.shared.dark ? Color(white: 0.11).opacity(0.74) : Color.white.opacity(0.7) }
 }
+
+/// Popovers are Apple's plain glass, much clearer than the app's. This adds the same tint inside them
+/// so tool options, styles and menus match the bars and panels.
+struct PopGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background { UIK.tint.padding(-60).ignoresSafeArea() }
+    }
+}
+extension View { func popGlass() -> some View { modifier(PopGlass()) } }
 
 /// The one fill for fields, chips and bubbles inside glass.
 struct FieldBG: ViewModifier {
@@ -107,7 +119,7 @@ extension View {
 enum UIGlass {
     @MainActor static func make() -> UIGlassEffect {
         let g = UIGlassEffect()
-        g.tintColor = Settings.shared.dark ? UIColor(white: 0.1, alpha: 0.55) : UIColor(white: 1, alpha: 0.45)
+        g.tintColor = UIColor(UIK.tint)
         return g
     }
 }
@@ -117,7 +129,7 @@ extension Glass {
     /// adapts to what's behind it, so over a white page (zoomed in) a dark-mode toolbar went pale while
     /// its icons stayed white and nearly disappeared; the tint keeps bars readable over any page.
     @MainActor static func sn(interactive: Bool = false) -> Glass {
-        let g = Glass.regular.tint(Settings.shared.dark ? Color(white: 0.1).opacity(0.55) : Color.white.opacity(0.45))
+        let g = Glass.regular.tint(UIK.tint)
         return interactive ? g.interactive() : g
     }
 }

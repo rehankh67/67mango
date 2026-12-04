@@ -429,15 +429,13 @@ final class EditorController: ObservableObject {
         let objs = Set(nb.pages[i].images.filter { inside($0.x + $0.w / 2, $0.y + $0.h / 2) }.map(\.id))
         let tx = pdfWords(i)?.filter { inside(($0.x0 + $0.x1) / 2, ($0.y0 + $0.y1) / 2) } ?? []
         if !selIDs.isEmpty || !objs.isEmpty { select(i, selIDs, objs); if !tx.isEmpty { sel?.tx = tx } }
-        else if !tx.isEmpty {
-            let b = [tx.map(\.x0).min()!, tx.map(\.y0).min()!, tx.map(\.x1).max()!, tx.map(\.y1).max()!]
-            sel = Selection(page: i, strokes: [], objects: [], box: b, tx: tx); canvas?.refresh(i)
-        } else {
-            // nothing of yours inside: select the patch itself, so it can be copied or shared as a picture
+        else {
+            // nothing of yours inside: select the patch itself as a picture (a screenshot of that part of the
+            // page, PDF and all). The PDF's own words come along for Copy text / Highlight in its menu.
             var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
             var j = 0; while j + 1 < poly.count { x0 = min(x0, poly[j]); x1 = max(x1, poly[j]); y0 = min(y0, poly[j + 1]); y1 = max(y1, poly[j + 1]); j += 2 }
             guard x1 - x0 > 12, y1 - y0 > 12 else { return }
-            sel = Selection(page: i, strokes: [], objects: [], box: [x0, y0, x1, y1], area: true); canvas?.refresh(i)
+            sel = Selection(page: i, strokes: [], objects: [], box: [x0, y0, x1, y1], tx: tx.isEmpty ? nil : tx, area: true); canvas?.refresh(i)
         }
     }
 
@@ -445,7 +443,9 @@ final class EditorController: ObservableObject {
     /// selected or not (a screenshot of that part of the page).
     func areaImage() -> UIImage? {
         guard let s = sel, s.page < nb.pages.count else { return nil }
-        let b = s.box
+        // a lassoed patch is taken as drawn; around your own writing, leave a little room
+        let m = s.area ? 0.0 : 10.0
+        let b = [s.box[0] - m, s.box[1] - m, s.box[2] + m, s.box[3] + m]
         guard b.allSatisfy({ $0.isFinite }), b[2] > b[0], b[3] > b[1] else { return nil }
         let r = CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1])
         let k: CGFloat = min(3, 2400 / max(r.width, r.height))

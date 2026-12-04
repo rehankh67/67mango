@@ -136,6 +136,7 @@ struct MathStep: View {
             .buttonStyle(.plain)
             .popover(isPresented: $typing, arrowEdge: .leading) {
                 NumberPad(start: MathStep.fmt(v, step)) { n in set(min(max(n, lo), hi)); typing = false }
+                    .popGlass()
                     .presentationCompactAdaptation(.popover)
             }
             Stepper("", onIncrement: { go(v, +1) }, onDecrement: { go(v, -1) }).labelsHidden().fixedSize()
