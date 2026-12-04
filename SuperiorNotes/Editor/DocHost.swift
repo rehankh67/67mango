@@ -36,8 +36,8 @@ struct DocHost: View {
 
     var selKey: String {
         guard let s = ed.sel else { return "" }
-        let ids: [String] = Array(s.strokes) + Array(s.objects)
-        return "\(s.page):" + ids.sorted().joined(separator: ",")
+        // cheap on every redraw, even with thousands of strokes selected (Select all on a full page)
+        return "\(s.page):\(s.strokes.count):\(s.objects.count):\(s.strokes.hashValue ^ s.objects.hashValue)"
     }
     var menuKey: String { "\(ed.sel != nil)|\(ed.shp?.id ?? "")|\(ed.eqOpen)|\(ed.textDraft?.id ?? "")|\(ed.cropping ?? "")|\(ed.cmOpens.count)" }
 

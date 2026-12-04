@@ -72,7 +72,7 @@ enum GoodNotesImport {
             for u in urls {
                 let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
                 if u.pathExtension.lowercased() == "goodnotes" { total += 1 }
-                else if let d = try? Data(contentsOf: u, options: .mappedIfSafe), let es = Zip.entries(d) { total += es.filter { $0.name.lowercased().hasSuffix(".goodnotes") }.count }
+                else if let d = try? Data(contentsOf: u, options: .alwaysMapped), let es = Zip.entries(d) { total += es.filter { $0.name.lowercased().hasSuffix(".goodnotes") }.count }
             }
             let t = total
             await MainActor.run { prog.total = t }
@@ -80,9 +80,10 @@ enum GoodNotesImport {
             for u in urls {
                 let access = u.startAccessingSecurityScopedResource()
                 defer { if access { u.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: u, options: .mappedIfSafe) else { st.failed.append(u.lastPathComponent); continue }
+                // mapped, not read: the file stays on disk and pages in as it's used
+                guard let data = try? Data(contentsOf: u, options: .alwaysMapped) else { st.failed.append(u.lastPathComponent); continue }
                 if u.pathExtension.lowercased() == "goodnotes" {
-                    one(data, name: u.deletingPathExtension().lastPathComponent, in: dest, &st)
+                    autoreleasepool { one(data, name: u.deletingPathExtension().lastPathComponent, in: dest, &st) }
                     tick(u.deletingPathExtension().lastPathComponent)
                 } else {
                     backup(data, into: dest, &st, tick: tick)
@@ -110,11 +111,13 @@ enum GoodNotesImport {
            let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let items = j["items"] as? [[String: Any]] {
             for it in items { if let p = it["path"] as? String, let c = it["color"] as? String { colors[p] = c } }
         }
-        for e in entries where e.name.lowercased().hasSuffix(".goodnotes") && !e.name.contains("__MACOSX") {
-            guard let d = Zip.read(data, e) else { st.failed.append(e.name); continue }
+        for e in entries where e.name.lowercased().hasSuffix(".goodnotes") && !e.name.contains("__MACOSX") { autoreleasepool {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("gn-" + UUID().uuidString + ".zip")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            guard Zip.extract(data, e, to: tmp), let d = try? Data(contentsOf: tmp, options: .alwaysMapped) else { st.failed.append(e.name); return }
             let parts = e.name.split(separator: "/").map(String.init)
             var dir = dest
-            for f in parts.dropLast() {
+            for f in parts.dropLast() where !f.isEmpty {
                 dir = dir.appendingPathComponent(clean(f), isDirectory: true)
                 if !FileManager.default.fileExists(atPath: dir.path) {
                     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -130,7 +133,7 @@ enum GoodNotesImport {
             let nm = String(parts.last!.dropLast(".goodnotes".count))
             one(d, name: nm, in: dir, &st)
             tick(nm)
-        }
+        } }
     }
 
     static func clean(_ s: String) -> String {
@@ -152,39 +155,89 @@ enum GoodNotesImport {
         while FileManager.default.fileExists(atPath: u.path) { u = dir.appendingPathComponent("\(clean(name)) \(n)").appendingPathExtension("snote"); n += 1 }
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
 
-        let out = PDFDocument()
-        var opened: [String: PDFDocument] = [:]
+        // The pages under the ink are written straight to source.pdf one at a time (a 600-page
+        // document used to be built up in memory, then written, and that ran the iPad out of memory).
+        // Each PDF the notebook uses is unpacked to a temp file and opened from there, so only the
+        // page being copied is in memory.
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("gn-" + UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        var docs: [String: (URL, CGPDFDocument)?] = [:]
+        func doc(_ e: Zip.Entry) -> CGPDFDocument? {
+            if let d = docs[e.name] { return d?.1 }
+            let f = tmpDir.appendingPathComponent(UUID().uuidString + ".pdf")
+            let d = Zip.extract(data, e, to: f) ? CGPDFDocument(f as CFURL) : nil
+            docs[e.name] = d.map { (f, $0) }
+            return d
+        }
+        // what goes under each page: (document, 1-based page) or a blank page of a size
+        var under: [(Zip.Entry?, Int, CGSize)] = []
         var usedDocs: [String: Int] = [:]
+        for p in pages {
+            let pa = p.paper.flatMap { papers[$0] }
+            let W = pa?.w ?? 1122, H = pa?.h ?? 1452
+            let blank = CGSize(width: W * 6 / 11, height: H * 6 / 11)
+            if let a = pa?.att, let e = files["attachments/" + (atts[a] ?? a)], let d = doc(e) {
+                let n = max(1, pa?.page ?? 1)
+                if n <= d.numberOfPages { under.append((e, n, blank)); usedDocs[e.name] = d.numberOfPages; continue }
+            }
+            under.append((nil, 0, blank))
+        }
+        let pdfURL = u.appendingPathComponent("source.pdf")
+        // the common case, a whole document page for page: copy the file as it is
+        if let first = under.first?.0, usedDocs.count == 1, under.count == usedDocs[first.name],
+           under.enumerated().allSatisfy({ $0.element.0?.name == first.name && $0.element.1 == $0.offset + 1 }),
+           let f = docs[first.name]??.0 {
+            docs.removeAll()       // close it before moving the file
+            try? FileManager.default.moveItem(at: f, to: pdfURL)
+        }
+        if !FileManager.default.fileExists(atPath: pdfURL.path) {
+            var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+            if let ctx = CGContext(pdfURL as CFURL, mediaBox: &box, nil) {
+                for (e, n, blank) in under {
+                    autoreleasepool {
+                        if let e, let d = doc(e), let pg = d.page(at: n) {
+                            let r = pg.getBoxRect(.cropBox)
+                            let turned = (pg.rotationAngle % 180 + 180) % 180 != 0
+                            var mb = CGRect(origin: .zero, size: turned ? CGSize(width: r.height, height: r.width) : r.size)
+                            ctx.beginPage(mediaBox: &mb)
+                            ctx.concatenate(pg.getDrawingTransform(.cropBox, rect: mb, rotate: 0, preserveAspectRatio: true))
+                            ctx.drawPDFPage(pg)
+                            ctx.endPage()
+                        } else {
+                            var mb = CGRect(origin: .zero, size: blank)
+                            ctx.beginPage(mediaBox: &mb); ctx.endPage()
+                        }
+                    }
+                }
+                ctx.closePDF()
+            }
+        }
+        docs.removeAll()
+
         var nb = Notebook(); nb.pages = []; nb.paper = "blank"; nb.named = true
         for (i, p) in pages.enumerated() {
-            let pa = p.paper.flatMap { papers[$0] }
-            let W = pa?.w ?? 1122, H = pa?.h ?? 1452, s = Double(Ink.PW) / W
-            // the PDF page GoodNotes draws under the ink: notebook paper, or a page of a document
-            var added = false
-            if let a = pa?.att, let e = files["attachments/" + (atts[a] ?? a)] {
-                if opened[e.name] == nil, let d = Zip.read(data, e), let doc = PDFDocument(data: d) { opened[e.name] = doc }
-                if let doc = opened[e.name], let pg = doc.page(at: max(0, (pa?.page ?? 1) - 1))?.copy() as? PDFPage {
-                    out.insert(pg, at: out.pageCount); added = true; usedDocs[e.name] = doc.pageCount
+            autoreleasepool {
+                let pa = p.paper.flatMap { papers[$0] }
+                let W = pa?.w ?? 1122, H = pa?.h ?? 1452, s = Double(Ink.PW) / W
+                var page = Page(); page.pdf = i; page.h = Double(Ink.PW) * H / W; page.paper = "blank"
+                if let e = files["notes/" + notesID(p.id)], e.size > 0, let d = Zip.read(data, e) {
+                    let (ss, objs) = elements(d, scale: s, pkg: u, zip: data, files: files, atts: atts)
+                    page.strokes = ss; page.images = objs
+                    st.strokes += ss.count; st.pictures += objs.filter { $0.kind == "image" }.count
                 }
+                nb.pages.append(page)
             }
-            if !added {
-                let pg = PDFPage(); pg.setBounds(CGRect(x: 0, y: 0, width: W * 6 / 11, height: H * 6 / 11), for: .mediaBox)
-                out.insert(pg, at: out.pageCount)
-            }
-            var page = Page(); page.pdf = i; page.h = Double(Ink.PW) * H / W; page.paper = "blank"
-            if let e = files["notes/" + notesID(p.id)], e.size > 0, let d = Zip.read(data, e) {
-                let (ss, objs) = elements(d, scale: s, pkg: u, zip: data, files: files, atts: atts)
-                page.strokes = ss; page.images = objs
-                st.strokes += ss.count; st.pictures += objs.filter { $0.kind == "image" }.count
-            }
-            nb.pages.append(page)
         }
-        out.write(to: u.appendingPathComponent("source.pdf"))
         // a document (homework, handout) rather than notebook paper: shown as a PDF in the library
         nb.isPDF = usedDocs.values.contains { $0 > 1 } || usedDocs.count > 1
         NotebookFile.save(nb, at: u)
-        let texts = (0..<out.pageCount).map { out.page(at: $0)?.string ?? "" }
-        if let d = try? JSONEncoder.sn.encode(texts) { try? d.write(to: u.appendingPathComponent("text.json")) }
+        // the text of each page, for search; opened from the file so pages load one at a time
+        if let pd = PDFDocument(url: pdfURL) {
+            var texts: [String] = []; texts.reserveCapacity(pd.pageCount)
+            for k in 0..<pd.pageCount { autoreleasepool { texts.append(pd.page(at: k)?.string ?? "") } }
+            if let d = try? JSONEncoder.sn.encode(texts) { try? d.write(to: u.appendingPathComponent("text.json")) }
+        }
         st.notebooks += 1; st.pages += nb.pages.count
     }
 
@@ -581,20 +634,63 @@ enum Zip {
         return out
     }
 
-    static func read(_ d: Data, _ e: Entry) -> Data? {
+    /// Where an entry's compressed bytes start, or nil if the header is broken.
+    static func start(_ d: Data, _ e: Entry) -> Int? {
         guard e.offset + 30 <= d.count, u32(d, e.offset) == 0x04034b50 else { return nil }
-        let start = e.offset + 30 + u16(d, e.offset + 26) + u16(d, e.offset + 28)
-        guard start + e.csize <= d.count else { return nil }
-        let src = d.subdata(in: d.startIndex + start ..< d.startIndex + start + e.csize)
-        if e.method == 0 { return src }
-        guard e.method == 8 else { return nil }
+        let st = e.offset + 30 + u16(d, e.offset + 26) + u16(d, e.offset + 28)
+        guard st + e.csize <= d.count, e.method == 0 || e.method == 8 else { return nil }
+        return st
+    }
+
+    /// A small entry in memory (page ink, the event log, a picture).
+    static func read(_ d: Data, _ e: Entry) -> Data? {
+        guard let st = start(d, e) else { return nil }
+        if e.method == 0 { return d.subdata(in: d.startIndex + st ..< d.startIndex + st + e.csize) }
         if e.size == 0 { return Data() }
         var out = Data(count: e.size)
         let got = out.withUnsafeMutableBytes { dst in
-            src.withUnsafeBytes { s in
-                compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, e.size, s.bindMemory(to: UInt8.self).baseAddress!, src.count, nil, COMPRESSION_ZLIB)
+            d.withUnsafeBytes { s in
+                compression_decode_buffer(dst.bindMemory(to: UInt8.self).baseAddress!, e.size, s.bindMemory(to: UInt8.self).baseAddress! + st, e.csize, nil, COMPRESSION_ZLIB)
             }
         }
         return got == e.size ? out : nil
+    }
+
+    /// A big entry (a notebook, a PDF) unpacked straight to a file, 1 MB at a time.
+    static func extract(_ d: Data, _ e: Entry, to url: URL) -> Bool {
+        guard let st = start(d, e) else { return false }
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        guard let fh = try? FileHandle(forWritingTo: url) else { return false }
+        defer { try? fh.close() }
+        let chunk = 1 << 20
+        return d.withUnsafeBytes { raw -> Bool in
+            let base = raw.bindMemory(to: UInt8.self).baseAddress! + st
+            if e.method == 0 {
+                var off = 0
+                while off < e.csize {
+                    let n = min(chunk, e.csize - off)
+                    autoreleasepool { fh.write(Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base + off), count: n, deallocator: .none)) }
+                    off += n
+                }
+                return true
+            }
+            let sp = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+            defer { sp.deallocate() }
+            guard compression_stream_init(sp, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else { return false }
+            defer { compression_stream_destroy(sp) }
+            let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
+            defer { buf.deallocate() }
+            sp.pointee.src_ptr = UnsafePointer(base); sp.pointee.src_size = e.csize
+            var total = 0
+            while true {
+                sp.pointee.dst_ptr = buf; sp.pointee.dst_size = chunk
+                let status = compression_stream_process(sp, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let n = chunk - sp.pointee.dst_size
+                if n > 0 { autoreleasepool { fh.write(Data(bytes: buf, count: n)) }; total += n }
+                if status == COMPRESSION_STATUS_END { return e.size == 0 || total == e.size }
+                if status != COMPRESSION_STATUS_OK { return false }
+                if n == 0 && sp.pointee.src_size == 0 { return false }
+            }
+        }
     }
 }
