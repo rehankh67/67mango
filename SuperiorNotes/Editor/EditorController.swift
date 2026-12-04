@@ -24,21 +24,15 @@ struct CmPin: Equatable, Identifiable { var id: String; var pt: CGPoint; var col
 
 struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var src: URL? = nil; var t = Date() }   // src: folder holding the pictures' files
 
-/// The notebook being edited: data, undo, tools and everything the rail and canvas share.
 /// The notebook's contents changed: ink added or erased, a page added, undo. This fires on every
 /// stroke, so it lives apart from the editor's other state: only views that show the notebook's
 /// contents (page count, index, history, thumbnails, comments) watch it, and the toolbars, panels
 /// and the editor shell no longer rebuild while you write.
 @MainActor
 final class DocPulse: ObservableObject {
-    let pulse = DocPulse()
-    var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
-    @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
-    // counts live on the pulse; the toolbar only needs to know when undo/redo become possible or not
-    var undoN: Int { get { pulse.undoN } set { if pulse.undoN != newValue { pulse.undoN = newValue }; if canUndo != (newValue > 0) { canUndo = newValue > 0 } } }
-    var redoN: Int { get { pulse.redoN } set { if pulse.redoN != newValue { pulse.redoN = newValue }; if canRedo != (newValue > 0) { canRedo = newValue > 0 } } }
-    @Published var canUndo = false
-    @Published var canRedo = false
+    @Published var rev = 0
+    @Published var undoN = 0
+    @Published var redoN = 0
 }
 
 /// Rebuilds its content when the notebook's contents change (see DocPulse).
@@ -48,6 +42,7 @@ struct OnDoc<Content: View>: View {
     var body: some View { content() }
 }
 
+/// The notebook being edited: data, undo, tools and everything the rail and canvas share.
 @MainActor
 final class EditorController: ObservableObject {
     let pkg: URL
@@ -60,11 +55,16 @@ final class EditorController: ObservableObject {
     @Published var zoom: CGFloat = 1
     @Published var sel: Selection?
     @Published var fly: String?            // tool | index | clip | hist | ai
-    @Published var rev = 0
+    let pulse = DocPulse()
+    var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
+    @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
     @Published var askPicture = false       // open the Add picture menu (from the ring, a gesture or the picture tool)
     @Published var aiUnread = 0               // AI replies waiting (a dot on the AI button instead of popping the panel open)
-    @Published var undoN = 0
-    @Published var redoN = 0
+    // counts live on the pulse; the toolbar only needs to know when undo/redo become possible or not
+    var undoN: Int { get { pulse.undoN } set { if pulse.undoN != newValue { pulse.undoN = newValue }; if canUndo != (newValue > 0) { canUndo = newValue > 0 } } }
+    var redoN: Int { get { pulse.redoN } set { if pulse.redoN != newValue { pulse.redoN = newValue }; if canRedo != (newValue > 0) { canRedo = newValue > 0 } } }
+    @Published var canUndo = false
+    @Published var canRedo = false
     var pull: CGFloat = 0               // overscroll for pull-to-add-page (drawn by the canvas itself)
     @Published var textEditing: (page: Int, obj: PageObject)?
     @Published var textDraft: PageObject?    // style of the box being typed in (for the text bar)
