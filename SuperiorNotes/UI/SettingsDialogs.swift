@@ -95,6 +95,24 @@ struct SettingsDialog: View {
                                                     ("perf", "Performance & Battery", "gauge.with.dots.needle.33percent"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
 
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $sec) {
+                ForEach(Self.secs, id: \.0) { k, l, ic in Label(l, systemImage: ic).tag(k) }
+            }
+            .navigationTitle("Settings")
+        } detail: {
+            Form { section }
+                .formStyle(.grouped)
+                .navigationTitle(Self.secs.first { $0.0 == sec }?.1 ?? "")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
+        }
+        .onAppear { key = set.apiKey }
+        .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
+        }
+    }
+
     @ViewBuilder var section: some View {
         switch sec ?? "general" {
         case "general":
@@ -119,7 +137,8 @@ struct SettingsDialog: View {
                 Sw("Hover preview", "A dot shows where the Pencil will land before it touches", $set.t.hoverPreview)
                 Sw("Circle to select", "Draw a loop around writing and hold to select it", $set.t.loopSel)
                 Sw("Scribble to erase", "Scribble over writing to rub it out", $set.t.scribble)
-            } header: { Text("Apple Pencil") }
+                Picker("Tapping the eraser again", selection: $set.t.eraserTap) { Text("Goes back to the last pen").tag("back"); Text("Shows eraser options").tag("options") }
+            } header: { Text("Apple Pencil") } footer: { Text("Touch and hold the eraser button for its size and mode either way.") }
             Section {
                 Picker("Lines stay the same width when resized", selection: $set.t.wmode) { Text("Yes").tag("keep"); Text("No, they scale too").tag("scale") }
                 Picker("Select picks up", selection: $set.t.sel) { Text("Whole strokes it touches").tag("stroke"); Text("Cut strokes at the loop's edge").tag("precision") }

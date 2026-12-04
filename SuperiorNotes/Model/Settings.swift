@@ -117,9 +117,10 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserTap = v(.eraserTap, z.eraserTap); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
+    var eraserTap = "back"    // tapping the eraser while it's in use: back (to the last pen) | options
     var aiOff = false         // one switch for every AI feature (panel, smart features, AI service, connector)
     var lite = "auto"         // Lighter mode: off | auto (Low Power Mode or a hot iPad) | on
     var maxZoom = 4.0         // how far pages zoom in

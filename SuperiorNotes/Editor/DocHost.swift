@@ -286,6 +286,7 @@ struct Rail: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var picking = false
+    @State private var heldTool = false       // a hold just opened a tool's options: the release isn't a tap
     @State private var adding = false
     @State private var scanning = false
     @State private var shooting = false
@@ -389,7 +390,7 @@ struct Rail: View {
         switch k {
         case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldTool = true; if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
                 .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
         case "|": sep
@@ -450,8 +451,11 @@ struct Rail: View {
 
     func toolTap(_ k: String) {
         if k == "image" { ed.askPicture = true; return }
-        // the eraser is a toggle: tap again to go back to what you were writing with (hold it for its options)
-        if k == "eraser" && t.tool == "eraser" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
+        // holding the eraser opened its options; letting go must not also count as a tap (that switched
+        // straight back to the pen and closed the options, so the eraser couldn't be changed)
+        if heldTool { heldTool = false; return }
+        // the eraser can be a toggle: tap again to go back to what you were writing with (hold for its options)
+        if k == "eraser" && t.tool == "eraser" && t.eraserTap == "back" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
