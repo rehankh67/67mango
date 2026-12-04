@@ -111,7 +111,9 @@ jobs:
           path: build.log
 
   testflight:
-    # Signed build to TestFlight. Turns itself on once these repository secrets exist:
+    # Signed build to TestFlight. The archive is built unsigned and the export signs it for the App Store
+    # (signing the archive made a new development certificate on every run until Apple's limit was hit).
+    # Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
     runs-on: xcode-27
     timeout-minutes: 45
@@ -136,9 +138,10 @@ jobs:
           AUTH="-allowProvisioningUpdates -authenticationKeyPath $PWD/keys/AuthKey_$ASC_KEY_ID.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
           xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/SN.xcarchive \
-            DEVELOPMENT_TEAM=$TEAM_ID CODE_SIGN_STYLE=Automatic BUNDLE_SUFFIX=.$TEAM_ID \
+            DEVELOPMENT_TEAM=$TEAM_ID BUNDLE_SUFFIX=.$TEAM_ID \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION=1.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            $AUTH archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
+            archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" archive.log || { grep -E "error:" archive.log | sort -u | head -60; exit 1; }
           cat > ExportOptions.plist <<PL
           <?xml version="1.0" encoding="UTF-8"?>
