@@ -177,14 +177,16 @@ struct BarGrid: View {
             .scaleEffect(moving ? 1.02 : 1)
             .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 14)
             .zIndex(moving ? 10 : 0)
-            .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || ui.arranging ? .none : .all)
+            // (not on the AI/index box: listening for a hold there swallowed taps on its segmented controls;
+            // it's still arranged in arrange mode, which holding any toolbar starts)
+            .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || id == "ai" || ui.arranging ? .none : .all)
     }
 
     @ViewBuilder func content(_ id: String, _ e: EditorController, _ a: GridRect, _ m: M) -> some View {
         switch id {
         case "status": StatusPill(ed: e)
         case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen).lineLimit(1).fixedSize()
-        case "ai": AISlot(ed: e)
+        case "ai": AISlot(ed: e, onRight: a.x + a.w / 2 >= m.cols / 2, width: a.w, maxWidth: max(4, m.cols - 3)) { w in widen(id, w, m) }
         case "rail0", "rail1": Rail(ed: e, part: id == "rail0" ? 0 : 1, cols: a.w, rows: a.h, arrow: arrow(a, m))
         default:
             if let ad = adds.list.first(where: { "addon:" + $0.id == id }) { AddonBar(a: ad, cols: a.w, rows: a.h, arrow: arrow(a, m), resize: { w, h in setSize(id, w, h, m) }) }
@@ -240,6 +242,16 @@ struct BarGrid: View {
     }
 
     /// Condense or expand a bar in place (it keeps its corner; if the new size doesn't fit there, it says so).
+    /// Changes a bar's width from its inner edge, keeping the edge it sits against (the AI/index box's handle).
+    func widen(_ id: String, _ w: Int, _ m: M) {
+        let cur = abs(stored(id, m), m)
+        var n = cur; n.w = w
+        let right = cur.x + cur.w / 2 >= m.cols / 2
+        if right { n.x = cur.x + cur.w - w }
+        guard n.x >= 0, n.x + n.w <= m.cols, fits(id, n, m) else { return }
+        set.t.bars[key(id)] = GridRect(x: right ? m.cols - n.x - n.w : n.x, y: cur.y + cur.h / 2 >= m.rows / 2 ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: right, b: cur.y + cur.h / 2 >= m.rows / 2)
+    }
+
     func setSize(_ id: String, _ w0: Int, _ h0: Int, _ m: M) {
         let cur = abs(stored(id, m), m)
         var w = w0, h = h0
@@ -314,6 +326,11 @@ struct CornerMark: Shape {
 struct AISlot: View {
     @ObservedObject var ed: EditorController
     @EnvironmentObject var ui: UIState
+    var onRight = true
+    var width = 6
+    var maxWidth = 12
+    var resize: (Int) -> Void = { _ in }
+    @State private var startW: Int?
     var body: some View {
         Group {
             // the AI window and the index share this reserved box, so neither covers the clock or page number;
@@ -321,13 +338,31 @@ struct AISlot: View {
             if ed.fly == "ai" { TutorPanel(ed: ed).transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing)) }
             else if ed.fly == "index" {
                 Navigator(ed: ed)
-                    .background { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)).shadow(color: .black.opacity(0.2), radius: 14, y: 4) }
+                    .glassRect(22)
                     .transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing))
             }
             else if ui.arranging {
                 RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay(Text("AI and index").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
             } else { Color.clear.allowsHitTesting(false) }
+        }
+        // a grip on the inner edge: drag it to make the AI window or the index wider or narrower
+        .overlay(alignment: onRight ? .leading : .trailing) {
+            if ed.fly == "ai" || ed.fly == "index" {
+                Capsule().fill(Color.secondary.opacity(0.55)).frame(width: 5, height: 46)
+                    .frame(width: 22).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    .offset(x: onRight ? -11 : 11)
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                        .onChanged { v in
+                            let s = startW ?? width; if startW == nil { startW = width }
+                            let d = Int(((onRight ? -v.translation.width : v.translation.width) / BarGrid.cell).rounded())
+                            let w = min(maxWidth, max(4, s + d))
+                            if w != width { resize(w) }
+                        }
+                        .onEnded { _ in startW = nil })
+                    .accessibilityLabel("Resize panel")
+                    .accessibilityAdjustableAction { dir in resize(min(maxWidth, max(4, width + (dir == .increment ? 1 : -1)))) }
+            }
         }
         .animation(Motion.panel, value: ed.fly == "ai" || ed.fly == "index")
         .onAppear { let o = ed.fly == "ai" || ed.fly == "index"; if ui.aiOpen != o { ui.aiOpen = o } }

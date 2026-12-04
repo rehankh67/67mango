@@ -200,10 +200,7 @@ struct PeekLayer: View {
                 .frame(maxHeight: .infinity)
                 // a content pane, not a control: solid, so it never fogs or refracts the page behind.
                 // The shadow belongs to the background shape only, so writing inside doesn't recompute it every frame.
-                .background {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(uiColor: .secondarySystemBackground))
-                        .shadow(color: .black.opacity(0.35), radius: 20, y: 6)
-                }
+                .glassRect(18)
                 .padding(.vertical, 4).padding(.trailing, 4)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
                     if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(Motion.panel) { ui.peek = false } }

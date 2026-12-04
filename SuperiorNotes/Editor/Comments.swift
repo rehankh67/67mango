@@ -76,7 +76,7 @@ struct CommentPop: View {
         }
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14)
         .frame(width: 300)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .glassRect(20)
         .overlay(alignment: .leading) {
             if let cm = c { UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20).fill(Color(hex: cm.color)).frame(width: 4) }
         }

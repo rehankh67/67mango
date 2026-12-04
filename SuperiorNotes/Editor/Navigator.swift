@@ -77,6 +77,7 @@ struct Navigator: View {
                     }
                     .padding(.horizontal, 6).padding(.vertical, 4)
                 }
+                .scrollIndicators(.hidden)         // the scrubber beside it is the scroll bar
                 .onAppear { sp.scrollTo(ed.curPage, anchor: .center) }
                 .onChange(of: scrub) { _, s in if let s { sp.scrollTo(s, anchor: .center) } }
             }
@@ -183,7 +184,7 @@ struct PageThumb: View {
         .task(id: key) {
             if let c = PageThumb.cache.object(forKey: key as NSString) { img = c; return }
             let k = key, p = page, n = nb, u = pkg
-            let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: 220) }.value
+            let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: 640) }.value
             PageThumb.cache.setObject(r, forKey: k as NSString)
             img = r
         }

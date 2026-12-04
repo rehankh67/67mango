@@ -32,7 +32,7 @@ struct LibraryView: View {
                         FileTree()
                             .padding(12)
                             .frame(width: 280)
-                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)))
+                            .glassRect(20)
                             .padding(.leading, pad).padding(.top, 14).padding(.bottom, 16)
                             .transition(Motion.slide(.leading))
                     }
