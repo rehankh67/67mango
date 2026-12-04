@@ -542,13 +542,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let mine = convert(bounds, to: win)
             overlap = max(0, mine.maxY - f.minY)
         }
-        if contentInset.bottom != overlap {
-            contentInset.bottom = overlap; verticalScrollIndicatorInsets.bottom = overlap
+        if kbOverlap != overlap {
+            kbOverlap = overlap; verticalScrollIndicatorInsets.bottom = overlap
+            centerContent()
         }
         if overlap > 0 { keepTextVisible() }
     }
     func keepTextVisible() {
-        let overlap = contentInset.bottom
+        let overlap = kbOverlap
         if overlap > 0, let tv = textView, textPage < pages.count {
             let r = pages[textPage].convert(tv.frame.insetBy(dx: 0, dy: -60), to: self)
             let visTop = contentOffset.y, visBot = contentOffset.y + bounds.height - overlap
@@ -795,11 +796,20 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
 
+    /// Room around the pages: centred when zoomed out, plus (with "Move pages freely") half a screen on
+    /// every side, so any part of a page can be brought to the middle of the screen at any zoom.
     func centerContent() {
         let w = content.frame.width
-        let ox = max(0, (bounds.width - w) / 2)
+        let free = Settings.shared.t.freePan
+        let ex = free ? bounds.width * 0.5 : 0, ey = free ? bounds.height * 0.5 : 0
+        let ox = max(0, (bounds.width - w) / 2) + ex
         if abs(contentInset.left - ox) > 0.5 { contentInset.left = ox; contentInset.right = ox }
+        if abs(contentInset.top - ey) > 0.5 { contentInset.top = ey }
+        let bot = max(ey, kbOverlap)
+        if abs(contentInset.bottom - bot) > 0.5 { contentInset.bottom = bot }
+        isDirectionalLockEnabled = free      // a plain scroll doesn't drift sideways
     }
+    private var kbOverlap: CGFloat = 0
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
@@ -828,7 +838,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let cp = currentPage()
         if cp != c.curPage { c.curPage = cp }
-        let maxY = max(0, contentSize.height - bounds.height)
+        // past the end of the pages and the free room under them (Move pages freely)
+        let maxY = max(0, contentSize.height - bounds.height) + (Settings.shared.t.freePan ? bounds.height * 0.5 : 0)
         let over = contentOffset.y - maxY
         let p = isDragging && over > 0 ? over : 0
         if abs(p - c.pull) > 2 || (p == 0 && c.pull != 0) { c.pull = p; stylePull() }
@@ -1584,7 +1595,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
         tv.frame.size.height = max(fit.height, CGFloat(d.size ?? 18) * 1.3 * k)
         placeGrips()
-        if contentInset.bottom > 0 { keepTextVisible() }
+        if kbOverlap > 0 { keepTextVisible() }
     }
     func placeGrips() {
         guard let tv = textView, grips.count == 2 else { return }

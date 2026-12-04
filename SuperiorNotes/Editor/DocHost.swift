@@ -112,6 +112,7 @@ struct DocHost: View {
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
+        .onChange(of: set.t.freePan) { ed.canvas?.centerContent() }
         .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
         // one panel on the right at a time: opening the AI window or the index closes the side window, and back
         .onChange(of: ed.fly) { _, f in
@@ -599,7 +600,8 @@ struct RailButton<L: View>: View {
         Button(action: action) {
             label.foregroundStyle(on ? pal.acc : pal.ink)
                 .frame(width: 46, height: 42)
-                .background(on ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                // a capsule, concentric with the bar's round ends (a rounded square poked out past them)
+                .background(on ? pal.accS : .clear, in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1659,7 +1661,7 @@ struct AddonBar: View {
         let on = adds.pending?.addon == a.id && adds.pending?.function == b.function
         return Button { Addons.shared.press(a, b.function) } label: {
             AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(on ? pal.acc : pal.ink)
-                .frame(width: 44, height: 44).background(on ? pal.accS : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
+                .frame(width: 44, height: 44).background(on ? pal.accS : .clear, in: Capsule()).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(b.name)
         .contextMenu {

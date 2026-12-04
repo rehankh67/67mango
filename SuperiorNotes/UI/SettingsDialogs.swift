@@ -127,6 +127,7 @@ struct SettingsDialog: View {
             } header: { Text("Look") } footer: { Text("Panels open on the side away from your writing hand, so your hand doesn't cover them.") }
             Section {
                 Picker("Pages on screen", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
+                Sw("Move pages freely", "Drag a page past its edges at any zoom, to write near an edge in the middle of the screen", $set.t.freePan)
                 Sw("Page numbers", "A small number under each page", $set.t.pageNums)
                 Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
                 Picker("Keep the screen on", selection: $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }

@@ -8,6 +8,7 @@ struct TabBar: View {
 
     private var active: String? { if case .doc(let id) = lib.view { return id }; return nil }
     private var isLib: Bool { if case .library = lib.view { return true }; return false }
+    @Namespace private var hl     // one highlight that slides from tab to tab
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -21,11 +22,12 @@ struct TabBar: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 2) {
                             ForEach(clusters(), id: \.key) { c in
-                                if let g = c.group { GroupCluster(group: g, members: c.items, active: active) }
-                                else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split) }
+                                if let g = c.group { GroupCluster(group: g, members: c.items, active: active, hl: hl) }
+                                else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split, hl: hl) }
                             }
                         }
                         .padding(.vertical, 4)
+                        .animation(Motion.panel, value: active)
                     }
                     // tabs scroll inside the capsule's rounded ends instead of poking out of a square box
                     // room past the first and last tab so they never sit flush against the capsule's ends
@@ -67,6 +69,7 @@ struct TabBar: View {
 struct DocTab: View {
     let item: Item
     let on: Bool
+    var hl: Namespace.ID? = nil
     @EnvironmentObject var lib: Library
     @Environment(\.pal) var pal
     var body: some View {
@@ -88,7 +91,13 @@ struct DocTab: View {
             .disabled(!on)
             .padding(.trailing, 3)
         }
-        .background { if on { Capsule().fill(.fill.secondary).frame(height: 40) } }
+        .background {
+            if on {
+                // the open tab's highlight slides over from the last one instead of blinking off and on
+                if let hl, item.id != lib.split { Capsule().fill(.fill.secondary).frame(height: 40).matchedGeometryEffect(id: "tab", in: hl) }
+                else { Capsule().fill(.fill.secondary).frame(height: 40) }
+            }
+        }
         .contentShape(.contextMenuPreview, Capsule())
         .id(item.id)
         .contextMenu {
@@ -103,6 +112,7 @@ struct GroupCluster: View {
     let group: Item
     let members: [Item]
     let active: String?
+    var hl: Namespace.ID? = nil
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
@@ -130,7 +140,7 @@ struct GroupCluster: View {
             }
             .buttonStyle(.plain)
             .contextMenu { groupMenu }
-            ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split) }
+            ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split, hl: hl) }
             if !col {
                 Button { adding = true } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(gc.mix(with: .white, by: 0.28)).frame(width: 30, height: 30).contentShape(Rectangle())
