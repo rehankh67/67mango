@@ -327,7 +327,8 @@ jobs:
           UDID=$(xcrun simctl create logic "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           set -o pipefail
-          xcodebuild test -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -destination "id=$UDID" -only-testing:SuperiorNotesLogicTests \
+          # Release (optimized, like the app on the iPad), so the speed budgets measure real speed
+          xcodebuild test -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Release ENABLE_TESTABILITY=YES -destination "id=$UDID" -only-testing:SuperiorNotesLogicTests \
             -parallel-testing-enabled NO 2>&1 | tee logic.log | grep -E "error:|Test Case .*(passed|failed)|XCTAssert|TEST (SUCCEEDED|FAILED)"
           grep -q "TEST SUCCEEDED" logic.log
       - uses: actions/upload-artifact@v4
