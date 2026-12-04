@@ -26,6 +26,8 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
 
+      - name: Glass check (one glass everywhere)
+        run: python3 Tools/ci/glasslint.py
       - name: Generate the Xcode project
         run: |
           brew install xcodegen
