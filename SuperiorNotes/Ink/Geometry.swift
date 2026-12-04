@@ -249,10 +249,19 @@ enum Geo {
             let Q = s.pts
             var touched = false, inB = 0, m = 0, j = 0
             let rr = touch + s.w / 2, r2 = rr * rr
+            func visit(_ x: Double, _ y: Double) {
+                m += 1
+                if inside(x, y) { inB += 1; if !touched && near(x, y, r2) { touched = true } }
+            }
             while j + 2 < Q.count {
                 if Q[j + 2] >= 0 {
-                    m += 1
-                    if inside(Q[j], Q[j + 1]) { inB += 1; if !touched && near(Q[j], Q[j + 1], r2) { touched = true } }
+                    visit(Q[j], Q[j + 1])
+                    // a fast stroke has few points far apart: count along the line between them too,
+                    // or a letter whose points all fall just outside the scribble would survive it
+                    if j + 5 < Q.count, Q[j + 5] >= 0 {
+                        let dx = Q[j + 3] - Q[j], dy = Q[j + 4] - Q[j + 1], d = (dx * dx + dy * dy).squareRoot()
+                        if d > 4 { let k = min(40, Int(d / 3)); for t in 1..<max(k, 2) { let f = Double(t) / Double(max(k, 2)); visit(Q[j] + dx * f, Q[j + 1] + dy * f) } }
+                    }
                 }
                 j += 3
             }

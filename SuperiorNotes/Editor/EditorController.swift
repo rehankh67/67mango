@@ -189,8 +189,8 @@ final class EditorController: ObservableObject {
 
     // MARK: undo
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
-    func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String) {
-        undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: undoCost(befores)))
+    func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String, cost: Int? = nil) {
+        undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores)))
         trimUndo()
         redoS = []
         undoN = undoS.count; redoN = 0
@@ -229,14 +229,23 @@ final class EditorController: ObservableObject {
     /// Points of ink only this undo step keeps alive: strokes the page no longer has, or whose points
     /// changed. Unchanged strokes share their memory with the page, so they cost nothing extra.
     private func undoCost(_ ps: [(Int, [Stroke], [PageObject])]) -> Int {
+        // Array == answers at once when both share the same memory, which is the question here
         var n = 0
         for (i, ss, _) in ps where i < nb.pages.count {
-            var now: [String: UnsafeRawPointer?] = [:]
-            now.reserveCapacity(nb.pages[i].strokes.count)
-            for s in nb.pages[i].strokes { now[s.id] = s.pts.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) } }
-            for s in ss {
-                let mine = s.pts.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
-                if let cur = now[s.id], cur == mine { continue }
+            let cur = nb.pages[i].strokes
+            // usual case (a stroke added or a few changed): both lists line up, compare in step
+            var k = 0
+            while k < ss.count && k < cur.count && ss[k].id == cur[k].id {
+                if ss[k].pts != cur[k].pts { n += ss[k].pts.count / 3 }
+                k += 1
+            }
+            guard k < ss.count else { continue }
+            // the rest out of step (strokes removed or reordered): look them up
+            var now: [String: [Double]] = [:]
+            now.reserveCapacity(cur.count - min(k, cur.count))
+            for s in cur[min(k, cur.count)...] { now[s.id] = s.pts }
+            for s in ss[k...] {
+                if let p = now[s.id], p == s.pts { continue }
                 n += s.pts.count / 3
             }
         }
@@ -292,7 +301,8 @@ final class EditorController: ObservableObject {
         if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
         if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
         nb.pages[i].strokes.append(st)
-        push(i, before, st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen")
+        // adding a stroke: the page before it shares all its ink with the page now, so it costs nothing extra
+        push([before], st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen", cost: 0)
         canvas?.refresh(i, rect: Geo.bb(st))
         if st.tool == "hl", st.cm != nil { cmNew(i, Geo.bb(st), st.color, sid: st.id) }
     }

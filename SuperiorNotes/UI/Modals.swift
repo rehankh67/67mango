@@ -222,6 +222,7 @@ struct CreateSheet<Preview: View, Content: View>: View {
     let done: () -> Void
     @ViewBuilder let preview: Preview
     @ViewBuilder let content: Content
+    @FocusState private var typing: Bool
     var body: some View {
         NavigationStack {
             Form {
@@ -231,6 +232,8 @@ struct CreateSheet<Preview: View, Content: View>: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Name").font(.subheadline).foregroundStyle(.secondary)
                             TextField(placeholder, text: $name).font(.title3.weight(.semibold)).submitLabel(.done)
+                                .focused($typing)
+                                .onSubmit { if !disabled { done() } }
                         }
                     }
                     .padding(.vertical, 6)
@@ -239,6 +242,8 @@ struct CreateSheet<Preview: View, Content: View>: View {
             }
             .formStyle(.grouped)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            // the name is ready to type as soon as the sheet opens (after its animation, or the keyboard misses it)
+            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { typing = true } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
                 ToolbarItem(placement: .confirmationAction) { Button(action, action: done).buttonStyle(.glassProminent).disabled(disabled) }
