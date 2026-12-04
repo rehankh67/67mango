@@ -205,6 +205,7 @@ struct RootView: View {
                     ui.modal = .place(id)
                 }
             }
+            else if url.pathExtension.lowercased() == "goodnotes" { GoodNotesImport.run([url], into: lib.currentFolder) }   // shared from GoodNotes
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }
