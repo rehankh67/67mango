@@ -10,11 +10,12 @@ struct TextWord: Equatable {
 enum PDFText {
     private static var cache: [String: [TextWord]] = [:]
     private static var pending = Set<String>()
+    private static var order: [String] = []          // oldest first; only the last 60 pages are kept
     private static let lock = NSLock()
     private static let q = DispatchQueue(label: "pdftext", qos: .utility)
 
     static func key(_ pkg: URL, _ p: Int) -> String { pkg.path + "#\(p)" }
-    static func clear() { lock.lock(); cache.removeAll(); lock.unlock() }
+    static func clear() { lock.lock(); cache.removeAll(); order.removeAll(); lock.unlock() }
 
     /// Cached words, or nil while they're being worked out (`ready` is called on the main queue when done).
     static func words(pkg: URL, pdfPage p: Int, ready: (() -> Void)? = nil) -> [TextWord]? {
@@ -24,7 +25,9 @@ enum PDFText {
         if !busy {
             q.async {
                 let w = build(pkg, p)
-                lock.lock(); cache[k] = w; pending.remove(k); lock.unlock()
+                lock.lock(); cache[k] = w; pending.remove(k); order.append(k)
+                while order.count > 60 { cache[order.removeFirst()] = nil }
+                lock.unlock()
                 if let ready { DispatchQueue.main.async(execute: ready) }
             }
         }

@@ -118,7 +118,6 @@ struct DockItem: ViewModifier {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { frame = $0 }
             .offset(drag)
             .scaleEffect(lifted ? 1.03 : 1)
-            .shadow(color: .black.opacity(lifted ? 0.28 : 0), radius: 14)
             .zIndex(lifted ? 50 : 0)
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.3)

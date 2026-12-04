@@ -32,7 +32,7 @@ struct LibraryView: View {
                         FileTree()
                             .padding(12)
                             .frame(width: 280)
-                            .glassRect(20)
+                            .glassRect(UIK.panel)
                             .padding(.leading, pad).padding(.top, 14).padding(.bottom, 16)
                             .transition(Motion.slide(.leading))
                     }
@@ -87,7 +87,7 @@ struct LibraryView: View {
                             Button { lib.go(.doc(id)) } label: {
                                 Label(it.name, systemImage: it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.glass(Glass.sn()))
                             .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(id) } }
                         }
                     }
@@ -116,7 +116,7 @@ struct LibraryView: View {
                 Image(systemName: "list.triangle").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                     .foregroundStyle(tree ? Color.accentColor : pal.ink)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
+            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     crumb("Library", id: nil, last: folder == nil)
@@ -133,7 +133,7 @@ struct LibraryView: View {
                 if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
             }
             .padding(.horizontal, 12).frame(width: compact ? min(180, width * 0.24) : min(240, width * 0.3), height: 40)
-            .glassRect(12)
+            .glass(Capsule())
             // one toolbar capsule: each control its own clear spot, nothing blends into its neighbour
             HStack(spacing: 0) {
                 Menu {
@@ -200,7 +200,7 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
         }
         .padding(.bottom, 26)
         .alert("Import from link", isPresented: $linking) {
@@ -236,7 +236,7 @@ struct LibraryView: View {
                                 Text(it.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).foregroundStyle(pal.ink)
                             }
                             .padding(.horizontal, 14).frame(height: 44)
-                            .glassRect(14, interactive: true)
+                            .glass(Capsule(), interactive: true)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { ItemMenu(item: it) }
@@ -253,7 +253,7 @@ struct LibraryView: View {
         if n > 0 {
             Button { ui.modal = .trash } label: {
                 Label("Recently Deleted · \(n)", systemImage: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(pal.mut)
-                    .padding(.horizontal, 14).frame(height: 40).glassRect(12, interactive: true)
+                    .padding(.horizontal, 14).frame(height: 40).glass(Capsule(), interactive: true)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -347,7 +347,7 @@ struct LibraryView: View {
                     Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
                     HStack(spacing: 10) {
                         Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(.glassProminent)
-                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass)
+                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass(Glass.sn()))
                     }
                     .padding(.top, 14)
                 }
@@ -444,7 +444,7 @@ struct Card: View {
                         }
                     }
                         .padding(.horizontal, 10).frame(height: 34)
-                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .fieldBG()
                         .padding(.bottom, 4)
                         .onAppear { draft = item.name; typing = true }
                         .onSubmit(commitRename)
@@ -516,6 +516,14 @@ struct HitStyle: ButtonStyle {
     }
 }
 
+/// Primary and destructive buttons are solid; every other button is the app's glass.
+private struct PillFill: ViewModifier {
+    let color: Color?
+    func body(content: Content) -> some View {
+        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(Glass.sn(interactive: true), in: Capsule()) }
+    }
+}
+
 struct PillButton: ButtonStyle {
     var primary = false
     var danger = false
@@ -526,7 +534,7 @@ struct PillButton: ButtonStyle {
             .font(.system(size: small ? 14 : 16, weight: .semibold))
             .foregroundStyle(primary || danger ? .white : pal.ink)
             .padding(.horizontal, small ? 14 : 18).frame(minHeight: small ? 38 : 44)
-            .background(danger ? pal.danger : primary ? pal.acc : pal.glass2, in: RoundedRectangle(cornerRadius: small ? 12 : 14, style: .continuous))
+            .modifier(PillFill(color: danger ? pal.danger : primary ? pal.acc : nil))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -582,7 +590,7 @@ struct HitRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(pal.line, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .fieldBG()
         }
         .buttonStyle(.plain)
     }

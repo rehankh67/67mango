@@ -17,6 +17,9 @@ struct UndoOp {
     var t: Date
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
+    /// Roughly how much ink this step keeps alive (points of the strokes it holds), worked out once.
+    var cost = 0
+
 }
 
 struct ShapeSel: Equatable { var page: Int; var id: String }
@@ -33,6 +36,8 @@ final class DocPulse: ObservableObject {
     @Published var rev = 0
     @Published var undoN = 0
     @Published var redoN = 0
+    @Published var page = 0                 // the page on screen (the page counter)
+    @Published var zoom: CGFloat = 1        // zoom (the counter's percentage); every pinch frame changes it
 }
 
 /// Rebuilds its content when the notebook's contents change (see DocPulse).
@@ -51,8 +56,8 @@ final class EditorController: ObservableObject {
     /// UI that shows notebook data watches `pulse` (bumped by `changed()`), through OnDoc.
     var nb: Notebook
     let pdf: CGPDFDocument?
-    @Published var curPage = 0
-    @Published var zoom: CGFloat = 1
+    var curPage: Int { get { pulse.page } set { if pulse.page != newValue { pulse.page = newValue } } }
+    var zoom: CGFloat { get { pulse.zoom } set { if pulse.zoom != newValue { pulse.zoom = newValue } } }
     @Published var sel: Selection?
     @Published var fly: String? { didSet { if fly == "ai" && Power.aiOff { fly = nil; UIState.shared.say("AI is turned off in Settings") } } }   // tool | index | clip | hist | ai
     let pulse = DocPulse()
@@ -185,8 +190,8 @@ final class EditorController: ObservableObject {
     // MARK: undo
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String) {
-        undoS.append(UndoOp(pages: befores, label: label, t: Date()))
-        while undoS.count > Power.undoLimit { undoS.removeFirst() }
+        undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: undoCost(befores)))
+        trimUndo()
         redoS = []
         undoN = undoS.count; redoN = 0
         changed()
@@ -194,7 +199,7 @@ final class EditorController: ObservableObject {
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil) {
         undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta))
-        while undoS.count > Power.undoLimit { undoS.removeFirst() }
+        trimUndo()
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
     }
@@ -212,15 +217,39 @@ final class EditorController: ObservableObject {
             for (i, s, m) in op.pages where i < nb.pages.count {
                 back.append(snap(i)); nb.pages[i].strokes = s; nb.pages[i].images = m
             }
-            inv = UndoOp(pages: back, label: op.label, t: op.t)
+            inv = UndoOp(pages: back, label: op.label, t: op.t, cost: undoCost(back))
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
-        if redo { undoS.append(inv); while undoS.count > Power.undoLimit { undoS.removeFirst() } } else { redoS.append(inv) }
+        if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
         sel = nil
         undoN = undoS.count; redoN = redoS.count
         changed()
     }
     func undo() { Counters.add("undo"); restore(redo: false) }
+    /// Points of ink only this undo step keeps alive: strokes the page no longer has, or whose points
+    /// changed. Unchanged strokes share their memory with the page, so they cost nothing extra.
+    private func undoCost(_ ps: [(Int, [Stroke], [PageObject])]) -> Int {
+        var n = 0
+        for (i, ss, _) in ps where i < nb.pages.count {
+            var now: [String: UnsafeRawPointer?] = [:]
+            now.reserveCapacity(nb.pages[i].strokes.count)
+            for s in nb.pages[i].strokes { now[s.id] = s.pts.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) } }
+            for s in ss {
+                let mine = s.pts.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+                if let cur = now[s.id], cur == mine { continue }
+                n += s.pts.count / 3
+            }
+        }
+        return n
+    }
+    /// Undo keeps at most the chosen number of steps, and drops the oldest when the ink they hold
+    /// gets big (moving everything on a full page several times can hold millions of points).
+    private func trimUndo() {
+        while undoS.count > Power.undoLimit { undoS.removeFirst() }
+        let budget = Power.lite ? 1_500_000 : 4_000_000
+        var total = undoS.reduce(0) { $0 + $1.cost }
+        while total > budget && undoS.count > 1 { total -= undoS.removeFirst().cost }
+    }
     // MARK: Claude's floating marks
     var floatCount: Int { nb.pages.reduce(0) { $0 + $1.strokes.filter { $0.ai != nil }.count + $1.images.filter { $0.ai != nil }.count } }
     /// Put Claude's marks down on the paper for good (they become ordinary ink you can select, erase, export).
@@ -523,6 +552,14 @@ final class EditorController: ObservableObject {
         let ox = base.box[0], oy = base.box[1]
         let f: (Double, Double) -> (Double, Double) = { (ox + ($0 - ox) * scale + dx, oy + ($1 - oy) * scale + dy) }
         let scaleW = t.wmode == "scale"
+        // a plain move: slide a picture of the selection (Select All on a full page used to rebuild and
+        // redraw thousands of strokes every frame); the strokes themselves move once, on release
+        if !done && scale == 1, let cv = canvas, cv.slideSnapshot(i, strokes: baseStrokes, objs: baseObjs, box: base.box, dx: dx, dy: dy) {
+            let b = base.box
+            sel?.box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]
+            cv.refreshSel()
+            return
+        }
         var pg = nb.pages[i]
         let ms = Dictionary(baseStrokes.map { ($0.id, Geo.xf($0, f, sc: scale, scaleWidth: scaleW)) }, uniquingKeysWith: { a, _ in a })
         let mo = Dictionary(baseObjs.map { ($0.id, Geo.xf($0, f, sc: scale)) }, uniquingKeysWith: { a, _ in a })
@@ -532,7 +569,11 @@ final class EditorController: ObservableObject {
         let b = base.box
         sel?.box = [ox + dx, oy + dy, ox + (b[2] - ox) * scale + dx, oy + (b[3] - oy) * scale + dy]
         // while dragging, the selection draws on the live layer (smooth); the page redraws once on release
-        if done { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.refreshSel() }
+        if done {
+            // the picture hands over to the real strokes (drawn live until the page tiles catch up)
+            if canvas?.hasSnapshot(i) == true { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.dropSnapshot(i) }
+            canvas?.endLiveShape(i)
+        } else { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.refreshSel() }
         if done, let mb = moveBefore { syncPlots(i); canvas?.refresh(i); push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
     }
 

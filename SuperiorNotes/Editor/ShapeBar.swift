@@ -58,7 +58,7 @@ struct MathGroup<C: View>: View {
     @ViewBuilder let content: C
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .fieldBG()
     }
 }
 /// One row: label on the left, control on the right.
@@ -88,14 +88,14 @@ struct NumberPad: View {
         VStack(spacing: 10) {
             Text(t.isEmpty ? "0" : t).font(.system(.title, design: .rounded).monospacedDigit().weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).frame(height: 54)
-                .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .fieldBG()
             Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach([["7", "8", "9"], ["4", "5", "6"], ["1", "2", "3"], ["−", "0", "."]], id: \.self) { row in
                     GridRow { ForEach(row, id: \.self) { k in key(k) } }
                 }
                 GridRow {
                     Button { fresh = false; if !t.isEmpty { t.removeLast() } } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 50) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.glass(Glass.sn()))
                     Button { if let v = Double(t), v.isFinite { done(v) } } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50) }
                         .buttonStyle(.glassProminent).gridCellColumns(2).disabled(Double(t) == nil)
                 }
@@ -113,7 +113,7 @@ struct NumberPad: View {
             default: t = (t == "0" ? "" : t == "-0" ? "-" : t) + k
             }
         } label: { Text(k).font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 50) }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(Glass.sn()))
     }
 }
 
@@ -131,7 +131,7 @@ struct MathStep: View {
         MathRow(label: label, divider: divider) {
             Button { typing = true } label: {
                 Text(MathStep.fmt(v, step) + unit).font(.body.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
-                    .padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).background(.fill.secondary, in: Capsule())
+                    .padding(.horizontal, 10).frame(minWidth: 56, minHeight: 34).fieldBG(capsule: true)
             }
             .buttonStyle(.plain)
             .popover(isPresented: $typing, arrowEdge: .leading) {
@@ -173,13 +173,13 @@ struct MathPanel<C: View>: View {
                 Text(title).font(.title3.weight(.semibold))
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close")
+                    .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close")
             }
             content
         }
         .padding(16)
         .frame(width: 330)
-        .glassEffect(Glass.sn(), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .glassEffect(Glass.sn(), in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
     }
 }
 
@@ -348,7 +348,7 @@ struct CurvePanel: View {
             Button { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) } label: {
                 Text("Full turn").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass).controlSize(.large)
+            .buttonStyle(.glass(Glass.sn())).controlSize(.large)
         }
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
@@ -362,7 +362,7 @@ struct CurvePanel: View {
                 TextField("x^2 + 1", text: $expr).font(.system(.title3, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.asciiCapable).submitLabel(.done)
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .fieldBG()
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(bad ? Color.red : .clear, lineWidth: 1.5))
                     .onSubmit(applyExpr)
             } else {
@@ -371,7 +371,7 @@ struct CurvePanel: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).frame(minHeight: 54)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .fieldBG()
     }
 
     func polarTemplate(_ t: String, _ RR: Double) {
@@ -424,7 +424,7 @@ struct CurvePanel: View {
             Button { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) } label: {
                 Text("Stretch across graph").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass).controlSize(.large)
+            .buttonStyle(.glass(Glass.sn())).controlSize(.large)
         }
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }

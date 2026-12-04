@@ -82,6 +82,36 @@ struct GlassBG<S: Shape>: ViewModifier {
     }
 }
 
+/// One set of measurements for every floating element, so bars, panels and fields match everywhere.
+enum UIK {
+    static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
+    static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
+    static let field: CGFloat = 12    // fields, chips and bubbles inside panels
+}
+
+/// The one fill for fields, chips and bubbles inside glass.
+struct FieldBG: ViewModifier {
+    var capsule = false
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let c = scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
+        if capsule { content.background(c, in: Capsule()) }
+        else { content.background(c, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
+    }
+}
+extension View {
+    func fieldBG(capsule: Bool = false) -> some View { modifier(FieldBG(capsule: capsule)) }
+}
+
+/// The same tinted glass for the few UIKit pieces on the page (AI keep/remove chips, New page).
+enum UIGlass {
+    @MainActor static func make() -> UIGlassEffect {
+        let g = UIGlassEffect()
+        g.tintColor = Settings.shared.dark ? UIColor(white: 0.1, alpha: 0.55) : UIColor(white: 1, alpha: 0.45)
+        return g
+    }
+}
+
 extension Glass {
     /// The app's glass: system glass with a light tint in the app's own colour scheme. Plain glass
     /// adapts to what's behind it, so over a white page (zoomed in) a dark-mode toolbar went pale while

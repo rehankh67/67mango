@@ -180,7 +180,7 @@ jobs:
       - name: Screenshot every screen
         run: |
           RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
-          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPad Pro 13')]; print(d[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d={x['name']:x['identifier'] for x in json.load(sys.stdin)['devicetypes']}; w=['iPad Air (5th generation)','iPad Pro (11-inch) (3rd generation)','iPad Pro 11-inch (3rd generation)']; print(next((d[n] for n in w if n in d), [v for k,v in d.items() if k.startswith('iPad Pro 13')][-1]))")   # an M1 iPad
           echo "$RT $DT"
           UDID=$(xcrun simctl create snap "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
@@ -188,11 +188,14 @@ jobs:
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged || true
           xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
           mkdir -p shots
-          for s in library newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
-            xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
-            xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s"
-            if [ "$s" = "stress" ]; then sleep 120; else sleep 8; fi
-            xcrun simctl io "$UDID" screenshot "shots/$s.png"
+          for th in dark light; do
+            xcrun simctl ui "$UDID" appearance $th
+            for s in library newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
+              xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
+              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme "$th"
+              sleep 8
+              xcrun simctl io "$UDID" screenshot "shots/$th-$s.png"
+            done
           done
           ls -la shots
           C=$(xcrun simctl get_app_container "$UDID" com.rehankh67.superiornotes data) && cp "$C/Documents/stress.txt" shots/ 2>/dev/null || true
@@ -207,6 +210,63 @@ jobs:
           path: |
             shots
             crashes
+            sim.log
+
+  m1:
+    # memory and heavy-use test on M1 iPads and a lower-memory iPad: only on request
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[m1]')
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate && pod install
+      - name: Build for the iPad simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+      - name: Heavy use, memory measured
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          xcrun simctl list devicetypes | grep -i ipad
+          pick() { xcrun simctl list devicetypes -j | python3 -c "import json,sys; d={x['name']:x['identifier'] for x in json.load(sys.stdin)['devicetypes']}; print(next((d[n] for n in sys.argv[1:] if n in d), ''))" "$@"; }
+          mkdir -p mem
+          for spec in "M1-Air|$(pick 'iPad Air (5th generation)')" "M1-Pro11|$(pick 'iPad Pro (11-inch) (3rd generation)' 'iPad Pro 11-inch (3rd generation)')" "LowRAM|$(pick 'iPad (10th generation)' 'iPad (A16)' 'iPad mini (6th generation)')"; do
+            name=${spec%%|*}; DT=${spec#*|}
+            [ -z "$DT" ] && { echo "no simulator for $name"; continue; }
+            echo "=== $name ($DT)"
+            UDID=$(xcrun simctl create "mem-$name" "$DT" "$RT")
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
+            xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap memtest
+            C=$(xcrun simctl get_app_container "$UDID" com.rehankh67.superiornotes data)
+            for i in $(seq 1 300); do
+              sleep 5
+              grep -q "RESULT" "$C/Documents/memtest.txt" 2>/dev/null && break
+              if ! pgrep -f "SuperiorNotes.app/SuperiorNotes" >/dev/null; then echo "RESULT FAIL: the app quit (crash)" >> "$C/Documents/memtest.txt"; break; fi
+            done
+            xcrun simctl io "$UDID" screenshot "mem/$name.png" || true
+            cp "$C/Documents/memtest.txt" "mem/$name.txt" 2>/dev/null || echo "RESULT FAIL: no log" > "mem/$name.txt"
+            cat "mem/$name.txt"
+            xcrun simctl shutdown "$UDID"; xcrun simctl delete "$UDID"
+          done
+          mkdir -p mem/crashes; find ~/Library/Logs/DiagnosticReports -name "SuperiorNotes*" -exec cp {} mem/crashes/ \; 2>/dev/null || true
+          ls mem/*.txt >/dev/null 2>&1 || { echo "no device ran"; exit 1; }
+          ! grep -l "RESULT FAIL" mem/*.txt
+          for f in mem/*.txt; do grep -q "RESULT PASS" "$f" || { echo "$f did not finish"; exit 1; }; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1
+          path: |
+            mem
             sim.log
 
   robot:
@@ -225,7 +285,7 @@ jobs:
       - name: Run the robot
         run: |
           RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
-          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPad Pro 13')]; print(d[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d={x['name']:x['identifier'] for x in json.load(sys.stdin)['devicetypes']}; w=['iPad Air (5th generation)','iPad Pro (11-inch) (3rd generation)','iPad Pro 11-inch (3rd generation)']; print(next((d[n] for n in w if n in d), [v for k,v in d.items() if k.startswith('iPad Pro 13')][-1]))")   # an M1 iPad
           UDID=$(xcrun simctl create robot "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           set -o pipefail
@@ -266,7 +326,7 @@ jobs:
       - name: Run logic tests
         run: |
           RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
-          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPad Pro 13')]; print(d[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d={x['name']:x['identifier'] for x in json.load(sys.stdin)['devicetypes']}; w=['iPad Air (5th generation)','iPad Pro (11-inch) (3rd generation)','iPad Pro 11-inch (3rd generation)']; print(next((d[n] for n in w if n in d), [v for k,v in d.items() if k.startswith('iPad Pro 13')][-1]))")   # an M1 iPad
           UDID=$(xcrun simctl create logic "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           set -o pipefail

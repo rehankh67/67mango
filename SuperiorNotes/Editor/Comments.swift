@@ -39,7 +39,7 @@ struct CommentPop: View {
                     Text("Page \(cm.page + 1) · \(cm.created.formatted(.dateTime.month(.abbreviated).day()))").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
                     Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 40, height: 40).contentShape(Rectangle()) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close comment")
+                        .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close comment")
                 }
                 Picker("Mode", selection: $mode) {
                     Label("Type", systemImage: "keyboard").tag("type")
@@ -49,7 +49,7 @@ struct CommentPop: View {
                 if mode == "type" {
                     TextEditor(text: Binding(get: { c?.text ?? "" }, set: { c?.text = $0 }))   // saved when the card closes
                         .font(.system(size: 15)).scrollContentBackground(.hidden).frame(height: 96)
-                        .padding(6).background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(6).fieldBG()
                         .overlay(alignment: .topLeading) {
                             if (c?.text ?? "").isEmpty { Text("Add a comment").font(.system(size: 15)).foregroundStyle(.tertiary).padding(.horizontal, 11).padding(.vertical, 14).allowsHitTesting(false) }
                         }
@@ -61,7 +61,7 @@ struct CommentPop: View {
                             }
                         }
                         .frame(width: 268, height: 150)
-                        .background(Color(hex: "#fffdf6"), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous))   // paper: the sketch ink is dark
                         .gesture(DragGesture(minimumDistance: 0).onChanged { v in
                             if live == nil { var s = Stroke(); s.color = "#1d1d1f"; s.w = 2; live = s }
                             live?.pts += [Double(v.location.x), Double(v.location.y), 0.5]
@@ -76,11 +76,10 @@ struct CommentPop: View {
         }
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14)
         .frame(width: 300)
-        .glassRect(20)
+        .glassRect(UIK.panel)
         .overlay(alignment: .leading) {
-            if let cm = c { UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20).fill(Color(hex: cm.color)).frame(width: 4) }
+            if let cm = c { UnevenRoundedRectangle(topLeadingRadius: UIK.panel, bottomLeadingRadius: UIK.panel).fill(Color(hex: cm.color)).frame(width: 4) }
         }
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .onAppear {
             c = ed.nb.comments.first { $0.id == id }
             if let cm = c, !cm.ink.isEmpty, cm.text.isEmpty { mode = "write" }

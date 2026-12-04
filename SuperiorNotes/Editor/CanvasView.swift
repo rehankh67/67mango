@@ -215,7 +215,7 @@ final class FloatChip: UIView {
     var batch = ""
     var onKeep: (() -> Void)?, onRemove: (() -> Void)?
     private let label = UILabel(), keep = UIButton(type: .system), remove = UIButton(type: .system)
-    private let bg = UIVisualEffectView(effect: UIGlassEffect())
+    private let bg = UIVisualEffectView(effect: UIGlass.make())
     override init(frame: CGRect) {
         super.init(frame: frame)
         bg.isUserInteractionEnabled = false
@@ -280,6 +280,8 @@ final class PageView: UIView {
     let index: Int
     let tiles: PageTiles
     let live = LiveLayer(frame: .zero)
+    var dragSnap: UIImageView?              // a selection being slid, as one picture
+    var dragSnapAt: CGPoint = .zero
     // what's being dragged right now (drawn on the live layer, hidden from the tiles)
     var dragIDs = Set<String>(), dragObjIDs = Set<String>(), dragGen = 0
     // live copies waiting for the tiles to show the real thing
@@ -423,6 +425,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     let content = UIView()
     var pages: [PageView] = []
     let pullButton = UIButton(type: .system)
+    private let pullBG = UIVisualEffectView(effect: UIGlass.make())     // the app's glass behind "New page"
+    private var pullReady: Bool?
     let ink = InkGesture()
     private var baseW: CGFloat = 0
     private var lastSize: CGSize = .zero
@@ -478,8 +482,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
             return c
         }()
-        pullButton.layer.cornerRadius = 20; pullButton.layer.borderWidth = 1
         pullButton.addAction(UIAction { [weak self] _ in self?.ctrl?.addPage() }, for: .touchUpInside)
+        pullBG.isUserInteractionEnabled = false; pullBG.clipsToBounds = true; pullBG.layer.cornerRadius = 20
+        content.addSubview(pullBG)
         content.addSubview(pullButton)
 
         ink.canvas = self
@@ -589,7 +594,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages = c.nb.pages.enumerated().map { i, p in
             PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil), pkg: c.pkg, pdf: c.pdf))
         }
-        pages.forEach { content.insertSubview($0, belowSubview: pullButton) }
+        pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
         layoutPages()
         refreshSel()
@@ -628,9 +633,54 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pv.dragIDs = ids; pv.dragObjIDs = oids; pv.dragGen &+= 1
         pv.live.setNeedsDisplay()
     }
+    // MARK: sliding a selection as one picture
+    func hasSnapshot(_ i: Int) -> Bool { i < pages.count && pages[i].dragSnap != nil }
+    func dropSnapshot(_ i: Int) { guard i < pages.count else { return }; pages[i].dragSnap?.removeFromSuperview(); pages[i].dragSnap = nil }
+    /// Draws the selection once into a picture (capped at 4096 px a side) and moves that while you drag.
+    func slideSnapshot(_ i: Int, strokes: [Stroke], objs: [PageObject], box: [Double], dx: Double, dy: Double) -> Bool {
+        guard let c = ctrl, i < pages.count, i < c.nb.pages.count, box.count == 4 else { return false }
+        let pv = pages[i], k = pv.bounds.width / Ink.PW
+        guard k > 0 else { return false }
+        if pv.dragSnap == nil {
+            let pad = 40.0
+            let r = CGRect(x: box[0] - pad, y: box[1] - pad, width: box[2] - box[0] + pad * 2, height: box[3] - box[1] + pad * 2)
+            guard r.width.isFinite, r.height.isFinite, r.width > 0, r.height > 0 else { return false }
+            let want = (window?.screen.scale ?? 2) * min(zoomScale, Power.lite ? 1 : 2) * k
+            let s = min(want, 4096 / max(r.width, r.height))
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = false
+            let pkg = c.pkg
+            let img = UIGraphicsImageRenderer(size: CGSize(width: ceil(r.width * s), height: ceil(r.height * s)), format: fmt).image { rc in
+                let ctx = rc.cgContext
+                ctx.scaleBy(x: s, y: s); ctx.translateBy(x: -r.minX, y: -r.minY)
+                ObjectDraw.draw(objs, pkg: pkg, ctx: ctx)
+                StrokeDraw.drawInk(strokes, ctx: ctx, k: s)
+            }
+            let v = UIImageView(image: img)
+            v.isUserInteractionEnabled = false
+            v.frame = CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k)
+            pv.insertSubview(v, aboveSubview: pv.tiles)
+            pv.dragSnap = v; pv.dragSnapAt = v.frame.origin
+            // hide the originals from the page while the picture stands in for them
+            hideFromTiles(i, Set(strokes.map(\.id)), Set(objs.map(\.id)))
+        }
+        pv.dragSnap?.frame.origin = CGPoint(x: pv.dragSnapAt.x + CGFloat(dx) * k, y: pv.dragSnapAt.y + CGFloat(dy) * k)
+        return true
+    }
+    private func hideFromTiles(_ i: Int, _ ids: Set<String>, _ oids: Set<String>) {
+        guard let c = ctrl else { return }
+        let pv = pages[i]
+        guard pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids else { return }
+        let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
+        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids)
+        let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
+        let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
+        if !bs.isEmpty || !bo.isEmpty { let b = Geo.bounds(bs, bo); refresh(i, rect: [b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30], keepHidden: true) }
+        pv.dragIDs = ids; pv.dragObjIDs = oids
+    }
     func endLiveShape(_ i: Int) {
         guard i < pages.count else { return }
         let pv = pages[i]
+        dropSnapshot(i)
         // everything that was being dragged, whether or not something else refreshed the tiles meanwhile
         let had = pv.dragIDs.union(pv.tiles.snap.hideStrokes), hadO = pv.dragObjIDs.union(pv.tiles.snap.hideObjs)
         pv.dragIDs = []; pv.dragObjIDs = []; pv.dragGen &+= 1
@@ -718,6 +768,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         y += rowH + 6
         pullButton.sizeToFit()
         pullButton.frame = CGRect(x: (bounds.width - pullButton.bounds.width) / 2, y: y, width: pullButton.bounds.width, height: 40)
+        pullBG.frame = pullButton.frame
         y += 40 + 24 + pad.b
         let z = zoomScale
         content.transform = .identity
@@ -737,8 +788,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let acc = UIColor(hex: Settings.shared.dark ? "#0a84ff" : "#007aff")
         pullButton.configuration?.title = ready ? "Release" : "New page"
         pullButton.configuration?.baseForegroundColor = ready ? acc : UIColor(Settings.shared.pal.mut)
-        pullButton.layer.borderColor = ready ? acc.cgColor : UIColor.white.withAlphaComponent(Settings.shared.dark ? 0.13 : 0.85).cgColor
-        pullButton.backgroundColor = ready ? acc.withAlphaComponent(0.2) : .clear
+        if pullReady != ready {      // only when it flips (this runs on every frame of the pull)
+            pullReady = ready
+            let g = UIGlass.make(); if ready { g.tintColor = acc.withAlphaComponent(0.3) }
+            pullBG.effect = g
+        }
     }
 
     func centerContent() {
@@ -812,13 +866,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             lv.flash = nil; lv.setNeedsDisplay()
         }
     }
-    func jump(page i: Int, y: Double?) {
+    func jump(page i: Int, y: Double?, animated: Bool = true) {
         guard i < pages.count else { return }
         let f = content.convert(pages[i].frame, to: self)
         let k = f.width / Ink.PW
         let target = f.minY + CGFloat(y ?? 0) * k - (y == nil ? 18 : 60)
         let maxY = max(0, contentSize.height - bounds.height)
-        setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, max(0, target))), animated: true)
+        setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, max(0, target))), animated: animated)
     }
 
     /// Centre of the visible area in a page's units.
@@ -1236,7 +1290,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let pv = pages[base.page], k = pv.bounds.width / Ink.PW
             let p = t.location(in: pv)
             let dx = Double((p.x - start.x) / k), dy = Double((p.y - start.y) / k)
-            if abs(dx) < 0.5 && abs(dy) < 0.5 && !resize { c.moveBefore = nil; return }
+            if abs(dx) < 0.5 && abs(dy) < 0.5 && !resize {
+                // barely moved: put everything back where it was
+                c.moveBefore = nil
+                if hasSnapshot(base.page) { c.sel?.box = base.box; endLiveShape(base.page); refreshSel() }
+                return
+            }
             if resize {
                 let w0 = base.box[2] - base.box[0], h0 = base.box[3] - base.box[1]
                 let sc = max(0.1, max((w0 + dx) / max(w0, 1), (h0 + dy) / max(h0, 1)))

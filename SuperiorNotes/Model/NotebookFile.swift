@@ -38,7 +38,8 @@ enum NotebookFile {
         if nb.pages.isEmpty { nb.pages = [Page()] }
         save(nb, at: u)
         if let pk = PDFDocument(url: dest) {
-            let texts = (0..<pk.pageCount).map { pk.page(at: $0)?.string ?? "" }
+            // one page at a time: a long PDF's pages (and their text) would otherwise all stay in memory
+            let texts = (0..<pk.pageCount).map { i in autoreleasepool { pk.page(at: i)?.string ?? "" } }
             if let d = try? JSONEncoder.sn.encode(texts) { try? d.write(to: u.appendingPathComponent("text.json")) }
         }
     }

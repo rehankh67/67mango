@@ -140,7 +140,7 @@ struct TutorPanel: View {
 
     var body: some View {
         // one AI: pick the model, whether it may use the app's tools, or hand the message to your connected AI (MCP)
-        AssistantView(ed: ed).glassRect(22)
+        AssistantView(ed: ed).glassRect(UIK.panel)
     }
 
     var tutor: some View {
@@ -162,7 +162,7 @@ struct TutorPanel: View {
                 ForEach(Claude.modes, id: \.0) { m in
                     Button { Task { await ed.ask("", mode: m.0) } } label: {
                         Text(m.1).font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 34)
-                            .background(pal.field, in: RoundedRectangle(cornerRadius: 10))
+                            .fieldBG()
                     }
                     .buttonStyle(.plain).disabled(ed.aiBusy)
                 }
@@ -183,9 +183,9 @@ struct TutorPanel: View {
             }
             HStack(spacing: 8) {
                 TextField("Ask about \(ed.scopeLabel.lowercased())", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(pal.field, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 12).padding(.vertical, 9).fieldBG()
                     .onSubmit(send)
-                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color(hex: "#7b3fe4"), in: Circle()) }
+                Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color.accentColor, in: Circle()) }
                     .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || ed.aiBusy)
             }
             .padding(12)
@@ -201,7 +201,7 @@ struct TutorPanel: View {
 
     @ViewBuilder func message(_ m: TutorMsg) -> some View {
         if m.role == "user" {
-            HStack { Spacer(minLength: 30); Text(m.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(Color(hex: "#7b3fe4").opacity(0.22), in: RoundedRectangle(cornerRadius: 14)) }
+            HStack { Spacer(minLength: 30); Text(m.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(pal.accS, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text(TeX.plain(m.text)).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
@@ -211,8 +211,8 @@ struct TutorPanel: View {
                 if !marks.isEmpty {
                     HStack(spacing: 8) {
                         let kept = marks.allSatisfy(\.kept)
-                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(.glass).controlSize(.small)
-                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(.glass).controlSize(.small)
+                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
                     }
                 }
             }
@@ -241,7 +241,7 @@ struct TutorPanel: View {
             }
         }
         .padding(10)
-        .background(pal.field, in: RoundedRectangle(cornerRadius: 12))
+        .fieldBG()
     }
 
     func sheetView(_ m: TutorMsg, _ blocks: [SheetBlock]) -> some View {
@@ -261,10 +261,10 @@ struct TutorPanel: View {
                 default: Text(TeX.plain(b.text ?? b.tex ?? "")).font(.system(size: 14)).foregroundStyle(b.type == "check" || b.type == "problem" ? pal.mut : pal.ink)
                 }
             }
-            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(.glass).controlSize(.small)
+            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
         }
         .padding(10)
-        .background(pal.field, in: RoundedRectangle(cornerRadius: 12))
+        .fieldBG()
     }
 }
 
@@ -385,7 +385,7 @@ struct AssistantView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Self.chips, id: \.0) { c in
-                        Button { go(c.1, show: c.0) } label: { Text(c.0).font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).padding(.vertical, 6).background(pal.field, in: Capsule()) }
+                        Button { go(c.1, show: c.0) } label: { Text(c.0).font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).padding(.vertical, 6).fieldBG(capsule: true) }
                             .buttonStyle(.plain).disabled(ed.agentBusy)
                     }
                 }
@@ -393,7 +393,7 @@ struct AssistantView: View {
             }
             HStack(spacing: 8) {
                 TextField(dest == "mcp" ? "Message your connected AI" : "Ask the AI", text: $text, axis: .vertical).lineLimit(1...5).font(.system(size: 15))
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(pal.field, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 12).padding(.vertical, 9).fieldBG()
                     .onSubmit(send)
                 Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 34, height: 34).background(Color.accentColor, in: Circle()) }
                     .buttonStyle(.plain).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || ed.agentBusy)
@@ -428,7 +428,7 @@ struct AssistantView: View {
     @ViewBuilder func line(_ l: AgentLine) -> some View {
         switch l.role {
         case "user":
-            HStack { Spacer(minLength: 30); Text(l.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(Color(hex: "#7b3fe4").opacity(0.22), in: RoundedRectangle(cornerRadius: 14)) }
+            HStack { Spacer(minLength: 30); Text(l.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(pal.accS, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
         case "tool":
             Label(l.text, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(pal.mut)
         case "error":

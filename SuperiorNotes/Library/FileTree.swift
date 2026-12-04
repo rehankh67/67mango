@@ -24,7 +24,7 @@ struct FileTree: View {
                 Image(systemName: "line.3.horizontal.decrease").foregroundStyle(pal.mut)
                 TextField("Filter by name", text: $filter).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-            .font(.system(size: 14)).padding(.horizontal, 10).frame(height: 32).background(pal.field, in: Capsule())
+            .font(.system(size: 14)).padding(.horizontal, 10).frame(height: 32).fieldBG(capsule: true)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let f = filter.trimmingCharacters(in: .whitespaces).lowercased()

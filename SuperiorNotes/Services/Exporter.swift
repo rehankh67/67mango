@@ -41,13 +41,38 @@ enum Exporter {
     }
 
     /// Vector PDF: original PDF pages stay vector, ink is drawn as paths on top.
+    /// A PDF of some pages, in memory (one page to print, a few pages for the AI). For whole notebooks
+    /// use `pdfFile`, which writes page by page and never holds the document in memory.
     static func pdf(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions) -> Data {
+        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        let data = r.pdfData { ctx in render(nb, pkg: pkg, pages: pages, o: o, ctx) }
+        guard o.marks, let doc = PDFDocument(data: data), outline(doc, nb, pkg: pkg, pages: pages) else { return data }
+        return doc.dataRepresentation() ?? data
+    }
+
+    /// A PDF written straight to a file, one page at a time.
+    @discardableResult
+    static func pdfFile(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions, to url: URL) -> Bool {
+        let fm = FileManager.default
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).pdf")
+        defer { try? fm.removeItem(at: tmp) }
+        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        guard (try? r.writePDF(to: tmp) { ctx in render(nb, pkg: pkg, pages: pages, o: o, ctx) }) != nil else { return false }
+        if o.marks, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
+            let t2 = tmp.appendingPathExtension("o")
+            defer { try? fm.removeItem(at: t2) }
+            if doc.write(to: t2) { _ = try? fm.replaceItemAt(url, withItemAt: t2); return true }
+        }
+        if fm.fileExists(atPath: url.path) { return (try? fm.replaceItemAt(url, withItemAt: tmp)) != nil }
+        return (try? fm.moveItem(at: tmp, to: url)) != nil
+    }
+
+    private static func render(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions, _ ctx: UIGraphicsPDFRendererContext) {
         let src = nb.isPDF ? NotebookFile.pdf(pkg) : nil
         let scale: CGFloat = 612 / Ink.PW
         let ocr = o.ink ? OCR.load(pkg) : [:]
-        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
-        let data = r.pdfData { ctx in
-            for i in pages where i < nb.pages.count {
+        for i in pages where i < nb.pages.count {
+            autoreleasepool {
                 let p = nb.pages[i]
                 let H = CGFloat(p.height)
                 ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 612, height: H * scale), pageInfo: [:])
@@ -68,8 +93,13 @@ enum Exporter {
                 cg.restoreGState()
             }
         }
-        let aiOutline = o.marks ? (Brain.load(pkg)?.outline ?? []) : []
-        guard o.marks, !nb.index.isEmpty || !aiOutline.isEmpty, let doc = PDFDocument(data: data) else { return data }
+    }
+
+    /// The contents (AI outline) and index as PDF bookmarks. False when there's nothing to add.
+    private static func outline(_ doc: PDFDocument, _ nb: Notebook, pkg: URL, pages: [Int]) -> Bool {
+        let scale: CGFloat = 612 / Ink.PW
+        let aiOutline = Brain.load(pkg)?.outline ?? []
+        guard !nb.index.isEmpty || !aiOutline.isEmpty else { return false }
         let root = PDFOutline()
         // contents first, nested by level
         var parents: [Int: PDFOutline] = [0: root]
@@ -89,7 +119,7 @@ enum Exporter {
             root.insertChild(ol, at: root.numberOfChildren)
         }
         doc.outlineRoot = root
-        return doc.dataRepresentation() ?? data
+        return true
     }
 
     @MainActor static func print(_ data: Data, name: String) {
@@ -103,7 +133,7 @@ enum Exporter {
     static func writeSibling(_ nb: Notebook, pkg: URL) {
         let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
         let u = pkg.deletingPathExtension().appendingPathExtension("pdf")
-        try? pdf(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: u, options: .atomic)
+        pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u)
     }
 }
 
@@ -149,7 +179,7 @@ enum ZipExport {
                 let dest = top.appendingPathComponent(j.path)
                 if j.isDoc {
                     let nb = NotebookFile.load(j.url)
-                    try? Exporter.pdf(nb, pkg: j.url, pages: Array(nb.pages.indices), o: ExportOptions()).write(to: dest)
+                    autoreleasepool { _ = Exporter.pdfFile(nb, pkg: j.url, pages: Array(nb.pages.indices), o: ExportOptions(), to: dest) }
                 } else if let l = j.link {
                     try? "[InternetShortcut]\r\nURL=\(l)\r\n".write(to: dest, atomically: true, encoding: .utf8)
                 }

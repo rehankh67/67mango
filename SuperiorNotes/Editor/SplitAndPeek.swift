@@ -83,7 +83,7 @@ struct SplitPane: View {
             Button { withAnimation(.snappy) { lib.split = nil } } label: {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
             .accessibilityLabel("Close right side")
             .padding(.top, 14).padding(.leading, 14)
         }
@@ -157,7 +157,7 @@ struct PeekLayer: View {
                                 Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     .padding(.horizontal, 10).frame(height: 30)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.glass(Glass.sn()))
                             Spacer(minLength: 0)
                             if let id = peekDoc {
                                 Button {
@@ -166,13 +166,13 @@ struct PeekLayer: View {
                                 } label: {
                                     Image(systemName: writes ? "pencil" : "pencil.slash").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
                                 }
-                                .buttonStyle(.glass).buttonBorderShape(.circle)
+                                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
                                 .accessibilityLabel(writes ? "Writing on — tap to only read" : "Reading only — tap to write")
                             }
                             Button { withAnimation(Motion.panel) { ui.peek = false } } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                             }
-                            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
+                            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
                         }
                         Group {
                             switch src {
@@ -188,7 +188,7 @@ struct PeekLayer: View {
                                 ContentUnavailableView {
                                     Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
                                 } actions: {
-                                    Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass)
+                                    Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass(Glass.sn()))
                                 }
                             }
                         }
@@ -200,7 +200,7 @@ struct PeekLayer: View {
                 .frame(maxHeight: .infinity)
                 // a content pane, not a control: solid, so it never fogs or refracts the page behind.
                 // The shadow belongs to the background shape only, so writing inside doesn't recompute it every frame.
-                .glassRect(18)
+                .glassRect(UIK.panel)
                 .padding(.vertical, 4).padding(.trailing, 4)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
                     if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(Motion.panel) { ui.peek = false } }
@@ -272,10 +272,10 @@ struct WebRef: View {
         VStack(spacing: 6) {
             WebBox(web: web, url: url)
             HStack(spacing: 6) {
-                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
-                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
                 Spacer()
-                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
             }
         }
     }

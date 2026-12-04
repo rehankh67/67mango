@@ -26,7 +26,7 @@ struct Navigator: View {
                 Button { withAnimation(Motion.panel) { ed.fly = nil } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close index")
+                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close index")
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(pal.mut)
@@ -35,7 +35,7 @@ struct Navigator: View {
                 if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
             }
             .font(.system(size: 15)).padding(.horizontal, 12).frame(height: 36)
-            .background(pal.field, in: Capsule())
+            .fieldBG(capsule: true)
             Picker("Where", selection: $everywhere) {
                 Text("This notebook").tag(false)
                 Text("Everything").tag(true)

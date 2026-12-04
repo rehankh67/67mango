@@ -15,7 +15,7 @@ struct TabBar: View {
                 Button { lib.go(.library(lib.lastFolder)) } label: {
                     Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Library")
+                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Library")
 
                 ScrollViewReader { sp in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -44,7 +44,7 @@ struct TabBar: View {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                         .foregroundStyle(ui.peek ? Color.accentColor : .primary)
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Quick view")
+                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Quick view")
             }
         }
     }

@@ -85,7 +85,7 @@ struct TextBox: View {
     var body: some View {
         TextField(placeholder, text: $text).font(.system(size: 16)).focused($f)
             .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(pal.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .fieldBG()
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(pal.line))
     }
 }
@@ -99,7 +99,7 @@ struct DialogActions: View {
     var body: some View {
         HStack(spacing: 10) {
             Spacer()
-            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
+            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass(Glass.sn()))
             Button(ok, role: danger ? .destructive : nil) { action() }.buttonStyle(.glassProminent).tint(danger ? .red : nil).disabled(disabled)
         }
         .padding(.top, 20)
@@ -583,7 +583,7 @@ struct TrashSheet: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass)
+                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass(Glass.sn()))
                     }
                     .swipeActions(edge: .trailing) {
                         Button("Delete", role: .destructive) { lib.purge(t); tick += 1 }

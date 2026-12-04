@@ -175,7 +175,6 @@ struct BarGrid: View {
             .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
             .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
             .scaleEffect(moving ? 1.02 : 1)
-            .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 14)
             .zIndex(moving ? 10 : 0)
             // (not on the AI/index box: listening for a hold there swallowed taps on its segmented controls;
             // it's still arranged in arrange mode, which holding any toolbar starts)
@@ -196,7 +195,7 @@ struct BarGrid: View {
     /// While arranging: drag the bar to move it, drag the corner to resize it.
     func arrangeOverlay(_ id: String, _ m: M) -> some View {
         Color.white.opacity(0.001)
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: UIK.bar).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
             .overlay(alignment: .bottomTrailing) {
                 // the white corner, like resizing a widget
@@ -338,7 +337,7 @@ struct AISlot: View {
             if ed.fly == "ai" { TutorPanel(ed: ed).transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing)) }
             else if ed.fly == "index" {
                 Navigator(ed: ed)
-                    .glassRect(22)
+                    .glassRect(UIK.panel)
                     .transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing))
             }
             else if ui.arranging {

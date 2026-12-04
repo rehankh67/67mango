@@ -353,8 +353,8 @@ struct Rail: View {
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
         return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
-            .glassRect(18)
-            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .glassRect(UIK.bar)
+            .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
             .accessibilityHint("Hold to move or resize")
     }
     var presetViews: [AnyView] {
@@ -636,7 +636,7 @@ struct HLRoleEditor: View {
             if role == "index", let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == t.hl.color.lowercased() }) {
                 TextField("Name in index", text: Binding(get: { set.t.smart[i].label }, set: { set.t.smart[i].label = $0 }))
                     .padding(.horizontal, 12).frame(height: 36)
-                    .background(.fill.tertiary, in: Capsule())
+                    .fieldBG(capsule: true)
             }
             if role != "none" {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 6) {
@@ -891,7 +891,7 @@ struct FlyPanel: View {
             }
             UIState.shared.say("Preset saved")
         } label: { Label("Save as preset", systemImage: "plus").frame(maxWidth: .infinity) }
-        .buttonStyle(.glass).controlSize(.regular)
+        .buttonStyle(.glass(Glass.sn())).controlSize(.regular)
         .disabled(exists).opacity(exists ? 0.45 : 1)
     }
 
@@ -1106,7 +1106,7 @@ struct IndexFly: View {
             }
             .font(.system(size: 15))
             .padding(.horizontal, 12).frame(height: 38)
-            .background(pal.field, in: Capsule())
+            .fieldBG(capsule: true)
             .padding(.bottom, 12)
             if !q.isEmpty {
                 let f = found
@@ -1305,7 +1305,7 @@ struct ClipFly: View {
                     .frame(height: 54).frame(maxWidth: .infinity).background(Color.white, in: RoundedRectangle(cornerRadius: 7))
                 Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             }
-            .padding(6).background(pal.field, in: RoundedRectangle(cornerRadius: 12)).contentShape(RoundedRectangle(cornerRadius: 12))
+            .padding(6).fieldBG().contentShape(RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
     }
 }
@@ -1536,7 +1536,7 @@ struct AddonFly: View {
                                         Text(b.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                                     }
                                     .foregroundStyle(pal.ink).frame(maxWidth: .infinity).frame(height: 56)
-                                    .background(pal.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .fieldBG()
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
@@ -1694,8 +1694,8 @@ struct AddonBar: View {
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
         return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
-            .glassRect(18)
-            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .glassRect(UIK.bar)
+            .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
     }
 }
 

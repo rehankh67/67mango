@@ -49,14 +49,14 @@ struct RulesEditor: View {
                     HStack {
                         TextField("Category", text: Binding(get: { i < rules.count ? rules[i].label : "" }, set: { if i < rules.count { rules[i].label = $0 } }))
                             .font(.system(size: 15))
-                            .padding(.horizontal, 12).padding(.vertical, 9).background(pal.field, in: RoundedRectangle(cornerRadius: 10))
+                            .padding(.horizontal, 12).padding(.vertical, 9).fieldBG()
                         Button { if i < rules.count { rules.remove(at: i) } } label: {
                             Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 }
             }
-            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass).controlSize(.small)
+            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
         }
     }
 }
@@ -285,17 +285,17 @@ struct NotebookSettingsDialog: View {
                 Field(label: "Paper") { PaperPicker(paper: $paper) }
                 Check(label: "Only change page \(i + 1)", on: $only)
                 HStack(spacing: 10) {
-                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass).controlSize(.small)
-                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass).controlSize(.small)
+                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
                 }
                 .padding(.top, 14)
                 H3(s: "Index rules")
                 Check(label: "Custom rules", on: $ov)
                 if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
                 HStack(spacing: 10) {
-                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass).controlSize(.small)
+                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
                     Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
+                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass(Glass.sn()))
                     Button("Done") { save(ed, i) }.buttonStyle(.glassProminent)
                 }
                 .padding(.top, 20)
