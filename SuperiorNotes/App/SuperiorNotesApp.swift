@@ -178,6 +178,8 @@ struct RootView: View {
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
         .foregroundStyle(pal.ink)
         .statusBarHidden(set.t.fullScreen)
+        // an import running in the background shows its progress wherever you are
+        .overlay(alignment: .bottom) { ImportBar().padding(.bottom, 28) }
         .persistentSystemOverlays(set.t.fullScreen ? .hidden : .automatic)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
         .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {

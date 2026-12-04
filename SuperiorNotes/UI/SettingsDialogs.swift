@@ -72,6 +72,8 @@ struct SettingsDialog: View {
     @Environment(\.pal) var pal
     @State private var key = ""
     @State private var sec: String? = "general"
+    @State private var gnPick = false
+    @ObservedObject private var importing = ImportProgress.shared
     static let gact: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Last tool"), ("eraser", "Eraser"), ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Lasso"), ("zoom", "Reset zoom"), ("two", "1 or 2 pages"), ("claude", "AI panel"), ("clip", "Clipboard"), ("index", "Index")]
     static let pact: [(String, String)] = [("system", "iPad setting"), ("quick", "Quick menu at the pencil"), ("eraser", "Eraser"), ("last", "Last tool"), ("opts", "Tool options"), ("undo", "Undo"), ("none", "Nothing")]
     static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
@@ -91,6 +93,9 @@ struct SettingsDialog: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
         }
         .onAppear { key = set.apiKey }
+        .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
+        }
     }
 
     @ViewBuilder var section: some View {
@@ -163,6 +168,13 @@ struct SettingsDialog: View {
                 Button { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ui.modal = .trash } } label: {
                     HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
                 }
+            }
+            Section {
+                Button { gnPick = true } label: { Label("Import from GoodNotes…", systemImage: "square.and.arrow.down.on.square") }
+                    .disabled(importing.active)
+                ImportBar()
+            } header: { Text("Import") } footer: {
+                Text("Choose a GoodNotes backup (.zip) or .goodnotes files. Notebooks keep their pages, PDFs, pictures and folders, and the handwriting stays editable ink. They go in a new GoodNotes folder in your library.")
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
         case "stats":

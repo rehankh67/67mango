@@ -19,32 +19,39 @@ struct LibraryView: View {
 
     @AppStorage("lib.tree") private var tree = false
     var body: some View {
-        HStack(spacing: 0) {
-            if tree {
-                FileTree()
-                    .padding(.top, 26).padding(.horizontal, 12).padding(.bottom, 12)
-                    .frame(width: 290)
-                    .background(Color(uiColor: .secondarySystemBackground).opacity(0.9))
-                    .transition(Motion.slide(.leading))
-            }
+        // the header stays across the full width; the explorer opens under it, beside the notebooks,
+        // so opening it never squeezes the search, Select or Write buttons
         GeometryReader { geo in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header(width: geo.size.width)
-                    if !lib.tabs.isEmpty && !ui.picking { openRow }
-                    grid
-                    if !lib.query.trimmingCharacters(in: .whitespaces).isEmpty { hitList.padding(.top, 28) }
+            let pad = max(16, geo.size.width * 0.03)
+            VStack(spacing: 0) {
+                header(width: geo.size.width)
+                    .padding(.top, 26).padding(.horizontal, pad)
+                    .frame(maxWidth: 1280).frame(maxWidth: .infinity)
+                HStack(alignment: .top, spacing: 0) {
+                    if tree {
+                        FileTree()
+                            .padding(12)
+                            .frame(width: 280)
+                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(uiColor: .secondarySystemBackground)))
+                            .padding(.leading, pad).padding(.top, 14).padding(.bottom, 16)
+                            .transition(Motion.slide(.leading))
+                    }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if !lib.tabs.isEmpty && !ui.picking { openRow }
+                            grid
+                            if !lib.query.trimmingCharacters(in: .whitespaces).isEmpty { hitList.padding(.top, 28) }
+                        }
+                        .padding(.horizontal, pad)
+                        .padding(.bottom, 80)
+                        .frame(maxWidth: 1280)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .padding(.top, 26)
-                .padding(.horizontal, max(16, geo.size.width * 0.03))
-                .padding(.bottom, 80)
-                .frame(maxWidth: 1280)
-                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
             .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
             .animation(.snappy(duration: 0.22), value: ui.picking)
-        }
         }
         .animation(Motion.panel, value: tree)
         .onAppear { lib.cleanTrash() }
@@ -184,7 +191,6 @@ struct LibraryView: View {
                 Button("New folder", systemImage: Icon.sf("folder")) { ui.modal = .folder(type: .folder, parent: folder, edit: nil) }
                 Divider()
                 Button("Import PDF", systemImage: Icon.sf("pdf")) { importGN = false; importing = true }
-                Button("Import from GoodNotes", systemImage: "square.and.arrow.down.on.square") { importGN = true; importing = true }
                 Button("Import from link", systemImage: "arrow.down.doc") {
                     linkText = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string.flatMap { $0.hasPrefix("http") ? $0 : nil } ?? ""
                     linking = true

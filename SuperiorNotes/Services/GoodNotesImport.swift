@@ -1,8 +1,43 @@
 import Foundation
 import UIKit
+import SwiftUI
 import PDFKit
 import Compression
 import UniformTypeIdentifiers
+
+/// How an import is going, for the progress bar (over the app and in Settings).
+@MainActor
+final class ImportProgress: ObservableObject {
+    static let shared = ImportProgress()
+    @Published var active = false
+    @Published var done = 0
+    @Published var total = 0
+    @Published var current = ""
+    var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
+}
+
+/// The progress bar shown while notebooks are being imported.
+struct ImportBar: View {
+    @ObservedObject var p = ImportProgress.shared
+    var body: some View {
+        if p.active {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(p.total > 0 ? "Importing from GoodNotes · \(p.done) of \(p.total)" : "Importing from GoodNotes…")
+                        .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                }
+                ProgressView(value: p.fraction).progressViewStyle(.linear).tint(.accentColor)
+                if !p.current.isEmpty { Text(p.current).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12).frame(width: 340)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Importing from GoodNotes, \(p.done) of \(p.total)")
+        }
+    }
+}
 
 /// Imports GoodNotes notebooks (.goodnotes files, or a GoodNotes backup .zip of them) as Superior Notes
 /// notebooks with the handwriting kept as real, editable ink.
@@ -26,21 +61,36 @@ enum GoodNotesImport {
     @MainActor static func run(_ urls: [URL], into pid: String?) {
         let lib = Library.shared
         let dest = lib.unique("GoodNotes", ext: nil, in: lib.dir(for: pid))
-        UIState.shared.say("Importing from GoodNotes…")
+        let prog = ImportProgress.shared
+        guard !prog.active else { UIState.shared.say("An import is already running"); return }
+        withAnimation(Motion.panel) { prog.active = true }
+        prog.done = 0; prog.total = 0; prog.current = ""
         Task.detached(priority: .userInitiated) {
             var st = Stats()
+            // count first, so the bar can show "12 of 121"
+            var total = 0
+            for u in urls {
+                let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
+                if u.pathExtension.lowercased() == "goodnotes" { total += 1 }
+                else if let d = try? Data(contentsOf: u, options: .mappedIfSafe), let es = Zip.entries(d) { total += es.filter { $0.name.lowercased().hasSuffix(".goodnotes") }.count }
+            }
+            let t = total
+            await MainActor.run { prog.total = t }
+            let tick: (String) -> Void = { name in Task { @MainActor in prog.done += 1; prog.current = name } }
             for u in urls {
                 let access = u.startAccessingSecurityScopedResource()
                 defer { if access { u.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: u, options: .mappedIfSafe) else { st.failed.append(u.lastPathComponent); continue }
                 if u.pathExtension.lowercased() == "goodnotes" {
                     one(data, name: u.deletingPathExtension().lastPathComponent, in: dest, &st)
+                    tick(u.deletingPathExtension().lastPathComponent)
                 } else {
-                    backup(data, into: dest, &st)
+                    backup(data, into: dest, &st, tick: tick)
                 }
             }
             let done = st
             await MainActor.run {
+                withAnimation(Motion.panel) { prog.active = false }
                 lib.scan()
                 if done.notebooks == 0 {
                     UIState.shared.say("Nothing to import: choose .goodnotes files or a GoodNotes backup .zip")
@@ -53,7 +103,7 @@ enum GoodNotesImport {
     }
 
     // MARK: a backup: a zip of .goodnotes files in folders, plus .goodnotesmeta (folder colours)
-    static func backup(_ data: Data, into dest: URL, _ st: inout Stats) {
+    static func backup(_ data: Data, into dest: URL, _ st: inout Stats, tick: (String) -> Void = { _ in }) {
         guard let entries = Zip.entries(data) else { st.failed.append("backup"); return }
         var colors: [String: String] = [:]
         if let m = entries.first(where: { $0.name == ".goodnotesmeta" }), let d = Zip.read(data, m),
@@ -77,7 +127,9 @@ enum GoodNotesImport {
                     try? JSONEncoder.sn.encode(fm).write(to: dir.appendingPathComponent(".folder.json"))   // Library.metaName
                 }
             }
-            one(d, name: String(parts.last!.dropLast(".goodnotes".count)), in: dir, &st)
+            let nm = String(parts.last!.dropLast(".goodnotes".count))
+            one(d, name: nm, in: dir, &st)
+            tick(nm)
         }
     }
 
