@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(MLKitCommon)
 import MLKitCommon
+#endif
 
 /// An on/off setting: a native iOS switch.
 struct Check: View {
@@ -445,7 +447,7 @@ struct HandwritingSettings: View {
         } header: { Text("Handwriting") } footer: {
             Text(set.t.hwEngine == "both" ? "Google reads your strokes and Apple reads the page; every guess is kept so search finds your words even when one of them misreads. Everything stays on this iPad." : "Apple reads the page on this iPad. Smaller, a little less accurate.")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mlkitModelDownloadDidSucceed)) { _ in google = HW.googleReady() }
+        .onReceive(NotificationCenter.default.publisher(for: HW.modelDownloaded)) { _ in google = HW.googleReady() }
         .onChange(of: set.t.hwEngine) { _, _ in HW.prepare() }
         .onChange(of: set.t.hwLang) { _, _ in google = HW.googleReady(); HW.prepare() }
         .onChange(of: set.t.localOcr) { _, _ in HW.prepare() }

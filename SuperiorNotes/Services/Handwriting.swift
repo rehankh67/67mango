@@ -1,7 +1,9 @@
 import UIKit
 import Vision
+#if canImport(MLKitDigitalInkRecognition)
 import MLKitCommon
 import MLKitDigitalInkRecognition
+#endif
 
 /// Handwriting recognition. Tested on a real page of your writing (Tools/hwr-eval):
 /// Google ML Kit reads the strokes themselves (best text), Apple Vision reads the page twice — the whole page,
@@ -13,6 +15,12 @@ enum HW {
     static var lang = "en-US"
     static var engine = "both"
     @MainActor static func sync() { lang = Settings.shared.t.hwLang; engine = Settings.shared.t.hwEngine }
+    #if canImport(MLKitCommon)
+    static let modelDownloaded = Notification.Name.mlkitModelDownloadDidSucceed
+    #else
+    static let modelDownloaded = Notification.Name("sn.noGoogleModel")
+    #endif
+    #if canImport(MLKitDigitalInkRecognition)
     static func model() -> DigitalInkRecognitionModel? {
         DigitalInkRecognitionModelIdentifier(forLanguageTag: lang).map { DigitalInkRecognitionModel(modelIdentifier: $0) }
     }
@@ -38,6 +46,13 @@ enum HW {
         recognizers[lang] = r
         return r
     }
+    #else
+    // simulator test builds leave Google's recognizer out (it has no Apple-silicon simulator build);
+    // Apple reads the handwriting on its own there
+    static func googleReady() -> Bool { false }
+    @MainActor static func prepare() { sync() }
+    @MainActor static func removeModel() {}
+    #endif
 
     // MARK: lines of writing on a page
     struct Line { var ids: [Int]; var box: [Double] }
@@ -103,6 +118,7 @@ enum HW {
 
     // MARK: Google: the strokes
     static func google(_ p: Page, _ L: Line, before: String) async -> [String] {
+        #if canImport(MLKitDigitalInkRecognition)
         guard let r = recognizer() else { return [] }
         let et = Energy.begin(); defer { Energy.end("Handwriting: Google", et) }
         var t = 0
@@ -119,6 +135,9 @@ enum HW {
         return await withCheckedContinuation { c in
             r.recognize(ink: ink, context: ctx) { res, _ in c.resume(returning: res?.candidates.prefix(5).map(\.text) ?? []) }
         }
+        #else
+        return []
+        #endif
     }
 
     // MARK: Apple: one line redrawn on its own, thin pen

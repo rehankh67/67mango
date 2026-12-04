@@ -168,8 +168,8 @@ jobs:
         run: |
           XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
           sudo xcode-select -s "$XC"
-      - name: Generate the Xcode project
-        run: brew install xcodegen && xcodegen generate && pod install
+      - name: Generate the Xcode project, without Google's handwriting library (it has no Apple-silicon simulator build)
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
       - name: Build for the iPad simulator
         run: |
           set -o pipefail
@@ -222,8 +222,8 @@ jobs:
         run: |
           XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
           sudo xcode-select -s "$XC"
-      - name: Generate the Xcode project
-        run: brew install xcodegen && xcodegen generate && pod install
+      - name: Generate the Xcode project, without Google's handwriting library (it has no Apple-silicon simulator build)
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
       - name: Build for the iPad simulator
         run: |
           set -o pipefail
@@ -278,8 +278,8 @@ jobs:
         run: |
           XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
           sudo xcode-select -s "$XC"
-      - name: Generate the Xcode project
-        run: brew install xcodegen && xcodegen generate && pod install
+      - name: Generate the Xcode project, without Google's handwriting library (it has no Apple-silicon simulator build)
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
       - name: Run the robot
         run: |
           read RT DT <<< "$(python3 Tools/ci/pickdev.py "iPad Air 11-inch (M4)" "iPad Air 11-inch" "iPad Pro 11-inch" "iPad Pro 13")"   # same screen as the M1 iPad Air (the simulators no longer run the M1 models)
@@ -319,8 +319,8 @@ jobs:
         run: |
           XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
           sudo xcode-select -s "$XC"
-      - name: Generate the Xcode project
-        run: brew install xcodegen && xcodegen generate && pod install
+      - name: Generate the Xcode project, without Google's handwriting library (it has no Apple-silicon simulator build)
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
       - name: Run logic tests
         run: |
           read RT DT <<< "$(python3 Tools/ci/pickdev.py "iPad Air 11-inch (M4)" "iPad Air 11-inch" "iPad Pro 11-inch" "iPad Pro 13")"   # same screen as the M1 iPad Air (the simulators no longer run the M1 models)
