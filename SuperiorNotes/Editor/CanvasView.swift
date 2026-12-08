@@ -329,7 +329,7 @@ final class PageView: UIView {
     var liveArea: CGRect = .zero
     /// A small picture of the page under the tiles (only while the page is on screen).
     let under = UIImageView()
-    var underKey = 
+    var underKey = ""
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
