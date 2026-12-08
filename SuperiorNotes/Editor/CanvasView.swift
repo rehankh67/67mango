@@ -43,7 +43,7 @@ final class PageTiles: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        lock.lock(); let s = _snap, v = _version, w = _w, f = onDrawn; lock.unlock()
+        lock.lock(); let s = _snap, v = _version, w = _w, f = _onDrawn; lock.unlock()
         guard w > 0 else { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect); return }
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         defer { DispatchQueue.main.async { f?(v) } }
