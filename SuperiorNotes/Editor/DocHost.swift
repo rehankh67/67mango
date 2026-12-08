@@ -274,7 +274,7 @@ struct Rail: View {
     var t: ToolState { self.set.t }
     var inkTool: Bool { ["pen", "hl"].contains(t.tool) }
     /// One toolbar presents the Add picture menu for the whole editor: the first one with buttons.
-    var presents: Bool { set.t.barList.first { !$0.items.isEmpty }?.id == barID }
+    var presents: Bool { self.set.t.barList.first { !$0.items.isEmpty }?.id == barID }
 
     var body: some View {
         let items = (set.t.barList.first { $0.id == barID }?.items ?? []).filter { !t.aiOff || $0 != "ai" }

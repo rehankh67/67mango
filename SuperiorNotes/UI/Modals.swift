@@ -653,7 +653,7 @@ struct ToolbarEditor: View {
     var done: () -> Void = {}
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
-    var bars: [Toolbar] { set.t.barList }
+    var bars: [Toolbar] { self.set.t.barList }
     var index: Int? { bars.firstIndex { $0.id == barID } }
     var items: [String] { index.map { bars[$0].items } ?? [] }
     func name(_ i: Int) -> String { "Toolbar \(i + 1)" }
