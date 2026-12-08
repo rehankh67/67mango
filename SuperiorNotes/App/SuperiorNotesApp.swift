@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -129,6 +130,8 @@ struct RootView: View {
     @Environment(\.pal) var pal
 
     var inDoc: Bool { if case .doc = lib.view { return true }; return false }
+    @State private var tabZone: String?          // where a dragged tab is over the page: "close" | "side"
+    @State private var docW: CGFloat = 1000
 
     var body: some View {
         ZStack {
@@ -159,7 +162,7 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
-                    .glassEffect(Glass.sn(interactive: true), in: Capsule())
+                    .glassEffect(.regular.interactive(), in: Capsule())
                     .padding(.bottom, 28)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -180,7 +183,7 @@ struct RootView: View {
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
-        .foregroundStyle(pal.ink)
+        .foregroundStyle(Color.primary)
         .statusBarHidden(set.t.fullScreen)
         // an import running in the background shows its progress wherever you are
         .overlay(alignment: .bottom) { ImportBar().padding(.bottom, 28) }
@@ -233,7 +236,12 @@ struct RootView: View {
                     // the bars sit on one grid over the whole screen, so split view doesn't move them
                     BarGrid(docID: id)
                     PeekLayer()
+                    DocDropZones(zone: tabZone)
                 }
+                // a tab dragged down onto the page: close it, or (right side) open it in the side window
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { docW = $0 }
+                .onDrop(of: [.plainText], delegate: DocTabDrop(zone: $tabZone, width: docW, lib: lib))
+                .animation(.easeOut(duration: 0.15), value: tabZone)
                 // swipe in from the right edge for quick view
                 .overlay(alignment: .trailing) {
                     if !ui.peek {

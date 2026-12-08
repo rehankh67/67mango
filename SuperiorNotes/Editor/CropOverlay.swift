@@ -45,13 +45,12 @@ struct CropOverlay: View {
                         Button { ed.cropping = nil } label: { Text("Cancel").padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle()) }
                     }
                     .buttonStyle(.plain).font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                    .glassEffect(Glass.sn(interactive: true), in: Capsule())
+                    .glassEffect(.regular.interactive(), in: Capsule())
                     Button { commit(W, H, o) } label: { Text("Done").fontWeight(.semibold).padding(.horizontal, 6).frame(height: 30) }
                         .buttonStyle(.glassProminent)
                 }
             }
             .fixedSize()
-            .environment(\.colorScheme, .light)
             .modifier(StickyPlace(key: obj.id, rect: rect.insetBy(dx: 0, dy: -14), size: size, tick: ed.viewTick))
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)

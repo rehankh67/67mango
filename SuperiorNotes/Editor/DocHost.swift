@@ -62,18 +62,15 @@ struct DocHost: View {
                         CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
                     } else {
                         SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: ed.viewTick))
-                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                             .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }
                 if let r = ed.shpRect, let sh = ed.shp {
                     ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: ed.viewTick))
-                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                         .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
                     TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: ed.viewTick))
-                            .environment(\.colorScheme, .light)   // sits on the paper: dark icons on light glass
                         .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if ed.eqOpen, ed.shp != nil {
@@ -107,8 +104,6 @@ struct DocHost: View {
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
         .onChange(of: ui.barFrames) { ed.canvas?.layoutPages() }
-        .onChange(of: set.t.aiWidth) { ed.canvas?.layoutPages() }
-        .onChange(of: set.t.aiSide) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
@@ -154,7 +149,7 @@ struct DocHost: View {
                 Button { Addons.shared.press(a) } label: {
                     HStack(spacing: 6) {
                         AddonIcon(symbol: a.symbol).foregroundStyle(.green)
-                        Text("\(a.name) drawing").foregroundStyle(pal.ink)
+                        Text("\(a.name) drawing").foregroundStyle(Color.primary)
                         Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor)
                     }
                     .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
@@ -169,43 +164,13 @@ struct DocHost: View {
     var pill: some View {
         Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
             OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
-                .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
+                .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Color.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .glass(Capsule())
         }
         .buttonStyle(.plain)
     }
 
-}
-
-struct FlyPlace: ViewModifier {
-    let size: CGSize
-    let kind: String
-    let anchor: CGRect
-    @EnvironmentObject var set: Settings
-    /// the toolbar this panel opened from: the writing toolbar for pen/brush settings, the other one for the rest
-    var edge: String { self.set.t.dockPos(kind == "tool" || kind == "pre" ? "rail0" : "rail1").edge }
-    /// Opens right beside the button that opened it, on the page side of its toolbar, kept on screen.
-    func body(content: Content) -> some View {
-        let w: CGFloat = kind == "tool" ? 262 : 300
-        let a = anchor == .zero ? CGRect(x: 12, y: 80, width: 60, height: 44) : anchor
-        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
-        return content.frame(width: w).frame(maxHeight: size.height - 24, alignment: .top).fixedSize(horizontal: false, vertical: true)
-            .alignmentGuide(.leading) { d in
-                switch edge {
-                case "right": return -cl(a.minX - 12 - d.width, 12, size.width - d.width - 12)
-                case "top", "bottom": return -cl(a.midX - d.width / 2, 12, size.width - d.width - 12)
-                default: return -cl(a.maxX + 12, 12, size.width - d.width - 12)
-                }
-            }
-            .alignmentGuide(.top) { d in
-                switch edge {
-                case "top": return -cl(a.maxY + 12, 12, size.height - d.height - 12)
-                case "bottom": return -cl(a.minY - 12 - d.height, 12, size.height - d.height - 12)
-                default: return -cl(a.minY - 8, 12, size.height - d.height - 12)
-                }
-            }
-    }
 }
 
 struct SidePlace: ViewModifier {
@@ -276,9 +241,21 @@ struct SelPlace: ViewModifier {
 
 // MARK: - rail
 
+/// Brush comparisons that ignore a preset's name (a brush picked from a preset carries its name along).
+enum BrushMatch {
+    static func pen(_ a: PenCfg, _ b: PenCfg) -> Bool {
+        a.color.lowercased() == b.color.lowercased() && abs(a.w - b.w) < 0.05 && a.dash == b.dash && a.sens == b.sens && a.smooth == b.smooth && a.op == b.op && a.taper == b.taper
+    }
+    static func hl(_ a: HLCfg, _ b: HLCfg) -> Bool {
+        a.color.lowercased() == b.color.lowercased() && abs(a.w - b.w) < 0.05 && a.cap == b.cap && (a.cm == true) == (b.cm == true) && a.sym == b.sym
+    }
+    static let maxPresets = 12
+}
+
+/// One toolbar: its buttons laid into its grid cells, the brush presets wherever "presets" sits in it.
 struct Rail: View {
     @ObservedObject var ed: EditorController
-    var part = 0
+    var barID = "rail0"
     var cols = 1, rows = 8                            // its size on the screen grid
     var arrow: Edge = .leading                         // which way its panels open
     var vertical: Bool { rows >= cols }
@@ -292,20 +269,18 @@ struct Rail: View {
     @State private var scanning = false
     @State private var shooting = false
     @State private var photo: PhotosPickerItem?
+    @State private var editing: String?       // the preset being edited ("pen:2"), in a popover on its button
 
     var t: ToolState { self.set.t }
-    var inkTool: Bool { ["pen", "hl", "pencil"].contains(t.tool) }
+    var inkTool: Bool { ["pen", "hl"].contains(t.tool) }
+    /// One toolbar presents the Add picture menu for the whole editor: the first one with buttons.
+    var presents: Bool { set.t.barList.first { !$0.items.isEmpty }?.id == barID }
 
     var body: some View {
-        // writing tools in one piece of glass, everything else in a second one: a real gap between them
-        let items = t.railList
-        let cut = items.firstIndex(of: "|")
-        let head = cut.map { Array(items[..<$0]) } ?? items
-        let tail = cut.map { Array(items[($0 + 1)...]) } ?? []
-        cells(part == 0 ? head : tail, all: items)
+        let items = (set.t.barList.first { $0.id == barID }?.items ?? []).filter { !t.aiOff || $0 != "ai" }
+        cells(items, all: t.railList)
         .photosPicker(isPresented: $picking, selection: $photo, matching: .images)
-        // one menu for the whole editor: the writing toolbar presents it, whichever button asked
-        .onChange(of: ed.askPicture) { _, a in if a && part == 0 { ed.askPicture = false; adding = true } }
+        .onChange(of: ed.askPicture) { _, a in if a && presents { ed.askPicture = false; adding = true } }
         .confirmationDialog("Add a picture", isPresented: $adding) {
             if UIPasteboard.general.hasImages {
                 Button("Paste picture") { if let img = UIPasteboard.general.image { ed.addImage(img.normalizedUp()) } }
@@ -342,13 +317,11 @@ struct Rail: View {
         }
     }
 
-    /// Its buttons (and the brush presets after the tools) laid into its grid cells; what doesn't fit goes behind "+N".
+    /// Its buttons laid into its grid cells; what doesn't fit goes behind "+N".
     func cells(_ list: [String], all items: [String]) -> some View {
         var views: [AnyView] = []
-        let lastTool = list.lastIndex { RailItem.tools.contains($0) }
-        for (n, k) in list.enumerated() where k != "|" {
-            views.append(AnyView(item(k, items)))
-            if n == lastTool { views += presetViews }
+        for k in list {
+            if k == "presets" { views += presetViews } else { views.append(AnyView(item(k, items))) }
         }
         let cap = max(1, cols * rows)
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
@@ -356,51 +329,80 @@ struct Rail: View {
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
             .glassRect(UIK.bar)
             .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
-            .accessibilityHint("Hold to move or resize")
+            .accessibilityHint("Hold to move, resize or change this toolbar")
     }
+
+    /// The presets of the pen or highlighter in use (with the eraser, select or text: of the last ink tool;
+    /// tapping one switches back). Tap a preset to use it, tap it again to edit it, hold it for more.
     var presetViews: [AnyView] {
         var v: [AnyView] = []
-        // the presets of the tool in use — or, with the eraser/select/text, of the last ink tool (tapping one switches back)
-        let kind = inkTool ? t.tool : (["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen")
-        func use(_ k: String) { if t.tool != k { ed.prevTool = t.tool; set.t.tool = k } }
+        let kind = inkTool ? t.tool : (["pen", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen")
         let live = inkTool
-        switch kind {
-        case "pencil":
-            if live, !t.presets.pencil.contains(where: { pencilMatch($0) }) { v.append(AnyView(current { set.t.presets.pencil.append(t.pencil); trim() })) }
-            for (i, p) in t.presets.pencil.enumerated() {
-                v.append(AnyView(PencilPreset(p: p, on: live && pencilMatch(p)) { set.t.pencil = p; use("pencil") }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.pencil.count { set.t.presets.pencil[i] = t.pencil } }, delete: { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }) }))
-            }
-        case "hl":
-            if live, !t.presets.hl.contains(where: { hlMatch($0) }) { v.append(AnyView(current { set.t.presets.hl.append(t.hl); trim() })) }
+        if kind == "hl" {
+            if live, !t.presets.hl.contains(where: { BrushMatch.hl($0, t.hl) }) { v.append(AnyView(current { save("hl") })) }
             for (i, p) in t.presets.hl.enumerated() {
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: live && hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p; use("hl") }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }))
+                let on = live && BrushMatch.hl(p, t.hl)
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed)) { tapPreset("hl", i, on) }
+                    .contextMenu { presetMenu("hl", i, name: p.name ?? "Highlighter preset \(i + 1)", count: t.presets.hl.count) }
+                    .popover(isPresented: editBinding("hl:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "hl", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
+                    .accessibilityLabel(p.name ?? "Highlighter preset \(i + 1)")))
             }
-        default:
-            if live, !t.presets.pen.contains(where: { penMatch($0) }) { v.append(AnyView(current { set.t.presets.pen.append(t.pen); trim() })) }
+        } else {
+            if live, !t.presets.pen.contains(where: { BrushMatch.pen($0, t.pen) }) { v.append(AnyView(current { save("pen") })) }
             for (i, p) in t.presets.pen.enumerated() {
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: live && penMatch(p)) { set.t.pen = p; use("pen") }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.pen.count { set.t.presets.pen[i] = t.pen } }, delete: { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }) }))
+                let on = live && BrushMatch.pen(p, t.pen)
+                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on) { tapPreset("pen", i, on) }
+                    .contextMenu { presetMenu("pen", i, name: p.name ?? "Pen preset \(i + 1)", count: t.presets.pen.count) }
+                    .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
+                    .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
             }
         }
         return v
     }
+    func editBinding(_ key: String) -> Binding<Bool> { Binding(get: { editing == key }, set: { if !$0, editing == key { editing = nil } }) }
+    func use(_ k: String) { if t.tool != k { ed.prevTool = t.tool; set.t.tool = k } }
+    func tapPreset(_ kind: String, _ i: Int, _ on: Bool) {
+        if on { ed.fly = nil; editing = "\(kind):\(i)"; return }          // tapping the preset in use edits it
+        if kind == "hl" { guard i < set.t.presets.hl.count else { return }; set.t.hl = set.t.presets.hl[i] }
+        else { guard i < set.t.presets.pen.count else { return }; set.t.pen = set.t.presets.pen[i] }
+        use(kind)
+    }
+    func save(_ kind: String) {
+        if kind == "hl" { var p = t.hl; p.name = nil; set.t.presets.hl.append(p); if set.t.presets.hl.count > BrushMatch.maxPresets { set.t.presets.hl.removeFirst() } }
+        else { var p = t.pen; p.name = nil; set.t.presets.pen.append(p); if set.t.presets.pen.count > BrushMatch.maxPresets { set.t.presets.pen.removeFirst() } }
+    }
+    @ViewBuilder func presetMenu(_ kind: String, _ i: Int, name: String, count: Int) -> some View {
+        Text(name)
+        Button("Edit…", systemImage: "slider.horizontal.3") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = "\(kind):\(i)" } }
+        Button("Update to current brush", systemImage: "arrow.triangle.2.circlepath") { Presets.update(kind, i) }
+        if i > 0 { Button("Move earlier", systemImage: vertical ? "arrow.up" : "arrow.left") { Presets.move(kind, i, by: -1) } }
+        if i < count - 1 { Button("Move later", systemImage: vertical ? "arrow.down" : "arrow.right") { Presets.move(kind, i, by: 1) } }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) { Presets.delete(kind, i) }
+    }
+    /// The brush in use when it isn't saved: its swatch with a small +. Tap to save it as a preset.
+    func current(_ save: @escaping () -> Void) -> some View {
+        RailButton(on: true) {
+            optionsGlyph.overlay(alignment: .bottomTrailing) {
+                Image(systemName: "plus.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.white, Color.accentColor).offset(x: 7, y: 7)
+            }
+        } action: { save() }
+        .accessibilityLabel("Save brush as preset")
+    }
 
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
         switch k {
-        case "pen", "pencil", "hl", "eraser", "lasso", "text", "image":
+        case "pen", "hl", "eraser", "lasso", "text", "image":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldAt = Date(); if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
-                .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrowEdge))
-        case "|": sep
+                .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrow))
         case "undo":
             RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
                 .disabled(!ed.canUndo).opacity(ed.canUndo ? 1 : 0.3)
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in ed.fly = "hist" })
                 .accessibilityLabel("Undo")
-                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: !items.contains("history"), edge: arrowEdge))
+                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: !items.contains("history"), edge: arrow))
         case "redo":
             RailButton(on: false) { Ic(name: "redo", size: 21) } action: { ed.redo() }
                 .disabled(!ed.canRedo).opacity(ed.canRedo ? 1 : 0.3)
@@ -415,19 +417,18 @@ struct Rail: View {
         case "history":
             RailButton(on: ed.fly == "hist") { Ic(name: "history", size: 21) } action: { ed.fly = ed.fly == "hist" ? nil : "hist" }
                 .accessibilityLabel("History")
-                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrowEdge))
+                .modifier(FlyPopover(ed: ed, kinds: ["hist"], active: true, edge: arrow))
         case "index":
             RailButton(on: ed.fly == "index") { Ic(name: "index", size: 21) } action: { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } }
                 .accessibilityLabel("Index")
-                .modifier(FlyPopover(ed: ed, kinds: ["index"], active: true, edge: arrowEdge))
         case "clip":
             RailButton(on: ed.fly == "clip") { Ic(name: "clip", size: 21) } action: { ed.fly = ed.fly == "clip" ? nil : "clip" }
                 .accessibilityLabel("Clipboard")
-                .modifier(FlyPopover(ed: ed, kinds: ["clip"], active: true, edge: arrowEdge))
+                .modifier(FlyPopover(ed: ed, kinds: ["clip"], active: true, edge: arrow))
         case "addons":
             RailButton(on: ed.fly == "addons") { Image(systemName: "puzzlepiece.extension").font(.system(size: 18)) } action: { ed.fly = ed.fly == "addons" ? nil : "addons" }
                 .accessibilityLabel("Add-ons")
-                .modifier(FlyPopover(ed: ed, kinds: ["addons"], active: true, edge: arrowEdge))
+                .modifier(FlyPopover(ed: ed, kinds: ["addons"], active: true, edge: arrow))
         case "timer":
             RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
                 if ed.study.shown { ed.study.shown = false } else { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
@@ -435,20 +436,16 @@ struct Rail: View {
         case "addpage":
             RailButton(on: false) { Image(systemName: "doc.badge.plus").font(.system(size: 18)) } action: { ed.addPage(after: ed.curPage) }.accessibilityLabel("Add page")
         case "peek":
-            RailButton(on: ui.peek) { Image(systemName: "sidebar.right").font(.system(size: 18)) } action: { withAnimation(Motion.panel) { ui.peek.toggle() } }.accessibilityLabel("Quick view")
+            RailButton(on: ui.peek) { Image(systemName: "sidebar.right").font(.system(size: 18)) } action: { withAnimation(Motion.panel) { ui.peek.toggle() } }.accessibilityLabel("Side window")
         case "export":
             RailButton(on: false) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) } action: { ed.flush(); ui.modal = .export(ed.itemID, page: nil) }.accessibilityLabel("Export")
         case "more":
-            let others = Set(["index", "clip", "addons"]).subtracting(items)
+            let others = Set(["clip", "addons"]).subtracting(items)
             moreMenu.accessibilityLabel("More")
-                .modifier(FlyPopover(ed: ed, kinds: others, active: !others.isEmpty, edge: arrowEdge))
+                .modifier(FlyPopover(ed: ed, kinds: others, active: !others.isEmpty, edge: arrow))
         default: EmptyView()
         }
     }
-
-    /// Hold and drag to move the toolbar to another edge.
-    /// Hold the toolbar's glass (anywhere between buttons, or a beat longer on a button) and drag it to another edge.
-    var arrowEdge: Edge { arrow }
 
     func toolTap(_ k: String) {
         if k == "image" { ed.askPicture = true; return }
@@ -456,7 +453,7 @@ struct Rail: View {
         // after — a flag that waited for the release swallowed the next real tap when the release didn't come.
         if let h = heldAt { heldAt = nil; if Date().timeIntervalSince(h) < 1.5 { return } }
         // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
-        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ["pen", "pencil", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
+        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ["pen", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -464,77 +461,12 @@ struct Rail: View {
         ed.fly = nil
     }
 
-    var sep: some View {
-        Rectangle().fill(pal.line).frame(width: vertical ? 28 : 1, height: vertical ? 1 : 28).padding(vertical ? .vertical : .horizontal, 5)
-    }
-
-    var collapseToggle: some View {
-        let shut = t.railColl["pre"] == true
-        return Button { set.t.railColl["pre"] = !shut } label: {
-            let l = Rectangle().fill(pal.line).frame(width: vertical ? 12 : 1, height: vertical ? 1 : 12)
-            let ch = Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(vertical ? (shut ? -90 : 0) : (shut ? 0 : -90)))
-            Group {
-                if vertical { HStack(spacing: 4) { l; ch; l } } else { VStack(spacing: 4) { l; ch; l } }
-            }
-            .foregroundStyle(pal.mut)
-            .frame(width: vertical ? 46 : 18, height: vertical ? 18 : 46)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// Presets: tap to use, hold for Update / Delete. When the brush doesn't match a preset, it shows on top
-    /// as the current (unsaved) brush with a +, tap to save it.
-    @ViewBuilder var presets: some View {
-        switch t.tool {
-        case "pencil":
-            if !t.presets.pencil.contains(where: { pencilMatch($0) }) { current { set.t.presets.pencil.append(t.pencil); trim() } }
-            ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
-                PencilPreset(p: p, on: pencilMatch(p)) { set.t.pencil = p }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.pencil.count { set.t.presets.pencil[i] = t.pencil } }, delete: { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }) }
-            }
-        case "hl":
-            if !t.presets.hl.contains(where: { hlMatch($0) }) { current { set.t.presets.hl.append(t.hl); trim() } }
-            ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
-                InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: hlMatch(p), badge: HLRole.badge(p, ed)) { set.t.hl = p }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.hl.count { set.t.presets.hl[i] = t.hl } }, delete: { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }) }
-            }
-        default:
-            if !t.presets.pen.contains(where: { penMatch($0) }) { current { set.t.presets.pen.append(t.pen); trim() } }
-            ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
-                InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: penMatch(p)) { set.t.pen = p }
-                    .contextMenu { presetMenu(update: { if i < set.t.presets.pen.count { set.t.presets.pen[i] = t.pen } }, delete: { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }) }
-            }
-        }
-    }
-    func pencilMatch(_ p: PencilCfg) -> Bool { p.grade == t.pencil.grade && abs(p.w - t.pencil.w) < 0.05 && p.tip == t.pencil.tip }
-    func hlMatch(_ p: HLCfg) -> Bool { p.color.lowercased() == t.hl.color.lowercased() && abs(p.w - t.hl.w) < 0.05 && p.cap == t.hl.cap && (p.cm == true) == (t.hl.cm == true) && p.sym == t.hl.sym }
-    func penMatch(_ p: PenCfg) -> Bool { p.color.lowercased() == t.pen.color.lowercased() && abs(p.w - t.pen.w) < 0.05 && p.dash == t.pen.dash && p.sens == t.pen.sens && p.smooth == t.pen.smooth && p.op == t.pen.op && p.taper == t.pen.taper }
-    func trim() {
-        if set.t.presets.pen.count > 10 { set.t.presets.pen.removeFirst() }
-        if set.t.presets.hl.count > 10 { set.t.presets.hl.removeFirst() }
-        if set.t.presets.pencil.count > 10 { set.t.presets.pencil.removeFirst() }
-    }
-    @ViewBuilder func presetMenu(update: @escaping () -> Void, delete: @escaping () -> Void) -> some View {
-        Button("Update to current brush", systemImage: "arrow.triangle.2.circlepath") { update() }
-        Button("Delete", systemImage: "trash", role: .destructive) { delete() }
-    }
-    /// The brush in use when it isn't saved: its swatch with a small +.
-    func current(_ save: @escaping () -> Void) -> some View {
-        RailButton(on: true) {
-            optionsGlyph.overlay(alignment: .bottomTrailing) {
-                Image(systemName: "plus.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.white, pal.acc).offset(x: 7, y: 7)
-            }
-        } action: { save() }
-        .accessibilityLabel("Save brush as preset")
-    }
-
     @ViewBuilder var optionsGlyph: some View {
         if t.tool == "lasso" || t.tool == "eraser" || t.tool == "text" { Ic(name: "sliders", size: 21) }
         else {
             let hl = t.tool == "hl"
-            let w = t.tool == "hl" ? t.hl.w : t.tool == "pencil" ? t.pencil.w : t.pen.w
-            let col = t.tool == "hl" ? t.hl.color : t.tool == "pencil" ? (Graphite.grades[t.pencil.grade]?.c ?? "#55575c") : t.pen.color
+            let w = hl ? t.hl.w : t.pen.w
+            let col = hl ? t.hl.color : t.pen.color
             let d = CGFloat(Geo.clamp((w * (hl ? 0.55 : 1.6)).rounded(), 8, 26))
             RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).fill(Color(hex: col)).frame(width: d, height: d)
                 .overlay(RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).stroke(Color.white.opacity(0.5), lineWidth: 1.5).padding(-0.75))
@@ -551,7 +483,7 @@ struct Rail: View {
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
-            Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { ui.modal = .toolbar }
+            Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
@@ -576,11 +508,92 @@ struct Rail: View {
             Divider()
             Button("Notebook settings", systemImage: "gearshape") { ui.modal = .notebookSettings(ed.itemID) }
         } label: {
-            Ic(name: "more", size: 21).foregroundStyle(pal.ink).frame(width: 46, height: 42).contentShape(Rectangle())
+            Ic(name: "more", size: 21).foregroundStyle(Color.primary).frame(width: 46, height: 42).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 }
+
+/// Changes to the saved presets, kept in one place (the toolbar, its options panel and the editor all use them).
+extension Presets {
+    @MainActor static func update(_ kind: String, _ i: Int) {
+        let s = Settings.shared
+        if kind == "hl" { guard i < s.t.presets.hl.count else { return }; var p = s.t.hl; p.name = s.t.presets.hl[i].name; s.t.presets.hl[i] = p }
+        else { guard i < s.t.presets.pen.count else { return }; var p = s.t.pen; p.name = s.t.presets.pen[i].name; s.t.presets.pen[i] = p }
+    }
+    @MainActor static func delete(_ kind: String, _ i: Int) {
+        let s = Settings.shared
+        if kind == "hl" { if i < s.t.presets.hl.count { s.t.presets.hl.remove(at: i) } }
+        else { if i < s.t.presets.pen.count { s.t.presets.pen.remove(at: i) } }
+    }
+    @MainActor static func move(_ kind: String, _ i: Int, by d: Int) {
+        let s = Settings.shared, j = i + d
+        if kind == "hl" { guard i < s.t.presets.hl.count, j >= 0, j < s.t.presets.hl.count else { return }; s.t.presets.hl.swapAt(i, j) }
+        else { guard i < s.t.presets.pen.count, j >= 0, j < s.t.presets.pen.count else { return }; s.t.presets.pen.swapAt(i, j) }
+    }
+}
+
+/// Edits one preset right where it sits: name, colour, size and style. If that preset is the brush in use,
+/// the brush changes with it.
+struct PresetEditor: View {
+    let kind: String
+    let index: Int
+    var done: () -> Void = {}
+    @EnvironmentObject var set: Settings
+    @Environment(\.pal) var pal
+    var body: some View {
+        let hl = kind == "hl"
+        let ok = hl ? index < set.t.presets.hl.count : index < set.t.presets.pen.count
+        VStack(alignment: .leading, spacing: 12) {
+            if ok {
+                TextField(hl ? "Highlighter preset \(index + 1)" : "Pen preset \(index + 1)", text: Binding(get: { (hl ? set.t.presets.hl[safe: index]?.name : set.t.presets.pen[safe: index]?.name) ?? "" },
+                                                                                                   set: { v in let n = v.isEmpty ? nil : v; if hl { edit(hl: { $0.name = n }) } else { edit(pen: { $0.name = n }) } }))
+                    .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12).frame(height: 38).fieldBG(capsule: true)
+                let cur = hl ? set.t.presets.hl[index].color : set.t.presets.pen[index].color
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
+                    ForEach(hl ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
+                        Button { if hl { edit(hl: { $0.color = c }) } else { edit(pen: { $0.color = c }) } } label: {
+                            Swatch(hex: c, on: c.lowercased() == cur.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30)
+                        }.buttonStyle(.plain)
+                    }
+                }
+                if hl {
+                    let p = set.t.presets.hl[index]
+                    ToolSlider(label: "Size", value: Binding(get: { set.t.presets.hl[safe: index]?.w ?? 22 }, set: { v in edit(hl: { $0.w = v }) }), lo: 6, hi: 48, step: 1, curve: 1.6, sample: .hl(p.color, flat: p.cap == "flat"))
+                    Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: Binding(get: { set.t.presets.hl[safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
+                } else {
+                    let p = set.t.presets.pen[index]
+                    ToolSlider(label: "Size", value: Binding(get: { set.t.presets.pen[safe: index]?.w ?? 2.2 }, set: { v in edit(pen: { $0.w = v }) }), lo: 0.6, hi: 16, step: 0.1, curve: 2.2,
+                               sample: .pen(p.color, dash: p.dash, op: p.op ?? 1, sens: p.sens ?? 1, taper: p.taper == true))
+                    Seg(options: [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted")], value: Binding(get: { set.t.presets.pen[safe: index]?.dash ?? "solid" }, set: { v in edit(pen: { $0.dash = v }) }))
+                    ToolSlider(label: "Opacity", value: Binding(get: { set.t.presets.pen[safe: index]?.op ?? 1 }, set: { v in edit(pen: { $0.op = v > 0.99 ? nil : v }) }), lo: 0.1, hi: 1, step: 0.05)
+                }
+                HStack {
+                    Button("Delete", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
+                    Spacer()
+                    Button("Done") { done() }.buttonStyle(.borderedProminent)
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+    func edit(pen f: (inout PenCfg) -> Void) {
+        guard index < set.t.presets.pen.count else { return }
+        let old = set.t.presets.pen[index]; var n = old; f(&n)
+        set.t.presets.pen[index] = n
+        if set.t.tool == "pen", BrushMatch.pen(set.t.pen, old) { set.t.pen = n }
+    }
+    func edit(hl f: (inout HLCfg) -> Void) {
+        guard index < set.t.presets.hl.count else { return }
+        let old = set.t.presets.hl[index]; var n = old; f(&n)
+        set.t.presets.hl[index] = n
+        if set.t.tool == "hl", BrushMatch.hl(set.t.hl, old) { set.t.hl = n }
+    }
+}
+
+extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
 
 /// Records where a rail button sits so the panel it opens can appear beside it.
 struct RailFrame: ViewModifier {
@@ -598,10 +611,10 @@ struct RailButton<L: View>: View {
     @Environment(\.pal) var pal
     var body: some View {
         Button(action: action) {
-            label.foregroundStyle(on ? pal.acc : pal.ink)
+            label.foregroundStyle(on ? Color.accentColor : Color.primary)
                 .frame(width: 46, height: 42)
                 // a capsule, concentric with the bar's round ends (a rounded square poked out past them)
-                .background(on ? pal.accS : .clear, in: Capsule())
+                .background(on ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -630,7 +643,7 @@ struct HLRoleEditor: View {
     var body: some View {
         let t = set.t, role = HLRole.role(t.hl, ed)
         VStack(alignment: .leading, spacing: 10) {
-            Text("Also").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
+            Text("Also").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
             Picker("Also", selection: Binding(get: { role }, set: { setRole($0) })) {
                 Text("Nothing").tag("none"); Text("Comment").tag("comment"); Text("Index").tag("index")
             }
@@ -646,7 +659,7 @@ struct HLRoleEditor: View {
                         let on = (HLRole.badge(t.hl, ed) ?? "") == sy
                         Button { setSym(sy) } label: {
                             Image(systemName: sy).font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 36)
-                                .foregroundStyle(on ? Color.white : pal.ink)
+                                .foregroundStyle(on ? Color.white : Color.primary)
                                 .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: Capsule())
                         }.buttonStyle(.plain)
                     }
@@ -682,7 +695,7 @@ struct InkPreset: View {
             ZStack {
                 RoundedRectangle(cornerRadius: flat ? 8 : 14, style: .continuous).fill(Color(hex: color)).frame(width: 28, height: 28)
                     .overlay(RoundedRectangle(cornerRadius: flat ? 8 : 14, style: .continuous).stroke(Color.white.opacity(0.3), lineWidth: 1))
-                    .overlay(RoundedRectangle(cornerRadius: (flat ? 8 : 14) + 4, style: .continuous).stroke(on ? pal.acc : .clear, lineWidth: 2).padding(-4))
+                    .overlay(RoundedRectangle(cornerRadius: (flat ? 8 : 14) + 4, style: .continuous).stroke(on ? Color.accentColor : .clear, lineWidth: 2).padding(-4))
                 if !hl && dash != "solid" {
                     HStack(spacing: dash == "dash" ? 3 : 3) { ForEach(0..<(dash == "dash" ? 2 : 3), id: \.self) { _ in Rectangle().fill(bc).frame(width: dash == "dash" ? 4 : 2, height: h) } }.frame(width: 16)
                 } else {
@@ -695,30 +708,6 @@ struct InkPreset: View {
                 }
             }
             .frame(width: 44, height: 38)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct PencilPreset: View {
-    let p: PencilCfg
-    let on: Bool
-    let action: () -> Void
-    @Environment(\.pal) var pal
-    var body: some View {
-        let G = Graphite.grades[p.grade] ?? Graphite.grades["HB"]!
-        Button(action: action) {
-            ZStack(alignment: .bottomTrailing) {
-                ZStack {
-                    Circle().fill(Color(hex: "#fffdf6")).frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 1))
-                        .overlay(Circle().stroke(on ? pal.acc : .clear, lineWidth: 2).padding(-4))
-                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: G.c)).opacity(Double(G.a)).frame(width: 16, height: CGFloat(Geo.clamp(p.w * 1.3, 1.5, 7)))
-                }
-                .frame(width: 44, height: 38)
-                Text(p.grade).font(.system(size: 9, weight: .heavy)).foregroundStyle(pal.mut).offset(x: -2, y: 1)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -750,7 +739,7 @@ struct FlyPanel: View {
     }
 
     func h4(_ s: String, first: Bool = false) -> some View {
-        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10).padding(.top, first ? 0 : 14)
+        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10).padding(.top, first ? 0 : 14)
     }
 
     func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
@@ -782,20 +771,6 @@ struct FlyPanel: View {
     @ViewBuilder var toolFly: some View {
         let t = set.t
         switch t.tool {
-        case "pencil":
-            h4("Graphite", first: true)
-            HStack(spacing: 2) {
-                ForEach(Graphite.order, id: \.self) { g in
-                    Button { set.t.pencil.grade = g } label: {
-                        Text(g).font(.system(size: 13, weight: .bold)).frame(maxWidth: .infinity).frame(height: 34)
-                            .background(t.pencil.grade == g ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
-                    }.buttonStyle(.plain)
-                }
-            }
-            .padding(3).glassEffect(Glass.sn(interactive: true), in: Capsule()).padding(.bottom, 12)
-            slider("Size", $set.t.pencil.w, 0.6...6, 0.1, curve: 2, sample: .pencil(t.pencil.grade, tip: t.pencil.tip))
-            Seg(options: [("sharp", "Sharp tip"), ("blunt", "Blunt tip")], value: $set.t.pencil.tip).padding(.bottom, 12)
-            presetsEditor
         case "pen", "hl":
             let hl = t.tool == "hl"
             // two columns: what the ink looks like | how the brush behaves + presets
@@ -816,7 +791,7 @@ struct FlyPanel: View {
                                 }.buttonStyle(.plain)
                             }
                         }
-                        .padding(3).glassEffect(Glass.sn(interactive: true), in: Capsule())
+                        .padding(3).fieldBG(capsule: true)
                     }
                 }
                 .frame(width: 252)
@@ -855,50 +830,48 @@ struct FlyPanel: View {
         }
     }
 
+    /// The presets of this tool: tap to use, × to delete; save the brush as a new one, or update the one in use.
     @ViewBuilder var presetsEditor: some View {
-        let t = set.t
+        let t = set.t, hl = t.tool == "hl"
         h4("Presets")
         FlowRow {
-            switch t.tool {
-            case "pencil":
-                ForEach(Array(t.presets.pencil.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        PencilPreset(p: p, on: p == t.pencil) { set.t.pencil = p }
-                        removeX { if i < set.t.presets.pencil.count { set.t.presets.pencil.remove(at: i) } }
-                    }
-                }
-            case "hl":
+            if hl {
                 ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: p == t.hl, badge: HLRole.badge(p, ed)) { set.t.hl = p }
-                        removeX { if i < set.t.presets.hl.count { set.t.presets.hl.remove(at: i) } }
+                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: BrushMatch.hl(p, t.hl), badge: HLRole.badge(p, ed)) { set.t.hl = p }
+                        removeX { Presets.delete("hl", i) }
                     }
                 }
-            default:
+            } else {
                 ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
                     HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: p == t.pen) { set.t.pen = p }
-                        removeX { if i < set.t.presets.pen.count { set.t.presets.pen.remove(at: i) } }
+                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: BrushMatch.pen(p, t.pen)) { set.t.pen = p }
+                        removeX { Presets.delete("pen", i) }
                     }
                 }
             }
         }
         .padding(.bottom, 10)
-        let exists = t.tool == "pencil" ? t.presets.pencil.contains(t.pencil) : t.tool == "hl" ? t.presets.hl.contains(t.hl) : t.presets.pen.contains(t.pen)
-        Button {
-            switch t.tool {
-            case "pencil": set.t.presets.pencil.append(t.pencil); if set.t.presets.pencil.count > 8 { set.t.presets.pencil.removeFirst() }
-            case "hl": set.t.presets.hl.append(t.hl); if set.t.presets.hl.count > 8 { set.t.presets.hl.removeFirst() }
-            default: set.t.presets.pen.append(t.pen); if set.t.presets.pen.count > 8 { set.t.presets.pen.removeFirst() }
+        let exists = hl ? t.presets.hl.contains { BrushMatch.hl($0, t.hl) } : t.presets.pen.contains { BrushMatch.pen($0, t.pen) }
+        // the brush started from a preset and was changed since: offer to update that preset
+        let from = hl ? t.presets.hl.firstIndex { $0.name != nil && $0.name == t.hl.name } : t.presets.pen.firstIndex { $0.name != nil && $0.name == t.pen.name }
+        HStack(spacing: 8) {
+            Button {
+                if hl { var p = t.hl; p.name = nil; set.t.presets.hl.append(p); if set.t.presets.hl.count > BrushMatch.maxPresets { set.t.presets.hl.removeFirst() } }
+                else { var p = t.pen; p.name = nil; set.t.presets.pen.append(p); if set.t.presets.pen.count > BrushMatch.maxPresets { set.t.presets.pen.removeFirst() } }
+                UIState.shared.say("Preset saved")
+            } label: { Label("Save as preset", systemImage: "plus").frame(maxWidth: .infinity) }
+            .buttonStyle(.bordered)
+            .disabled(exists)
+            if !exists, let i = from {
+                Button { Presets.update(hl ? "hl" : "pen", i) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
             }
-            UIState.shared.say("Preset saved")
-        } label: { Label("Save as preset", systemImage: "plus").frame(maxWidth: .infinity) }
-        .buttonStyle(.glass(Glass.sn())).controlSize(.regular)
-        .disabled(exists).opacity(exists ? 0.45 : 1)
+        }
     }
 
     func removeX(_ a: @escaping () -> Void) -> some View {
-        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 28, height: 28) }.buttonStyle(.plain)
     }
 }
 
@@ -957,21 +930,21 @@ struct SelBar: View {
                         if ed.selPicture != nil { icon("crop", "Crop") { ed.cropping = ed.selPicture?.id } }
                         icon("paintpalette", "Style") { styling.toggle() }
                             .popover(isPresented: $styling, arrowEdge: .bottom) {
-                                SelStyle(ed: ed).frame(width: 290).popGlass().presentationCompactAdaptation(.popover)
+                                SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover)
                                     .environmentObject(set).environment(\.pal, pal)
                             }
                     }
                     if ed.sel?.area != true || hasText { more }
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(Glass.sn(), in: Capsule())
+                .glassEffect(.regular, in: Capsule())
 
                 if ed.sel?.area != true {
                 Button(role: .destructive) { ed.delSel() } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(Glass.sn(interactive: true), in: Circle())
+                .glassEffect(.regular.interactive(), in: Circle())
                 .accessibilityLabel("Delete")
                 }
             }
@@ -1099,9 +1072,9 @@ struct IndexFly: View {
         OnDoc(pulse: ed.pulse) {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(pal.mut)
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary)
                 TextField("Find in notebook", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
+                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary) }.buttonStyle(.plain) }
             }
             .font(.system(size: 15))
             .padding(.horizontal, 12).frame(height: 38)
@@ -1109,14 +1082,14 @@ struct IndexFly: View {
             .padding(.bottom, 12)
             if !q.isEmpty {
                 let f = found
-                if f.isEmpty { Text("Not found").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+                if f.isEmpty { Text("Not found").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
                 ForEach(f.prefix(60)) { h in
                     Button {
                         if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: h.y) }
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(h.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                            Text("Page \(h.page + 1)" + (more(h.page) > 0 ? " · \(more(h.page) + 1) matches" : "")).font(.system(size: 12)).foregroundStyle(pal.mut)
+                            Text("Page \(h.page + 1)" + (more(h.page) > 0 ? " · \(more(h.page) + 1) matches" : "")).font(.system(size: 12)).foregroundStyle(Color.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -1133,20 +1106,20 @@ struct IndexFly: View {
         let kinds = ["all"] + Array(Set(ed.nb.index.map { $0.kind == "smart" ? ($0.label.components(separatedBy: " ").dropLast().joined(separator: " ")) : $0.kind })).sorted()
         let list = ed.nb.index.filter { e in filter == "all" || (e.kind == "smart" ? e.label.hasPrefix(filter) : e.kind == filter) }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Index").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10)
+            Text("Index").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10)
             if kinds.count > 2 {
                 FlowRow {
                     ForEach(kinds, id: \.self) { k in
                         Button { filter = k } label: {
                             Text(k == "all" ? "All" : k == "bookmark" ? "Bookmarks" : k == "manual" ? "Added" : k).font(.system(size: 13, weight: .semibold))
-                                .padding(.horizontal, 11).frame(height: 30).foregroundStyle(filter == k ? .white : pal.ink)
-                                .background(filter == k ? pal.acc : pal.field, in: Capsule())
+                                .padding(.horizontal, 11).frame(height: 30).foregroundStyle(filter == k ? .white : Color.primary)
+                                .background(filter == k ? Color.accentColor : pal.field, in: Capsule())
                         }.buttonStyle(.plain)
                     }
                 }
                 .padding(.bottom, 10)
             }
-            if list.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+            if list.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
             ForEach(list) { e in
                 HStack(spacing: 2) {
                     Button { ed.canvas?.jump(page: e.page, y: e.y); ed.fly = nil } label: {
@@ -1158,22 +1131,22 @@ struct IndexFly: View {
                                 }
                                 Text(e.label).font(.system(size: 14, weight: .semibold))
                             }
-                            Text("Page \(e.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                            Text("Page \(e.page + 1)").font(.system(size: 12)).foregroundStyle(Color.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                    Button { ed.nb.index.removeAll { $0.id == e.id }; ed.changed() } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(pal.mut).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                    Button { ed.nb.index.removeAll { $0.id == e.id }; ed.changed() } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Color.secondary).frame(width: 28, height: 28) }.buttonStyle(.plain)
                 }
             }
             if !ed.nb.comments.isEmpty {
-                Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 6)
+                Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6)
                 ForEach(ed.nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) }) { c in
                     Button { ed.fly = nil; ed.canvas?.jump(page: c.page, y: c.y - 80); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 3).fill(Color(hex: c.color)).frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(c.text.isEmpty ? (c.ink.isEmpty ? "Empty comment" : "Handwritten comment") : c.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                                Text("Page \(c.page + 1)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                                Text("Page \(c.page + 1)").font(.system(size: 12)).foregroundStyle(Color.secondary)
                             }
                             Spacer()
                         }
@@ -1182,24 +1155,24 @@ struct IndexFly: View {
                 }
             }
             if let o = ai?.outline, !o.isEmpty {
-                Text("Contents").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 6)
+                Text("Contents").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6)
                 ForEach(o, id: \.self) { h in
                     Button { if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: max(0, h.y - 60)) } } label: {
                         HStack(spacing: 8) {
                             Text(h.title).font(.system(size: h.level == 1 ? 15 : 14, weight: h.level == 1 ? .semibold : .regular))
-                                .foregroundStyle(h.level == 3 ? pal.mut : pal.ink).lineLimit(1)
+                                .foregroundStyle(h.level == 3 ? Color.secondary : Color.primary).lineLimit(1)
                             Spacer(minLength: 6)
-                            Text("\(h.page + 1)").font(.system(size: 12)).monospacedDigit().foregroundStyle(pal.mut)
+                            Text("\(h.page + 1)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.secondary)
                         }
                         .padding(.leading, CGFloat(h.level - 1) * 16).padding(.vertical, 5).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }
-            Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.top, 14).padding(.bottom, 10)
+            Text("Pages").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 10)
             if let a = ai, !a.summary.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     if !a.title.isEmpty { Text(a.title).font(.system(size: 14, weight: .semibold)) }
-                    Text(a.summary).font(.system(size: 13)).foregroundStyle(pal.mut)
+                    Text(a.summary).font(.system(size: 13)).foregroundStyle(Color.secondary)
                     if !a.tags.isEmpty { Text(a.tags.map { "#" + $0 }.joined(separator: "  ")).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor) }
                 }
                 .padding(.bottom, 10)
@@ -1209,13 +1182,13 @@ struct IndexFly: View {
                     Button { ed.canvas?.jump(page: j, y: nil) } label: {
                         HStack(spacing: 10) {
                             Text("\(j + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 28, height: 28)
-                                .foregroundStyle(j == ed.curPage ? .white : pal.ink)
-                                .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(j == ed.curPage ? .white : Color.primary)
+                                .background(j == ed.curPage ? Color.accentColor : pal.field, in: RoundedRectangle(cornerRadius: 8))
                             let lb = label(j)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(lb.0).font(.system(size: 14)).lineLimit(1).foregroundStyle(lb.1 ? pal.ink : pal.mut)
+                                Text(lb.0).font(.system(size: 14)).lineLimit(1).foregroundStyle(lb.1 ? Color.primary : Color.secondary)
                                 if Settings.shared.t.aiDescribe, let d = ai?.pages[ed.nb.pages[j].id]?.summary, !d.isEmpty {
-                                    Text(d).font(.system(size: 12)).foregroundStyle(pal.mut).lineLimit(2)
+                                    Text(d).font(.system(size: 12)).foregroundStyle(Color.secondary).lineLimit(2)
                                 }
                             }
                             Spacer(minLength: 0)
@@ -1236,8 +1209,8 @@ struct IndexFly: View {
                 ForEach(0..<ed.nb.pages.count, id: \.self) { j in
                     Button { ed.canvas?.jump(page: j, y: nil) } label: {
                         Text("\(j + 1)").font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(maxWidth: .infinity).frame(height: 38)
-                            .foregroundStyle(j == ed.curPage ? .white : pal.ink)
-                            .background(j == ed.curPage ? pal.acc : pal.field, in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(j == ed.curPage ? .white : Color.primary)
+                            .background(j == ed.curPage ? Color.accentColor : pal.field, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
                 }
             }
@@ -1286,15 +1259,15 @@ struct ClipFly: View {
         .id(ed.pulse.rev)
         }
     }
-    var none: some View { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut).padding(.bottom, 4) }
-    func h(_ s: String) -> some View { Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 10) }
+    var none: some View { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 4) }
+    func h(_ s: String) -> some View { Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
     func grid<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6, content: c)
     }
     func chip(_ l: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             Text(l).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).frame(height: 32)
-                .foregroundStyle(on ? .white : pal.ink).background(on ? pal.acc : pal.field, in: Capsule()).contentShape(Capsule())
+                .foregroundStyle(on ? .white : Color.primary).background(on ? Color.accentColor : pal.field, in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain)
     }
     func tile(_ im: UIImage?, _ label: String, _ act: @escaping () -> Void) -> some View {
@@ -1329,8 +1302,8 @@ struct HistFly: View {
     var body: some View {
         OnDoc(pulse: ed.pulse) {
         VStack(alignment: .leading, spacing: 2) {
-            Text("History").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).padding(.bottom, 8)
-            if ed.undoS.isEmpty && ed.redoS.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            Text("History").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 8)
+            if ed.undoS.isEmpty && ed.redoS.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary) }
             if !ed.redoS.isEmpty {
                 row(ed.redoS.count == 1 ? ed.redoS[0].label : "\(ed.redoS.count) undone", ed.redoS.last?.t ?? Date(), n: 1, cur: false, fut: true)
                     .onTapGesture { for _ in 0..<ed.redoS.count { ed.redo() } }
@@ -1356,14 +1329,14 @@ struct HistFly: View {
     func row(_ label: String, _ t: Date, n: Int, cur: Bool, fut: Bool, expanded: Bool = false, toggle: (() -> Void)? = nil) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(n > 1 ? "\(label) ×\(n)" : label).font(.system(size: 14, weight: .semibold)).foregroundStyle(pal.ink)
-                Text(t.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(pal.mut)
+                Text(n > 1 ? "\(label) ×\(n)" : label).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.primary)
+                Text(t.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(Color.secondary)
             }
             Spacer(minLength: 0)
             if n > 1, let toggle {
                 Button(action: toggle) {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).rotationEffect(.degrees(expanded ? 90 : 0))
-                        .foregroundStyle(pal.mut).frame(width: 32, height: 32).contentShape(Rectangle())
+                        .foregroundStyle(Color.secondary).frame(width: 32, height: 32).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
         }
@@ -1383,7 +1356,7 @@ struct LinkView: View {
         VStack(spacing: 18) {
             LinkArt()
             Text(item.name).font(.system(size: 22, weight: .bold))
-            if let n = item.note { Text(n).foregroundStyle(pal.mut).multilineTextAlignment(.center).frame(maxWidth: 480) }
+            if let n = item.note { Text(n).foregroundStyle(Color.secondary).multilineTextAlignment(.center).frame(maxWidth: 480) }
             if let s = item.link, let u = URL(string: s) {
                 Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.buttonStyle(.glassProminent)
             }
@@ -1464,9 +1437,9 @@ struct ToolSlider: View {
             if let sample { BrushSample(kind: sample, width: v).frame(height: 58).frame(maxWidth: .infinity) }
             HStack {
                 Text(label).font(.system(size: 14, weight: .semibold)); Spacer()
-                Text(step < 1 ? String(format: "%.1f", v) : "\(Int(v.isFinite ? v : 0))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(pal.mut)
+                Text(step < 1 ? String(format: "%.1f", v) : "\(Int(v.isFinite ? v : 0))").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(Color.secondary)
             }
-            SafeSlider(value: value, lo: lo, hi: hi, step: step, curve: curve, live: { live = $0 }, done: { value = $0; live = nil }).tint(pal.acc)
+            SafeSlider(value: value, lo: lo, hi: hi, step: step, curve: curve, live: { live = $0 }, done: { value = $0; live = nil }).tint(Color.accentColor)
         }
     }
 }
@@ -1487,7 +1460,6 @@ struct FlyPopover: ViewModifier {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
                 .frame(width: ed.fly == "tool" ? (["pen", "hl"].contains(set.t.tool) ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
-                .popGlass()
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
                 .environment(\.pal, pal)
@@ -1505,14 +1477,14 @@ struct AddonFly: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             let on = adds.list.filter(\.on)
-            if on.isEmpty { Text("No add-ons turned on.").font(.system(size: 13)).foregroundStyle(pal.mut) }
+            if on.isEmpty { Text("No add-ons turned on.").font(.system(size: 13)).foregroundStyle(Color.secondary) }
             Button { showStore = true } label: { Label("Get more add-ons", systemImage: "puzzlepiece.extension") }.font(.system(size: 13, weight: .semibold))
                 .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
             ForEach(on) { a in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         AddonIcon(symbol: a.symbol).foregroundStyle(Color.accentColor)
-                        Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
+                        Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
                         Spacer()
                         if let bs = a.buttons, !bs.isEmpty {
                             // pin it: as its own toolbar on the page
@@ -1535,7 +1507,7 @@ struct AddonFly: View {
                                         AddonIcon(symbol: b.symbol).font(.system(size: 18)).frame(height: 22)
                                         Text(b.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                                     }
-                                    .foregroundStyle(pal.ink).frame(maxWidth: .infinity).frame(height: 56)
+                                    .foregroundStyle(Color.primary).frame(maxWidth: .infinity).frame(height: 56)
                                     .fieldBG()
                                 }
                                 .buttonStyle(.plain)
@@ -1549,7 +1521,7 @@ struct AddonFly: View {
                                 }
                             }
                         }
-                        Text("Hold a button to add it to the Pencil ring.").font(.system(size: 11)).foregroundStyle(pal.mut)
+                        Text("Hold a button to add it to the Pencil ring.").font(.system(size: 11)).foregroundStyle(Color.secondary)
                     }
                 }
             }
@@ -1573,7 +1545,7 @@ struct QuickMenu: View {
         let R: CGFloat = n <= 8 ? 78 : n <= 12 ? 96 : 112
         ZStack {
             // the centre: close
-            Button { ed.quick = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(pal.mut).frame(width: 34, height: 34) }
+            Button { ed.quick = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.secondary).frame(width: 34, height: 34) }
                 .buttonStyle(.plain).glass(Circle())
             ForEach(Array(list.enumerated()), id: \.offset) { i, k in
                 let ang = -Double.pi / 2 + 2 * Double.pi * Double(i) / Double(max(n, 1))
@@ -1609,11 +1581,11 @@ struct QuickMenu: View {
         } else if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             let a = Addons.shared.list.first { $0.id == b[1] }
-            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
         } else if ["ai", "image", "addpage"].contains(k) {
-            Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+            Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
         } else {
-            Ic(name: k, size: 20).foregroundStyle(pal.ink)
+            Ic(name: k, size: 20).foregroundStyle(Color.primary)
         }
     }
     func run(_ k: String) {
@@ -1659,11 +1631,9 @@ struct AddonBar: View {
     @Environment(\.pal) var pal
     func cell(_ b: Addon.Button) -> some View {
         let on = adds.pending?.addon == a.id && adds.pending?.function == b.function
-        return Button { Addons.shared.press(a, b.function) } label: {
-            AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(on ? pal.acc : pal.ink)
-                .frame(width: 44, height: 44).background(on ? pal.accS : .clear, in: Capsule()).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(b.name)
+        // the same button as the main toolbars: size, highlight and colours
+        return RailButton(on: on) { AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)) } action: { Addons.shared.press(a, b.function) }
+        .accessibilityLabel(b.name)
         .contextMenu {
             Text(b.name)
             let key = "addon:\(a.id):\(b.function)"
@@ -1683,7 +1653,7 @@ struct AddonBar: View {
             }
             Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
         } label: {
-            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(pal.ink).frame(width: 44, height: 44).contentShape(Rectangle())
+            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: 46, height: 42).contentShape(Rectangle())
         }
         .accessibilityLabel(a.name)
     }
@@ -1696,28 +1666,5 @@ struct AddonBar: View {
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
             .glassRect(UIK.bar)
             .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
-    }
-}
-
-
-/// The AI panel docked on its side; drag its inner edge to make it wider or narrower.
-struct AIPanelHost: View {
-    @ObservedObject var ed: EditorController
-    @EnvironmentObject var set: Settings
-    @State private var dw: CGFloat = 0
-    var body: some View {
-        let left = set.t.aiSide == "left"
-        let w = min(640, max(300, CGFloat(set.t.aiWidth) + dw))
-        TutorPanel(ed: ed)
-            .frame(width: w)
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: left ? .trailing : .leading) {
-                Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 5, height: 46).padding(.horizontal, 3)
-                    .frame(width: 22, height: 120).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 2)
-                        .onChanged { dw = left ? $0.translation.width : -$0.translation.width }
-                        .onEnded { _ in set.t.aiWidth = Double(w); dw = 0 })
-                    .accessibilityLabel("Resize")
-            }
     }
 }

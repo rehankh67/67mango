@@ -124,8 +124,10 @@ struct Page: Codable, Equatable {
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? UID.make()
-        strokes = (try? c.decode([Stroke].self, forKey: .strokes)) ?? []
-        images = (try? c.decode([PageObject].self, forKey: .images)) ?? []
+        // one bad stroke or picture used to empty the whole page (and the next save made that permanent):
+        // now only that one item is skipped, and the loss is noted so the original file is kept aside
+        strokes = Lossy<Stroke>.list(c, .strokes)
+        images = Lossy<PageObject>.list(c, .images)
         paper = try? c.decode(String.self, forKey: .paper)
         pdf = try? c.decode(Int.self, forKey: .pdf)
         h = try? c.decode(Double.self, forKey: .h)
@@ -222,7 +224,7 @@ struct Notebook: Codable {
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         paper = (try? c.decode(String.self, forKey: .paper)) ?? "eng"
-        pages = (try? c.decode([Page].self, forKey: .pages)) ?? [Page()]
+        pages = Lossy<Page>.list(c, .pages)
         if pages.isEmpty { pages = [Page()] }
         pageH = try? c.decodeIfPresent(Double.self, forKey: .pageH)
         index = (try? c.decode([IndexEntry].self, forKey: .index)) ?? []
@@ -240,6 +242,24 @@ struct SmartRule: Codable, Equatable, Hashable {
     var color: String
     var label: String
     var sym: String? = nil
+}
+
+/// Decodes a list item by item: an item that can't be read is skipped, not the whole list, and the loss is
+/// counted for the thread doing the reading (NotebookFile checks it to keep the original file safe).
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from d: Decoder) throws { value = try? T(from: d) }
+    static func list<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ k: K) -> [T] {
+        guard c.contains(k) else { return [] }
+        guard let l = try? c.decode([Lossy<T>].self, forKey: k) else { noteLoss(); return [] }
+        let out = l.compactMap(\.value)
+        if out.count < l.count { noteLoss() }
+        return out
+    }
+    static func noteLoss() {
+        let t = Thread.current.threadDictionary
+        if let n = t["sn.loss"] as? Int { t["sn.loss"] = n + 1 }
+    }
 }
 
 enum UID {

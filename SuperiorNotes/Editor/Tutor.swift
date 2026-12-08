@@ -148,14 +148,14 @@ struct TutorPanel: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(Color(hex: "#c49bff"))
                 Text("Tutor").font(.system(size: 16, weight: .bold))
-                Text(ed.scopeLabel).font(.system(size: 12, weight: .semibold)).foregroundStyle(pal.mut)
+                Text(ed.scopeLabel).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.secondary)
                 Spacer()
                 Menu {
                     Button("Keep all on page", systemImage: "pin") { ed.keep(nil, true) }
                     Button("Hide all marks", systemImage: "eye.slash") { ed.hideMarks(nil) }
                     Button("Clear chat", systemImage: "trash", role: .destructive) { ed.clearChat() }
                 } label: { Image(systemName: "ellipsis").frame(width: 30, height: 30) }.buttonStyle(.plain)
-                Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 30, height: 30) }.buttonStyle(.plain)
+                Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 30, height: 30) }.buttonStyle(.plain)
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -173,7 +173,7 @@ struct TutorPanel: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(ed.nb.chat) { m in message(m) }
-                        if ed.aiBusy { HStack(spacing: 8) { ProgressView(); Text("Reading \(ed.scopeLabel.lowercased())…").foregroundStyle(pal.mut).font(.system(size: 14)) } }
+                        if ed.aiBusy { HStack(spacing: 8) { ProgressView(); Text("Reading \(ed.scopeLabel.lowercased())…").foregroundStyle(Color.secondary).font(.system(size: 14)) } }
                         if let e = ed.aiError { Text(e).font(.system(size: 14)).foregroundStyle(pal.danger) }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -211,8 +211,8 @@ struct TutorPanel: View {
                 if !marks.isEmpty {
                     HStack(spacing: 8) {
                         let kept = marks.allSatisfy(\.kept)
-                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
-                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+                        Button(kept ? "Unpin from page" : "Keep on page") { ed.keep(m.id, !kept) }.buttonStyle(.bordered).controlSize(.small)
+                        Button("Hide on page") { ed.hideMarks(m.id) }.buttonStyle(.bordered).controlSize(.small)
                     }
                 }
             }
@@ -230,13 +230,13 @@ struct TutorPanel: View {
                     Text("\(mk.n)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).frame(width: 20, height: 20).background(c, in: Circle())
                     Text(TeX.plain(mk.title)).font(.system(size: 14, weight: .semibold)).multilineTextAlignment(.leading)
                     Spacer()
-                    Image(systemName: open == mk.id ? "chevron.up" : "chevron.down").font(.system(size: 11)).foregroundStyle(pal.mut)
+                    Image(systemName: open == mk.id ? "chevron.up" : "chevron.down").font(.system(size: 11)).foregroundStyle(Color.secondary)
                 }
             }
             .buttonStyle(.plain)
             if open == mk.id {
                 if !mk.explain.isEmpty { Text(TeX.plain(mk.explain)).font(.system(size: 13)) }
-                if !mk.hint.isEmpty { Label(TeX.plain(mk.hint), systemImage: "lightbulb").font(.system(size: 13)).foregroundStyle(pal.mut) }
+                if !mk.hint.isEmpty { Label(TeX.plain(mk.hint), systemImage: "lightbulb").font(.system(size: 13)).foregroundStyle(Color.secondary) }
                 if !mk.fix.isEmpty { Text(TeX.plain(mk.fix)).font(.system(size: 13, design: .monospaced)).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)) }
             }
         }
@@ -253,15 +253,15 @@ struct TutorPanel: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(TeX.plain(b.text ?? "")).font(.system(size: 14, weight: .semibold))
                         if let e = b.eq { Text(TeX.plain(e)).font(.system(size: 15, design: .serif)) }
-                        if let w = b.why { Text(TeX.plain(w)).font(.system(size: 13)).foregroundStyle(pal.mut) }
+                        if let w = b.why { Text(TeX.plain(w)).font(.system(size: 13)).foregroundStyle(Color.secondary) }
                     }
                 case "eq": Text(TeX.plain(b.tex ?? "")).font(.system(size: 15, design: .serif))
                 case "answer": Text(TeX.plain(b.tex ?? "")).font(.system(size: 15, weight: .bold, design: .serif)).padding(8).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.green, lineWidth: 1.5))
                 case "h": Text(TeX.plain(b.text ?? "")).font(.system(size: 14, weight: .bold))
-                default: Text(TeX.plain(b.text ?? b.tex ?? "")).font(.system(size: 14)).foregroundStyle(b.type == "check" || b.type == "problem" ? pal.mut : pal.ink)
+                default: Text(TeX.plain(b.text ?? b.tex ?? "")).font(.system(size: 14)).foregroundStyle(b.type == "check" || b.type == "problem" ? Color.secondary : Color.primary)
                 }
             }
-            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+            Button("Add as a page") { ed.addSheetPage(m) }.buttonStyle(.bordered).controlSize(.small)
         }
         .padding(10)
         .fieldBG()
@@ -340,9 +340,6 @@ struct AssistantView: View {
                             Label("Connected AI (MCP)", systemImage: "point.3.connected.trianglepath.dotted").tag("mcp")
                         }
                     }
-                    Section("Panel") {
-                        Picker("Side", selection: $set.t.aiSide) { Label("Dock on the right", systemImage: "sidebar.right").tag("right"); Label("Dock on the left", systemImage: "sidebar.left").tag("left") }
-                    }
                     if dest == "app" {
                         Section("Model") {
                             ForEach(([set.t.cloudModel] + AI.recent.filter { $0 != set.t.cloudModel }).filter { !$0.isEmpty }, id: \.self) { m in
@@ -356,13 +353,13 @@ struct AssistantView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 3) { Text("AI").font(.system(size: 16, weight: .bold)); Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)) }
                         Text(dest == "mcp" ? "to your connected AI" : (set.t.cloudModel.isEmpty ? "choose a model" : set.t.cloudModel) + (tools ? " · tools" : ""))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(pal.mut).lineLimit(1)
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.secondary).lineLimit(1)
                     }
-                    .foregroundStyle(pal.ink)
+                    .foregroundStyle(Color.primary)
                 }
                 Spacer()
                 Button { ed.clearAgent() } label: { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }.buttonStyle(.plain).accessibilityLabel("New chat")
-                Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 30, height: 30) }.buttonStyle(.plain)
+                Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 30, height: 30) }.buttonStyle(.plain)
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)
             Divider().overlay(pal.line)
@@ -372,10 +369,10 @@ struct AssistantView: View {
                         if ed.agent.isEmpty {
                             Text(dest == "mcp" ? "Messages go to the AI app you connected (Claude, ChatGPT…). It picks them up when it checks your notes — ask it to “check my Superior Notes messages”."
                                  : AI.ready ? "Ask anything about your notes. It sees the page you're on" + (tools ? " and can write, draw and organize." : ".") : "Set up an AI service in Settings → AI & Handwriting first.")
-                                .font(.system(size: 14)).foregroundStyle(pal.mut)
+                                .font(.system(size: 14)).foregroundStyle(Color.secondary)
                         }
                         ForEach(ed.agent) { l in line(l) }
-                        if ed.agentBusy { HStack(spacing: 8) { ProgressView(); Text("Working…").foregroundStyle(pal.mut).font(.system(size: 14)) } }
+                        if ed.agentBusy { HStack(spacing: 8) { ProgressView(); Text("Working…").foregroundStyle(Color.secondary).font(.system(size: 14)) } }
                         Color.clear.frame(height: 1).id("end")
                     }
                     .padding(14)
@@ -430,14 +427,14 @@ struct AssistantView: View {
         case "user":
             HStack { Spacer(minLength: 30); Text(l.text).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(pal.accS, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
         case "tool":
-            Label(l.text, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(pal.mut)
+            Label(l.text, systemImage: "checkmark.circle").font(.system(size: 12)).foregroundStyle(Color.secondary)
         case "error":
             Label(l.text, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(pal.danger)
         case "seen":
             // what the AI looked at
             HStack(spacing: 8) {
                 if let im = l.img { Image(uiImage: im).resizable().scaledToFit().frame(width: 44, height: 56).clipShape(RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).stroke(pal.line)) }
-                Label(l.text, systemImage: "eye").font(.system(size: 12)).foregroundStyle(pal.mut)
+                Label(l.text, systemImage: "eye").font(.system(size: 12)).foregroundStyle(Color.secondary)
             }
         default:
             RichText(text: l.text)

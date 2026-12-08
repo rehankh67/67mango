@@ -39,7 +39,7 @@ struct CommentPop: View {
                     Text("Page \(cm.page + 1) · \(cm.created.formatted(.dateTime.month(.abbreviated).day()))").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     Spacer()
                     Button { save(); ed.cmClose(id) } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 40, height: 40).contentShape(Rectangle()) }
-                        .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close comment")
+                        .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close comment")
                 }
                 Picker("Mode", selection: $mode) {
                     Label("Type", systemImage: "keyboard").tag("type")

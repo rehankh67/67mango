@@ -107,7 +107,8 @@ final class EditorController: ObservableObject {
     init(item: Item) {
         pkg = item.url
         itemID = item.id
-        nb = NotebookFile.load(item.url)
+        let r = NotebookFile.read(item.url)
+        nb = r.nb
         pdf = NotebookFile.pdf(item.url)
         // start reading PDF words so highlights can snap right away
         for p in nb.pages.compactMap(\.pdf).prefix(300) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
@@ -116,6 +117,15 @@ final class EditorController: ObservableObject {
             let u = item.url
             Task.detached(priority: .utility) { try? await Task.sleep(for: .seconds(2)); await OCR.index(u) }
         }
+        switch r.state {
+        case .broken:
+            // say so, and never save: the file stays exactly as it is
+            DispatchQueue.main.async { UIState.shared.say("This notebook couldn't be opened, so nothing will be saved to it. The file wasn't changed.") }
+        case .recovered:
+            // writing from before a crash (or the last good copy) came back: save it properly now
+            Task { @MainActor [weak self] in self?.saveInBackground() }
+        case .ok: break
+        }
     }
 
     var set: Settings { Settings.shared }
@@ -123,16 +133,29 @@ final class EditorController: ObservableObject {
     var isPDF: Bool { nb.isPDF }
 
     // MARK: saving
+    // Saved a moment after you stop (2.5 s), and at least every 20 s while you keep going (before, writing
+    // without a pause never saved until you stopped). In between, the pages you changed go to a small journal
+    // every few seconds, so a crash costs at most a few seconds. Both run on one background queue, in order.
+    private var firstChange: Date?          // first change not saved yet
+    private var dirtyPages = Set<String>()  // pages changed since the last journal write
+    private var structural = false          // pages added, removed or moved: save soon (the journal holds pages only)
+    private var journalTask: Task<Void, Never>?
+    private var journalFirst: Date?
     func changed() {
         rev += 1        // tells only the views that show the notebook (DocPulse), not the whole editor
+        let now = Date()
+        if firstChange == nil { firstChange = now }
+        let waited = now.timeIntervalSince(firstChange ?? now)
+        let delay = structural ? 0.8 : max(0.25, min(2.5, 20 - waited))
+        let idle = delay >= 2.5
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2500))
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
             guard !Task.isCancelled, let self else { return }
             NotificationCenter.default.post(name: .snDocSaved, object: self.itemID)
             self.saveInBackground()
             // read the new handwriting a few seconds after you stop writing
-            if self.t.localOcr && self.t.hwWhen == "idle" && !Power.quiet {   // Lighter mode: read when you close it instead
+            if idle && self.t.localOcr && self.t.hwWhen == "idle" && !Power.quiet {   // Lighter mode: read when you close it instead
                 self.readTask?.cancel()
                 let u = self.pkg
                 self.readTask = Task.detached(priority: .utility) {
@@ -141,12 +164,36 @@ final class EditorController: ObservableObject {
                 }
             }
         }
+        scheduleJournal()
+    }
+    /// Notes which pages an edit touched (for the journal).
+    func touched(_ pages: [Int]) { for i in pages where i < nb.pages.count { dirtyPages.insert(nb.pages[i].id) } }
+    private func scheduleJournal() {
+        guard !dirtyPages.isEmpty, !gone else { return }
+        let now = Date()
+        if journalFirst == nil { journalFirst = now }
+        let delay = max(0.2, min(1.0, 5 - now.timeIntervalSince(journalFirst ?? now)))
+        journalTask?.cancel()
+        journalTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            guard !Task.isCancelled, let self else { return }
+            self.writeJournal()
+        }
+    }
+    private func writeJournal() {
+        journalFirst = nil
+        let ids = dirtyPages; dirtyPages = []
+        guard !gone, !ids.isEmpty else { return }
+        let pages = nb.pages.filter { ids.contains($0.id) }, u = pkg
+        Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.writeJournal(pages, at: u) } }
     }
     private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
     private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
     private func saveInBackground() {
         guard !gone else { return }
+        // everything so far is in this save: the journal and the timers start over
+        firstChange = nil; structural = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg
         Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
@@ -156,6 +203,7 @@ final class EditorController: ObservableObject {
     func flush() {
         saveTask?.cancel()
         guard !gone else { return }
+        firstChange = nil; structural = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg
         Self.saveQ.sync { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
@@ -163,7 +211,7 @@ final class EditorController: ObservableObject {
     /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
     func backgrounded() {
         flush()
-        guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
+        guard !gone, !NotebookFile.isBroken(pkg), FileManager.default.fileExists(atPath: pkg.path) else { return }
         let nb = self.nb, u = pkg, keep = t.keepPDF
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
@@ -183,13 +231,16 @@ final class EditorController: ObservableObject {
         Task.detached(priority: .utility) {
             NotebookFile.writeThumb(nb, at: u)
             if read { await OCR.index(u, final: true) }
-            if keep { Exporter.writeSibling(NotebookFile.load(u), pkg: u) }   // after reading, so the PDF copy carries the text
+            // after reading, so the PDF copy carries the text (never from a notebook that couldn't be read)
+            let r = NotebookFile.read(u)
+            if keep, r.state != .broken { Exporter.writeSibling(r.nb, pkg: u) }
         }
     }
 
     // MARK: undo
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String, cost: Int? = nil) {
+        touched(befores.map { $0.0 })
         undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores)))
         trimUndo()
         redoS = []
@@ -198,6 +249,7 @@ final class EditorController: ObservableObject {
     }
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil) {
+        structural = true
         undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta))
         trimUndo()
         redoS = []; undoN = undoS.count; redoN = 0
@@ -208,7 +260,7 @@ final class EditorController: ObservableObject {
         var inv: UndoOp
         if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
-            nb.pages = st
+            nb.pages = st; structural = true
             if let m = op.meta { nb.index = m.0; nb.comments = m.1 }
             shp = nil; cmOpen = nil; canvas?.refreshPins()
             canvas?.rebuild()
@@ -218,6 +270,7 @@ final class EditorController: ObservableObject {
                 back.append(snap(i)); nb.pages[i].strokes = s; nb.pages[i].images = m
             }
             inv = UndoOp(pages: back, label: op.label, t: op.t, cost: undoCost(back))
+            touched(op.pages.map { $0.0 })
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
         if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
@@ -818,13 +871,14 @@ final class EditorController: ObservableObject {
         return true
     }
     func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
-    /// Selects the stroke, picture or text box under a point (finger hold). Returns false on empty paper.
-    func selectAt(_ i: Int, _ x: Double, _ y: Double) -> Bool {
+    /// Selects what's under a point (finger hold): a shape, graph, picture or text box — and, with `anyInk`,
+    /// any stroke. Returns false when there's nothing it may select there.
+    func selectAt(_ i: Int, _ x: Double, _ y: Double, anyInk: Bool = false) -> Bool {
         guard i < nb.pages.count else { return false }
         if let o = nb.pages[i].images.last(where: { x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) {
             closeShape(); select(i, [], [o.id]); return true
         }
-        let hit = nb.pages[i].strokes.last(where: { Geo.hits($0, x, y, 16 + $0.w / 2) }) ?? axesAt(i, x, y)
+        let hit = nb.pages[i].strokes.last(where: { (anyInk || $0.kind != nil) && Geo.hits($0, x, y, 16 + $0.w / 2) }) ?? axesAt(i, x, y)
         guard let st = hit else { return false }
         // shapes, graphs and curves reopen their own menu
         if st.kind != nil {
@@ -1109,7 +1163,8 @@ final class EditorController: ObservableObject {
         case "claude": fly = "ai"
         case "clip", "index": fly = fly == a ? nil : a
         case "opts": fly = fly == "tool" ? nil : "tool"
-        case "pencil", "text": tool(a)
+        case "text": tool(a)
+        case "pencil": tool("pen")      // the pencil tool was removed
         case "next": canvas?.jump(page: min(nb.pages.count - 1, cp + 1), y: nil)
         case "prev": canvas?.jump(page: max(0, cp - 1), y: nil)
         case "addpage": addPage(after: cp)

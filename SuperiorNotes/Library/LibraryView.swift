@@ -87,7 +87,7 @@ struct LibraryView: View {
                             Button { lib.go(.doc(id)) } label: {
                                 Label(it.name, systemImage: it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
                             }
-                            .buttonStyle(.glass(Glass.sn()))
+                            .buttonStyle(.glass)
                             .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(id) } }
                         }
                     }
@@ -100,7 +100,7 @@ struct LibraryView: View {
     var bar: some View { Rectangle().fill(pal.line).frame(width: 1, height: 20) }
     func headIcon(_ sym: String, _ label: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: sym).font(.system(size: 17, weight: .medium)).foregroundStyle(pal.ink)
+            Image(systemName: sym).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
                 .frame(width: 44, height: 40).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(label)
@@ -114,23 +114,23 @@ struct LibraryView: View {
             // the folder explorer (its own icon: the notebook's side-window button uses a sidebar)
             Button { tree.toggle() } label: {
                 Image(systemName: "list.triangle").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
-                    .foregroundStyle(tree ? Color.accentColor : pal.ink)
+                    .foregroundStyle(tree ? Color.accentColor : Color.primary)
             }
-            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
+            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     crumb("Library", id: nil, last: folder == nil)
                     ForEach(lib.path(folder)) { c in
-                        Text("›").font(.system(size: 30, weight: .regular)).foregroundStyle(pal.mut)
+                        Text("›").font(.system(size: 30, weight: .regular)).foregroundStyle(Color.secondary)
                         crumb(c.name, id: c.id, last: c.id == folder)
                     }
                 }
             }
             .frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(pal.mut)
+                Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Color.secondary)
                 TextField("Search", text: $lib.query).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
+                if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary) }.buttonStyle(.plain) }
             }
             .padding(.horizontal, 12).frame(width: compact ? min(180, width * 0.24) : min(240, width * 0.3), height: 40)
             .glass(Capsule())
@@ -148,16 +148,16 @@ struct LibraryView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: set.t.starOnly ? "star.fill" : "arrow.up.arrow.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(set.t.starOnly ? .yellow : pal.ink)
+                        Image(systemName: set.t.starOnly ? "star.fill" : "arrow.up.arrow.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(set.t.starOnly ? .yellow : Color.primary)
                         if !compact { Text(ui.topic.map { "#" + $0 } ?? (set.t.sort == "name" ? "Name" : "Recent")).font(.system(size: 15, weight: .medium)).lineLimit(1) }
                     }
-                    .foregroundStyle(ui.topic != nil ? Color.accentColor : pal.ink).padding(.horizontal, compact ? 12 : 14).frame(height: 40).contentShape(Rectangle())
+                    .foregroundStyle(ui.topic != nil ? Color.accentColor : Color.primary).padding(.horizontal, compact ? 12 : 14).frame(height: 40).contentShape(Rectangle())
                     .accessibilityLabel("Sort and filter")
                 }
                 .buttonStyle(.plain)
                 bar
                 Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
-                    Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : pal.ink)
+                    Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : Color.primary)
                         .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -200,7 +200,7 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
             }
-            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
         }
         .padding(.bottom, 26)
         .alert("Import from link", isPresented: $linking) {
@@ -232,8 +232,8 @@ struct LibraryView: View {
                         Button { lib.openAny(it.id) } label: {
                             HStack(spacing: 10) {
                                 Ic(name: it.type == .folder ? "folder" : it.type.rawValue, size: 18)
-                                    .foregroundStyle(it.type == .folder ? Color(hex: Folder.hex(it.color)) : it.type == .group ? Color(hex: lib.groupColor(it)) : pal.ink)
-                                Text(it.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).foregroundStyle(pal.ink)
+                                    .foregroundStyle(it.type == .folder ? Color(hex: Folder.hex(it.color)) : it.type == .group ? Color(hex: lib.groupColor(it)) : Color.primary)
+                                Text(it.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).foregroundStyle(Color.primary)
                             }
                             .padding(.horizontal, 14).frame(height: 44)
                             .glass(Capsule(), interactive: true)
@@ -252,7 +252,7 @@ struct LibraryView: View {
         let n = lib.trashed().count
         if n > 0 {
             Button { ui.modal = .trash } label: {
-                Label("Recently Deleted · \(n)", systemImage: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(pal.mut)
+                Label("Recently Deleted · \(n)", systemImage: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.secondary)
                     .padding(.horizontal, 14).frame(height: 40).glass(Capsule(), interactive: true)
             }
             .buttonStyle(.plain)
@@ -273,7 +273,7 @@ struct LibraryView: View {
                 }
                 .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 48)
                 .buttonStyle(.plain).foregroundStyle(Color.primary)
-                .glassEffect(Glass.sn(interactive: true), in: Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
                 HStack(spacing: 0) {
                     Text(ids.isEmpty ? "Pick items" : "\(ids.count) picked").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).foregroundStyle(Color.primary)
                     act(allStarred ? "star.slash" : "star", allStarred ? "Unstar" : "Star") {
@@ -288,7 +288,7 @@ struct LibraryView: View {
                     act("trash", "Delete", red: true) { lib.trashWithUndo(ids); ui.picked = []; ui.picking = false }
                 }
                 .padding(.horizontal, 6)
-                .glassEffect(Glass.sn(), in: Capsule())
+                .glassEffect(.regular, in: Capsule())
                 .disabled(ids.isEmpty)
             }
         }
@@ -312,7 +312,7 @@ struct LibraryView: View {
 
     func crumb(_ s: String, id: String?, last: Bool) -> some View {
         Button { lib.go(.library(id)) } label: {
-            Text(s).font(.system(size: 30, weight: .bold)).kerning(-0.6).foregroundStyle(last ? pal.ink : pal.mut).padding(.horizontal, 6).padding(.vertical, 2)
+            Text(s).font(.system(size: 30, weight: .bold)).kerning(-0.6).foregroundStyle(last ? Color.primary : Color.secondary).padding(.horizontal, 6).padding(.vertical, 2)
         }
         .buttonStyle(.plain)
         // drop on a folder name up the path to move things there
@@ -344,17 +344,17 @@ struct LibraryView: View {
         if l.isEmpty {
             if lib.query.trimmingCharacters(in: .whitespaces).isEmpty {
                 VStack(spacing: 6) {
-                    Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
+                    Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(Color.primary)
                     HStack(spacing: 10) {
                         Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(.glassProminent)
-                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass(Glass.sn()))
+                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass)
                     }
                     .padding(.top, 14)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 60)
             } else if hits.isEmpty {
                 VStack(spacing: 6) {
-                    Text("No results").font(.system(size: 22, weight: .bold)).foregroundStyle(pal.ink)
+                    Text("No results").font(.system(size: 22, weight: .bold)).foregroundStyle(Color.primary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
@@ -369,8 +369,8 @@ struct LibraryView: View {
         if !hits.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("IN NOTES").font(.system(size: 13, weight: .bold)).kerning(0.65).foregroundStyle(pal.mut)
-                    Text(hits.count >= 300 ? "300+" : "\(hits.count)").font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut.opacity(0.7))
+                    Text("IN NOTES").font(.system(size: 13, weight: .bold)).kerning(0.65).foregroundStyle(Color.secondary)
+                    Text(hits.count >= 300 ? "300+" : "\(hits.count)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary.opacity(0.7))
                 }
                 .padding(.leading, 4).padding(.bottom, 6)
                 ForEach(hits.prefix(150)) { h in HitRow(hit: h) }
@@ -413,7 +413,7 @@ struct Card: View {
                     if ui.renaming != item.id {
                         // a small star before the name for starred things (takes no extra room)
                         ((lib.isStarred(item.id) ? Text(Image(systemName: "star.fill")).foregroundColor(.yellow) + Text(" ") : Text(""))
-                         + Text(item.name).foregroundColor(pal.ink))
+                         + Text(item.name).foregroundColor(Color.primary))
                             .font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10)
                         TileDescription(id: item.id)
                     } else { Color.clear.frame(height: 30).padding(.top, 10) }
@@ -474,9 +474,9 @@ struct Card: View {
                 return true
             }
             HStack(spacing: 2) {
-                Text(sub).font(.system(size: 13)).foregroundStyle(pal.mut).lineLimit(1).frame(maxWidth: 130)
+                Text(sub).font(.system(size: 13)).foregroundStyle(Color.secondary).lineLimit(1).frame(maxWidth: 130)
                 Menu { ItemMenu(item: item) } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).foregroundStyle(pal.mut).frame(width: 32, height: 28)
+                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.secondary).frame(width: 32, height: 28)
                 }
                 .buttonStyle(.plain)
             }
@@ -520,7 +520,7 @@ struct HitStyle: ButtonStyle {
 private struct PillFill: ViewModifier {
     let color: Color?
     func body(content: Content) -> some View {
-        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(Glass.sn(interactive: true), in: Capsule()) }
+        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(.regular.interactive(), in: Capsule()) }
     }
 }
 
@@ -532,9 +532,9 @@ struct PillButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: small ? 14 : 16, weight: .semibold))
-            .foregroundStyle(primary || danger ? .white : pal.ink)
+            .foregroundStyle(primary || danger ? .white : Color.primary)
             .padding(.horizontal, small ? 14 : 18).frame(minHeight: small ? 38 : 44)
-            .modifier(PillFill(color: danger ? pal.danger : primary ? pal.acc : nil))
+            .modifier(PillFill(color: danger ? pal.danger : primary ? Color.accentColor : nil))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -583,7 +583,7 @@ struct HitRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(hit.name).font(.system(size: 15, weight: .bold))
-                        Text("\(hit.kind)\(hit.page.map { " · page \($0 + 1)" } ?? "") · \(hit.where)").font(.system(size: 12)).foregroundStyle(pal.mut)
+                        Text("\(hit.kind)\(hit.page.map { " · page \($0 + 1)" } ?? "") · \(hit.where)").font(.system(size: 12)).foregroundStyle(Color.secondary)
                     }
                     Text(hit.snippet).font(.system(size: 14)).opacity(0.85).lineSpacing(2).multilineTextAlignment(.leading)
                 }
@@ -641,7 +641,7 @@ struct TileDescription: View {
     @Environment(\.pal) var pal
     var body: some View {
         if set.t.aiDescribe, let d = ai.info[id]?.summary, !d.isEmpty {
-            Text(d).font(.system(size: 11)).foregroundStyle(pal.mut).multilineTextAlignment(.center).lineLimit(2).padding(.top, 2)
+            Text(d).font(.system(size: 11)).foregroundStyle(Color.secondary).multilineTextAlignment(.center).lineLimit(2).padding(.top, 2)
         }
     }
 }

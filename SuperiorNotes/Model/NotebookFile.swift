@@ -2,28 +2,117 @@ import UIKit
 import PDFKit
 
 /// Reads and writes `.snote` packages: notebook.json, meta.json, thumb.png, source.pdf, images/.
+///
+/// Never losing work:
+///  - a save writes the new version beside the old one and swaps it in, keeping the previous version as
+///    notebook.bak.json, so a crash mid-save can't leave a half-written notebook
+///  - if notebook.json can't be read, the backup opens instead; if neither can, the notebook is marked broken
+///    and nothing is ever written over it (an empty notebook used to be saved over a file that failed to load)
+///  - if a few strokes can't be read, the rest open and the original file is copied aside once, untouched
+///  - journal.json holds the pages changed since the last save (written every few seconds while you write),
+///    and is folded back in when the notebook next opens after a crash
 enum NotebookFile {
-    static func load(_ u: URL) -> Notebook {
-        guard let d = try? Data(contentsOf: u.appendingPathComponent("notebook.json")), let nb = try? JSONDecoder.sn.decode(Notebook.self, from: d) else { return Notebook() }
-        return nb
+    enum State { case ok, recovered, broken }
+    static let mainName = "notebook.json", backupName = "notebook.bak.json", journalName = "journal.json"
+    private static let lock = NSLock()
+    private static var brokenSet = Set<String>()
+    private static func key(_ u: URL) -> String { u.standardizedFileURL.path }
+    /// This notebook's file couldn't be read: it is never saved over.
+    static func isBroken(_ u: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return brokenSet.contains(key(u)) }
+    private static func mark(_ u: URL, broken: Bool) {
+        lock.lock(); if broken { brokenSet.insert(key(u)) } else { brokenSet.remove(key(u)) }; lock.unlock()
     }
 
-    static func save(_ nb: Notebook, at u: URL) {
+    /// (notebook, whether anything in it couldn't be read)
+    private static func decode(_ d: Data) -> (Notebook, Bool)? {
+        let t = Thread.current.threadDictionary
+        t["sn.loss"] = 0
+        defer { t["sn.loss"] = nil }
+        guard let nb = try? JSONDecoder.sn.decode(Notebook.self, from: d) else { return nil }
+        return (nb, ((t["sn.loss"] as? Int) ?? 0) > 0)
+    }
+    /// A copy of a file that couldn't be fully read, kept once, next to it, so nothing in it is lost for good.
+    private static func keepAside(_ f: URL, in u: URL) {
+        let fm = FileManager.default
+        let name = "notebook.unreadable-\(Int(Date().timeIntervalSince1970)).json"
+        if ((try? fm.contentsOfDirectory(atPath: u.path)) ?? []).contains(where: { $0.hasPrefix("notebook.unreadable-") }) { return }
+        try? fm.copyItem(at: f, to: u.appendingPathComponent(name))
+    }
+
+    static func read(_ u: URL) -> (nb: Notebook, state: State) {
+        let fm = FileManager.default
+        let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
+        var nb: Notebook, state = State.ok
+        if let d = try? Data(contentsOf: mainURL), let r = decode(d) {
+            nb = r.0
+            if r.1 { keepAside(mainURL, in: u) }
+        } else if let d = try? Data(contentsOf: bakURL), let r = decode(d) {
+            nb = r.0; state = .recovered
+            if fm.fileExists(atPath: mainURL.path) { keepAside(mainURL, in: u) }
+        } else {
+            // nothing readable (damaged, or still in iCloud): open empty, and never save over it
+            mark(u, broken: true)
+            return (Notebook(), .broken)
+        }
+        mark(u, broken: false)
+        if applyJournal(&nb, at: u) { state = .recovered }
+        return (nb, state)
+    }
+    static func load(_ u: URL) -> Notebook { read(u).nb }
+
+    @discardableResult
+    static func save(_ nb: Notebook, at u: URL) -> Bool {
         let et = Energy.begin(); defer { Energy.end("Saving", et) }
-        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
-        if let d = try? JSONEncoder.sn.encode(nb) { try? d.write(to: u.appendingPathComponent("notebook.json"), options: .atomic) }
+        guard !isBroken(u), let d = try? JSONEncoder.sn.encode(nb) else { return false }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: u, withIntermediateDirectories: true)
+        let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
+        let tmp = u.appendingPathComponent("notebook.json.saving")
+        var ok = false
+        if (try? d.write(to: tmp)) != nil {
+            if fm.fileExists(atPath: mainURL.path) {
+                // the previous version becomes the backup and the new one takes its place, in one step
+                try? fm.removeItem(at: bakURL)
+                ok = (try? fm.replaceItemAt(mainURL, withItemAt: tmp, backupItemName: backupName, options: .withoutDeletingBackupItem)) != nil
+            } else { ok = (try? fm.moveItem(at: tmp, to: mainURL)) != nil }
+            if !ok { try? fm.removeItem(at: tmp) }
+        }
+        if !ok { ok = (try? d.write(to: mainURL, options: .atomic)) != nil }     // last resort: the old way
+        guard ok else { return false }
+        // everything the journal held is in the file now
+        try? fm.removeItem(at: u.appendingPathComponent(journalName))
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
         let meta = DocMeta(pages: nb.pages.count, isPDF: nb.isPDF, created: old?.created ?? Date())
         if let d = try? JSONEncoder.sn.encode(meta) { try? d.write(to: u.appendingPathComponent("meta.json"), options: .atomic) }
+        return true
+    }
+
+    // MARK: journal — the pages changed since the last save
+    struct Journal: Codable { var t: Double; var pages: [Page] }
+    static func writeJournal(_ pages: [Page], at u: URL) {
+        guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages)) else { return }
+        try? d.write(to: u.appendingPathComponent(journalName), options: .atomic)
+    }
+    /// Puts the journal's pages back (only when it's newer than the saved file; a save removes it).
+    static func applyJournal(_ nb: inout Notebook, at u: URL) -> Bool {
+        let fm = FileManager.default, jURL = u.appendingPathComponent(journalName)
+        guard let d = try? Data(contentsOf: jURL), let j = try? JSONDecoder.sn.decode(Journal.self, from: d) else { return false }
+        let saved = ((try? fm.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        guard j.t > saved else { try? fm.removeItem(at: jURL); return false }
+        var any = false
+        for p in j.pages { if let i = nb.pages.firstIndex(where: { $0.id == p.id }) { nb.pages[i] = p; any = true } }
+        return any
     }
 
     static func create(at u: URL, _ nb: Notebook) throws {
         try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        mark(u, broken: false)       // a new notebook where a broken one used to be
         save(nb, at: u)
     }
 
     static func createPDF(at u: URL, from src: URL, paper: String) throws {
         try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        mark(u, broken: false)
         let dest = u.appendingPathComponent("source.pdf")
         try FileManager.default.copyItem(at: src, to: dest)
         guard let doc = CGPDFDocument(dest as CFURL) else { throw CocoaError(.fileReadCorruptFile) }

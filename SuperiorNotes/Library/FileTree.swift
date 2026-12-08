@@ -21,7 +21,7 @@ struct FileTree: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease").foregroundStyle(pal.mut)
+                Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Color.secondary)
                 TextField("Filter by name", text: $filter).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             .font(.system(size: 14)).padding(.horizontal, 10).frame(height: 32).fieldBG(capsule: true)
@@ -55,7 +55,7 @@ struct FileTree: View {
         return HStack(spacing: 6) {
             if folder {
                 Button { withAnimation(Motion.tree) { toggle(it.id) } } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(pal.mut)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.secondary)
                         .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 22, height: 30).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel(open ? "Collapse \(it.name)" : "Expand \(it.name)")
@@ -66,21 +66,21 @@ struct FileTree: View {
             } label: {
                 HStack(spacing: 7) {
                     Ic(name: it.type == .group ? (it.symbol ?? "group") : it.type.rawValue, size: 14)
-                        .foregroundStyle(it.type == .group ? Color(hex: lib.groupColor(it)) : (folder ? Color.accentColor : pal.mut))
+                        .foregroundStyle(it.type == .group ? Color(hex: lib.groupColor(it)) : (folder ? Color.accentColor : Color.secondary))
                     VStack(alignment: .leading, spacing: 0) {
                         Text(it.name).font(.system(size: 14, weight: on || folder ? .semibold : .regular)).lineLimit(1)
-                        if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(pal.mut).lineLimit(1) }
+                        if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
                     }
                     Spacer(minLength: 0)
-                    if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(pal.mut) }
+                    if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary) }
                 }
-                .foregroundStyle(on ? Color.accentColor : pal.ink)
+                .foregroundStyle(on ? Color.accentColor : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 32).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .padding(.leading, CGFloat(depth) * 16).padding(.trailing, 6)
-        .background(on ? pal.acc.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(on ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contextMenu { ItemMenu(item: it) }
     }
 }

@@ -245,7 +245,7 @@ struct ToolDef {
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"],
                          "strokes": ["type": "array", "items": ["type": "array", "items": ["type": "array", "items": ["type": "number"]]]],
                          "color": ["type": "string"], "width": ["type": "number", "description": "Pen width, default 2.2"],
-                         "tool": ["type": "string", "enum": ["pen", "pencil", "highlighter"]]], required: ["strokes"]) { a in
+                         "tool": ["type": "string", "enum": ["pen", "highlighter"]]], required: ["strokes"]) { a in
             guard let it = doc(a) else { return .fail("Notebook not found.") }
             let nb = notebook(it)
             guard let i = pageIndex(a, nb) else { return .fail("No such page.") }
@@ -255,10 +255,9 @@ struct ToolDef {
                 let P = points(s)
                 guard !P.isEmpty else { continue }
                 var st = Stroke()
-                st.tool = tool == "highlighter" ? "hl" : tool == "pencil" ? "pencil" : "pen"
+                st.tool = tool == "highlighter" ? "hl" : "pen"
                 st.color = color(a, st.tool == "hl" ? "#ffd60a" : "#1d1d1f")
-                st.w = num(a, "width") ?? (st.tool == "hl" ? 22 : st.tool == "pencil" ? 1.6 : 2.2)
-                if st.tool == "pencil" { st.grade = "HB"; st.seed = Int.random(in: 1..<99999); st.color = "#55575c" }
+                st.w = num(a, "width") ?? (st.tool == "hl" ? 22 : 2.2)
                 st.pts = P
                 made.append(st)
             }

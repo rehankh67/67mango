@@ -38,7 +38,6 @@ enum Snapshot {
                         switch s {
                         case "pen": ed.fly = "tool"
                         case "hl": Settings.shared.t.tool = "hl"; ed.fly = "tool"
-                        case "pencil": Settings.shared.t.tool = "pencil"; ed.fly = "tool"
                         case "index": ed.fly = "index"
                         case "tutor": ed.fly = "ai"
                         case "select":
@@ -153,7 +152,7 @@ enum Snapshot {
         ss.append(stroke(curve, color: "#e0352b", w: 3))
         var pen: [(Double, Double)] = []
         for k in 0...40 { let x = Double(k); pen.append((580 + x * 4, 520 + 8 * sin(x / 3))) }
-        ss.append(stroke(pen, tool: "pencil", color: "#55575c", w: 1.6))
+        ss.append(stroke(pen, color: "#55575c", w: 1.6))
         ss.append(stroke([(118, 186), (420, 186)], tool: "hl", color: "#ffd60a", w: 22))
         nb.pages[0].strokes = ss
         NotebookFile.save(nb, at: it.url)

@@ -22,17 +22,17 @@ struct Navigator: View {
             HStack(spacing: 8) {
                 Text(lib.items[ed.itemID]?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(ed.nb.pages.count) pages").font(.system(size: 12, weight: .medium)).foregroundStyle(pal.mut)
+                Text("\(ed.nb.pages.count) pages").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondary)
                 Button { withAnimation(Motion.panel) { ed.fly = nil } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                 }
-                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close index")
+                .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close index")
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(pal.mut)
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary)
                 TextField(everywhere ? "Search everything" : "Search this notebook", text: $q)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
-                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(pal.mut) }.buttonStyle(.plain) }
+                if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary) }.buttonStyle(.plain) }
             }
             .font(.system(size: 15)).padding(.horizontal, 12).frame(height: 36)
             .fieldBG(capsule: true)
@@ -66,9 +66,9 @@ struct Navigator: View {
                             Button { ed.canvas?.jump(page: j, y: nil) } label: {
                                 VStack(spacing: 4) {
                                     PageThumb(pkg: ed.pkg, nb: ed.nb, page: p, rev: ed.rev)
-                                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(j == ed.curPage ? pal.acc : Color.black.opacity(0.12), lineWidth: j == ed.curPage ? 2.5 : 1))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(j == ed.curPage ? Color.accentColor : Color.black.opacity(0.12), lineWidth: j == ed.curPage ? 2.5 : 1))
                                     Text("\(j + 1)").font(.system(size: 12, weight: j == ed.curPage ? .bold : .medium)).monospacedDigit()
-                                        .foregroundStyle(j == ed.curPage ? pal.acc : pal.mut)
+                                        .foregroundStyle(j == ed.curPage ? Color.accentColor : Color.secondary)
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -90,13 +90,13 @@ struct Navigator: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if searching && hits.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(20) }
-                else if hits.isEmpty { Text("Nothing found").font(.system(size: 13)).foregroundStyle(pal.mut).padding(10) }
+                else if hits.isEmpty { Text("Nothing found").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(10) }
                 ForEach(hits.prefix(120)) { h in
                     Button { open(h) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(h.snippet).font(.system(size: 14, weight: .semibold)).lineLimit(2).foregroundStyle(pal.ink)
+                            Text(h.snippet).font(.system(size: 14, weight: .semibold)).lineLimit(2).foregroundStyle(Color.primary)
                             Text((everywhere ? h.name + " · " : "") + (h.page.map { "Page \($0 + 1)" } ?? h.kind) + (h.page != nil ? " · " + h.kind : ""))
-                                .font(.system(size: 12)).foregroundStyle(pal.mut).lineLimit(1)
+                                .font(.system(size: 12)).foregroundStyle(Color.secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 7).contentShape(Rectangle())
                     }
@@ -143,10 +143,10 @@ struct Scrubber: View {
             let at = CGFloat(scrub ?? current) / CGFloat(max(n - 1, 1)) * (h - 28) + 14
             ZStack(alignment: .top) {
                 Capsule().fill(pal.field).frame(width: 6).frame(maxHeight: .infinity)
-                Capsule().fill(pal.acc).frame(width: 10, height: 28).position(x: g.size.width / 2, y: at)
+                Capsule().fill(Color.accentColor).frame(width: 10, height: 28).position(x: g.size.width / 2, y: at)
                 if let s = scrub {
                     Text("\(s + 1)").font(.system(size: 13, weight: .bold)).monospacedDigit().foregroundStyle(.white)
-                        .padding(.horizontal, 8).frame(height: 26).background(pal.acc, in: Capsule())
+                        .padding(.horizontal, 8).frame(height: 26).background(Color.accentColor, in: Capsule())
                         .fixedSize().position(x: -24, y: at)
                 }
             }

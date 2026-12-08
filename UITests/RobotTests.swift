@@ -71,7 +71,7 @@ final class RobotTests: XCTestCase {
 
     func testDrawingTools() {
         launch("editor")
-        for t in ["Pen", "Pencil", "Highlighter", "Eraser", "Select", "Pen"] {
+        for t in ["Pen", "Highlighter", "Eraser", "Select", "Pen"] {
             tap(t)
             scribble(t == "Eraser" ? 14 : 24)
             stroke((0.35, 0.6), (0.6, 0.62), hold: 1.6)       // hold to snap
@@ -85,7 +85,7 @@ final class RobotTests: XCTestCase {
     }
 
     func testToolSliders() {
-        for s in ["pen", "hl", "pencil"] {
+        for s in ["pen", "hl"] {
             launch(s)
             dragSliders(3)
             for _ in 0..<12 { pt(0.5, 0.5).press(forDuration: 0.01) }   // taps on the page while the panel is open

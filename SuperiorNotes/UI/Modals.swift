@@ -70,7 +70,7 @@ struct Field<C: View>: View {
     @Environment(\.pal) var pal
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(pal.mut)
+            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
             content
         }
         .padding(.bottom, 16)
@@ -99,7 +99,7 @@ struct DialogActions: View {
     var body: some View {
         HStack(spacing: 10) {
             Spacer()
-            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass(Glass.sn()))
+            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
             Button(ok, role: danger ? .destructive : nil) { action() }.buttonStyle(.glassProminent).tint(danger ? .red : nil).disabled(disabled)
         }
         .padding(.top, 20)
@@ -556,8 +556,8 @@ struct DeleteDialog: View {
         let n = lib.items.keys.filter { k in ids.contains { k.hasPrefix($0 + "/") } }.count
         VStack(alignment: .leading, spacing: 6) {
             DialogTitle(s: ids.count == 1 ? "Delete “\(it?.name ?? "")”?" : "Delete \(ids.count) items?")
-            if n > 0 { Text("Includes \(plural(n, "item")) inside.").foregroundStyle(pal.mut) }
-            Text("You can bring it back from Recently Deleted for 30 days.").foregroundStyle(pal.mut)
+            if n > 0 { Text("Includes \(plural(n, "item")) inside.").foregroundStyle(Color.secondary) }
+            Text("You can bring it back from Recently Deleted for 30 days.").foregroundStyle(Color.secondary)
             DialogActions(ok: "Delete", danger: true) {
                 for id in ids { lib.trash(id) }
                 ui.picked = []; ui.picking = false; ui.modal = nil
@@ -588,7 +588,7 @@ struct TrashSheet: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass(Glass.sn()))
+                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass)
                     }
                     .swipeActions(edge: .trailing) {
                         Button("Delete", role: .destructive) { lib.purge(t); tick += 1 }
@@ -646,66 +646,104 @@ struct SnippetDialog: View {
     }
 }
 
-/// Pick what's in the toolbar and its order: drag to reorder, swipe or tap − to remove, tap + to add.
-/// The 8 places a toolbar can sit: each end of each edge.
-enum ToolbarSpots {
-    static let all: [(String, String)] = [("left.start", "Left, top"), ("left.end", "Left, bottom"), ("right.start", "Right, top"), ("right.end", "Right, bottom"),
-                                          ("top.start", "Top, left"), ("top.end", "Top, right"), ("bottom.start", "Bottom, left"), ("bottom.end", "Bottom, right")]
-    @MainActor static func binding(_ set: Settings, _ part: Int) -> Binding<String> {
-        let id = "rail\(part)"
-        return Binding(get: { let p = set.t.dockPos(id); return p.edge + "." + (p.at >= 0.5 ? "end" : "start") }, set: { v in
-            let bits = v.split(separator: "."), side = String(bits[0]), end = bits.count > 1 && bits[1] == "end"
-            var p = set.t.dockPos(id); p.edge = side; p.lane = 0; p.at = end ? 1 : 0
-            set.t.dock[id] = p
-        })
-    }
-    @MainActor static func size(_ set: Settings, _ id: String) -> Binding<Double> {
-        Binding(get: { set.t.dockPos(id).scale ?? 1 }, set: { v in var p = set.t.dockPos(id); p.scale = v == 1 ? nil : v; set.t.dock[id] = p })
-    }
-}
-
-/// Toolbar → Customize: the two toolbars side by side as lists (writing tools, and everything else), where each sits,
-/// and what can be added.
-struct ToolbarCustomizer: View {
+/// One toolbar's buttons, opened from its badge while arranging: drag to reorder, − to remove, move a button to
+/// another toolbar, add what isn't on any toolbar yet, or delete the whole toolbar.
+struct ToolbarEditor: View {
+    let barID: String
+    var done: () -> Void = {}
     @EnvironmentObject var set: Settings
     @EnvironmentObject var ui: UIState
-    var parts: ([String], [String]) {
-        let l = set.t.railList
-        guard let c = l.firstIndex(of: "|") else { return (l, []) }
-        return (Array(l[..<c]), Array(l[(c + 1)...]))
-    }
-    func save(_ a: [String], _ b: [String]) { set.t.railItems = a + ["|"] + b }
+    var bars: [Toolbar] { set.t.barList }
+    var index: Int? { bars.firstIndex { $0.id == barID } }
+    var items: [String] { index.map { bars[$0].items } ?? [] }
+    func name(_ i: Int) -> String { "Toolbar \(i + 1)" }
+    func write(_ f: (inout [Toolbar]) -> Void) { var l = bars; f(&l); set.t.toolbars = l }
     var body: some View {
-        let (a, b) = parts
         NavigationStack {
             List {
                 Section {
-                    Picker("Where", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
-                    Picker("Size", selection: ToolbarSpots.size(set, "rail0")) { Text("Small").tag(0.85); Text("Normal").tag(1.0); Text("Large").tag(1.2) }.pickerStyle(.segmented)
-                    ForEach(Array(a.enumerated()), id: \.offset) { _, k in row(k, from: 0) }
-                        .onMove { f, t in var x = a; x.move(fromOffsets: f, toOffset: t); save(x, b) }
-                        .onDelete { idx in var x = a; for i in idx.sorted(by: >) { x.remove(at: i) }; save(x, b) }
-                } header: { Text("Writing toolbar") }
-                Section {
-                    Picker("Where", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
-                    Picker("Size", selection: ToolbarSpots.size(set, "rail1")) { Text("Small").tag(0.85); Text("Normal").tag(1.0); Text("Large").tag(1.2) }.pickerStyle(.segmented)
-                    ForEach(Array(b.enumerated()), id: \.offset) { _, k in row(k, from: 1) }
-                        .onMove { f, t in var x = b; x.move(fromOffsets: f, toOffset: t); save(a, x) }
-                        .onDelete { idx in var x = b; for i in idx.sorted(by: >) where x[i] != "more" { x.remove(at: i) }; save(a, x) }
-                } header: { Text("Second toolbar") } footer: { Text("Or hold any toolbar (also add-on toolbars, the page number and the battery) and drag it: it docks to the nearest edge, wherever along it you let go. Drop it a bit further in to stack it next to another one.") }
-                Section("Add") {
-                    ForEach(RailItem.all.filter { $0.0 != "|" && !a.contains($0.0) && !b.contains($0.0) }, id: \.0) { k, l, _ in
-                        Button {
-                            if RailItem.tools.contains(k) { save(a + [k], b) } else { save(a, b + [k]) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.title3)
-                                icon(k)
-                                Text(l).foregroundStyle(Color.primary)
+                    ForEach(items, id: \.self) { k in row(k) }
+                        .onMove { f, t in write { l in if let i = l.firstIndex(where: { $0.id == barID }) { l[i].items.move(fromOffsets: f, toOffset: t) } } }
+                        .onDelete { idx in
+                            write { l in if let i = l.firstIndex(where: { $0.id == barID }) {
+                                let gone = idx.map { l[i].items[$0] }
+                                l[i].items.remove(atOffsets: idx)
+                                // More holds the menus nothing else reaches: it moves to another toolbar instead of going away
+                                if gone.contains("more"), let j = l.indices.first(where: { $0 != i }) { l[j].items.append("more") }
+                                else if gone.contains("more") { l[i].items.append("more") }
+                            } }
+                        }
+                    if items.isEmpty { Text("Empty — add buttons below").foregroundStyle(.secondary) }
+                } header: { Text(index.map(name) ?? "Toolbar") }
+                let free = RailItem.all.filter { it in !bars.contains { $0.items.contains(it.0) } }
+                if !free.isEmpty {
+                    Section("Add") {
+                        ForEach(free, id: \.0) { k, l, _ in
+                            Button { write { l in if let i = l.firstIndex(where: { $0.id == barID }) { l[i].items.append(k) } } } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "plus.circle.fill").foregroundStyle(.green).font(.title3)
+                                    icon(k); Text(l).foregroundStyle(Color.primary)
+                                }
                             }
                         }
                     }
                 }
+                if bars.count > 1 {
+                    Section {
+                        Button("Delete this toolbar", role: .destructive) {
+                            write { l in
+                                guard let i = l.firstIndex(where: { $0.id == barID }) else { return }
+                                let keep = l[i].items.filter { $0 == "more" }      // More can't go away
+                                l.remove(at: i)
+                                if !keep.isEmpty, !l.isEmpty { l[l.count - 1].items += keep }
+                            }
+                            set.t.bars[barID] = nil; set.t.bars["split:" + barID] = nil
+                            done()
+                        }
+                    } footer: { Text("Its buttons go back to Add.") }
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Toolbar").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
+        }
+        .frame(width: 340, height: 520)
+    }
+    func row(_ k: String) -> some View {
+        HStack(spacing: 12) {
+            icon(k); Text(RailItem.label(k))
+            Spacer()
+            if bars.count > 1 {
+                Menu {
+                    ForEach(Array(bars.enumerated()), id: \.element.id) { j, b in
+                        if b.id != barID {
+                            Button(name(j)) {
+                                write { l in
+                                    guard let i = l.firstIndex(where: { $0.id == barID }), let t = l.firstIndex(where: { $0.id == b.id }) else { return }
+                                    l[i].items.removeAll { $0 == k }; l[t].items.append(k)
+                                }
+                            }
+                        }
+                    }
+                } label: { Image(systemName: "arrow.right.square").foregroundStyle(Color.accentColor) }
+                .accessibilityLabel("Move to another toolbar")
+            }
+        }
+        .deleteDisabled(false)
+    }
+    @ViewBuilder func icon(_ k: String) -> some View {
+        if ["timer", "addpage", "peek", "export", "addons", "ai", "presets"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
+        else { Ic(name: RailItem.icon(k), size: 19).frame(width: 26) }
+    }
+}
+
+/// The Pencil ring: what's in it and in what order (squeeze, or double-tap if you set it in Gestures).
+struct ToolbarCustomizer: View {
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    var body: some View {
+        NavigationStack {
+            List {
                 Section {
                     let q = set.t.quickList
                     ForEach(Array(q.enumerated()), id: \.offset) { _, k in Text(QuickItem.label(k)) }
@@ -714,36 +752,19 @@ struct ToolbarCustomizer: View {
                     Menu {
                         let have = Set(q)
                         Section("Tools and actions") { ForEach(QuickItem.basics.filter { !have.contains($0.0) }, id: \.0) { k, l in Button(l) { set.t.quickItems = q + [k] } } }
-                        Section("Pen presets") { ForEach(Array(set.t.presets.pen.indices), id: \.self) { i in if !have.contains("pp\(i)") { Button("Pen preset \(i + 1)") { set.t.quickItems = q + ["pp\(i)"] } } } }
-                        Section("Highlighter presets") { ForEach(Array(set.t.presets.hl.indices), id: \.self) { i in if !have.contains("hp\(i)") { Button("Highlighter preset \(i + 1)") { set.t.quickItems = q + ["hp\(i)"] } } } }
+                        Section("Pen presets") { ForEach(Array(set.t.presets.pen.indices), id: \.self) { i in if !have.contains("pp\(i)") { Button(QuickItem.label("pp\(i)")) { set.t.quickItems = q + ["pp\(i)"] } } } }
+                        Section("Highlighter presets") { ForEach(Array(set.t.presets.hl.indices), id: \.self) { i in if !have.contains("hp\(i)") { Button(QuickItem.label("hp\(i)")) { set.t.quickItems = q + ["hp\(i)"] } } } }
                         ForEach(Addons.shared.list.filter { $0.on && !($0.buttons ?? []).isEmpty }) { a in
                             Section(a.name) { ForEach(a.buttons ?? [], id: \.function) { b in if !have.contains("addon:\(a.id):\(b.function)") { Button(b.name) { set.t.quickItems = q + ["addon:\(a.id):\(b.function)"] } } } }
                         }
                     } label: { Label("Add to the ring", systemImage: "plus.circle.fill") }
                     Button("Reset the ring") { set.t.quickItems = nil }
-                } header: { Text("Pencil ring") } footer: { Text("Squeeze (or double-tap, if you set it in Gestures) to open it around the pencil tip. Drag to reorder.") }
-                Section { Button("Reset to Default", role: .destructive) { set.t.railItems = nil; set.t.railPos = "left"; set.t.railSlot = "start"; set.t.railPos2 = "left"; set.t.railSlot2 = "end"; set.t.railAt = nil; set.t.railAt2 = nil; set.t.dock = [:] } }
+                } footer: { Text("Squeeze (or double-tap, if you set it in Gestures) to open it around the pencil tip.") }
+                Section { Button("Reset toolbars to default", role: .destructive) { set.t.toolbars = nil; set.t.railItems = nil; set.t.bars = [:] } }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Toolbars").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Pencil ring").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) } }
         }
-    }
-    func row(_ k: String, from p: Int) -> some View {
-        HStack(spacing: 12) {
-            icon(k); Text(RailItem.label(k))
-            Spacer()
-            Button {
-                var (a, b) = parts
-                if p == 0 { a.removeAll { $0 == k }; b.insert(k, at: 0) } else { b.removeAll { $0 == k }; a.append(k) }
-                save(a, b)
-            } label: { Image(systemName: p == 0 ? "arrow.down.to.line" : "arrow.up.to.line").foregroundStyle(Color.accentColor) }
-            .buttonStyle(.borderless).accessibilityLabel(p == 0 ? "Move to the second toolbar" : "Move to the writing toolbar")
-        }
-        .deleteDisabled(k == "more")
-    }
-    @ViewBuilder func icon(_ k: String) -> some View {
-        if ["timer", "addpage", "peek", "export", "addons", "ai"].contains(k) { Image(systemName: RailItem.icon(k)).frame(width: 26) }
-        else { Ic(name: RailItem.icon(k), size: 19).frame(width: 26) }
     }
 }

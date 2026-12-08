@@ -29,7 +29,7 @@ struct StatsView: View {
             Section("Your ink") {
                 big("\(fmt(meters, meters < 10 ? 1 : 0)) m", "of ink written", fact(meters))
                 stat("Strokes", s.strokes.formatted())
-                stat("Pen · Pencil · Highlighter", "\(s.pen.formatted()) · \(s.pencil.formatted()) · \(s.hl.formatted())")
+                stat("Pen · Highlighter", "\(s.pen.formatted()) · \(s.hl.formatted())")
                 stat("Clean shapes", s.shapes.formatted())
                 stat("Pen points sampled", s.points.formatted())
                 if let c = s.colors.max(by: { $0.value < $1.value }) {
@@ -120,7 +120,7 @@ struct StatsView: View {
                     for st in p.strokes {
                         s.strokes += 1
                         if st.shape == true { s.shapes += 1 }
-                        switch st.tool { case "hl": s.hl += 1; case "pencil": s.pencil += 1; default: s.pen += 1 }
+                        switch st.tool { case "hl": s.hl += 1; default: s.pen += 1 }
                         if st.tool != "hl" { s.colors[st.color.lowercased(), default: 0] += 1 }
                         let n = st.pts.count / 3
                         s.points += n

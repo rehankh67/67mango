@@ -7,9 +7,9 @@ struct PenCfg: Codable, Equatable, Hashable {
     var smooth: Double? = nil    // smoothing of shaky lines (nil = 0)
     var op: Double? = nil        // opacity (nil = 1)
     var taper: Bool? = nil       // thin start and end
+    var name: String? = nil      // a preset's name (shown when you hold it and in the Pencil ring)
 }
-struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil }
-struct PencilCfg: Codable, Equatable, Hashable { var grade = "HB"; var w = 1.6; var tip = "sharp" }
+struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil; var name: String? = nil }
 struct EraserCfg: Codable, Equatable { var mode = "stroke"; var r = 14.0 }
 struct TextCfg: Codable, Equatable {
     var size = 18.0; var color = "#1d1d1f"; var font = "system"; var grid = false
@@ -23,10 +23,10 @@ struct TextCfg: Codable, Equatable {
 struct Presets: Codable, Equatable {
     var pen: [PenCfg] = [PenCfg(color: "#1d1d1f", w: 2.2), PenCfg(color: "#1d1d1f", w: 4.2), PenCfg(color: "#0a60ff", w: 3), PenCfg(color: "#e0352b", w: 3), PenCfg(color: "#1d1d1f", w: 2.6, dash: "dash")]
     var hl: [HLCfg] = [HLCfg(color: "#ffd60a", w: 22), HLCfg(color: "#5ee07a", w: 22), HLCfg(color: "#ff7fc4", w: 22), HLCfg(color: "#ffd60a", w: 30, cap: "flat"), HLCfg(color: "#c9a3ff", w: 22, cap: "round", cm: true)]
-    var pencil: [PencilCfg] = [PencilCfg(grade: "2H", w: 1.2), PencilCfg(grade: "HB", w: 1.6), PencilCfg(grade: "2B", w: 2.2), PencilCfg(grade: "6B", w: 3, tip: "blunt")]
 }
 struct Gestures: Codable, Equatable {
-    var tap = "edit", dtap = "none", hold = "lasso", tap2 = "undo", tap3 = "redo", finger = "scroll"
+    var tap = "edit", dtap = "none", tap2 = "undo", tap3 = "redo", finger = "scroll"
+    var hold = "lasso"            // finger hold: lasso = selects shapes, pictures and text · all = also any ink · none
     var ptap: String? = nil, psq: String? = nil   // Pencil double-tap / squeeze (nil = follow iPad setting)
     // added later, so optional (older saved settings don't have them); nil = nothing
     var dtap2: String? = nil      // two-finger double tap
@@ -45,7 +45,6 @@ struct ToolState: Codable, Equatable {
     var tool = "pen"
     var pen = PenCfg()
     var hl = HLCfg()
-    var pencil = PencilCfg()
     var er = EraserCfg()
     var sel = "stroke"                 // lasso: stroke | precise
     var wmode = "keep"                 // resize: keep line width | scale
@@ -96,10 +95,13 @@ struct ToolState: Codable, Equatable {
         let c = try d.container(keyedBy: CodingKeys.self)
         let z = ToolState()
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decode(T.self, forKey: k)) ?? def }
-        tool = v(.tool, z.tool); if tool == "review" { tool = "pen" }   // Review was removed pen = v(.pen, z.pen); hl = v(.hl, z.hl); pencil = v(.pencil, z.pencil); er = v(.er, z.er)
+        tool = v(.tool, z.tool); if tool == "review" || tool == "pencil" { tool = "pen" }   // Review and the pencil tool were removed
+        // (these used to sit after the comment on the line above, so the last brush was never read back: fixed)
+        pen = v(.pen, z.pen); hl = v(.hl, z.hl); er = v(.er, z.er)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); bars = v(.bars, z.bars); aiSide = v(.aiSide, z.aiSide); aiWidth = v(.aiWidth, z.aiWidth); railAt2 = v(.railAt2, z.railAt2)
+        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); bars = v(.bars, z.bars); railAt2 = v(.railAt2, z.railAt2)
+        toolbars = v(.toolbars, z.toolbars)
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
@@ -145,8 +147,6 @@ struct ToolState: Codable, Equatable {
     var energy = false                    // battery monitor readout
  var bars: [String: GridRect] = [:]   // where each bar sits on the screen grid (cells)
     var dock: [String: DockPos] = [:]     // where each bar sits (toolbars, add-on bars, status, battery)
-    var aiSide = "right"                  // the AI panel docks on this side…
-    var aiWidth: Double = 360             // …this wide
     var aiFloat = true                    // Claude's writing floats above the page until you keep it
     var aiNatural = true                  // Claude writes and draws like a hand, not a font
     var fullScreen = true                 // hide the status bar; the corner readout shows the time and battery instead
@@ -163,8 +163,19 @@ struct ToolState: Codable, Equatable {
     var aiSuggest = true                  // offer a better name when the model thinks it's clearly better
     var aiOutline = true                  // contents with levels, kept up to date
     var aiDescribe = true                 // descriptions under notebooks and pages                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
-    var railList: [String] { (railItems ?? RailItem.defaults).filter { !aiOff || $0 != "ai" } }
-    var quickList: [String] { (quickItems ?? QuickItem.defaults).filter { !aiOff || $0 != "ai" } }              // how new graphs start: whatever was last chosen
+    var toolbars: [Toolbar]? = nil        // the toolbars and what's in each (nil = from the old single list, or the defaults)
+    /// Every toolbar, cleaned up: no pencil, each button in one toolbar only, presets in one toolbar only, More always somewhere.
+    var barList: [Toolbar] {
+        var list = toolbars ?? Toolbar.migrate(railItems)
+        var seen = Set<String>()
+        for j in list.indices { list[j].items = list[j].items.filter { $0 != "|" && $0 != "pencil" && RailItem.known($0) && seen.insert($0).inserted } }
+        if !seen.contains("more"), !list.isEmpty { list[list.count - 1].items.append("more") }
+        if list.isEmpty { list = Toolbar.defaults }
+        return list
+    }
+    /// Everything on any toolbar (for "is X on a toolbar?" checks).
+    var railList: [String] { barList.flatMap(\.items).filter { !aiOff || $0 != "ai" } }
+    var quickList: [String] { (quickItems ?? QuickItem.defaults).filter { (!aiOff || $0 != "ai") && $0 != "pencil" } }              // how new graphs start: whatever was last chosen
     var dots: [String: Bool] = [:]        // resize dots: "shape", "graph", "select" (missing = shown)
     func dotsOn(_ k: String) -> Bool { dots[k] ?? true }
 }
@@ -245,27 +256,49 @@ enum Keychain {
 
 /// Everything the toolbar can hold.
 enum RailItem {
-    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image", "|", "undo", "redo", "ai", "addons", "more"]
     static let all: [(String, String, String)] = [
-        ("pen", "Pen", "pen"), ("pencil", "Pencil", "pencil"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
-        ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("|", "Divider", "minus"),
+        ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
+        ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("presets", "Presets", "circle.grid.2x1.fill"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
         ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
+    static func known(_ k: String) -> Bool { all.contains { $0.0 == k } }
     static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
-    static let tools: Set<String> = ["pen", "pencil", "hl", "eraser", "lasso", "text", "image"]
+    static let tools: Set<String> = ["pen", "hl", "eraser", "lasso", "text", "image"]
+}
+
+/// One toolbar on the screen: its id (its place on the grid is stored under it) and its buttons in order.
+/// "presets" is the brush presets of the pen or highlighter in use, as one item that lives in one toolbar.
+struct Toolbar: Codable, Equatable, Identifiable {
+    var id: String
+    var items: [String]
+    static let defaults = [Toolbar(id: "rail0", items: ["pen", "hl", "eraser", "lasso", "text", "image", "presets"]),
+                           Toolbar(id: "rail1", items: ["undo", "redo", "ai", "addons", "more"])]
+    /// From the old single list, where "|" split the writing tools from the rest: the presets go after the
+    /// last writing tool of the first toolbar (they used to follow the last tool of each, so showed twice).
+    static func migrate(_ old: [String]?) -> [Toolbar] {
+        guard let old else { return defaults }
+        let l = old.filter { $0 != "pencil" }
+        let cut = l.firstIndex(of: "|")
+        var a = cut.map { Array(l[..<$0]) } ?? l, b = cut.map { Array(l[($0 + 1)...]) } ?? []
+        if let i = a.lastIndex(where: { RailItem.tools.contains($0) }) { a.insert("presets", at: i + 1) }
+        else if let i = b.lastIndex(where: { RailItem.tools.contains($0) }) { b.insert("presets", at: i + 1) }
+        else { a.append("presets") }
+        return b.isEmpty ? [Toolbar(id: "rail0", items: a)] : [Toolbar(id: "rail0", items: a), Toolbar(id: "rail1", items: b)]
+    }
 }
 
 
 /// What can go in the Pencil quick ring: tools, actions, your presets, and add-on buttons ("addon:<id>:<function>").
 enum QuickItem {
-    static let defaults = ["pen", "pencil", "hl", "eraser", "lasso", "text", "undo", "pp0", "pp1", "pp2", "pp3"]
-    static let basics: [(String, String)] = [("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
+    static let defaults = ["pen", "hl", "eraser", "lasso", "text", "undo", "pp0", "pp1", "pp2", "pp3"]
+    static let basics: [(String, String)] = [("pen", "Pen"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
                                              ("undo", "Undo"), ("redo", "Redo"), ("ai", "AI"), ("image", "Add image"), ("addpage", "Add page")]
     @MainActor static func label(_ k: String) -> String {
-        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return "Pen preset \(n + 1)" }
-        if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return "Highlighter preset \(n + 1)" }
+        let t = Settings.shared.t
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return (n < t.presets.pen.count ? t.presets.pen[n].name : nil) ?? "Pen preset \(n + 1)" }
+        if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return (n < t.presets.hl.count ? t.presets.hl[n].name : nil) ?? "Highlighter preset \(n + 1)" }
         if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             if b.count == 3, let a = Addons.shared.list.first(where: { $0.id == b[1] }) { return a.name + ": " + ((a.buttons ?? []).first { $0.function == b[2] }?.name ?? b[2]) }

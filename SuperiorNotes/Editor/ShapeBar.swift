@@ -37,12 +37,12 @@ struct ShapeBar: View {
                     Button { ed.shapeAction("x") } label: { icon("checkmark") }.buttonStyle(.plain).accessibilityLabel("Done")
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(Glass.sn(), in: Capsule())
+                .glassEffect(.regular, in: Capsule())
 
                 Button(role: .destructive) { ed.shapeAction("del") } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
-                .buttonStyle(.plain).glassEffect(Glass.sn(interactive: true), in: Circle()).accessibilityLabel("Delete shape")
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Delete shape")
             }
         }
     }
@@ -95,9 +95,9 @@ struct NumberPad: View {
                 }
                 GridRow {
                     Button { fresh = false; if !t.isEmpty { t.removeLast() } } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 50) }
-                        .buttonStyle(.glass(Glass.sn()))
+                        .buttonStyle(.bordered)
                     Button { if let v = Double(t), v.isFinite { done(v) } } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50) }
-                        .buttonStyle(.glassProminent).gridCellColumns(2).disabled(Double(t) == nil)
+                        .buttonStyle(.borderedProminent).gridCellColumns(2).disabled(Double(t) == nil)
                 }
             }
         }
@@ -113,7 +113,7 @@ struct NumberPad: View {
             default: t = (t == "0" ? "" : t == "-0" ? "-" : t) + k
             }
         } label: { Text(k).font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 50) }
-        .buttonStyle(.glass(Glass.sn()))
+        .buttonStyle(.bordered)
     }
 }
 
@@ -136,7 +136,6 @@ struct MathStep: View {
             .buttonStyle(.plain)
             .popover(isPresented: $typing, arrowEdge: .leading) {
                 NumberPad(start: MathStep.fmt(v, step)) { n in set(min(max(n, lo), hi)); typing = false }
-                    .popGlass()
                     .presentationCompactAdaptation(.popover)
             }
             Stepper("", onIncrement: { go(v, +1) }, onDecrement: { go(v, -1) }).labelsHidden().fixedSize()
@@ -174,13 +173,13 @@ struct MathPanel<C: View>: View {
                 Text(title).font(.title3.weight(.semibold))
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
-                    .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close")
+                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close")
             }
             content
         }
         .padding(16)
         .frame(width: 330)
-        .glassEffect(Glass.sn(), in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
     }
 }
 
@@ -349,7 +348,7 @@ struct CurvePanel: View {
             Button { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) } label: {
                 Text("Full turn").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass(Glass.sn())).controlSize(.large)
+            .buttonStyle(.bordered).controlSize(.large)
         }
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
@@ -425,7 +424,7 @@ struct CurvePanel: View {
             Button { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) } label: {
                 Text("Stretch across graph").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass(Glass.sn())).controlSize(.large)
+            .buttonStyle(.bordered).controlSize(.large)
         }
         .onAppear { expr = Plots.text(g) }
         .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }

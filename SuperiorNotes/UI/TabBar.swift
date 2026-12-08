@@ -1,4 +1,126 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// Dragging tabs: hold a tab and drag it. Drop it on another tab to put it there (and in that tab's group, or out
+/// of its group), on a group's name to put it in that group, on the side-window button or the right of the page
+/// to open it in the side window, or anywhere else on the page to close it.
+enum TabDrag {
+    static let prefix = "sn-tab:"
+    nonisolated(unsafe) static var started = Date.distantPast
+    static func provider(_ id: String) -> NSItemProvider { started = Date(); return NSItemProvider(object: (prefix + id) as NSString) }
+    static var recent: Bool { Date().timeIntervalSince(started) < 120 }
+    /// Reads the dropped tab's id (ignores any other text dropped here) and acts on it.
+    static func read(_ info: DropInfo, _ act: @escaping @MainActor (String) -> Void) -> Bool {
+        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
+        let pre = prefix
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, s.hasPrefix(pre) else { return }
+            let id = String(s.dropFirst(pre.count))
+            Task { @MainActor in act(id) }
+        }
+        return true
+    }
+}
+
+/// What a dropped tab does.
+@MainActor
+enum TabActions {
+    /// The dragged notebook moved into (or out of) a group: its id changes, the tab follows.
+    static func move(_ id: String, to pid: String?, lib: Library) -> String {
+        let before = lib.tabs
+        lib.move(id, to: pid)
+        return lib.tabs.first { !before.contains($0) } ?? id
+    }
+    static func group(of id: String, _ lib: Library) -> Item? {
+        lib.items[id]?.parent.flatMap { lib.items[$0] }.flatMap { $0.type == .group ? $0 : nil }
+    }
+    /// Puts the dragged tab just before `target`, in the same group as it.
+    static func drop(_ dragged: String, on target: String, lib: Library) {
+        guard dragged != target, lib.items[dragged] != nil, lib.items[target] != nil else { return }
+        var id = dragged
+        let tg = group(of: target, lib), dg = group(of: dragged, lib)
+        if let tg, dg?.id != tg.id { id = move(dragged, to: tg.id, lib: lib) }
+        else if tg == nil, let dg { id = move(dragged, to: dg.parent, lib: lib) }
+        var tabs = lib.tabs
+        tabs.removeAll { $0 == id }
+        if let i = tabs.firstIndex(of: target) { tabs.insert(id, at: i) } else { tabs.append(id) }
+        lib.tabs = tabs
+    }
+    /// Into a group (after its other tabs).
+    static func drop(_ dragged: String, into g: Item, lib: Library) {
+        guard lib.items[dragged] != nil else { return }
+        let id = group(of: dragged, lib)?.id == g.id ? dragged : move(dragged, to: g.id, lib: lib)
+        var tabs = lib.tabs
+        tabs.removeAll { $0 == id }
+        if let i = tabs.lastIndex(where: { lib.items[$0]?.parent == g.id }) { tabs.insert(id, at: i + 1) } else { tabs.append(id) }
+        lib.tabs = tabs
+    }
+    static func side(_ id: String, lib: Library) {
+        // the notebook on the main screen can't also be written on in the side window: show another tab here
+        if case .doc(let cur) = lib.view, cur == id, let other = lib.tabs.first(where: { $0 != id }) { lib.go(.doc(other)) }
+        lib.openSplit(id)
+    }
+    static func close(_ id: String, lib: Library) {
+        guard let i = lib.tabs.firstIndex(of: id) else { return }
+        let wasOpen: Bool = { if case .doc(let cur) = lib.view { return cur == id }; return false }()
+        let name = lib.items[id]?.name ?? "Tab"
+        lib.closeTab(id)
+        UIState.shared.say("Closed \(name)", action: ("Undo", {
+            if !lib.tabs.contains(id) { lib.tabs.insert(id, at: min(i, lib.tabs.count)) }
+            if wasOpen { lib.go(.doc(id)) }
+        }))
+    }
+}
+
+/// Drop target for a dragged tab.
+struct TabDrop: DropDelegate {
+    var over: Binding<Bool>? = nil
+    let act: @MainActor (String) -> Void
+    func validateDrop(info: DropInfo) -> Bool { TabDrag.recent && info.hasItemsConforming(to: [.plainText]) }
+    func dropEntered(info: DropInfo) { over?.wrappedValue = true }
+    func dropExited(info: DropInfo) { over?.wrappedValue = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { over?.wrappedValue = false; return TabDrag.read(info, act) }
+}
+
+/// The page under a dragged tab: left of the line closes it, right of it opens it in the side window.
+struct DocTabDrop: DropDelegate {
+    @Binding var zone: String?
+    let width: CGFloat
+    let lib: Library
+    func which(_ info: DropInfo) -> String { info.location.x > width * 0.62 ? "side" : "close" }
+    func validateDrop(info: DropInfo) -> Bool { TabDrag.recent && info.hasItemsConforming(to: [.plainText]) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { let z = which(info); if zone != z { zone = z }; return DropProposal(operation: .move) }
+    func dropExited(info: DropInfo) { zone = nil }
+    func performDrop(info: DropInfo) -> Bool {
+        let z = which(info); zone = nil
+        return TabDrag.read(info) { id in if z == "side" { TabActions.side(id, lib: lib) } else { TabActions.close(id, lib: lib) } }
+    }
+}
+
+/// What a dragged tab will do where it is over the page.
+struct DocDropZones: View {
+    let zone: String?
+    var body: some View {
+        if let zone {
+            GeometryReader { g in
+                HStack(spacing: 12) {
+                    pane("Close tab", "xmark", on: zone == "close").frame(width: max(0, g.size.width * 0.62 - 22))
+                    pane("Side window", "sidebar.right", on: zone == "side")
+                }
+                .padding(16).padding(.top, 60)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+    func pane(_ t: String, _ sf: String, on: Bool) -> some View {
+        RoundedRectangle(cornerRadius: UIK.panel, style: .continuous)
+            .fill(on ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+            .overlay(RoundedRectangle(cornerRadius: UIK.panel, style: .continuous).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 2, dash: [8, 6])))
+            .overlay(Label(t, systemImage: sf).font(.system(size: 17, weight: .semibold)).foregroundStyle(on ? Color.accentColor : Color.secondary))
+    }
+}
 
 /// The glass tab bar: library button, open documents, and group clusters with a coloured label.
 struct TabBar: View {
@@ -9,6 +131,7 @@ struct TabBar: View {
     private var active: String? { if case .doc(let id) = lib.view { return id }; return nil }
     private var isLib: Bool { if case .library = lib.view { return true }; return false }
     @Namespace private var hl     // one highlight that slides from tab to tab
+    @State private var sideOver = false
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -16,7 +139,7 @@ struct TabBar: View {
                 Button { lib.go(.library(lib.lastFolder)) } label: {
                     Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Library")
+                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Library")
 
                 ScrollViewReader { sp in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -40,13 +163,15 @@ struct TabBar: View {
                 .frame(height: 48)
                 .clipShape(Capsule())
                 .contentShape(Capsule())
-                .glassEffect(Glass.sn(), in: Capsule())
+                .glassEffect(.regular, in: Capsule())
 
                 Button { withAnimation(Motion.panel) { ui.peek.toggle() } } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
-                        .foregroundStyle(ui.peek ? Color.accentColor : .primary)
+                        .foregroundStyle(ui.peek || sideOver ? Color.accentColor : .primary)
                 }
-                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Quick view")
+                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Side window")
+                .scaleEffect(sideOver ? 1.15 : 1).animation(.snappy, value: sideOver)
+                .onDrop(of: [.plainText], delegate: TabDrop(over: $sideOver) { id in TabActions.side(id, lib: lib) })
             }
         }
     }
@@ -72,8 +197,10 @@ struct DocTab: View {
     var hl: Namespace.ID? = nil
     @EnvironmentObject var lib: Library
     @Environment(\.pal) var pal
+    @State private var over = false          // a dragged tab is over this one: it'll land here
     var body: some View {
         HStack(spacing: 0) {
+            if over { Capsule().fill(Color.accentColor).frame(width: 3, height: 28).transition(.opacity) }
             Button { if !on { lib.openAny(item.id) } } label: {
                 HStack(spacing: 7) {
                     Ic(name: item.type.rawValue, size: 15)
@@ -84,7 +211,7 @@ struct DocTab: View {
             }
             .buttonStyle(.plain)
             Button { lib.closeTab(item.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(pal.mut).frame(width: 30, height: 30)
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 30, height: 30)
             }
             .buttonStyle(.plain)
             .opacity(on ? 1 : 0)
@@ -100,6 +227,9 @@ struct DocTab: View {
         }
         .contentShape(.contextMenuPreview, Capsule())
         .id(item.id)
+        .onDrag { TabDrag.provider(item.id) }
+        .onDrop(of: [.plainText], delegate: TabDrop(over: $over) { id in withAnimation(.snappy) { TabActions.drop(id, on: item.id, lib: lib) } })
+        .animation(.snappy(duration: 0.15), value: over)
         .contextMenu {
             AIMenu(item: item)
             Button("Open in side window", systemImage: "sidebar.right") { lib.openSplit(item.id) }
@@ -118,6 +248,7 @@ struct GroupCluster: View {
     @Environment(\.pal) var pal
     @State private var importing = false
     @State private var adding = false
+    @State private var over = false
 
     var body: some View {
         let gc = Color(hex: lib.groupColor(group))
@@ -139,6 +270,8 @@ struct GroupCluster: View {
                 .padding(.horizontal, 8).frame(height: 38)
             }
             .buttonStyle(.plain)
+            .background(over ? Color.accentColor.opacity(0.25) : .clear, in: Capsule())
+            .onDrop(of: [.plainText], delegate: TabDrop(over: $over) { id in withAnimation(.snappy) { TabActions.drop(id, into: group, lib: lib) } })
             .contextMenu { groupMenu }
             ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split, hl: hl) }
             if !col {

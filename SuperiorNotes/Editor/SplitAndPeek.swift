@@ -83,7 +83,7 @@ struct SplitPane: View {
             Button { withAnimation(.snappy) { lib.split = nil } } label: {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
             }
-            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)
             .accessibilityLabel("Close right side")
             .padding(.top, 14).padding(.leading, 14)
         }
@@ -109,10 +109,48 @@ struct PeekLayer: View {
     @State private var address = ""
     @State private var webAsk = false
 
-    var docs: [Item] {
-        let tabs = lib.tabs.compactMap { lib.items[$0] }.filter { $0.type == .notebook || $0.type == .pdf }
-        let rest = lib.items.values.filter { ($0.type == .notebook || $0.type == .pdf) && !lib.tabs.contains($0.id) }.sorted { $0.modified > $1.modified }
-        return tabs + rest
+    // What the side window offers, most useful first: what belongs with the notebook you're in (its group's
+    // assignment PDF, links, other notebooks), your other open tabs, then what you used recently. The notebook
+    // already on the main screen isn't offered (it would only show read-only).
+    var activeItem: Item? { activeID.flatMap { lib.items[$0] } }
+    var group: Item? { activeItem?.parent.flatMap { lib.items[$0] }.flatMap { $0.type == .group ? $0 : nil } }
+    var mates: [Item] {
+        guard let g = group else { return [] }
+        return lib.kids(g.id).filter { $0.id != activeID && [.notebook, .pdf, .link].contains($0.type) }
+            .sorted { ($0.type == .pdf ? 0 : $0.type == .link ? 2 : 1, $0.name) < ($1.type == .pdf ? 0 : $1.type == .link ? 2 : 1, $1.name) }
+    }
+    var otherTabs: [Item] {
+        let m = Set(mates.map(\.id))
+        return lib.tabs.compactMap { lib.items[$0] }.filter { $0.id != activeID && !m.contains($0.id) && ($0.type == .notebook || $0.type == .pdf) }
+    }
+    var recent: [Item] {
+        let skip = Set(mates.map(\.id) + otherTabs.map(\.id) + [activeID ?? ""])
+        return Array(lib.items.values.filter { ($0.type == .notebook || $0.type == .pdf) && !skip.contains($0.id) }.sorted { $0.modified > $1.modified }.prefix(8))
+    }
+    var docs: [Item] { mates.filter { $0.type != .link } + otherTabs + recent }
+    var shownID: String? { if case .doc(let id) = src { return id }; return nil }
+    func show(_ it: Item) {
+        if it.type == .link { if let l = it.link, let u = URL(string: l) { src = .web(u) } }
+        else { src = .doc(it.id) }
+    }
+    @ViewBuilder func pick(_ it: Item) -> some View {
+        Button { show(it) } label: {
+            if shownID == it.id { Label(it.name, systemImage: "checkmark") } else { Label(it.name, systemImage: Icon.sf(it.type.rawValue)) }
+        }
+    }
+    /// The side notebook goes to the main screen and the main one comes over here. Both are saved first, so
+    /// neither new view opens an older copy.
+    func swapSides() {
+        guard let side = shownID, let main = activeID, side != main else { return }
+        Tools.editor(side)?.flush(); Tools.editor(main)?.flush()
+        src = .doc(main)
+        lib.openAny(side)
+    }
+    func openInMain() {
+        guard let side = shownID else { return }
+        Tools.editor(side)?.flush()
+        withAnimation(Motion.panel) { ui.peek = false }
+        lib.openAny(side)
     }
     var title: String {
         switch src {
@@ -149,15 +187,24 @@ struct PeekLayer: View {
                     VStack(spacing: 4) {
                         HStack(spacing: 6) {
                             Menu {
-                                Section("Notebooks") { ForEach(docs.prefix(30)) { d in Button(d.name, systemImage: Icon.sf(d.type.rawValue)) { src = .doc(d.id) } } }
-                                Divider()
-                                Button("From Files…", systemImage: "folder") { importing = true }
-                                Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
+                                if let g = group, !mates.isEmpty { Section(g.name) { ForEach(mates) { pick($0) } } }
+                                if !otherTabs.isEmpty { Section("Open tabs") { ForEach(otherTabs) { pick($0) } } }
+                                if !recent.isEmpty { Section("Recent") { ForEach(recent) { pick($0) } } }
+                                Section {
+                                    Button("From Files…", systemImage: "folder") { importing = true }
+                                    Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
+                                }
+                                if let id = shownID, id != activeID, lib.items[id]?.type != .link {
+                                    Section {
+                                        if activeID != nil { Button("Swap with main screen", systemImage: "arrow.left.arrow.right") { swapSides() } }
+                                        Button("Open on main screen", systemImage: "arrow.up.left.and.arrow.down.right") { openInMain() }
+                                    }
+                                }
                             } label: {
                                 Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     .padding(.horizontal, 10).frame(height: 30)
                             }
-                            .buttonStyle(.glass(Glass.sn()))
+                            .buttonStyle(.glass)
                             Spacer(minLength: 0)
                             if let id = peekDoc {
                                 Button {
@@ -166,13 +213,13 @@ struct PeekLayer: View {
                                 } label: {
                                     Image(systemName: writes ? "pencil" : "pencil.slash").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
                                 }
-                                .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+                                .buttonStyle(.glass).buttonBorderShape(.circle)
                                 .accessibilityLabel(writes ? "Writing on — tap to only read" : "Reading only — tap to write")
                             }
                             Button { withAnimation(Motion.panel) { ui.peek = false } } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                             }
-                            .buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
+                            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
                         }
                         Group {
                             switch src {
@@ -188,7 +235,7 @@ struct PeekLayer: View {
                                 ContentUnavailableView {
                                     Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
                                 } actions: {
-                                    Button("Choose a notebook") { if let d = docs.first { src = .doc(d.id) } }.buttonStyle(.glass(Glass.sn()))
+                                    if let d = mates.first ?? otherTabs.first ?? recent.first { Button("Open \(d.name)") { show(d) }.buttonStyle(.glass) }
                                 }
                             }
                         }
@@ -198,9 +245,9 @@ struct PeekLayer: View {
                 }
                 .frame(width: width(geo.size.width))
                 .frame(maxHeight: .infinity)
-                // a content pane, not a control: solid, so it never fogs or refracts the page behind.
-                // The shadow belongs to the background shape only, so writing inside doesn't recompute it every frame.
-                .glassRect(UIK.panel)
+                // a content pane, not a control: solid, not glass (Apple keeps glass for the controls that float
+                // over content), so its own bars and buttons are never glass on glass
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
                 .padding(.vertical, 4).padding(.trailing, 4)
                 .gesture(DragGesture(minimumDistance: 30).onEnded { g in
                     if g.translation.width > 80 && abs(g.translation.height) < 60 { withAnimation(Motion.panel) { ui.peek = false } }
@@ -232,7 +279,8 @@ struct PeekLayer: View {
         .onAppear {
             if lib.split != nil { lib.split = nil }    // split view is retired; the side window does this now
             if let p = ui.peekOpen { src = .doc(p); ui.peekOpen = nil }
-            else if src == nil, let d = docs.first(where: { $0.id != activeID }) { src = .doc(d.id) }
+            // nothing chosen yet: the group's assignment (its PDF) if you're in a group, else your last other tab
+            else if src == nil, let d = mates.first(where: { $0.type == .pdf }) ?? mates.first ?? otherTabs.first ?? recent.first { show(d) }
         }
         .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
     }
@@ -272,10 +320,10 @@ struct WebRef: View {
         VStack(spacing: 6) {
             WebBox(web: web, url: url)
             HStack(spacing: 6) {
-                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
-                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
                 Spacer()
-                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass(Glass.sn())).buttonBorderShape(.circle)
+                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
             }
         }
     }

@@ -9,8 +9,8 @@ struct Check: View {
     @Binding var on: Bool
     @Environment(\.pal) var pal
     var body: some View {
-        Toggle(isOn: $on) { Text(label).font(.system(size: 15)).foregroundStyle(pal.ink) }
-            .toggleStyle(.switch).tint(pal.acc)
+        Toggle(isOn: $on) { Text(label).font(.system(size: 15)).foregroundStyle(Color.primary) }
+            .toggleStyle(.switch).tint(Color.accentColor)
             .frame(minHeight: 36)
     }
 }
@@ -53,12 +53,12 @@ struct RulesEditor: View {
                             .font(.system(size: 15))
                             .padding(.horizontal, 12).padding(.vertical, 9).fieldBG()
                         Button { if i < rules.count { rules.remove(at: i) } } label: {
-                            Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(pal.mut).frame(width: 40, height: 40).contentShape(Rectangle())
+                            Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(Color.secondary).frame(width: 40, height: 40).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 }
             }
-            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass).controlSize(.small)
         }
     }
 }
@@ -79,7 +79,7 @@ struct SettingsDialog: View {
     /// What a finger gesture can do.
     static func gact(ai: Bool) -> [(String, String)] {
         var l: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Switch to the last tool"),
-                                     ("pen", "Pen"), ("pencil", "Pencil"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
+                                     ("pen", "Pen"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
                                      ("selall", "Select everything on the page"), ("next", "Next page"), ("prev", "Previous page"), ("addpage", "Add a page after this one"),
                                      ("zoomio", "Zoom in / zoom back out"), ("zoom", "Reset zoom"), ("two", "One or two pages side by side"),
                                      ("index", "Pages & index"), ("clip", "Clipboard"), ("peek", "Side window"),
@@ -121,8 +121,6 @@ struct SettingsDialog: View {
             Section {
                 Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
                 Picker("Notebook tabs", selection: $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
-                Picker("Writing tools toolbar", selection: ToolbarSpots.binding(set, 0)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
-                Picker("Other buttons toolbar", selection: ToolbarSpots.binding(set, 1)) { ForEach(ToolbarSpots.all, id: \.0) { Text($0.1).tag($0.0) } }
                 Picker("I write with my", selection: $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
             } header: { Text("Look") } footer: { Text("Panels open on the side away from your writing hand, so your hand doesn't cover them.") }
             Section {
@@ -170,9 +168,9 @@ struct SettingsDialog: View {
             let acts = Self.gact(ai: !set.t.aiOff)
             Section {
                 PickRow(label: "One finger on the page", options: [("scroll", "Scrolls"), ("draw", "Draws (two fingers scroll)")], value: $set.t.g.finger)
-                PickRow(label: "Tap", options: [("edit", "Edits what you tap"), ("none", "Nothing")], value: $set.t.g.tap)
+                PickRow(label: "Tap", options: [("edit", "Edits text you tap"), ("none", "Nothing")], value: $set.t.g.tap)
                 PickRow(label: "Double tap", options: acts, value: $set.t.g.dtap)
-                PickRow(label: "Touch and hold", options: [("lasso", "Selects what's there"), ("none", "Nothing")], value: $set.t.g.hold)
+                PickRow(label: "Touch and hold", options: [("lasso", "Selects shapes"), ("all", "Selects anything"), ("none", "Nothing")], value: $set.t.g.hold)
             } header: { Text("One finger") }
             Section {
                 PickRow(label: "Tap", options: acts, value: $set.t.g.tap2)
@@ -288,17 +286,17 @@ struct NotebookSettingsDialog: View {
                 Field(label: "Paper") { PaperPicker(paper: $paper) }
                 Check(label: "Only change page \(i + 1)", on: $only)
                 HStack(spacing: 10) {
-                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
-                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass).controlSize(.small)
+                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass).controlSize(.small)
                 }
                 .padding(.top, 14)
                 H3(s: "Index rules")
                 Check(label: "Custom rules", on: $ov)
                 if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
                 HStack(spacing: 10) {
-                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass(Glass.sn())).controlSize(.small)
+                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass).controlSize(.small)
                     Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass(Glass.sn()))
+                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
                     Button("Done") { save(ed, i) }.buttonStyle(.glassProminent)
                 }
                 .padding(.top, 20)

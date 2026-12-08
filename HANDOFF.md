@@ -18,11 +18,13 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - A new push cancels the previous run.
 - Test jobs run only on request, via tags in the commit message: `[m1]` memory test, `[robot]` UI robot, `[tests]` logic tests (optimized build), `[screens]` screenshots of every screen in dark and light.
 - Simulator test builds drop ML Kit (no Apple-silicon simulator build; `#if canImport(MLKitDigitalInkRecognition)` guards). `Tools/ci/pickdev.py` picks simulators; the build Mac can't run the M1 iPad Air, so tests use same-screen iPads.
-- `Tools/ci/glasslint.py` fails the build if any screen uses plain system glass, a blur material, a one-off corner size, a shadow on glass, or a popover without `.popGlass()`.
+- `Tools/ci/glasslint.py` fails the build on tinted glass, a blur material, a one-off corner size, a shadow on glass, or glass inside glass (it follows views into other files: anything shown inside a glass bar, panel or popover).
 
 ## Design rules (strict: UI parity everywhere)
-- One glass: `Glass.sn()` / `.glassRect(UIK.panel or UIK.bar)` / `.glass(Capsule())` / `UIGlass.make()` for UIKit, all tinted with `UIK.tint`. Popovers get `.popGlass()`. Fields/chips/bubbles use `.fieldBG()`.
-- Radii: panels `UIK.panel` (24), bars `UIK.bar` (25), fields `UIK.field` (12). Active-tool highlight is a Capsule.
+- Apple's standard Liquid Glass only (Rehan's call, Dec 8): `.regular` / `.regular.interactive()`, `.glassRect(UIK.panel or UIK.bar)`, `.glass(Capsule())`, `.buttonStyle(.glass)`, `UIGlass.make()` (plain `UIGlassEffect`). No tint, no custom backgrounds on glass, popovers untouched.
+- Never glass on glass: inside a glass bar, panel or popover use plain buttons, `.bordered` / `.borderedProminent`, and `.fieldBG()` fills. The side window is a solid content pane (not glass).
+- Text and icons on glass use `Color.primary` / `.secondary` / `Color.accentColor` (adaptive), not fixed palette colours.
+- Radii: panels `UIK.panel` (24), bars `UIK.bar` (25), fields `UIK.field` (12). Active-tool highlight is a Capsule. All toolbar buttons (main and add-on) are `RailButton`.
 - No shadows on glass (paper things like covers, page previews, pins may keep them).
 
 ## Memory/performance (Rehan's friend crashed on an M1 iPad)
@@ -35,7 +37,21 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Stronger single glass tint, also inside popovers; capsule tool highlight; sliding tab highlight; "Move pages freely" (half a screen of room each side, setting on by default).
 - Gestures: two/three-finger double tap and hold with many actions; Use AI master switch; Settings reworded with descriptions; Performance & Battery page.
 
+## Build after 149 (Dec 8)
+- Glass: Apple's plain glass everywhere, no nesting (see design rules). Check how bars read over white pages.
+- Toolbars: any number (`ToolState.toolbars`, ids `railN`, migrated from the old `railItems` with "|"). "presets" is one item in one toolbar (the old code put presets after the last tool of each toolbar: the duplicate bug). Arrange mode: badge on each toolbar opens `ToolbarEditor` (add/remove/reorder/move/delete), plus New toolbar and Pencil ring buttons. More menu → "Edit toolbars" starts arranging.
+- Presets: tap the active preset (or hold → Edit…) to edit it in place (`PresetEditor`: name, colour, size, style); hold for Update / Move / Delete; up to 12 each.
+- Last brush: the settings loader had pen/hl/eraser decoding inside a comment, so they reset every launch. Fixed.
+- Pencil tool removed (old pencil strokes still render). `Settings.tool == "pencil"` migrates to pen.
+- Finger: tap no longer selects ink; hold (0.4 s) selects shapes, pictures, text boxes ("Selects anything" in Gestures also selects any ink); hold on empty paper = page menu; no finger lasso.
+- AI/index panel slides from the side it's arranged on (the aiSide setting is gone).
+- Ink is always sharp: the live layer covers only the visible part of each page at full resolution for the zoom (it was capped at 2×, 1× in Lighter mode).
+- Saving (`NotebookFile`): write-then-swap with `notebook.bak.json`; unreadable file → backup; nothing readable → marked broken and never saved over; lossy decode skips only bad items and keeps a copy aside; `journal.json` of changed pages every ≤5 s, applied on next open. Editor saves 2.5 s after a pause and at least every 20 s while writing.
+- Side window: menu lists the group's items, other tabs, recent; Swap with main / Open on main screen; opens the group's PDF by default.
+- Tab drag: onto a tab (reorder + join its group / leave a group), onto a group name, onto the side-window button or right of the page (side window), onto the page (close, with Undo).
+- Pencil ring only opens in one window at a time.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
-- Build 149's glass and eraser changes haven't been confirmed by him on device yet.
+- Build 149's eraser changes and everything in the Dec 8 build haven't been confirmed on device yet.

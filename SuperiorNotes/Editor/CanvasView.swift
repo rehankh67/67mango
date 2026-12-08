@@ -71,6 +71,9 @@ final class LiveLayer: UIView {
     var floating: [Stroke] = []          // Claude's ink not kept yet: drawn lifted off the paper
     var floatObjs: [PageObject] = []
     var extra: [Stroke] = []             // an add-on's clean part, shown while the pen is still down
+    /// The page's width: the layer itself only covers the part of the page on screen (its frame, in page-view
+    /// points), so it can always draw at full screen resolution for the zoom without holding a whole-page bitmap.
+    var pageW: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw
@@ -102,9 +105,9 @@ final class LiveLayer: UIView {
     }
     /// Repaint just this part (in page units): the hover dot, eraser ring and lasso only touch a small area.
     func dirty(_ r: CGRect) {
-        guard !r.isNull, !r.isInfinite, bounds.width > 0 else { setNeedsDisplay(); return }
-        let k = bounds.width / Ink.PW
-        setNeedsDisplay(CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).insetBy(dx: -4, dy: -4))
+        guard !r.isNull, !r.isInfinite, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
+        let k = pageW / Ink.PW
+        setNeedsDisplay(CGRect(x: r.minX * k - frame.minX, y: r.minY * k - frame.minY, width: r.width * k, height: r.height * k).insetBy(dx: -4, dy: -4))
     }
     var hoverRect: CGRect { hover.map { CGRect(x: $0.0.x - $0.1 - 3, y: $0.0.y - $0.1 - 3, width: $0.1 * 2 + 6, height: $0.1 * 2 + 6) } ?? .null }
     var eraserRect: CGRect { eraser.map { CGRect(x: $0.x - eraserR - 4, y: $0.y - eraserR - 4, width: eraserR * 2 + 8, height: eraserR * 2 + 8) } ?? .null }
@@ -116,9 +119,10 @@ final class LiveLayer: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0 else { return }
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0, pageW > 0 else { return }
         let et = Energy.begin(); defer { Energy.end("Live ink", et) }
-        let k = bounds.width / Ink.PW
+        let k = pageW / Ink.PW
+        ctx.translateBy(x: -frame.minX, y: -frame.minY)     // the layer starts where the visible part of the page starts
         ctx.scaleBy(x: k, y: k)
         let dev = k * contentScaleFactor
         if !floating.isEmpty || !floatObjs.isEmpty {
@@ -311,6 +315,8 @@ final class PageView: UIView {
         live.committed.removeAll { ids.contains($0.id) }; live.objs.removeAll { os.contains($0.id) }
         live.setNeedsDisplay()
     }
+    /// The part of this page the live layer covers (page-view points): what's on screen plus a margin.
+    var liveArea: CGRect = .zero
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
@@ -376,7 +382,10 @@ final class PageView: UIView {
         super.layoutSubviews()
         // a new page size (split view, rail, comment margin) needs fresh tiles, not the old ones stretched
         let resized = tiles.bounds.size != bounds.size
-        tiles.frame = bounds; live.frame = bounds; pins.frame = bounds; chips.frame = bounds
+        tiles.frame = bounds; pins.frame = bounds; chips.frame = bounds
+        live.pageW = bounds.width
+        let a = liveArea.intersection(bounds)
+        if live.frame != (a.isNull ? .zero : a) { live.frame = a.isNull ? .zero : a }
         if resized { tiles.setNeedsDisplay(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
@@ -499,7 +508,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let tap = UITapGestureRecognizer(target: self, action: #selector(oneTap(_:))); tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         tap.require(toFail: dtap)
         dtapG = dtap
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.45; hold.allowableMovement = 8; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.4; hold.allowableMovement = 10; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
         editGs = [ink, two, three, dtap, tap, hold]
         // more finger gestures (each does nothing until you pick an action in Settings → Gestures)
@@ -778,10 +787,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         content.frame.origin = .zero
         contentSize = CGSize(width: bounds.width * z, height: y * z)
         stylePull()
-        updateLiveScale()
         refreshSel()
         refreshPins()
-        updateLiveScale()
+        updateLiveScale(force: true)
     }
 
     func stylePull() {
@@ -823,13 +831,28 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func scrollViewDidEndDecelerating(_ s: UIScrollView) { settle() }
     // programmatic scrolls (keyboard, jumping to a page) re-anchor menus too
     func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { settle() }
-    /// The live ink layer draws at screen resolution for the current zoom (otherwise writing looks soft or pixelated).
-    func updateLiveScale() {
-        // ink being drawn is sharp up to 2× zoom; past that it's the finished tiles that matter, and a
-        // full-page layer at 4× would be ~330 MB
-        // Lighter mode: screen resolution at 1×, a quarter of the memory
-        let s = (window?.screen.scale ?? UIScreen.main.scale) * min(zoomScale, Power.lite ? 1 : 2)
-        for p in pages where abs(p.live.contentScaleFactor - s) > 0.01 { p.live.contentScaleFactor = s; p.live.setNeedsDisplay() }
+    /// The live ink layer always draws at full screen resolution for the current zoom, so ink is sharp while
+    /// you write at any zoom (it used to stop at 2×, 1× in Lighter mode, and looked soft until the tiles redrew).
+    /// It only covers the part of each page on screen plus a margin, so its memory stays about one screenful
+    /// whatever the zoom. It moves only when the screen leaves that area, not on every scroll frame.
+    func updateLiveScale(force: Bool = false) {
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
+        let margin: CGFloat = Power.lite ? 0.1 : 0.25
+        for p in pages {
+            p.live.pageW = p.bounds.width
+            let vis = convert(bounds, to: p).intersection(p.bounds)
+            var area = p.liveArea
+            if vis.isNull || vis.isEmpty { if !p.live.isEmpty || area == .zero { continue }; area = .zero }
+            else if force || area == .zero || !area.contains(vis) || abs(p.live.contentScaleFactor - s) > 0.01 {
+                area = vis.insetBy(dx: -vis.width * margin, dy: -vis.height * margin).intersection(p.bounds).integral
+            }
+            let scaleChanged = abs(p.live.contentScaleFactor - s) > 0.01
+            guard area != p.liveArea || scaleChanged else { continue }
+            p.liveArea = area
+            p.live.frame = area
+            if scaleChanged { p.live.contentScaleFactor = s }
+            p.live.setNeedsDisplay()
+        }
     }
     override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
     func resetZoom() { setZoomScale(1, animated: true) }
@@ -847,6 +870,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if c.shp != nil { refreshShape() }
         if !c.cmOpens.isEmpty { refreshPins() }
         if textView != nil { refreshTextRect() }
+        if !isZooming { updateLiveScale() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
@@ -1025,7 +1049,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
         }
         c.clearSel()
-        let tool = c.t.tool
+        updateLiveScale()     // the live layer covers what's on screen now (cheap when it already does)
+        let tool = c.t.tool == "pencil" ? "pen" : c.t.tool      // the pencil tool was removed
         switch tool {
         case "text": c.beginText(i, x: Double(p.x), y: Double(p.y)); cur = nil
         case "lasso": cur = .lasso(page: i, poly: [Double(p.x), Double(p.y)])
@@ -1042,10 +1067,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pending.removeAll()
             if t.estimatedPropertiesExpectingUpdates.contains(.force), let u = t.estimationUpdateIndex { pending[u.intValue] = 0 }
             switch tool {
-            case "pencil":
-                let g = Graphite.grades[c.t.pencil.grade] ?? Graphite.grades["HB"]!
-                s.color = g.c; s.grade = c.t.pencil.grade; s.w = c.t.pencil.w; s.tip = c.t.pencil.tip; s.seed = Int.random(in: 1..<Int(Int32.max))
-                if t.type == .pencil { s.tl = [Double(t.altitudeAngle)] }
             case "hl":
                 s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
             default:
@@ -1066,7 +1087,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func armHold() {
         if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
-        guard let c = ctrl, c.t.holdShape, c.t.tool != "pencil", snapped == nil else { return }
+        guard let c = ctrl, c.t.holdShape, snapped == nil else { return }
         let k = c.t.holdTime == "fast" ? 0.7 : c.t.holdTime == "slow" ? 1.45 : 1
         let h = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1149,9 +1170,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             let newPred = pred.count >= 2 ? CGRect(x: pred[0], y: pred[1], width: 0, height: 0).union(CGRect(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2], width: 0, height: 0)) : .null
             r = r.union(pv.live.lastPred); pv.live.lastPred = newPred
-            let w = CGFloat(max(s.w * (s.tool == "pencil" ? 4.5 : 1.6), s.tool == "hl" ? s.w + 10 : 24))
+            let w = CGFloat(max(s.w * 1.6, s.tool == "hl" ? s.w + 10 : 24))
             if r.isNull { pv.live.setNeedsDisplay() }
-            else { pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2)) }
+            else { pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY)) }
         case .erase(let i):
             for ct in all {
                 let pt = ct.location(in: content)
@@ -1216,7 +1237,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         var r = CGRect.null, j = max(0, lo - 2)
         while j * 3 + 1 < s.pts.count { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
         let w = CGFloat(max(s.w * 1.6, 24))
-        pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2))
+        pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY))
     }
 
     func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
@@ -1356,7 +1377,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
-        _ = c.tapStroke(i, Double(p.x), Double(p.y))
+        // a finger tap never selects ink (that's a hold on a shape now); it only closes an open shape
+        if c.shp != nil { c.closeShape() }
     }
 
     /// Comment markers in each page's right margin, in the editor's coordinates.
@@ -1405,44 +1427,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if c.shpRect != vis && !quiet { c.shpRect = vis }
     }
     var fingerLasso: (Int, [Double])?
+    /// A finger hold: on a shape (or a picture or text box) it selects it — any ink too, with "Selects anything"
+    /// in Settings → Gestures. On empty paper it opens the page menu (paste…). Nothing else: no finger lasso.
     @objc func hold(_ g: UILongPressGestureRecognizer) {
-        guard let c = ctrl, Settings.shared.t.g.hold == "lasso", !isDragging, !isDecelerating else { return }
-        let pt = g.location(in: content)
-        switch g.state {
-        case .began:
-            guard let hit = pageAt(pt) else { return }
-            let (i, p) = hit
-            // holding on something selects it (with Style, Copy, … in the bar); holding on empty paper starts a lasso
-            if c.selectAt(i, Double(p.x), Double(p.y)) {
-                if c.t.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                fingerLasso = nil
-                return
-            }
-            isScrollEnabled = false
-            c.clearSel()
-            fingerLasso = (i, [Double(p.x), Double(p.y)])
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            // the menu (paste, text, …) appears while you're still holding; drag instead and it becomes a lasso
-            pageMenu(page: i, at: p, view: g.location(in: self))
-            menuUp = true
-        case .changed:
-            guard var fl = fingerLasso, fl.0 < pages.count else { return }
-            let p = pagePoint(fl.0, pt); fl.1 += [Double(p.x), Double(p.y)]; fingerLasso = fl
-            if menuUp, hypot(Double(p.x) - fl.1[0], Double(p.y) - fl.1[1]) > 14 { editMenu.dismissMenu(); menuUp = false }
-            if menuUp { return }
-            pages[fl.0].live.lasso = fl.1; pages[fl.0].live.setNeedsDisplay()
-        default:
-            isScrollEnabled = true
-            if let fl = fingerLasso, fl.0 < pages.count {
-                pages[fl.0].live.lasso = []; pages[fl.0].live.setNeedsDisplay()
-                let b = Geo.ptsBox(stride(from: 0, to: fl.1.count - 1, by: 2).flatMap { [fl.1[$0], fl.1[$0 + 1], 0] })
-                if menuUp || max(b[2] - b[0], b[3] - b[1]) < 14 {
-                    // held still: the menu is already showing; leave it up
-                } else if g.state == .ended { c.finishLasso(fl.1, page: fl.0) }
-            }
-            fingerLasso = nil
-            menuUp = false
+        let mode = Settings.shared.t.g.hold
+        guard let c = ctrl, mode != "none", g.state == .began, !isDragging, !isDecelerating, let hit = pageAt(g.location(in: content)) else { return }
+        let (i, p) = hit
+        if c.selectAt(i, Double(p.x), Double(p.y), anyInk: mode == "all") {
+            if c.t.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            return
         }
+        c.clearSel()
+        pageMenu(page: i, at: p, view: g.location(in: self))
     }
     // MARK: hold on empty paper → a menu
     private var menuSpot: (Int, CGPoint)?
@@ -1495,7 +1491,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         switch tool {
         case "eraser": r = CGFloat(c.t.er.r); col = "#3c3c43"
         case "hl": r = CGFloat(c.t.hl.w / 2); col = c.t.hl.color
-        case "pencil": r = CGFloat(max(1.5, c.t.pencil.w / 2)); col = "#55575c"
         case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6)); col = c.t.pen.color
         default: clearHover(); return
         }
@@ -1520,8 +1515,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         return true
     }
 
+    /// When a ring last opened, on any canvas: the main page and the side window each get the Pencil's squeeze,
+    /// so the second one to hear it within a moment stays shut instead of opening a second ring.
+    static var quickOpened = Date.distantPast
     func quickMenu(_ at: CGPoint?) {
         guard let c = ctrl else { return }
+        if c.quick == nil {
+            guard Date().timeIntervalSince(Self.quickOpened) > 0.35 else { return }
+            Self.quickOpened = Date()
+            for e in UIState.shared.editors.allObjects where e !== c && e.quick != nil { e.quick = nil }
+        }
         let p = at.map { convert($0, to: nil) } ?? CGPoint(x: window?.bounds.midX ?? 400, y: window?.bounds.midY ?? 400)
         c.quick = c.quick == nil ? p : nil
         if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }

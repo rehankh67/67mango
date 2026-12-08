@@ -29,7 +29,7 @@ struct TextBar: View {
                         Text("\(Int(d.size ?? 18))").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary).frame(width: 26)
                         icon("plus") { ed.canvas?.textSet { $0.size = min(96, ($0.size ?? 18) + 1) } }.accessibilityLabel("Larger")
                     }
-                    .padding(.horizontal, 4).glassEffect(Glass.sn(), in: Capsule())
+                    .padding(.horizontal, 4).glassEffect(.regular, in: Capsule())
 
                     HStack(spacing: 0) {
                         Button { colors.toggle() } label: {
@@ -40,7 +40,7 @@ struct TextBar: View {
                         icon("italic", on: d.italic == true) { ed.canvas?.textToggle("i") }.accessibilityLabel("Italic")
                         icon("underline", on: d.underline == true) { ed.canvas?.textToggle("u") }.accessibilityLabel("Underline")
                     }
-                    .padding(.horizontal, 4).glassEffect(Glass.sn(), in: Capsule())
+                    .padding(.horizontal, 4).glassEffect(.regular, in: Capsule())
 
                     HStack(spacing: 0) {
                         Menu {
@@ -56,7 +56,7 @@ struct TextBar: View {
                         icon("list.bullet") { ed.canvas?.textParagraphs(bullets: true) }.accessibilityLabel("Bullets")
                         icon("grid", on: set.t.text.grid) { set.t.text.grid.toggle() }.accessibilityLabel("Snap to grid")
                     }
-                    .padding(.horizontal, 4).glassEffect(Glass.sn(), in: Capsule())
+                    .padding(.horizontal, 4).glassEffect(.regular, in: Capsule())
 
                     Button { ed.canvas?.textDone() } label: {
                         Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).frame(width: 44, height: 44)
@@ -72,7 +72,7 @@ struct TextBar: View {
                         }
                     }
                     .padding(.horizontal, 8)
-                    .glassEffect(Glass.sn(), in: Capsule())
+                    .glassEffect(.regular, in: Capsule())
                 }
             }
         }

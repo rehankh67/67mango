@@ -72,13 +72,13 @@ struct DeskBackground: View {
     }
 }
 
-/// Liquid Glass surface used for every floating bar, field and panel.
+/// Liquid Glass surface used for every floating bar and panel: Apple's standard glass, nothing added
+/// (no tint, no blur, no shadow), so the system decides how it looks over whatever is behind it.
 struct GlassBG<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
-    @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
-        content.glassEffect(Glass.sn(interactive: interactive), in: shape)
+        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     }
 }
 
@@ -87,52 +87,25 @@ enum UIK {
     static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
     static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
     static let field: CGFloat = 12    // fields, chips and bubbles inside panels
-    /// The one tint on every glass surface. Strong enough that glass looks the same over the white page
-    /// as over the dark desk (a light tint let bars over the page go grey while bars over the desk stayed dark).
-    @MainActor static var tint: Color { Settings.shared.dark ? Color(white: 0.11).opacity(0.74) : Color.white.opacity(0.7) }
 }
 
-/// Popovers are Apple's plain glass, much clearer than the app's. This adds the same tint inside them
-/// so tool options, styles and menus match the bars and panels.
-struct PopGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background { UIK.tint.padding(-60).ignoresSafeArea() }
-    }
-}
-extension View { func popGlass() -> some View { modifier(PopGlass()) } }
-
-/// The one fill for fields, chips and bubbles inside glass.
+/// The one fill for fields, chips and bubbles inside glass (never glass on glass).
 struct FieldBG: ViewModifier {
     var capsule = false
-    @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        let c = scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
-        if capsule { content.background(c, in: Capsule()) }
-        else { content.background(c, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
+        if capsule { content.background(.fill.tertiary, in: Capsule()) }
+        else { content.background(.fill.tertiary, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
     }
 }
 extension View {
     func fieldBG(capsule: Bool = false) -> some View { modifier(FieldBG(capsule: capsule)) }
 }
 
-/// The same tinted glass for the few UIKit pieces on the page (AI keep/remove chips, New page).
+/// The same standard glass for the few UIKit pieces on the page (AI keep/remove chips, New page).
 enum UIGlass {
-    @MainActor static func make() -> UIGlassEffect {
-        let g = UIGlassEffect()
-        g.tintColor = UIColor(UIK.tint)
-        return g
-    }
+    @MainActor static func make() -> UIGlassEffect { UIGlassEffect() }
 }
 
-extension Glass {
-    /// The app's glass: system glass with a light tint in the app's own colour scheme. Plain glass
-    /// adapts to what's behind it, so over a white page (zoomed in) a dark-mode toolbar went pale while
-    /// its icons stayed white and nearly disappeared; the tint keeps bars readable over any page.
-    @MainActor static func sn(interactive: Bool = false) -> Glass {
-        let g = Glass.regular.tint(UIK.tint)
-        return interactive ? g.interactive() : g
-    }
-}
 extension View {
     func glass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View { modifier(GlassBG(shape: shape, interactive: interactive)) }
     func glassRect(_ r: CGFloat, interactive: Bool = false) -> some View { modifier(GlassBG(shape: RoundedRectangle(cornerRadius: r, style: .continuous), interactive: interactive)) }

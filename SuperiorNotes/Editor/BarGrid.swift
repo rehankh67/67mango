@@ -41,7 +41,6 @@ struct MoreCell: View {
                 ForEach(rest.indices, id: \.self) { rest[$0].frame(width: BarGrid.cell - 4, height: BarGrid.cell - 4) }
             }
             .padding(8)
-            .popGlass()
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -65,6 +64,7 @@ struct BarGrid: View {
     @State private var target: GridRect?
     @State private var ok = false
     @State private var tick = 0
+    @State private var editing: String?          // the toolbar whose buttons are being changed (arrange mode)
 
     struct M { let cols: Int, rows: Int, ox: CGFloat, oy: CGFloat }
     func metrics(_ s: CGSize) -> M {
@@ -78,11 +78,11 @@ struct BarGrid: View {
         if lib.split != nil || ui.peek, let e = ui.editor, e !== main, !e.gone, ui.editors.contains(e) { return e }
         return main
     }
-    var railParts: [Int] { (set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false) ? [0, 1] : [0] }
     var ids: [String] {
         var l = ["status"]
         if set.t.energy || set.t.fullScreen { l.append("hud") }
-        l += railParts.map { "rail\($0)" }
+        // every toolbar; an empty one only while arranging (so you can fill it or delete it)
+        l += set.t.barList.filter { !$0.items.isEmpty || ui.arranging }.map(\.id)
         l += adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty }.map { "addon:" + $0.id }
         l.append("ai")
         return l
@@ -100,6 +100,7 @@ struct BarGrid: View {
         case "rail0": return GridRect(x: 0, y: 1, w: 1, h: min(m.rows - 2, 11))
         case "rail1": return GridRect(x: 1, y: 1, w: 1, h: 5)
         case "ai": return GridRect(x: 0, y: 1, w: 6, h: max(4, m.rows - 3), r: true)
+        case let r where r.hasPrefix("rail"): return GridRect(x: 2, y: 1, w: 1, h: 5)
         default:
             let n = (adds.list.first { "addon:" + $0.id == id }?.buttons?.count ?? 5) + 1
             let w = min(n, m.cols - 8)
@@ -144,10 +145,20 @@ struct BarGrid: View {
                         .frame(width: f.width, height: f.height).offset(x: f.minX, y: f.minY).allowsHitTesting(false)
                 }
                 if ui.arranging {
-                    Button { withAnimation(.snappy) { ui.arranging = false } } label: {
-                        Label("Done arranging", systemImage: "checkmark").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                    HStack(spacing: 10) {
+                        Button { addToolbar(m) } label: {
+                            Label("New toolbar", systemImage: "plus").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.glass)
+                        Button { ui.modal = .toolbar } label: {
+                            Label("Pencil ring", systemImage: "circle.dashed").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.glass)
+                        Button { withAnimation(.snappy) { ui.arranging = false; editing = nil } } label: {
+                            Label("Done", systemImage: "checkmark").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.glassProminent)
                     }
-                    .buttonStyle(.glassProminent)
                     .frame(maxWidth: .infinity).padding(.top, m.oy + Self.cell + 6)
                 }
             }
@@ -187,7 +198,7 @@ struct BarGrid: View {
         case "status": StatusPill(ed: e)
         case "hud": EnergyHUD(detail: set.t.energy, clock: set.t.fullScreen).lineLimit(1).fixedSize()
         case "ai": AISlot(ed: e, onRight: a.x + a.w / 2 >= m.cols / 2, width: a.w, maxWidth: max(4, m.cols - 3)) { w in widen(id, w, m) }
-        case "rail0", "rail1": Rail(ed: e, part: id == "rail0" ? 0 : 1, cols: a.w, rows: a.h, arrow: arrow(a, m))
+        case let r where r.hasPrefix("rail"): Rail(ed: e, barID: r, cols: a.w, rows: a.h, arrow: arrow(a, m))
         default:
             if let ad = adds.list.first(where: { "addon:" + $0.id == id }) { AddonBar(a: ad, cols: a.w, rows: a.h, arrow: arrow(a, m), resize: { w, h in setSize(id, w, h, m) }) }
         }
@@ -198,6 +209,23 @@ struct BarGrid: View {
         Color.white.opacity(0.001)
             .overlay(RoundedRectangle(cornerRadius: UIK.bar).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
+            // a toolbar's buttons: tap the badge to add, remove, reorder or move them, or delete the toolbar
+            .overlay(alignment: .topLeading) {
+                if id.hasPrefix("rail") {
+                    Button { editing = id } label: {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(Color.accentColor, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change this toolbar")
+                    .popover(isPresented: Binding(get: { editing == id }, set: { if !$0, editing == id { editing = nil } }), arrowEdge: arrow(abs(stored(id, m), m), m)) {
+                        ToolbarEditor(barID: id) { editing = nil }
+                            .environmentObject(Settings.shared).environmentObject(UIState.shared)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 // the white corner, like resizing a widget
                 CornerMark().stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
@@ -239,6 +267,26 @@ struct BarGrid: View {
             set.t.bars[key(id)] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b)
         }
         withAnimation(.snappy(duration: 0.22)) { dragID = nil; off = .zero; target = nil; resizing = false }
+    }
+
+    /// A new, empty toolbar in the first free spot (a column 5 cells tall, then a row 5 wide), ready to fill.
+    func addToolbar(_ m: M) {
+        var list = set.t.barList
+        var n = 0; while list.contains(where: { $0.id == "rail\(n)" }) { n += 1 }
+        let id = "rail\(n)"
+        var spot: GridRect?
+        search: for (w, h) in [(1, 5), (5, 1), (1, 3), (3, 1), (1, 1)] {
+            for x in 0...max(0, m.cols - w) { for y in 1...max(1, m.rows - h) {
+                let g = GridRect(x: x, y: y, w: w, h: h)
+                if fits(id, g, m) { spot = g; break search }
+            } }
+        }
+        guard let g = spot else { ui.say("No room for another toolbar — make one smaller first"); return }
+        let r = g.x + g.w / 2 >= m.cols / 2, b = g.y + g.h / 2 >= m.rows / 2
+        set.t.bars[key(id)] = GridRect(x: r ? m.cols - g.x - g.w : g.x, y: b ? m.rows - g.y - g.h : g.y, w: g.w, h: g.h, r: r, b: b)
+        list.append(Toolbar(id: id, items: []))
+        set.t.toolbars = list
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { editing = id }
     }
 
     /// Condense or expand a bar in place (it keeps its corner; if the new size doesn't fit there, it says so).
@@ -298,7 +346,7 @@ struct StatusPill: View {
             // the page counter opens the index (pages, contents, search); hold it to reset the zoom
             Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
                 OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(Swift.abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(ed.fly == "index" ? Color.accentColor : pal.mut)
+                    .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(ed.fly == "index" ? Color.accentColor : Color.secondary)
                     .padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
             }
             .buttonStyle(.plain)
@@ -335,11 +383,12 @@ struct AISlot: View {
         Group {
             // the AI window and the index share this reserved box, so neither covers the clock or page number;
             // each slides in from its edge
-            if ed.fly == "ai" { TutorPanel(ed: ed).transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing)) }
+            // each slides in from the edge the box sits against (wherever you've arranged it), never the far side
+            if ed.fly == "ai" { TutorPanel(ed: ed).transition(Motion.slide(onRight ? .trailing : .leading)) }
             else if ed.fly == "index" {
                 Navigator(ed: ed)
                     .glassRect(UIK.panel)
-                    .transition(Motion.slide(Settings.shared.t.aiSide == "left" ? .leading : .trailing))
+                    .transition(Motion.slide(onRight ? .trailing : .leading))
             }
             else if ui.arranging {
                 RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))

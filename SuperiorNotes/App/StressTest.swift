@@ -42,7 +42,7 @@ enum StressTest {
             let i = Int.random(in: 0..<ed.nb.pages.count)
             if Int.random(in: 0..<6) == 0 { ed.canvas?.refresh(i) }
             switch Int.random(in: 0..<22) {
-            case 0...8: ed.commit(stroke(tool: ["pen", "pen", "pencil", "hl"].randomElement()!), page: i)
+            case 0...8: ed.commit(stroke(tool: ["pen", "pen", "pen", "hl"].randomElement()!), page: i)
             case 9:
                 ed.set.t.er.mode = Bool.random() ? "stroke" : "precision"; ed.set.t.er.r = r(3, 60)
                 ed.eraseBegin(); for _ in 0..<20 { ed.eraseAt(i, r(0, 800), r(0, 1035)) }; ed.eraseEnd()
