@@ -63,13 +63,13 @@ enum NotebookFile {
     @discardableResult
     static func save(_ nb: Notebook, at u: URL) -> Bool {
         let et = Energy.begin(); defer { Energy.end("Saving", et) }
-        guard !isBroken(u), let d = try? JSONEncoder.sn.encode(nb) else { return false }
+        guard !isBroken(u) else { return false }
         let fm = FileManager.default
         try? fm.createDirectory(at: u, withIntermediateDirectories: true)
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
         let tmp = u.appendingPathComponent("notebook.json.saving")
         var ok = false
-        if (try? d.write(to: tmp)) != nil {
+        if streamingWorks, writeStreaming(nb, to: tmp) {
             if fm.fileExists(atPath: mainURL.path) {
                 // the previous version becomes the backup and the new one takes its place, in one step
                 try? fm.removeItem(at: bakURL)
@@ -77,13 +77,48 @@ enum NotebookFile {
             } else { ok = (try? fm.moveItem(at: tmp, to: mainURL)) != nil }
             if !ok { try? fm.removeItem(at: tmp) }
         }
-        if !ok { ok = (try? d.write(to: mainURL, options: .atomic)) != nil }     // last resort: the old way
+        if !ok, let d = try? JSONEncoder.sn.encode(nb) { ok = (try? d.write(to: mainURL, options: .atomic)) != nil }     // last resort: the old way
         guard ok else { return false }
         // everything the journal held is in the file now
         try? fm.removeItem(at: u.appendingPathComponent(journalName))
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
         let meta = DocMeta(pages: nb.pages.count, isPDF: nb.isPDF, created: old?.created ?? Date())
         if let d = try? JSONEncoder.sn.encode(meta) { try? d.write(to: u.appendingPathComponent("meta.json"), options: .atomic) }
+        return true
+    }
+
+    /// Checked once per launch on a small sample: the streamed file must read back exactly; if it ever doesn't,
+    /// saves go back to writing the whole file in one go (a bad file must never replace a good one).
+    private static let streamingWorks: Bool = {
+        var nb = Notebook()
+        var a = Page(); var st = Stroke(); st.pts = [1, 2, 0.5, 3, 4, 0.5]; a.strokes = [st]
+        nb.pages = [a, Page(), Page()]
+        nb.comments = [Comment(page: 1, y: 10)]
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("stream-check-\(UID.make()).json")
+        defer { try? FileManager.default.removeItem(at: u) }
+        guard writeStreaming(nb, to: u), let d = try? Data(contentsOf: u), let back = try? JSONDecoder.sn.decode(Notebook.self, from: d) else { return false }
+        return back.pages.map(\.id) == nb.pages.map(\.id) && back.pages[0].strokes.first?.pts == st.pts && back.comments.count == 1
+    }()
+
+    /// The same JSON as encoding the whole notebook, written a page at a time, so saving a 600-page notebook
+    /// never holds the whole file in memory at once (it used to build it all as one block first).
+    private static func writeStreaming(_ nb: Notebook, to url: URL) -> Bool {
+        var skel = nb; skel.pages = []
+        let enc = JSONEncoder.sn
+        guard let sd = try? enc.encode(skel), let ss = String(data: sd, encoding: .utf8), let r = ss.range(of: "\"pages\":[]") else { return false }
+        guard FileManager.default.createFile(atPath: url.path, contents: nil), let h = try? FileHandle(forWritingTo: url) else { return false }
+        defer { try? h.close() }
+        do {
+            try h.write(contentsOf: Data(ss[..<r.lowerBound].utf8) + Data("\"pages\":[".utf8))
+            for (i, p) in nb.pages.enumerated() {
+                try autoreleasepool {
+                    if i > 0 { try h.write(contentsOf: Data(",".utf8)) }
+                    try h.write(contentsOf: try enc.encode(p))
+                }
+            }
+            try h.write(contentsOf: Data("]".utf8) + Data(ss[r.upperBound...].utf8))
+            try h.synchronize()
+        } catch { return false }
         return true
     }
 

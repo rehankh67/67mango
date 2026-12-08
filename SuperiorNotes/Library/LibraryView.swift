@@ -9,6 +9,7 @@ struct LibraryView: View {
     @Environment(\.pal) var pal
     @State private var importing = false
     @State private var importGN = false      // the same picker, choosing GoodNotes files instead of PDFs
+    @State private var pdfTarget: String?    // …or adding a PDF's pages to this notebook
     @State private var scanning = false
     @State private var shooting = false
     @State private var linking = false
@@ -51,6 +52,8 @@ struct LibraryView: View {
                 }
             }
             .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+            // Add PDF pages (from a notebook's menu): the one picker below, aimed at that notebook
+            .onChange(of: ui.pdfInto) { _, x in if let x { ui.pdfInto = nil; pdfTarget = x; importGN = false; importing = true } }
             .animation(.snappy(duration: 0.22), value: ui.picking)
         }
         .animation(Motion.panel, value: tree)
@@ -62,6 +65,18 @@ struct LibraryView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: importGN ? GoodNotesImport.types : [.pdf], allowsMultipleSelection: true) { r in
             // into the folder that's on screen when the picker closes
             if importGN { importGN = false; if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: lib.currentFolder) }; return }
+            if let id = pdfTarget {
+                pdfTarget = nil
+                guard case .success(let urls) = r, let it = lib.items[id] else { return }
+                if let e = Tools.editor(id) { for u in urls { e.insertPDF(u, after: e.nb.pages.count - 1) }; return }
+                ui.say("Adding PDF…")
+                Task.detached(priority: .userInitiated) {
+                    var ok = true
+                    for u in urls { ok = PDFMerge.appendToFile(u, item: it) && ok }
+                    await MainActor.run { ui.say(ok ? "Pages added to \(it.name)" : "That PDF couldn't be added"); lib.scan() }
+                }
+                return
+            }
             if case .success(let urls) = r {
                 var last: String?
                 for u in urls { last = lib.importPDF(u, in: lib.currentFolder) ?? last }
@@ -190,7 +205,7 @@ struct LibraryView: View {
                 Button("New group", systemImage: Icon.sf("group")) { ui.modal = .folder(type: .group, parent: folder, edit: nil) }
                 Button("New folder", systemImage: Icon.sf("folder")) { ui.modal = .folder(type: .folder, parent: folder, edit: nil) }
                 Divider()
-                Button("Import PDF", systemImage: Icon.sf("pdf")) { importGN = false; importing = true }
+                Button("Import PDF", systemImage: Icon.sf("pdf")) { importGN = false; pdfTarget = nil; importing = true }
                 Button("Import from link", systemImage: "arrow.down.doc") {
                     linkText = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string.flatMap { $0.hasPrefix("http") ? $0 : nil } ?? ""
                     linking = true
@@ -556,6 +571,7 @@ struct ItemMenu: View {
             Button("Export as .zip", systemImage: "doc.zipper") { ZipExport.share(root: item.id) }
         }
         if item.type == .notebook || item.type == .pdf {
+            Button("Add PDF pages…", systemImage: "doc.badge.plus") { ui.pdfInto = item.id }
             Button("Print or export…", systemImage: Icon.sf("share")) { ui.modal = .export(item.id, page: nil) }
         }
         if item.type == .notebook {

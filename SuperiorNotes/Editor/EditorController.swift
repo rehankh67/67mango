@@ -55,7 +55,7 @@ final class EditorController: ObservableObject {
     /// Not @Published: ink changes many times a second and must not rebuild the SwiftUI chrome.
     /// UI that shows notebook data watches `pulse` (bumped by `changed()`), through OnDoc.
     var nb: Notebook
-    let pdf: CGPDFDocument?
+    var pdf: CGPDFDocument?                 // source.pdf (reopened when PDF pages are added)
     var curPage: Int { get { pulse.page } set { if pulse.page != newValue { pulse.page = newValue } } }
     var zoom: CGFloat { get { pulse.zoom } set { if pulse.zoom != newValue { pulse.zoom = newValue } } }
     @Published var sel: Selection?
@@ -64,6 +64,8 @@ final class EditorController: ObservableObject {
     var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
     @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
     @Published var askPicture = false       // open the Add picture menu (from the ring, a gesture or the picture tool)
+    @Published var pdfAt: Int?              // insert a PDF after this page: the file picker is open
+    var pdfLast: Int?                       // (kept while the picker closes, for its answer)
     @Published var aiUnread = 0               // AI replies waiting (a dot on the AI button instead of popping the panel open)
     // counts live on the pulse; the toolbar only needs to know when undo/redo become possible or not
     var undoN: Int { get { pulse.undoN } set { if pulse.undoN != newValue { pulse.undoN = newValue }; if canUndo != (newValue > 0) { canUndo = newValue > 0 } } }
@@ -107,11 +109,17 @@ final class EditorController: ObservableObject {
     init(item: Item) {
         pkg = item.url
         itemID = item.id
+        // a save of this notebook may still be finishing in the background (you just left it): wait for it,
+        // so this never opens the older copy
+        Self.saveQ.sync {}
         let r = NotebookFile.read(item.url)
         nb = r.nb
         pdf = NotebookFile.pdf(item.url)
         // start reading PDF words so highlights can snap right away
-        for p in nb.pages.compactMap(\.pdf).prefix(300) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
+        // (only around the page you'll land on: the rest are read when you get to them — reading 300 pages up
+        // front made opening a long PDF slow on an M1, and the cache only keeps 60 anyway)
+        let start = min(max(0, LastPage.get(item.url)), max(0, nb.pages.count - 1))
+        for p in nb.pages[max(0, start - 3)..<min(nb.pages.count, start + 6)].compactMap(\.pdf) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
         // pages not read yet (or read by an older version): read them in the background now, not later
         if Settings.shared.t.localOcr && Settings.shared.t.hwWhen != "charging" && OCR.unread(item.url, nb) > 0 {
             let u = item.url
@@ -189,7 +197,7 @@ final class EditorController: ObservableObject {
     }
     private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
-    private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
+    nonisolated private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
     private func saveInBackground() {
         guard !gone else { return }
         // everything so far is in this save: the journal and the timers start over
@@ -200,6 +208,13 @@ final class EditorController: ObservableObject {
     /// Set when the notebook was renamed, moved or deleted from the library: this editor must never write again
     /// (saving would recreate the old folder — a ghost copy, or a deleted notebook coming back).
     var gone = false
+    /// Saves now without making you wait: the write happens in the background (opening this notebook again
+    /// waits for it). Used when you switch tabs or leave the app — on a big notebook the old blocking save
+    /// was a visible freeze on older iPads.
+    func saveNow() {
+        saveTask?.cancel()
+        saveInBackground()
+    }
     func flush() {
         saveTask?.cancel()
         guard !gone else { return }
@@ -210,25 +225,29 @@ final class EditorController: ObservableObject {
     /// The app is going to the background with this notebook open: save, and bring the PDF copy in Files
     /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
     func backgrounded() {
-        flush()
         guard !gone, !NotebookFile.isBroken(pkg), FileManager.default.fileExists(atPath: pkg.path) else { return }
-        let nb = self.nb, u = pkg, keep = t.keepPDF
+        // iOS gives the app time to finish: the save first, then the thumbnail and the PDF copy
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
-        DispatchQueue.global(qos: .utility).async {
-            NotebookFile.writeThumb(nb, at: u)
-            if keep { Exporter.writeSibling(nb, pkg: u) }
-            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(bg) }
+        saveNow()
+        let nb = self.nb, u = pkg, keep = t.keepPDF
+        Self.saveQ.async {
+            DispatchQueue.global(qos: .utility).async {
+                NotebookFile.writeThumb(nb, at: u)
+                if keep { Exporter.writeSibling(nb, pkg: u) }
+                DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(bg) }
+            }
         }
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
         if !inPeek || hasRail { LastPage.set(pkg, cp) }
-        flush()
+        saveNow()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
         let nb = self.nb, u = pkg, keep = t.keepPDF, read = t.hwWhen != "charging"
         readTask?.cancel()
         Task.detached(priority: .utility) {
+            Self.saveQ.sync {}       // after the save above has landed
             NotebookFile.writeThumb(nb, at: u)
             if read { await OCR.index(u, final: true) }
             // after reading, so the PDF copy carries the text (never from a notebook that couldn't be read)
@@ -1028,8 +1047,8 @@ final class EditorController: ObservableObject {
         let before = nb.pages
         var p = Page()
         p.h = nb.pageH
-        let at = (i ?? (nb.pages.count - 1)) + 1
-        if let i, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
+        let at = max(0, (i ?? (nb.pages.count - 1)) + 1)
+        if let i, i >= 0, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
         let meta = (nb.index, nb.comments)
         nb.pages.insert(p, at: min(at, nb.pages.count))
         for k in nb.index.indices where nb.index[k].page >= at { nb.index[k].page += 1 }

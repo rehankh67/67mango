@@ -9,7 +9,13 @@ final class PageTiles: UIView {
     private var _version = 0
     var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; _version &+= 1; lock.unlock() } }
     var version: Int { lock.lock(); defer { lock.unlock() }; return _version }
-    var onDrawn: ((Int) -> Void)?       // a tile finished drawing this version
+    /// The page width in points, set on the main thread. Tiles draw on Core Animation's own threads, and touching
+    /// the view there (even reading `bounds`) let iOS lay out SwiftUI off the main thread — the TestFlight crash
+    /// (SwiftUI's main-thread check in CAImageProviderThread). Drawing only ever reads this copy.
+    private var _w: CGFloat = 0
+    var drawWidth: CGFloat { get { lock.lock(); defer { lock.unlock() }; return _w } set { lock.lock(); _w = newValue; lock.unlock() } }
+    private var _onDrawn: ((Int) -> Void)?
+    var onDrawn: ((Int) -> Void)? { get { lock.lock(); defer { lock.unlock() }; return _onDrawn } set { lock.lock(); _onDrawn = newValue; lock.unlock() } }   // a tile finished drawing this version
     let pkg: URL
     let pdf: CGPDFDocument?
 
@@ -21,7 +27,11 @@ final class PageTiles: UIView {
         super.init(frame: .zero)
         let tl = layer as! CATiledLayer
         tl.levelsOfDetail = 5
-        tl.levelsOfDetailBias = Power.lite ? 2 : 3     // Lighter mode: one less level of extra-sharp zoom tiles
+        // sharp tiles only as far as you can zoom (each extra level is more tiles to draw and keep); on 4 GB
+        // iPads and in Lighter mode at most 4× sharp
+        let need = Int(ceil(log2(max(2, Settings.shared.t.maxZoom))))
+        let small = ProcessInfo.processInfo.physicalMemory < 6_000_000_000
+        tl.levelsOfDetailBias = min(Power.lite || small ? 2 : 3, need)
         tl.tileSize = CGSize(width: 512, height: 512)
         backgroundColor = .white
         // not opaque: an opaque tiled layer shows uninitialised (black) tiles for a frame while they
@@ -33,11 +43,11 @@ final class PageTiles: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        guard bounds.width > 0 else { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect); return }
+        lock.lock(); let s = _snap, v = _version, w = _w, f = onDrawn; lock.unlock()
+        guard w > 0 else { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect); return }
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
-        lock.lock(); let s = _snap, v = _version; lock.unlock()
-        defer { let f = onDrawn; DispatchQueue.main.async { f?(v) } }
-        let k = bounds.width / Ink.PW
+        defer { DispatchQueue.main.async { f?(v) } }
+        let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = abs(ctx.ctm.a)
         let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
@@ -317,6 +327,9 @@ final class PageView: UIView {
     }
     /// The part of this page the live layer covers (page-view points): what's on screen plus a margin.
     var liveArea: CGRect = .zero
+    /// A small picture of the page under the tiles (only while the page is on screen).
+    let under = UIImageView()
+    var underKey = 
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
@@ -370,7 +383,11 @@ final class PageView: UIView {
         self.index = index; self.tiles = tiles
         super.init(frame: .zero)
         tiles.onDrawn = { [weak self] v in self?.tilesDrew(v) }
-        addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins); addSubview(chips)
+        addSubview(under); addSubview(tiles); addSubview(live); addSubview(num); addSubview(pins); addSubview(chips)
+        // paper under everything: a tile iOS hasn't drawn yet (opening the app, fast scrolling, low memory)
+        // shows as paper, and the small picture of the page fills it in until the sharp tiles arrive
+        backgroundColor = .white
+        under.contentMode = .scaleToFill; under.isUserInteractionEnabled = false
         layer.cornerRadius = 3
         layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
         // (no rounded clip on the tiles: a 3 pt corner is invisible, but clipping forced an extra
@@ -382,7 +399,8 @@ final class PageView: UIView {
         super.layoutSubviews()
         // a new page size (split view, rail, comment margin) needs fresh tiles, not the old ones stretched
         let resized = tiles.bounds.size != bounds.size
-        tiles.frame = bounds; pins.frame = bounds; chips.frame = bounds
+        tiles.frame = bounds; under.frame = bounds; pins.frame = bounds; chips.frame = bounds
+        tiles.drawWidth = bounds.width
         live.pageW = bounds.width
         let a = liveArea.intersection(bounds)
         if live.frame != (a.isNull ? .zero : a) { live.frame = a.isNull ? .zero : a }
@@ -841,6 +859,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         for p in pages {
             p.live.pageW = p.bounds.width
             let vis = convert(bounds, to: p).intersection(p.bounds)
+            underlay(p, visible: !(vis.isNull || vis.isEmpty))
             var area = p.liveArea
             if vis.isNull || vis.isEmpty { if !p.live.isEmpty || area == .zero { continue }; area = .zero }
             else if force || area == .zero || !area.contains(vis) || abs(p.live.contentScaleFactor - s) > 0.01 {
@@ -855,12 +874,40 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
     override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
+
+    /// The small picture under a page's tiles: made (off the main thread, one at a time) while the page is on
+    /// screen, let go when it isn't, so it costs a couple of MB per visible page and nothing for the rest.
+    private static let underQ = DispatchQueue(label: "page-underlay", qos: .utility)
+    private var underBusy = Set<String>()
+    func underlay(_ pv: PageView, visible: Bool) {
+        guard let c = ctrl, pv.index < c.nb.pages.count else { return }
+        guard visible else { if pv.under.image != nil { pv.under.image = nil; pv.underKey = "" }; return }
+        let pg = c.nb.pages[pv.index]
+        let key = "u|\(c.pkg.path)|\(pg.id)|\(pg.strokes.count)|\(pg.strokes.last?.id ?? "")|\(pg.images.count)|\(pg.paper ?? c.nb.paper)"
+        guard key != pv.underKey, !underBusy.contains(key) else { return }
+        if let img = PageThumb.cache.object(forKey: key as NSString) { pv.under.image = img; pv.underKey = key; return }
+        underBusy.insert(key)
+        let nb = c.nb, u = c.pkg, w: CGFloat = Power.lite ? 360 : 520
+        Self.underQ.async { [weak self, weak pv] in
+            let img = PageRenderer.image(page: pg, nb: nb, pkg: u, width: w)
+            DispatchQueue.main.async {
+                self?.underBusy.remove(key)
+                PageThumb.cache.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
+                guard let pv, pv.window != nil else { return }
+                pv.under.image = img; pv.underKey = key
+            }
+        }
+    }
     func resetZoom() { setZoomScale(1, animated: true) }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let c = ctrl else { return }
         let cp = currentPage()
-        if cp != c.curPage { c.curPage = cp }
+        if cp != c.curPage {
+            c.curPage = cp
+            // PDF words for highlighting, read as you reach a page (not all up front)
+            for j in [cp, cp + 1] where j < c.nb.pages.count { _ = c.pdfWords(j) }
+        }
         // past the end of the pages and the free room under them (Move pages freely)
         let maxY = max(0, contentSize.height - bounds.height) + (Settings.shared.t.freePan ? bounds.height * 0.5 : 0)
         let over = contentOffset.y - maxY
@@ -1468,7 +1515,24 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         items.append(UIAction(title: "Select all", image: UIImage(systemName: "checkmark.circle")) { _ in c.selectAllOnPage(i) })
         items.append(UIAction(title: "Text", image: UIImage(systemName: "textformat")) { _ in c.beginText(i, x: Double(p.x), y: Double(p.y)) })
-        items.append(UIAction(title: "Add page after", image: UIImage(systemName: "doc.badge.plus")) { _ in c.addPage(after: i) })
+        // the page itself: everything you'd do to it, without opening the index
+        if i < c.nb.pages.count {
+            let pid = c.nb.pages[i].id, n = c.nb.pages.count
+            var pageItems: [UIMenuElement] = [
+                UIAction(title: "New page after", image: UIImage(systemName: "doc.badge.plus")) { _ in c.addPage(after: i) },
+                UIAction(title: "Insert PDF after…", image: UIImage(systemName: "doc.richtext")) { _ in c.pdfAt = i },
+                UIAction(title: "Duplicate page", image: UIImage(systemName: "plus.square.on.square")) { _ in c.dupPage(i) },
+            ]
+            var moves: [UIMenuElement] = []
+            if i > 0 { moves.append(UIAction(title: "Up one", image: UIImage(systemName: "arrow.up")) { _ in c.movePages([pid], before: i - 1) }) }
+            if i < n - 1 { moves.append(UIAction(title: "Down one", image: UIImage(systemName: "arrow.down")) { _ in c.movePages([pid], before: i + 2) }) }
+            if i > 0 { moves.append(UIAction(title: "To start", image: UIImage(systemName: "arrow.up.to.line")) { _ in c.movePages([pid], before: 0) }) }
+            if i < n - 1 { moves.append(UIAction(title: "To end", image: UIImage(systemName: "arrow.down.to.line")) { _ in c.movePages([pid], before: n) }) }
+            if !moves.isEmpty { pageItems.append(UIMenu(title: "Move page", image: UIImage(systemName: "arrow.up.arrow.down"), children: moves)) }
+            pageItems.append(UIAction(title: "All pages…", image: UIImage(systemName: "square.grid.2x2")) { _ in withAnimation(Motion.panel) { c.fly = "index" } })
+            if n > 1 { pageItems.append(UIAction(title: "Delete page", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in c.deletePages([pid]) }) }
+            items.append(UIMenu(title: "Page \(i + 1)", image: UIImage(systemName: "doc"), children: pageItems))
+        }
         let adds = Addons.shared.list.filter { $0.on }.flatMap { a in (a.buttons ?? []).prefix(6).map { (a, $0) } }
         if !adds.isEmpty {
             items.append(UIMenu(title: "Add-ons", image: UIImage(systemName: "puzzlepiece.extension"), children: adds.map { a, b in

@@ -15,7 +15,24 @@ enum PDFText {
     private static let q = DispatchQueue(label: "pdftext", qos: .utility)
 
     static func key(_ pkg: URL, _ p: Int) -> String { pkg.path + "#\(p)" }
-    static func clear() { lock.lock(); cache.removeAll(); order.removeAll(); lock.unlock() }
+    static func clear() { lock.lock(); cache.removeAll(); order.removeAll(); doc = nil; lock.unlock() }
+    /// The notebook's PDF changed (pages added): read it afresh.
+    static func forget(_ pkg: URL) {
+        lock.lock()
+        let pre = pkg.path + "#"
+        for k in cache.keys where k.hasPrefix(pre) { cache[k] = nil }
+        order.removeAll { $0.hasPrefix(pre) }
+        if doc?.0 == pkg.path { doc = nil }
+        lock.unlock()
+    }
+    /// One open PDF at a time (opening the file again for every page made reading a long PDF slow and heavy).
+    private static var doc: (String, PDFDocument)?
+    private static func document(_ pkg: URL) -> PDFDocument? {
+        lock.lock(); defer { lock.unlock() }
+        if let d = doc, d.0 == pkg.path { return d.1 }
+        guard let d = PDFDocument(url: pkg.appendingPathComponent("source.pdf")) else { return nil }
+        doc = (pkg.path, d); return d
+    }
 
     /// Cached words, or nil while they're being worked out (`ready` is called on the main queue when done).
     static func words(pkg: URL, pdfPage p: Int, ready: (() -> Void)? = nil) -> [TextWord]? {
@@ -35,7 +52,7 @@ enum PDFText {
     }
 
     private static func build(_ pkg: URL, _ p: Int) -> [TextWord] {
-        guard let doc = PDFDocument(url: pkg.appendingPathComponent("source.pdf")), p >= 0, p < doc.pageCount, let page = doc.page(at: p) else { return [] }
+        guard let doc = document(pkg), p >= 0, p < doc.pageCount, let page = doc.page(at: p) else { return [] }
         let str = (page.string ?? "") as NSString
         guard str.length > 0, str.length < 200_000 else { return [] }
         let T = page.transform(for: .cropBox)

@@ -57,10 +57,13 @@ struct RefPage: View {
                 .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
             Text("\(n)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.gray).padding(6)
         }
+        // drawn when it scrolls into view, let go when it scrolls out (a long PDF kept every page it had shown,
+        // about 20 MB each, and that's what ran an 8 GB iPad out of memory), and at most ~1400 px wide
         .task(id: sig) {
-            let p = page, b = nb, u = pkg, px = min(2000, width * 2)
+            let p = page, b = nb, u = pkg, px = min(Power.lite ? 1000 : 1400, width * 2)
             img = await Task.detached(priority: .userInitiated) { PageRenderer.image(page: p, nb: b, pkg: u, width: px) }.value
         }
+        .onDisappear { img = nil }
     }
 }
 

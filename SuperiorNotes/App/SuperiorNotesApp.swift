@@ -54,6 +54,7 @@ final class UIState: ObservableObject {
     @Published var focusTick = 0                        // the rail follows the side in use
     @Published var peek = false                         // quick view open
     @Published var peekOpen: String?                    // a notebook asked to show in the side window
+    @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
     // library: choosing several items, renaming in place
     @Published var picking = false
     @Published var picked: Set<String> = []

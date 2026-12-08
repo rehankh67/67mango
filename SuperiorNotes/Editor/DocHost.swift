@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 /// An open document tab: the canvas with the floating rail, options panel, page pill and selection bar.
 struct DocHost: View {
@@ -122,7 +123,13 @@ struct DocHost: View {
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.flush() }
+        // Insert PDF (from the index, a page menu or the More menu): pick the file, its pages go after that page
+        .fileImporter(isPresented: Binding(get: { ed.pdfAt != nil }, set: { if !$0 { if let a = ed.pdfAt { ed.pdfLast = a }; ed.pdfAt = nil } }), allowedContentTypes: [.pdf]) { r in
+            let at = ed.pdfAt ?? ed.pdfLast ?? ed.curPage
+            ed.pdfAt = nil
+            if case .success(let u) = r { ed.insertPDF(u, after: at) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.saveNow() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded() }
     }
 
@@ -488,7 +495,18 @@ struct Rail: View {
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
                 Button("Add page after \(i + 1)", systemImage: "plus") { ed.addPage(after: i) }
+                Button("Insert PDF after \(i + 1)…", systemImage: "doc.richtext") { ed.pdfAt = i }
                 Button("Duplicate page \(i + 1)", systemImage: Icon.sf("dup")) { ed.dupPage(i) }
+                if ed.nb.pages.count > 1, i < ed.nb.pages.count {
+                    let pid = ed.nb.pages[i].id
+                    Menu("Move page \(i + 1)", systemImage: "arrow.up.arrow.down") {
+                        if i > 0 { Button("Up one", systemImage: "arrow.up") { ed.movePages([pid], before: i - 1) } }
+                        if i < ed.nb.pages.count - 1 { Button("Down one", systemImage: "arrow.down") { ed.movePages([pid], before: i + 2) } }
+                        Button("To start", systemImage: "arrow.up.to.line") { ed.movePages([pid], before: 0) }
+                        Button("To end", systemImage: "arrow.down.to.line") { ed.movePages([pid], before: ed.nb.pages.count) }
+                    }
+                }
+                Button("All pages…", systemImage: "square.grid.2x2") { withAnimation(Motion.panel) { ed.fly = "index" } }
                 if pg.pdf == nil {
                     Menu("Paper for page \(i + 1)", systemImage: Icon.sf("paper")) {
                         ForEach(Ink.papers, id: \.0) { p in Button(p.1) { ed.setPaper(p.0, page: i) } }
@@ -508,7 +526,7 @@ struct Rail: View {
             Divider()
             Button("Notebook settings", systemImage: "gearshape") { ui.modal = .notebookSettings(ed.itemID) }
         } label: {
-            Ic(name: "more", size: 21).foregroundStyle(Color.primary).frame(width: 46, height: 42).contentShape(Rectangle())
+            Ic(name: "more", size: 21).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -615,6 +633,8 @@ struct RailButton<L: View>: View {
                 .frame(width: 46, height: 42)
                 // a capsule, concentric with the bar's round ends (a rounded square poked out past them)
                 .background(on ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
+                // the whole cell is the button (the icon alone left dead gaps the Pencil kept landing in)
+                .frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -708,6 +728,7 @@ struct InkPreset: View {
                 }
             }
             .frame(width: 44, height: 38)
+            .frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2)     // the whole cell taps it
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1653,7 +1674,7 @@ struct AddonBar: View {
             }
             Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
         } label: {
-            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: 46, height: 42).contentShape(Rectangle())
+            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
         }
         .accessibilityLabel(a.name)
     }

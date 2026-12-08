@@ -20,7 +20,7 @@ struct CellGrid: Layout {
         for (i, v) in subviews.enumerated() {
             let c = i % n, r = i / n
             let center = CGPoint(x: b.minX - 2 + (CGFloat(c) + 0.5) * cell, y: b.minY - 2 + (CGFloat(r) + 0.5) * cell)
-            v.place(at: center, anchor: .center, proposal: ProposedViewSize(width: cell - 6, height: cell - 6))
+            v.place(at: center, anchor: .center, proposal: ProposedViewSize(width: cell - 2, height: cell - 2))
         }
     }
 }
@@ -33,7 +33,7 @@ struct MoreCell: View {
     @Environment(\.pal) var pal
     var body: some View {
         Button { open = true } label: {
-            Text("+\(rest.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.accentColor).frame(width: 44, height: 44).contentShape(Rectangle())
+            Text("+\(rest.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.accentColor).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel("\(rest.count) more")
         .popover(isPresented: $open, arrowEdge: arrow) {

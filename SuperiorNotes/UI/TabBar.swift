@@ -232,7 +232,16 @@ struct DocTab: View {
         .animation(.snappy(duration: 0.15), value: over)
         .contextMenu {
             AIMenu(item: item)
-            Button("Open in side window", systemImage: "sidebar.right") { lib.openSplit(item.id) }
+            Button("Open in side window", systemImage: "sidebar.right") { TabActions.side(item.id, lib: lib) }
+            // groups: the ones in your tabs, or out of the one it's in
+            let mine = TabActions.group(of: item.id, lib)
+            let groups = Array(Set(lib.tabs.compactMap { TabActions.group(of: $0, lib) }.map(\.id))).compactMap { lib.items[$0] }.filter { $0.id != mine?.id }.sorted { $0.name < $1.name }
+            if !groups.isEmpty {
+                Menu("Move to group", systemImage: Icon.sf("group")) { ForEach(groups) { g in Button(g.name) { withAnimation(.snappy) { TabActions.drop(item.id, into: g, lib: lib) } } } }
+            }
+            if let g = mine { Button("Take out of \(g.name)", systemImage: "rectangle.portrait.and.arrow.right") { _ = TabActions.move(item.id, to: g.parent, lib: lib) } }
+            Button("Show in library", systemImage: "folder") { lib.go(.library(item.parent)) }
+            Divider()
             Button("Close tab", systemImage: "xmark") { lib.closeTab(item.id) }
         }
     }

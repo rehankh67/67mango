@@ -51,6 +51,14 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Tab drag: onto a tab (reorder + join its group / leave a group), onto a group name, onto the side-window button or right of the page (side window), onto the page (close, with Undo).
 - Pencil ring only opens in one window at a time.
 
+## Round 2 (Dec 8, after build 150)
+- Crash (TestFlight, iPad Pro 12.9" 3rd gen, build 149): SwiftUI's main-thread check fired in CAImageProviderThread — a CA commit on the tile-drawing thread laid out SwiftUI. `PageTiles.draw` now reads only lock-protected copies (`drawWidth`, `onDrawn`), never the view.
+- Black squares: `PageView` is white and has `under` (a ~520 px picture of the page, only while on screen) beneath the tiles; tile zoom levels follow maxZoom, at most 4× on <6 GB iPads.
+- Memory: side-window pages free on scroll-out (≤1400 px); saves stream page by page (`writeStreaming`, self-checked once per launch, falls back to one-block encode); PDF words read near the opening page and as you reach pages; one open PDFDocument in `PDFText`.
+- Lag: switching tabs / leaving the app saves in the background (`saveNow`); opening a notebook waits on the save queue first so it never reads an older copy.
+- Pages (`Editor/PageOps.swift`): `rearrange` keeps index/comments with their pages; move/duplicate/delete several; `insertPDF` joins a PDF onto source.pdf (`PDFMerge`) and inserts its pages (Undo removes them). Index → Pages: drag to reorder, Select, + Page, + PDF, per-page menu. Also in the hold-on-paper menu, More → Page, library item menu (Add PDF pages), tab menu (groups, show in library).
+- Toolbar buttons are tappable across their whole cell (Pencil taps were missing the small icon frames).
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
