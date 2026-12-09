@@ -51,6 +51,48 @@ struct FileTree: View {
         }.clipped())
     }
 
+    func rowFill(_ it: Item, on: Bool) -> Color {
+        if on { return Color.accentColor.opacity(0.12) }
+        if over == it.id { return Color.accentColor.opacity(0.2) }
+        if it.type == .group { return Color(hex: lib.groupColor(it)).opacity(0.13) }
+        return .clear
+    }
+    @ViewBuilder func rowMenu(_ it: Item) -> some View {
+        if it.type == .group {
+            Button("Open its tabs", systemImage: "rectangle.stack") { lib.openGroup(it.id) }
+            Button("New notebook in it", systemImage: Icon.sf("notebook")) { UIState.shared.modal = .newNotebook(parent: it.id) }
+            Button("Add link", systemImage: Icon.sf("link")) { UIState.shared.modal = .link(parent: it.id) }
+            Divider()
+        }
+        ItemMenu(item: it)
+    }
+    func dropped(_ payload: [String], on it: Item) -> Bool {
+        guard !it.isDoc else { return false }
+        let ids = payload.flatMap { $0.split(separator: "\n").map(String.init) }.filter { $0 != it.id && lib.items[$0] != nil && !it.id.hasPrefix($0 + "/") }
+        guard !ids.isEmpty else { return false }
+        withAnimation(Motion.tree) { for i in ids { lib.move(i, to: it.id) } }
+        if !opened.contains(it.id) { toggle(it.id) }
+        return true
+    }
+    func target(_ id: String, _ t: Bool) { if t { over = id } else if over == id { over = nil } }
+
+    func rowLabel(_ it: Item, folder: Bool, on: Bool, path: String?) -> some View {
+        let tint: Color = it.type == .group ? Color(hex: lib.groupColor(it)) : (folder ? Color.accentColor : Color.secondary)
+        let openN = it.type == .group ? lib.kids(it.id).filter { lib.tabs.contains($0.id) }.count : 0
+        return HStack(spacing: 7) {
+            Ic(name: it.type == .group ? (it.symbol ?? "group") : it.type.rawValue, size: 14).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(it.name).font(.system(size: 14, weight: on || folder ? .semibold : .regular)).lineLimit(1)
+                if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+            if openN > 0 { Image(systemName: "rectangle.stack").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).accessibilityLabel("\(openN) open") }
+            if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary) }
+        }
+        .foregroundStyle(on ? Color.accentColor : Color.primary)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 32).contentShape(Rectangle())
+    }
+
     func line(_ it: Item, depth: Int, path: String?) -> some View {
         let folder = !it.isDoc, open = opened.contains(it.id), on = it.id == current
         return HStack(spacing: 6) {
@@ -66,47 +108,15 @@ struct FileTree: View {
                 if it.type == .group { lib.openGroup(it.id) }
                 else if folder { lib.go(.library(it.id)) }
                 else if let onOpen { onOpen(it) } else { lib.openAny(it.id) }
-            } label: {
-                HStack(spacing: 7) {
-                    Ic(name: it.type == .group ? (it.symbol ?? "group") : it.type.rawValue, size: 14)
-                        .foregroundStyle(it.type == .group ? Color(hex: lib.groupColor(it)) : (folder ? Color.accentColor : Color.secondary))
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(it.name).font(.system(size: 14, weight: on || folder ? .semibold : .regular)).lineLimit(1)
-                        if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
-                    }
-                    Spacer(minLength: 0)
-                    if it.type == .group {
-                        let open = lib.kids(it.id).filter { lib.tabs.contains($0.id) }.count
-                        if open > 0 { Image(systemName: "rectangle.stack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(hex: lib.groupColor(it))).accessibilityLabel("\(open) open") }
-                    }
-                    if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary) }
-                }
-                .foregroundStyle(on ? Color.accentColor : Color.primary)
-                .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 32).contentShape(Rectangle())
-            }
+            } label: { rowLabel(it, folder: folder, on: on, path: path) }
             .buttonStyle(.plain)
         }
         .padding(.leading, CGFloat(depth) * 16).padding(.trailing, 6)
-        .background(on ? Color.accentColor.opacity(0.12) : over == it.id ? Color.accentColor.opacity(0.2) : it.type == .group ? Color(hex: lib.groupColor(it)).opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(rowFill(it, on: on), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 8))
-        .contextMenu {
-            if it.type == .group {
-                Button("Open its tabs", systemImage: "rectangle.stack") { lib.openGroup(it.id) }
-                Button("New notebook in it", systemImage: Icon.sf("notebook")) { UIState.shared.modal = .newNotebook(parent: it.id) }
-                Button("Add link", systemImage: Icon.sf("link")) { UIState.shared.modal = .link(parent: it.id) }
-                Divider()
-            }
-            ItemMenu(item: it)
-        }
+        .contextMenu { rowMenu(it) }
         // drag anything (here, or a card from the library) onto a folder or group to put it there
         .draggable(it.id)
-        .dropDestination(for: String.self) { payload, _ in
-            guard folder else { return false }
-            let ids = payload.flatMap { $0.split(separator: "\n").map(String.init) }.filter { $0 != it.id && lib.items[$0] != nil && !it.id.hasPrefix($0 + "/") }
-            guard !ids.isEmpty else { return false }
-            withAnimation(Motion.tree) { for i in ids { lib.move(i, to: it.id) } }
-            if !opened.contains(it.id) { toggle(it.id) }
-            return true
-        } isTargeted: { t in if t { over = it.id } else if over == it.id { over = nil } }
+        .dropDestination(for: String.self) { payload, _ in dropped(payload, on: it) } isTargeted: { t in target(it.id, t) }
     }
 }
