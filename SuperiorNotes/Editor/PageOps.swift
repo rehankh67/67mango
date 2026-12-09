@@ -148,3 +148,135 @@ enum PDFMerge {
         return NotebookFile.save(nb, at: item.url)
     }
 }
+
+/// Choosing a PDF to add: the PDFs in your library first (newest first, searchable, with where they live),
+/// or Files for one that isn't imported yet.
+struct PDFChooser: View {
+    var exclude: String? = nil
+    let pick: (Item) -> Void
+    let files: () -> Void
+    let cancel: () -> Void
+    @EnvironmentObject var lib: Library
+    @State private var q = ""
+    var pdfs: [Item] {
+        let n = q.trimmingCharacters(in: .whitespaces).lowercased()
+        return lib.items.values
+            .filter { $0.type == .pdf && $0.id != exclude && (n.isEmpty || $0.name.lowercased().contains(n)) }
+            .filter { FileManager.default.fileExists(atPath: $0.url.appendingPathComponent("source.pdf").path) }
+            .sorted { $0.modified > $1.modified }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button { files() } label: { Label("From Files…", systemImage: "folder") }
+                }
+                Section("In your library") {
+                    let l = pdfs
+                    if l.isEmpty { Text(q.isEmpty ? "No PDFs yet" : "None found").foregroundStyle(.secondary) }
+                    ForEach(l) { it in
+                        Button { pick(it) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.richtext").foregroundStyle(Color.accentColor).frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(it.name).foregroundStyle(Color.primary).lineLimit(1)
+                                    let where_ = lib.path(it.parent).map(\.name).joined(separator: " › ")
+                                    Text(where_.isEmpty ? "Library" : where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search PDFs")
+            .navigationTitle("Insert PDF").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) } }
+        }
+    }
+}
+
+/// Copying pages into another notebook: their ink, pictures and PDF backgrounds come along.
+enum PageTransfer {
+    /// Readies copies of the pages inside the other notebook's files (pictures copied over, PDF pages joined onto
+    /// its source.pdf). Runs off the main thread. nil if a PDF page couldn't be copied.
+    static func prepare(_ pages: [Page], from src: URL, to dst: URL) -> [Page]? {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dst.appendingPathComponent("images"), withIntermediateDirectories: true)
+        var out: [Page] = []
+        for var p in pages {
+            p.id = UID.make()
+            p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
+            p.images = p.images.map { o in
+                var o = o; o.id = UID.make()
+                if let b = o.blob {
+                    let from = src.appendingPathComponent("images").appendingPathComponent(b), to = dst.appendingPathComponent("images").appendingPathComponent(b)
+                    if !fm.fileExists(atPath: to.path) { try? fm.copyItem(at: from, to: to) }
+                }
+                return o
+            }
+            if let k = p.pdf {
+                guard let r = PDFMerge.append(src.appendingPathComponent("source.pdf"), to: dst, range: k...k), r.heights.count == 1 else { return nil }
+                p.pdf = r.first
+            }
+            out.append(p)
+        }
+        return out
+    }
+    /// Copies pages to the end of another notebook (open or not). The original pages stay where they are.
+    @MainActor static func copy(_ pages: [Page], from src: URL, to id: String) {
+        guard !pages.isEmpty, let it = Library.shared.items[id], it.type == .notebook || it.type == .pdf, it.url.standardizedFileURL != src.standardizedFileURL else { return }
+        let n = pages.count, dst = it.url, name = it.name
+        UIState.shared.say("Copying \(n == 1 ? "page" : "\(n) pages")…")
+        if let e = Tools.editor(id) {
+            e.flush()
+            Task.detached(priority: .userInitiated) {
+                let r = prepare(pages, from: src, to: dst)
+                await MainActor.run {
+                    guard let r else { UIState.shared.say("Those pages couldn't be copied"); return }
+                    e.receive(r)
+                    UIState.shared.say(n == 1 ? "Page copied to \(name)" : "\(n) pages copied to \(name)")
+                }
+            }
+        } else {
+            Task.detached(priority: .userInitiated) {
+                let st = NotebookFile.read(dst)
+                var ok = false
+                if st.state != .broken, let r = prepare(pages, from: src, to: dst) { var nb = st.nb; nb.pages += r; ok = NotebookFile.save(nb, at: dst) }
+                await MainActor.run { UIState.shared.say(ok ? (n == 1 ? "Page copied to \(name)" : "\(n) pages copied to \(name)") : "Those pages couldn't be copied") }
+            }
+        }
+    }
+}
+
+extension EditorController {
+    /// Pages copied in from another notebook, at the end (one Undo step).
+    func receive(_ pages: [Page]) {
+        pdf = NotebookFile.pdf(pkg)
+        PDFText.forget(pkg)
+        rearrange(nb.pages + pages, pages.count == 1 ? "Added page" : "Added \(pages.count) pages")
+    }
+}
+
+extension EditorController {
+    /// The selection, dropped onto another page: it moves there (shifted by `dx`, `dy` to land where it was let go),
+    /// and stays selected. One Undo step puts it back.
+    func moveSelection(to j: Int, dx: Double, dy: Double) {
+        guard let s = sel, s.page != j, s.page < nb.pages.count, j < nb.pages.count else { return }
+        let i = s.page
+        let b0 = snap(i), b1 = snap(j)
+        let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
+        let ss = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }.map { Geo.xf($0, f, sc: 1, scaleWidth: false) }
+        let os = nb.pages[i].images.filter { s.objects.contains($0.id) }.map { Geo.xf($0, f, sc: 1) }
+        guard !(ss.isEmpty && os.isEmpty) else { return }
+        nb.pages[i].strokes.removeAll { s.strokes.contains($0.id) }
+        nb.pages[i].images.removeAll { s.objects.contains($0.id) }
+        nb.pages[j].strokes += ss
+        nb.pages[j].images += os
+        syncPlots(i); syncPlots(j)
+        canvas?.endLiveShape(i)
+        canvas?.refresh(i); canvas?.refresh(j)
+        push([b0, b1], "Moved to page \(j + 1)")
+        select(j, Set(ss.map(\.id)), Set(os.map(\.id)))
+        curPage = j
+    }
+}

@@ -14,9 +14,11 @@ struct Navigator: View {
     @State private var hits: [SearchHit] = []
     @State private var searching = false
     @State private var scrub: Int?
-    @State private var selecting = false
-    @State private var chosen = Set<String>()       // pages picked in Select
+    @State private var chosen = Set<String>()       // pages picked (tap their circle, or Select in a page's menu)
     @State private var dropOn: String?              // a dragged page will land before this one
+    @AppStorage("nav.cols") private var cols = 1    // thumbnails: one or two across
+    @State private var ocr: [String: PageOCR] = [:]
+    @State private var ai: AINote?
 
     var body: some View {
         OnDoc(pulse: ed.pulse) { content }
@@ -61,101 +63,176 @@ struct Navigator: View {
     }
 
     // MARK: pages + scrubber
-    /// Every page: tap to go there, drag one onto another to move it there, hold for more. Select picks several
-    /// to move, duplicate, change or delete together. Add a page or a PDF at the bottom.
+    /// Every page. Tap to go there. Tap a page's circle to pick it (then tap more), and the actions for the picked
+    /// pages show at the bottom. Hold a page for its menu; drag pages to move them — up or down the list, onto a
+    /// tab or the side window to copy them into that notebook, or into another app as a PDF.
+    var picking: Bool { !chosen.isEmpty }
     var pages: some View {
         VStack(spacing: 8) {
-            pageBar
+            HStack(spacing: 8) {
+                Picker("Columns", selection: $cols) { Image(systemName: "rectangle.grid.1x2").tag(1); Image(systemName: "square.grid.2x2").tag(2) }
+                    .pickerStyle(.segmented).frame(width: 96)
+                Spacer(minLength: 4)
+                Menu {
+                    Button("Blank page", systemImage: "doc.badge.plus") { ed.addPage(after: ed.nb.pages.count - 1) }
+                    Button("PDF…", systemImage: "doc.richtext") { ed.pdfAsk = ed.nb.pages.count - 1 }
+                } label: { Label("Add", systemImage: "plus") }
+                .font(.system(size: 14, weight: .semibold))
+            }
+            .padding(.horizontal, 4)
             HStack(alignment: .top, spacing: 6) {
                 ScrollViewReader { sp in
                     ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(Array(ed.nb.pages.enumerated()), id: \.element.id) { j, p in thumb(j, p).id(j) }
-                            // drop here: to the end
-                            Color.clear.frame(height: 28)
-                                .overlay(alignment: .top) { if dropOn == "end" { Capsule().fill(Color.accentColor).frame(height: 3) } }
-                                .onDrop(of: [.plainText], delegate: PageDrop(over: Binding(get: { dropOn == "end" }, set: { dropOn = $0 ? "end" : (dropOn == "end" ? nil : dropOn) })) { id in dropPage(id, before: ed.nb.pages.count) })
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, cols)), spacing: 6) {
+                            ForEach(Array(ed.nb.pages.enumerated()), id: \.element.id) { j, p in
+                                VStack(spacing: 0) {
+                                    if j > 0 && cols == 1 { gap(j) }
+                                    thumb(j, p).id(j)
+                                }
+                            }
                         }
-                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        // drop here: to the end
+                        Color.clear.frame(height: 40)
+                            .overlay(alignment: .top) { if dropOn == "end" { Capsule().fill(Color.accentColor).frame(height: 3) } }
+                            .onDrop(of: [.plainText], delegate: PageDrop(over: Binding(get: { dropOn == "end" }, set: { dropOn = $0 ? "end" : (dropOn == "end" ? nil : dropOn) })) { ids in dropPages(ids, before: ed.nb.pages.count) })
+                        .padding(.horizontal, 6)
                     }
+                    .contentMargins(.horizontal, 6, for: .scrollContent)
                     .scrollIndicators(.hidden)         // the scrubber beside it is the scroll bar
                     .onAppear { sp.scrollTo(ed.curPage, anchor: .center) }
                     .onChange(of: scrub) { _, s in if let s { sp.scrollTo(s, anchor: .center) } }
                 }
                 Scrubber(count: ed.nb.pages.count, current: ed.curPage, scrub: $scrub) { j in ed.canvas?.jump(page: j, y: nil) }
             }
+            if picking { pickBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
+        .animation(.snappy(duration: 0.2), value: picking)
+        .onAppear { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg) }
+        .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { n in if (n.object as? URL)?.standardizedFileURL == ed.pkg.standardizedFileURL { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg) } }
+        // the picked pages that no longer exist (deleted, undone) drop out
+        .onChange(of: ed.rev) { let ids = Set(ed.nb.pages.map(\.id)); if !chosen.isSubset(of: ids) { chosen = chosen.intersection(ids) } }
     }
 
-    /// Select / the selection's actions, and adding pages.
-    var pageBar: some View {
-        HStack(spacing: 8) {
-            if selecting {
-                Button(chosen.count == ed.nb.pages.count ? "None" : "All") {
-                    chosen = chosen.count == ed.nb.pages.count ? [] : Set(ed.nb.pages.map(\.id))
-                }
-                .font(.system(size: 14, weight: .semibold))
-                Spacer(minLength: 4)
-                Menu {
-                    Button("Move to start", systemImage: "arrow.up.to.line") { ed.movePages(chosen, before: 0) }
-                    Button("Move to end", systemImage: "arrow.down.to.line") { ed.movePages(chosen, before: ed.nb.pages.count) }
-                    Button("Duplicate", systemImage: Icon.sf("dup")) { ed.duplicatePages(chosen) }
-                    if ed.nb.pages.contains(where: { chosen.contains($0.id) && $0.pdf == nil }) {
-                        Menu("Paper", systemImage: Icon.sf("paper")) { ForEach(Ink.papers, id: \.0) { pp in Button(pp.1) { ed.setPaper(pp.0, pages: chosen) } } }
-                    }
-                    Divider()
-                    Button("Delete", systemImage: "trash", role: .destructive) { let c = chosen; chosen = []; ed.deletePages(c) }
-                } label: {
-                    Text(chosen.isEmpty ? "Choose pages" : "\(chosen.count) chosen").font(.system(size: 14, weight: .semibold))
-                }
-                .disabled(chosen.isEmpty)
-                Button("Done") { selecting = false; chosen = [] }.font(.system(size: 14, weight: .bold))
-            } else {
-                Button { ed.addPage(after: ed.curPage) } label: { Label("Page", systemImage: "plus") }
-                    .font(.system(size: 14, weight: .semibold)).accessibilityLabel("Add a page after this one")
-                Button { ed.pdfAt = ed.curPage } label: { Label("PDF", systemImage: "doc.badge.plus") }
-                    .font(.system(size: 14, weight: .semibold)).accessibilityLabel("Insert a PDF after this page")
-                Spacer(minLength: 4)
-                Button("Select") { selecting = true; chosen = [] }.font(.system(size: 14, weight: .semibold))
+    /// Between two pages: + adds a page (or a PDF) right there.
+    func gap(_ j: Int) -> some View {
+        Menu {
+            Button("Blank page here", systemImage: "doc.badge.plus") { ed.addPage(after: j - 1) }
+            Button("PDF here…", systemImage: "doc.richtext") { ed.pdfAsk = j - 1 }
+        } label: {
+            HStack(spacing: 6) {
+                Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 1)
+                Image(systemName: "plus.circle.fill").font(.system(size: 15)).foregroundStyle(Color.secondary.opacity(0.7))
+                Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 1)
             }
+            .frame(height: 22).contentShape(Rectangle())
         }
+        .accessibilityLabel("Add a page before page \(j + 1)")
+    }
+
+    /// What to do with the picked pages.
+    var pickBar: some View {
+        HStack(spacing: 4) {
+            Button { chosen = [] } label: { Image(systemName: "xmark").frame(width: 30, height: 30) }.accessibilityLabel("Clear")
+            Text("\(chosen.count)").font(.system(size: 14, weight: .bold)).monospacedDigit().frame(minWidth: 20)
+            Spacer(minLength: 2)
+            Menu {
+                Button("To start", systemImage: "arrow.up.to.line") { ed.movePages(chosen, before: 0) }
+                Button("To end", systemImage: "arrow.down.to.line") { ed.movePages(chosen, before: ed.nb.pages.count) }
+            } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 34, height: 30) }.accessibilityLabel("Move")
+            Button { ed.duplicatePages(chosen) } label: { Image(systemName: Icon.sf("dup")).frame(width: 34, height: 30) }.accessibilityLabel("Duplicate")
+            Menu {
+                ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy(picked, from: ed.pkg, to: it.id) } }
+            } label: { Image(systemName: "doc.on.doc").frame(width: 34, height: 30) }.accessibilityLabel("Copy to another notebook")
+            if ed.nb.pages.contains(where: { chosen.contains($0.id) && $0.pdf == nil }) {
+                Menu { ForEach(Ink.papers, id: \.0) { pp in Button(pp.1) { ed.setPaper(pp.0, pages: chosen) } } } label: { Image(systemName: Icon.sf("paper")).frame(width: 34, height: 30) }.accessibilityLabel("Paper")
+            }
+            Button(role: .destructive) { let c = chosen; chosen = []; ed.deletePages(c) } label: { Image(systemName: "trash").frame(width: 34, height: 30) }
+                .tint(.red).accessibilityLabel("Delete")
+        }
+        .font(.system(size: 15, weight: .semibold))
         .buttonStyle(.borderless)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .fieldBG()
+    }
+    var picked: [Page] { ed.nb.pages.filter { chosen.contains($0.id) } }
+    /// Your open tabs first, then the rest by most recent.
+    var otherNotebooks: [Item] {
+        let tabs = lib.tabs.compactMap { lib.items[$0] }.filter { $0.id != ed.itemID && ($0.type == .notebook || $0.type == .pdf) }
+        let t = Set(tabs.map(\.id))
+        return tabs + lib.allDocs.filter { $0.id != ed.itemID && !t.contains($0.id) }.sorted { $0.modified > $1.modified }.prefix(12)
+    }
+    func title(_ p: Page) -> String? {
+        if let t = ai?.pages[p.id]?.title, !t.isEmpty { return t }
+        return ocr[p.id]?.lines.first { $0.text.contains { $0.isLetter } }?.text
     }
 
     func thumb(_ j: Int, _ p: Page) -> some View {
-        let on = selecting ? chosen.contains(p.id) : j == ed.curPage
+        let picked = chosen.contains(p.id), here = j == ed.curPage
+        let marked = ed.nb.index.contains { $0.page == j && $0.kind == "bookmark" }
         return Button {
-            if selecting { if chosen.contains(p.id) { chosen.remove(p.id) } else { chosen.insert(p.id) } }
+            if picking { if picked { chosen.remove(p.id) } else { chosen.insert(p.id) } }
             else { ed.canvas?.jump(page: j, y: nil) }
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 PageThumb(pkg: ed.pkg, nb: ed.nb, page: p, rev: ed.rev)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(on ? Color.accentColor : Color.black.opacity(0.12), lineWidth: on ? 2.5 : 1))
-                    .overlay(alignment: .topTrailing) {
-                        if selecting {
-                            Image(systemName: chosen.contains(p.id) ? "checkmark.circle.fill" : "circle").font(.system(size: 20))
-                                .foregroundStyle(chosen.contains(p.id) ? Color.accentColor : Color.secondary).background(Circle().fill(.white).padding(2)).padding(6)
-                        }
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(picked || here ? Color.accentColor : Color.black.opacity(0.12), lineWidth: picked || here ? 2.5 : 1))
+                    .overlay(alignment: .topLeading) {
+                        if marked { Image(systemName: "bookmark.fill").font(.system(size: 13)).foregroundStyle(.orange).padding(6) }
                     }
-                Text("\(j + 1)").font(.system(size: 12, weight: j == ed.curPage ? .bold : .medium)).monospacedDigit()
-                    .foregroundStyle(j == ed.curPage ? Color.accentColor : Color.secondary)
+                HStack(spacing: 4) {
+                    Text("\(j + 1)").font(.system(size: 12, weight: here ? .bold : .medium)).monospacedDigit()
+                        .foregroundStyle(here ? Color.accentColor : Color.secondary)
+                    if let t = title(p) { Text(t).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
+                }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) { if dropOn == p.id { Capsule().fill(Color.accentColor).frame(height: 3).offset(y: -6) } }
-        .onDrag { PageDrag.provider(p.id) }
-        .onDrop(of: [.plainText], delegate: PageDrop(over: Binding(get: { dropOn == p.id }, set: { dropOn = $0 ? p.id : (dropOn == p.id ? nil : dropOn) })) { id in dropPage(id, before: j) })
-        .contextMenu { if !selecting { pageMenu(j, p) } }
+        // the pick circle: tap it to start picking pages
+        .overlay(alignment: .topTrailing) {
+            Button { if picked { chosen.remove(p.id) } else { chosen.insert(p.id) } } label: {
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(picked ? Color.accentColor : Color.gray.opacity(0.6))
+                    .background(Circle().fill(.white).padding(2))
+                    .frame(width: 40, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel(picked ? "Unpick page \(j + 1)" : "Pick page \(j + 1)")
+        }
+        .overlay(alignment: .top) { if dropOn == p.id { Capsule().fill(Color.accentColor).frame(height: 3).offset(y: -5) } }
+        .onDrag { dragProvider(p) }
+        .onDrop(of: [.plainText], delegate: PageDrop(over: Binding(get: { dropOn == p.id }, set: { dropOn = $0 ? p.id : (dropOn == p.id ? nil : dropOn) })) { ids in dropPages(ids, before: j) })
+        .contextMenu { pageMenu(j, p) }
+    }
+
+    /// Dragging a page (all the picked pages, if it's one of them): moved within the list, copied onto a tab or
+    /// the side window, or dropped into another app as a PDF.
+    func dragProvider(_ p: Page) -> NSItemProvider {
+        let list = chosen.contains(p.id) ? picked : [p]
+        let idx = ed.nb.pages.indices.filter { i in list.contains { $0.id == ed.nb.pages[i].id } }
+        PageDrag.start(list, from: ed.pkg)
+        let pr = NSItemProvider()
+        let s = PageDrag.prefix + list.map(\.id).joined(separator: ",")
+        pr.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .ownProcess) { done in done(Data(s.utf8), nil); return nil }
+        let nb = ed.nb, pkg = ed.pkg
+        pr.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { done in
+            DispatchQueue.global(qos: .userInitiated).async { done(Exporter.pdf(nb, pkg: pkg, pages: idx, o: ExportOptions.load()), nil) }
+            return nil
+        }
+        let name = lib.items[ed.itemID]?.name ?? "Pages"
+        pr.suggestedName = idx.count == 1 ? "\(name) p\(idx[0] + 1)" : "\(name) pages"
+        return pr
     }
 
     @ViewBuilder func pageMenu(_ j: Int, _ p: Page) -> some View {
         Text("Page \(j + 1)")
+        Button(chosen.contains(p.id) ? "Unpick" : "Pick", systemImage: "checkmark.circle") { if chosen.contains(p.id) { chosen.remove(p.id) } else { chosen.insert(p.id) } }
         Button("New page before", systemImage: "arrow.up.doc") { ed.addPage(after: j - 1) }
         Button("New page after", systemImage: "arrow.down.doc") { ed.addPage(after: j) }
-        Button("Insert PDF after…", systemImage: "doc.badge.plus") { ed.pdfAt = j }
+        Button("Insert PDF after…", systemImage: "doc.badge.plus") { ed.pdfAsk = j }
         Button("Duplicate", systemImage: Icon.sf("dup")) { ed.dupPage(j) }
+        Menu("Copy to", systemImage: "doc.on.doc") {
+            ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy([p], from: ed.pkg, to: it.id) } }
+        }
         Menu("Move", systemImage: "arrow.up.arrow.down") {
             if j > 0 { Button("Up one", systemImage: "arrow.up") { ed.movePages([p.id], before: j - 1) } }
             if j < ed.nb.pages.count - 1 { Button("Down one", systemImage: "arrow.down") { ed.movePages([p.id], before: j + 2) } }
@@ -169,11 +246,12 @@ struct Navigator: View {
         Button("Delete", systemImage: "trash", role: .destructive) { ed.deletePages([p.id]) }.disabled(ed.nb.pages.count < 2)
     }
 
-    /// A page dropped before page `j`: with Select on and it chosen, all the chosen pages move together.
-    func dropPage(_ id: String, before j: Int) {
+    /// Pages dropped before page `j` (from this notebook: moved; from another: copied in).
+    func dropPages(_ ids: [String], before j: Int) {
         dropOn = nil
-        let ids: Set<String> = selecting && chosen.contains(id) ? chosen : [id]
-        withAnimation(.snappy) { ed.movePages(ids, before: j) }
+        let mine = Set(ed.nb.pages.map(\.id))
+        if ids.allSatisfy({ mine.contains($0) }) { withAnimation(.snappy) { ed.movePages(Set(ids), before: j) } }
+        else if let src = PageDrag.pkg { PageTransfer.copy(PageDrag.pages, from: src, to: ed.itemID) }
     }
 
     // MARK: search
@@ -291,16 +369,21 @@ enum Motion {
     static func slide(_ e: Edge) -> AnyTransition { .move(edge: e).combined(with: .opacity) }
 }
 
-/// Dragging pages in the index (same idea as dragging tabs).
+/// Dragging pages out of the index. The pages themselves are kept here while the drag is on (a tab or the side
+/// window copies them in); the drag carries only their ids, plus a PDF for other apps.
 enum PageDrag {
     static let prefix = "sn-page:"
     nonisolated(unsafe) static var started = Date.distantPast
-    static func provider(_ id: String) -> NSItemProvider { started = Date(); return NSItemProvider(object: (prefix + id) as NSString) }
+    nonisolated(unsafe) static var pages: [Page] = []
+    nonisolated(unsafe) static var pkg: URL?
+    static func start(_ ps: [Page], from u: URL) { pages = ps; pkg = u; started = Date() }
     static var recent: Bool { Date().timeIntervalSince(started) < 120 }
+    /// The dragged page ids (empty for anything else dropped here).
+    static func ids(_ s: String) -> [String] { s.hasPrefix(prefix) ? s.dropFirst(prefix.count).split(separator: ",").map(String.init) : [] }
 }
 struct PageDrop: DropDelegate {
     var over: Binding<Bool>
-    let act: @MainActor (String) -> Void
+    let act: @MainActor ([String]) -> Void
     func validateDrop(info: DropInfo) -> Bool { PageDrag.recent && info.hasItemsConforming(to: [.plainText]) }
     func dropEntered(info: DropInfo) { over.wrappedValue = true }
     func dropExited(info: DropInfo) { over.wrappedValue = false }
@@ -308,11 +391,11 @@ struct PageDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         over.wrappedValue = false
         guard let p = info.itemProviders(for: [.plainText]).first else { return false }
-        let pre = PageDrag.prefix
         _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, s.hasPrefix(pre) else { return }
-            let id = String(s.dropFirst(pre.count))
-            Task { @MainActor in act(id) }
+            guard let s = obj as? String else { return }
+            let ids = PageDrag.ids(s)
+            guard !ids.isEmpty else { return }
+            Task { @MainActor in act(ids) }
         }
         return true
     }

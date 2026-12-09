@@ -24,11 +24,8 @@ struct LibraryView: View {
         // so opening it never squeezes the search, Select or Write buttons
         GeometryReader { geo in
             let pad = max(16, geo.size.width * 0.03)
-            VStack(spacing: 0) {
-                header(width: geo.size.width)
-                    .padding(.top, 26).padding(.horizontal, pad)
-                    .frame(maxWidth: 1280).frame(maxWidth: .infinity)
-                HStack(alignment: .top, spacing: 0) {
+            // the header floats: notebooks scroll up under it (with Apple's soft edge), like the tab bar in a notebook
+            HStack(alignment: .top, spacing: 0) {
                     if tree {
                         FileTree()
                             .padding(12)
@@ -49,7 +46,11 @@ struct LibraryView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                }
+            }
+            .safeAreaBar(edge: .top) {
+                header(width: geo.size.width)
+                    .padding(.top, 26).padding(.horizontal, pad)
+                    .frame(maxWidth: 1280).frame(maxWidth: .infinity)
             }
             .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
             // Add PDF pages (from a notebook's menu): the one picker below, aimed at that notebook

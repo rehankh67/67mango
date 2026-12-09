@@ -688,6 +688,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             v.frame = CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k)
             pv.insertSubview(v, aboveSubview: pv.tiles)
             pv.dragSnap = v; pv.dragSnapAt = v.frame.origin
+            // above the other pages, so it can be dragged onto the next one
+            content.bringSubviewToFront(pv)
             // hide the originals from the page while the picture stands in for them
             hideFromTiles(i, Set(strokes.map(\.id)), Set(objs.map(\.id)))
         }
@@ -753,7 +755,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var railPad: (l: CGFloat, r: CGFloat, t: CGFloat, b: CGFloat) {
         // the page keeps clear of the bars on the screen grid that sit along its edges (and the AI panel when open)
         let me = convert(bounds, to: nil)
-        var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 18, b: CGFloat = 20
+        // the floating tab bar: pages start below it and scroll under it
+        var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 18 + UIState.shared.tabTop, b: CGFloat = 20 + UIState.shared.tabBottom
         let near = 3 * BarGrid.cell
         for f in UIState.shared.barFrames where f.intersects(me) {
             if f.height >= f.width || f.height > me.height * 0.4 {
@@ -1381,6 +1384,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: true)
             } else {
                 c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: true)
+                // let go over another page: the selection moves onto that page, where you dropped it
+                if !cancelled, let hit = pageAt(t.location(in: content)), hit.0 != base.page, hit.0 < pages.count {
+                    let fi = pages[base.page].frame, fj = pages[hit.0].frame, kk = fi.width / Ink.PW
+                    if kk > 0 { c.moveSelection(to: hit.0, dx: Double((fi.minX - fj.minX) / kk), dy: Double((fi.minY - fj.minY) / kk)) }
+                }
             }
         }
     }
@@ -1520,7 +1528,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let pid = c.nb.pages[i].id, n = c.nb.pages.count
             var pageItems: [UIMenuElement] = [
                 UIAction(title: "New page after", image: UIImage(systemName: "doc.badge.plus")) { _ in c.addPage(after: i) },
-                UIAction(title: "Insert PDF after…", image: UIImage(systemName: "doc.richtext")) { _ in c.pdfAt = i },
+                UIAction(title: "Insert PDF after…", image: UIImage(systemName: "doc.richtext")) { _ in c.pdfAsk = i },
                 UIAction(title: "Duplicate page", image: UIImage(systemName: "plus.square.on.square")) { _ in c.dupPage(i) },
             ]
             var moves: [UIMenuElement] = []

@@ -9,6 +9,7 @@ struct FileTree: View {
     @Environment(\.pal) var pal
     @AppStorage("tree.open") private var openRaw = ""
     @State private var filter = ""
+    @State private var over: String?          // a dragged item is over this folder or group
     var opened: Set<String> { Set(openRaw.split(separator: "|").map(String.init)) }
     func toggle(_ id: String) { var s = opened; if s.contains(id) { s.remove(id) } else { s.insert(id) }; openRaw = s.sorted().joined(separator: "|") }
 
@@ -61,7 +62,9 @@ struct FileTree: View {
                 .buttonStyle(.plain).accessibilityLabel(open ? "Collapse \(it.name)" : "Expand \(it.name)")
             } else { Color.clear.frame(width: 22, height: 30) }
             Button {
-                if folder { lib.go(.library(it.id)) }
+                // a group opens as its tabs (the chevron shows what's in it); a folder opens in the library
+                if it.type == .group { lib.openGroup(it.id) }
+                else if folder { lib.go(.library(it.id)) }
                 else if let onOpen { onOpen(it) } else { lib.openAny(it.id) }
             } label: {
                 HStack(spacing: 7) {
@@ -72,6 +75,10 @@ struct FileTree: View {
                         if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
                     }
                     Spacer(minLength: 0)
+                    if it.type == .group {
+                        let open = lib.kids(it.id).filter { lib.tabs.contains($0.id) }.count
+                        if open > 0 { Image(systemName: "rectangle.stack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(hex: lib.groupColor(it))).accessibilityLabel("\(open) open") }
+                    }
                     if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary) }
                 }
                 .foregroundStyle(on ? Color.accentColor : Color.primary)
@@ -80,7 +87,26 @@ struct FileTree: View {
             .buttonStyle(.plain)
         }
         .padding(.leading, CGFloat(depth) * 16).padding(.trailing, 6)
-        .background(on ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .contextMenu { ItemMenu(item: it) }
+        .background(on ? Color.accentColor.opacity(0.12) : over == it.id ? Color.accentColor.opacity(0.2) : it.type == .group ? Color(hex: lib.groupColor(it)).opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 8))
+        .contextMenu {
+            if it.type == .group {
+                Button("Open its tabs", systemImage: "rectangle.stack") { lib.openGroup(it.id) }
+                Button("New notebook in it", systemImage: Icon.sf("notebook")) { UIState.shared.modal = .newNotebook(parent: it.id) }
+                Button("Add link", systemImage: Icon.sf("link")) { UIState.shared.modal = .link(parent: it.id) }
+                Divider()
+            }
+            ItemMenu(item: it)
+        }
+        // drag anything (here, or a card from the library) onto a folder or group to put it there
+        .draggable(it.id)
+        .dropDestination(for: String.self) { payload, _ in
+            guard folder else { return false }
+            let ids = payload.flatMap { $0.split(separator: "\n").map(String.init) }.filter { $0 != it.id && lib.items[$0] != nil && !it.id.hasPrefix($0 + "/") }
+            guard !ids.isEmpty else { return false }
+            withAnimation(Motion.tree) { for i in ids { lib.move(i, to: it.id) } }
+            if !opened.contains(it.id) { toggle(it.id) }
+            return true
+        } isTargeted: { t in if t { over = it.id } else if over == it.id { over = nil } }
     }
 }

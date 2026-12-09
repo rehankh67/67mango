@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Read-only pages of a notebook or PDF: used for the right half when the same notebook is open twice,
 /// and for the quick-view panel. Follows live edits when that notebook is open in an editor.
@@ -167,6 +168,7 @@ struct PeekLayer: View {
     @AppStorage("peek.w") private var savedW: Double = 0
     @AppStorage("peek.write") private var writes = false
     @State private var dragW: CGFloat?
+    @State private var pageOver = false
 
     func width(_ full: CGFloat) -> CGFloat {
         let w = dragW ?? (savedW > 0 ? CGFloat(savedW) : full * 0.46)
@@ -248,6 +250,11 @@ struct PeekLayer: View {
                 }
                 .frame(width: width(geo.size.width))
                 .frame(maxHeight: .infinity)
+                // pages dragged out of the index: copied into the notebook shown here
+                .overlay { if pageOver { RoundedRectangle(cornerRadius: UIK.panel).strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
+                .onDrop(of: [.plainText], delegate: PageDrop(over: $pageOver) { _ in
+                    if let id = shownID, let src = PageDrag.pkg { PageTransfer.copy(PageDrag.pages, from: src, to: id) }
+                })
                 // a content pane, not a control: solid, not glass (Apple keeps glass for the controls that float
                 // over content), so its own bars and buttons are never glass on glass
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))

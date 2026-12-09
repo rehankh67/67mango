@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A bar's place on the screen grid, in cells. Counted from the right (r) or bottom (b) edge when it sits in that
 /// half of the screen, so it stays put when the screen changes size (rotation, split view).
@@ -64,7 +65,8 @@ struct BarGrid: View {
     @State private var target: GridRect?
     @State private var ok = false
     @State private var tick = 0
-    @State private var editing: String?          // the toolbar whose buttons are being changed (arrange mode)
+    @GestureState private var dragging = false   // a bar is being moved or resized (resets itself if the touch is cancelled)
+    @State private var newOver: CGPoint?         // a button dragged over empty grid: where a new toolbar would start
 
     struct M { let cols: Int, rows: Int, ox: CGFloat, oy: CGFloat }
     func metrics(_ s: CGSize) -> M {
@@ -133,8 +135,22 @@ struct BarGrid: View {
     var body: some View {
         GeometryReader { g in
             let m = metrics(g.size)
+            // every bar is one glass material, drawn together, so they all look the same over any page
+            // (spacing 0: bars never melt into each other, they only share the look)
+            GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .topLeading) {
-                if ui.arranging { gridLines(m).allowsHitTesting(false) }
+                if ui.arranging {
+                    gridLines(m).allowsHitTesting(false)
+                    // empty grid: drop a button here and it becomes a new toolbar
+                    Color.white.opacity(0.001)
+                        .onDrop(of: [.plainText], delegate: GridDrop(over: $newOver) { k, at in newBar(k, at: at, m) })
+                    if let p = newOver {
+                        let c = cellAt(p, m)
+                        let f = frame(GridRect(x: c.0, y: c.1, w: 1, h: 1), m)
+                        RoundedRectangle(cornerRadius: UIK.bar).strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                            .frame(width: f.width, height: f.height).offset(x: f.minX, y: f.minY).allowsHitTesting(false)
+                    }
+                }
                 if let e = editor {
                     ForEach(ids, id: \.self) { id in bar(id, e, m) }
                 }
@@ -145,23 +161,15 @@ struct BarGrid: View {
                         .frame(width: f.width, height: f.height).offset(x: f.minX, y: f.minY).allowsHitTesting(false)
                 }
                 if ui.arranging {
-                    HStack(spacing: 10) {
-                        Button { addToolbar(m) } label: {
-                            Label("New toolbar", systemImage: "plus").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-                        }
-                        .buttonStyle(.glass)
-                        Button { ui.modal = .toolbar } label: {
-                            Label("Pencil ring", systemImage: "circle.dashed").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-                        }
-                        .buttonStyle(.glass)
-                        Button { withAnimation(.snappy) { ui.arranging = false; editing = nil } } label: {
-                            Label("Done", systemImage: "checkmark").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
-                        }
-                        .buttonStyle(.glassProminent)
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, m.oy + Self.cell + 6)
+                    ArrangeTray(done: { withAnimation(.snappy) { finishArranging(m) } }, reset: { resetBars() })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, m.oy + 10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            }
+            .onChange(of: dragging) { _, d in if !d, let id = dragID { end(id, m) } }
+            .onChange(of: ui.arranging) { _, a in if !a { dragID = nil; target = nil; off = .zero; resizing = false; newOver = nil } }
             .onAppear { publish(g, m) }
             .onChange(of: frameKey(m, g.size)) { publish(g, m) }
         }
@@ -180,10 +188,13 @@ struct BarGrid: View {
     @ViewBuilder func bar(_ id: String, _ e: EditorController, _ m: M) -> some View {
         let a = abs(stored(id, m), m), f = frame(a, m), moving = dragID == id
         let w = f.width, h = f.height
-        content(id, e, a, m)
+        Group {
+            // arranging: a toolbar shows its buttons as icons you can pick up and move
+            if ui.arranging, id.hasPrefix("rail") { ArrangeBar(barID: id, cols: a.w, rows: a.h) { fitAll(id, m) } }
+            else { content(id, e, a, m).allowsHitTesting(!ui.arranging) }
+        }
             .frame(width: w, height: h, alignment: id == "hud" ? .bottomTrailing : id == "status" ? .trailing : .center)
             .offset(y: id == "hud" ? min(m.oy, 10) + 2 : 0)     // the clock sits low in its corner
-            .allowsHitTesting(!ui.arranging)
             .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
             .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
             .scaleEffect(moving ? 1.02 : 1)
@@ -191,6 +202,8 @@ struct BarGrid: View {
             // (not on the AI/index box: listening for a hold there swallowed taps on its segmented controls;
             // it's still arranged in arrange mode, which holding any toolbar starts)
             .simultaneousGesture(holdToArrange(id, m), including: fixed(id) || id == "ai" || ui.arranging ? .none : .all)
+            // arranging: a quick drag moves the bar; holding a button first picks that button up instead
+            .simultaneousGesture(moveGesture(id, m), including: ui.arranging && !fixed(id) ? .all : .none)
     }
 
     @ViewBuilder func content(_ id: String, _ e: EditorController, _ a: GridRect, _ m: M) -> some View {
@@ -204,42 +217,79 @@ struct BarGrid: View {
         }
     }
 
-    /// While arranging: drag the bar to move it, drag the corner to resize it.
+    /// While arranging: an outline, and the corner to drag for resizing (the bar itself moves with a drag).
     func arrangeOverlay(_ id: String, _ m: M) -> some View {
-        Color.white.opacity(0.001)
-            .overlay(RoundedRectangle(cornerRadius: UIK.bar).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: false) }.onEnded { _ in end(id, m) })
-            // a toolbar's buttons: tap the badge to add, remove, reorder or move them, or delete the toolbar
-            .overlay(alignment: .topLeading) {
-                if id.hasPrefix("rail") {
-                    Button { editing = id } label: {
-                        Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 30, height: 30).background(Color.accentColor, in: Circle())
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Change this toolbar")
-                    .popover(isPresented: Binding(get: { editing == id }, set: { if !$0, editing == id { editing = nil } }), arrowEdge: arrow(abs(stored(id, m), m), m)) {
-                        ToolbarEditor(barID: id) { editing = nil }
-                            .environmentObject(Settings.shared).environmentObject(UIState.shared)
-                            .presentationCompactAdaptation(.popover)
-                    }
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                // the white corner, like resizing a widget
-                CornerMark().stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .shadow(color: .black.opacity(0.35), radius: 2)
-                    .frame(width: 22, height: 22).padding(3)
-                    .frame(width: 56, height: 56, alignment: .bottomTrailing).contentShape(Rectangle())
-                    .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
-                    .accessibilityLabel("Resize")
-            }
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: UIK.bar).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5).allowsHitTesting(false)
+            // the white corner, like resizing a widget
+            CornerMark().stroke(.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .shadow(color: .black.opacity(0.35), radius: 2)
+                .frame(width: 22, height: 22).padding(3)
+                .frame(width: 44, height: 44, alignment: .bottomTrailing).contentShape(Rectangle())
+                .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($dragging) { _, st, _ in st = true }
+                    .onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
+                .accessibilityLabel("Resize")
+        }
+    }
+    func moveGesture(_ id: String, _ m: M) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($dragging) { _, st, _ in st = true }
+            .onChanged { v in move(id, v.translation, m, resize: false) }
+            .onEnded { _ in end(id, m) }
+    }
+    func cellAt(_ p: CGPoint, _ m: M) -> (Int, Int) {
+        (min(max(0, Int((p.x - m.ox) / Self.cell)), m.cols - 1), min(max(0, Int((p.y - m.oy) / Self.cell)), m.rows - 1))
+    }
+    /// A button dropped on empty grid: a new toolbar there, holding it.
+    func newBar(_ k: String, at p: CGPoint, _ m: M) {
+        let c = cellAt(p, m)
+        var list = set.t.barList
+        var n = 0; while list.contains(where: { $0.id == "rail\(n)" }) { n += 1 }
+        let id = "rail\(n)"
+        let g = GridRect(x: c.0, y: c.1, w: 1, h: 1)
+        guard fits(id, g, m) else { ui.say("That spot is taken"); return }
+        for j in list.indices { list[j].items.removeAll { $0 == k } }
+        if k == "more", !list.contains(where: { !$0.items.isEmpty }) { return }
+        list.append(Toolbar(id: id, items: [k]))
+        let r = g.x >= m.cols / 2, b = g.y >= m.rows / 2
+        set.t.bars[key(id)] = GridRect(x: r ? m.cols - g.x - 1 : g.x, y: b ? m.rows - g.y - 1 : g.y, w: 1, h: 1, r: r, b: b)
+        withAnimation(.snappy) { set.t.toolbars = list }
+    }
+    /// After a button lands in a toolbar: grow it (along its length) so every button shows, if there's room.
+    func fitAll(_ id: String, _ m: M) {
+        let need = set.t.barList.first { $0.id == id }?.items.count ?? 0
+        var cur = abs(stored(id, m), m)
+        guard need > cur.w * cur.h else { return }
+        let vertical = cur.h >= cur.w
+        while need > cur.w * cur.h {
+            var n = cur
+            if vertical { n.h += 1; if n.y + n.h > m.rows { n.y -= 1 } } else { n.w += 1; if n.x + n.w > m.cols { n.x -= 1 } }
+            guard n.x >= 0, n.y >= 0, fits(id, n, m) else { break }
+            cur = n
+        }
+        let r = cur.x + cur.w / 2 >= m.cols / 2, b = cur.y + cur.h / 2 >= m.rows / 2
+        withAnimation(.snappy(duration: 0.22)) { set.t.bars[key(id)] = GridRect(x: r ? m.cols - cur.x - cur.w : cur.x, y: b ? m.rows - cur.y - cur.h : cur.y, w: cur.w, h: cur.h, r: r, b: b) }
+    }
+    /// Done: toolbars left empty go away.
+    func finishArranging(_ m: M) {
+        let list = set.t.barList
+        let keep = list.filter { !$0.items.isEmpty }
+        if keep.count < list.count, !keep.isEmpty {
+            for b in list where b.items.isEmpty { set.t.bars[b.id] = nil; set.t.bars["split:" + b.id] = nil }
+            set.t.toolbars = keep
+        }
+        ui.arranging = false
+    }
+    func resetBars() {
+        for k in set.t.bars.keys where k.hasPrefix("rail") || k.hasPrefix("split:rail") || k.hasPrefix("full:") { set.t.bars[k] = nil }
+        withAnimation(.snappy) { set.t.toolbars = nil; set.t.railItems = nil }
     }
     /// Hold a bar (outside arranging): arranging starts and that bar follows your finger.
     func holdToArrange(_ id: String, _ m: M) -> some Gesture {
         LongPressGesture(minimumDuration: 0.45)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+            .updating($dragging) { v, st, _ in if case .second(true, _) = v { st = true } }
             .onChanged { v in
                 guard case .second(true, let d) = v else { return }
                 if !ui.arranging { withAnimation(.snappy(duration: 0.2)) { ui.arranging = true } }
@@ -267,26 +317,6 @@ struct BarGrid: View {
             set.t.bars[key(id)] = GridRect(x: r ? m.cols - n.x - n.w : n.x, y: b ? m.rows - n.y - n.h : n.y, w: n.w, h: n.h, r: r, b: b)
         }
         withAnimation(.snappy(duration: 0.22)) { dragID = nil; off = .zero; target = nil; resizing = false }
-    }
-
-    /// A new, empty toolbar in the first free spot (a column 5 cells tall, then a row 5 wide), ready to fill.
-    func addToolbar(_ m: M) {
-        var list = set.t.barList
-        var n = 0; while list.contains(where: { $0.id == "rail\(n)" }) { n += 1 }
-        let id = "rail\(n)"
-        var spot: GridRect?
-        search: for (w, h) in [(1, 5), (5, 1), (1, 3), (3, 1), (1, 1)] {
-            for x in 0...max(0, m.cols - w) { for y in 1...max(1, m.rows - h) {
-                let g = GridRect(x: x, y: y, w: w, h: h)
-                if fits(id, g, m) { spot = g; break search }
-            } }
-        }
-        guard let g = spot else { ui.say("No room for another toolbar — make one smaller first"); return }
-        let r = g.x + g.w / 2 >= m.cols / 2, b = g.y + g.h / 2 >= m.rows / 2
-        set.t.bars[key(id)] = GridRect(x: r ? m.cols - g.x - g.w : g.x, y: b ? m.rows - g.y - g.h : g.y, w: g.w, h: g.h, r: r, b: b)
-        list.append(Toolbar(id: id, items: []))
-        set.t.toolbars = list
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { editing = id }
     }
 
     /// Condense or expand a bar in place (it keeps its corner; if the new size doesn't fit there, it says so).

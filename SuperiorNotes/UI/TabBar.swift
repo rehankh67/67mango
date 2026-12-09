@@ -76,11 +76,22 @@ enum TabActions {
 struct TabDrop: DropDelegate {
     var over: Binding<Bool>? = nil
     let act: @MainActor (String) -> Void
-    func validateDrop(info: DropInfo) -> Bool { TabDrag.recent && info.hasItemsConforming(to: [.plainText]) }
+    var pages: (@MainActor ([String]) -> Void)? = nil     // pages dragged out of the index land here too
+    func validateDrop(info: DropInfo) -> Bool { (TabDrag.recent || (pages != nil && PageDrag.recent)) && info.hasItemsConforming(to: [.plainText]) }
     func dropEntered(info: DropInfo) { over?.wrappedValue = true }
     func dropExited(info: DropInfo) { over?.wrappedValue = false }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool { over?.wrappedValue = false; return TabDrag.read(info, act) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: pages != nil && PageDrag.recent ? .copy : .move) }
+    func performDrop(info: DropInfo) -> Bool {
+        over?.wrappedValue = false
+        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
+        let pre = TabDrag.prefix, act = self.act, pages = self.pages
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String else { return }
+            if s.hasPrefix(pre) { let id = String(s.dropFirst(pre.count)); Task { @MainActor in act(id) } }
+            else if let pages { let ids = PageDrag.ids(s); if !ids.isEmpty { Task { @MainActor in pages(ids) } } }
+        }
+        return true
+    }
 }
 
 /// The page under a dragged tab: left of the line closes it, right of it opens it in the side window.
@@ -227,8 +238,10 @@ struct DocTab: View {
         }
         .contentShape(.contextMenuPreview, Capsule())
         .id(item.id)
+        .contentShape(.dragPreview, Capsule())
         .onDrag { TabDrag.provider(item.id) }
-        .onDrop(of: [.plainText], delegate: TabDrop(over: $over) { id in withAnimation(.snappy) { TabActions.drop(id, on: item.id, lib: lib) } })
+        .onDrop(of: [.plainText], delegate: TabDrop(over: $over, act: { id in withAnimation(.snappy) { TabActions.drop(id, on: item.id, lib: lib) } },
+                                                    pages: { _ in if let src = PageDrag.pkg { PageTransfer.copy(PageDrag.pages, from: src, to: item.id) } }))
         .animation(.snappy(duration: 0.15), value: over)
         .contextMenu {
             AIMenu(item: item)
@@ -237,7 +250,11 @@ struct DocTab: View {
             let mine = TabActions.group(of: item.id, lib)
             let groups = Array(Set(lib.tabs.compactMap { TabActions.group(of: $0, lib) }.map(\.id))).compactMap { lib.items[$0] }.filter { $0.id != mine?.id }.sorted { $0.name < $1.name }
             if !groups.isEmpty {
-                Menu("Move to group", systemImage: Icon.sf("group")) { ForEach(groups) { g in Button(g.name) { withAnimation(.snappy) { TabActions.drop(item.id, into: g, lib: lib) } } } }
+                Menu("Move to group", systemImage: Icon.sf("group")) {
+                    ForEach(groups) { g in
+                        Button { withAnimation(.snappy) { TabActions.drop(item.id, into: g, lib: lib) } } label: { Label { Text(g.name) } icon: { GroupDot(hex: lib.groupColor(g)) } }
+                    }
+                }
             }
             if let g = mine { Button("Take out of \(g.name)", systemImage: "rectangle.portrait.and.arrow.right") { _ = TabActions.move(item.id, to: g.parent, lib: lib) } }
             Button("Show in library", systemImage: "folder") { lib.go(.library(item.parent)) }
@@ -258,15 +275,15 @@ struct GroupCluster: View {
     @State private var importing = false
     @State private var adding = false
     @State private var over = false
+    @State private var panel = false
 
     var body: some View {
         let gc = Color(hex: lib.groupColor(group))
         let col = lib.collapsed.contains(group.id)
         let shown = col ? members.filter { $0.id == active } : members
         HStack(spacing: 2) {
-            Button {
-                if col { lib.collapsed.remove(group.id) } else { lib.collapsed.insert(group.id) }
-            } label: {
+            // the group's name opens its panel: everything in it, add to it, change it
+            Button { panel = true } label: {
                 HStack(spacing: 5) {
                     Ic(name: group.symbol ?? "group", size: 14, weight: .bold)
                     Text(group.name).font(.system(size: 12, weight: .bold)).lineLimit(1).frame(maxWidth: 84, alignment: .leading).fixedSize(horizontal: true, vertical: false)
@@ -280,8 +297,15 @@ struct GroupCluster: View {
             }
             .buttonStyle(.plain)
             .background(over ? Color.accentColor.opacity(0.25) : .clear, in: Capsule())
-            .onDrop(of: [.plainText], delegate: TabDrop(over: $over) { id in withAnimation(.snappy) { TabActions.drop(id, into: group, lib: lib) } })
+            .contentShape(.contextMenuPreview, Capsule())
+            .onDrop(of: [.plainText], delegate: TabDrop(over: $over, act: { id in withAnimation(.snappy) { TabActions.drop(id, into: group, lib: lib) } },
+                                                        pages: { _ in if let src = PageDrag.pkg, let first = lib.kids(group.id).first(where: { $0.type == .notebook }) { PageTransfer.copy(PageDrag.pages, from: src, to: first.id) } }))
             .contextMenu { groupMenu }
+            .popover(isPresented: $panel, arrowEdge: .top) {
+                GroupPanel(group: group, active: active, importPDF: { panel = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { importing = true } })
+                    .environmentObject(lib).environmentObject(ui)
+                    .presentationCompactAdaptation(.popover)
+            }
             ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split, hl: hl) }
             if !col {
                 Button { adding = true } label: {
@@ -300,6 +324,9 @@ struct GroupCluster: View {
     }
 
     @ViewBuilder var groupMenu: some View {
+        Button(lib.collapsed.contains(group.id) ? "Show its tabs" : "Fold its tabs", systemImage: lib.collapsed.contains(group.id) ? "rectangle.expand.vertical" : "rectangle.compress.vertical") {
+            withAnimation(.snappy) { if lib.collapsed.contains(group.id) { lib.collapsed.remove(group.id) } else { lib.collapsed.insert(group.id) } }
+        }
         Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: group.id) }
         Button("Import PDF", systemImage: Icon.sf("pdf")) { importing = true }
         Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: group.id) }
@@ -312,3 +339,70 @@ struct GroupCluster: View {
     }
 }
 
+
+/// A group's colour as a dot that keeps its colour in menus (menus draw plain symbols in one colour).
+struct GroupDot: View {
+    let hex: String
+    var body: some View {
+        Image(uiImage: UIImage(systemName: "circle.fill")?.withTintColor(UIColor(hex: hex), renderingMode: .alwaysOriginal) ?? UIImage())
+    }
+}
+
+/// A group at a glance: everything in it (open any, close its tab), add to it, and change it.
+struct GroupPanel: View {
+    let group: Item
+    let active: String?
+    var importPDF: () -> Void = {}
+    @EnvironmentObject var lib: Library
+    @EnvironmentObject var ui: UIState
+    var body: some View {
+        let gc = Color(hex: lib.groupColor(group))
+        let items = lib.kids(group.id).filter(\.isDoc).sorted { ($0.type == .notebook ? 0 : $0.type == .pdf ? 1 : 2, $0.name) < ($1.type == .notebook ? 0 : $1.type == .pdf ? 1 : 2, $1.name) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Ic(name: group.symbol ?? "group", size: 16, weight: .bold).foregroundStyle(gc)
+                Text(group.name).font(.system(size: 16, weight: .bold)).lineLimit(1)
+                Spacer(minLength: 6)
+                Button { ui.modal = .folder(type: .group, parent: group.parent, edit: group.id) } label: { Image(systemName: Icon.sf("palette")) }
+                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Name and colour")
+            }
+            VStack(spacing: 2) {
+                if items.isEmpty { Text("Nothing in it yet").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(8) }
+                ForEach(items) { it in
+                    let open = lib.tabs.contains(it.id), here = it.id == active
+                    HStack(spacing: 8) {
+                        Button { lib.openAny(it.id) } label: {
+                            HStack(spacing: 8) {
+                                Ic(name: it.type.rawValue, size: 15).foregroundStyle(here ? Color.accentColor : .secondary)
+                                Text(it.name).font(.system(size: 14, weight: here ? .semibold : .regular)).foregroundStyle(here ? Color.accentColor : Color.primary).lineLimit(1)
+                                Spacer(minLength: 4)
+                                if open && !here { Circle().fill(gc).frame(width: 6, height: 6).accessibilityLabel("Open in a tab") }
+                            }
+                            .frame(height: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if open { Button { lib.closeTab(it.id) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 30, height: 30) }.buttonStyle(.plain).accessibilityLabel("Close its tab") }
+                    }
+                    .padding(.horizontal, 8)
+                    .background(here ? gc.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: UIK.field))
+                    .contextMenu { ItemMenu(item: it) }
+                }
+            }
+            .fieldBG()
+            HStack(spacing: 8) {
+                Menu {
+                    Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: group.id) }
+                    Button("Import PDF", systemImage: Icon.sf("pdf")) { importPDF() }
+                    Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: group.id) }
+                } label: { Label("Add", systemImage: "plus") }
+                .buttonStyle(.bordered)
+                Spacer(minLength: 4)
+                Button("Open all") { lib.openGroup(group.id) }.buttonStyle(.bordered)
+                Button { lib.go(.library(group.parent)) } label: { Image(systemName: "folder") }.buttonStyle(.bordered).accessibilityLabel("Show in library")
+            }
+            .font(.system(size: 14, weight: .semibold))
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+}

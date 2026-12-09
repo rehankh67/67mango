@@ -75,12 +75,16 @@ struct DocHost: View {
                         .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if ed.eqOpen, ed.shp != nil {
+                    let top = 12 + ui.tabTop, room = max(200, geo.size.height - top - 12 - ui.tabBottom)
                     Group {
-                        if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
-                        else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
+                        // all of it on screen: a tall panel scrolls instead of running off the bottom
+                        ViewThatFits(in: .vertical) {
+                            graphPanel
+                            ScrollView { graphPanel }.scrollBounceBehavior(.basedOnSize).frame(width: 330)
+                        }
+                        .frame(maxHeight: room)
                     }
-                    .modifier(SidePlace(rect: ed.shpRect ?? CGRect(x: geo.size.width / 2, y: geo.size.height / 2, width: 0, height: 0), size: geo.size,
-                                        leftSide: set.t.hand != "left", railLeft: set.t.onSide("left"), railRight: set.t.onSide("right")))
+                    .modifier(SidePlace(size: geo.size, origin: geo.frame(in: .global).origin, top: top, leftSide: set.t.hand != "left", bars: ui.barFrames))
                     .transition(.opacity.combined(with: .move(edge: set.t.hand != "left" ? .leading : .trailing)))
                 }
             }
@@ -105,6 +109,7 @@ struct DocHost: View {
         .onChange(of: set.t.railPos) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.railPos2) { ed.canvas?.layoutPages() }
         .onChange(of: ui.barFrames) { ed.canvas?.layoutPages() }
+        .onChange(of: ui.tabTop + ui.tabBottom) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
         .onDisappear { ui.rightPanel = 0 }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
@@ -123,7 +128,19 @@ struct DocHost: View {
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
         }
-        // Insert PDF (from the index, a page menu or the More menu): pick the file, its pages go after that page
+        // Insert PDF: first the PDFs already in your library (search them), or Files
+        .sheet(isPresented: Binding(get: { ed.pdfAsk != nil }, set: { if !$0 { ed.pdfAsk = nil } })) {
+            PDFChooser(exclude: ed.itemID, pick: { it in
+                let at = ed.pdfAsk ?? ed.curPage; ed.pdfAsk = nil
+                ed.insertPDF(it.url.appendingPathComponent("source.pdf"), after: at)
+            }, files: {
+                let at = ed.pdfAsk ?? ed.curPage; ed.pdfAsk = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.pdfAt = at }      // once the sheet has gone
+            }, cancel: { ed.pdfAsk = nil })
+            .environmentObject(Library.shared)
+            .presentationSizing(.form)
+        }
+        // …from Files: its pages go after that page
         .fileImporter(isPresented: Binding(get: { ed.pdfAt != nil }, set: { if !$0 { if let a = ed.pdfAt { ed.pdfLast = a }; ed.pdfAt = nil } }), allowedContentTypes: [.pdf]) { r in
             let at = ed.pdfAt ?? ed.pdfLast ?? ed.curPage
             ed.pdfAt = nil
@@ -131,6 +148,11 @@ struct DocHost: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.saveNow() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded() }
+    }
+
+    @ViewBuilder var graphPanel: some View {
+        if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
+        else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
     }
 
     struct Card { let id: String; let x: CGFloat; let y: CGFloat }
@@ -180,16 +202,22 @@ struct DocHost: View {
 
 }
 
+/// The graph panels' spot: on the side away from your writing hand, just past the toolbars on that side (they
+/// used to sit under them, looking cut off), below the tab bar, and never past the screen's edges.
 struct SidePlace: ViewModifier {
-    let rect: CGRect
     let size: CGSize
+    let origin: CGPoint
+    let top: CGFloat
     let leftSide: Bool
-    let railLeft: Bool, railRight: Bool
+    let bars: [CGRect]
     func body(content: Content) -> some View {
         func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
-        return content.fixedSize()
-            .alignmentGuide(.leading) { d in leftSide ? -(railLeft ? 84 : 16) : -(size.width - d.width - (railRight ? 84 : 16)) }
-            .alignmentGuide(.top) { d in -cl(72, 12, size.height - d.height - 12) }   // one fixed spot: never follows the graph
+        let local = bars.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+        let leftEdge = local.filter { $0.midX < size.width / 2 }.map(\.maxX).max().map { $0 + 12 } ?? 16
+        let rightEdge = local.filter { $0.midX >= size.width / 2 }.map(\.minX).min().map { size.width - $0 + 12 } ?? 16
+        return content
+            .alignmentGuide(.leading) { d in leftSide ? -cl(leftEdge, 8, size.width - d.width - 8) : -cl(size.width - d.width - rightEdge, 8, size.width - d.width - 8) }
+            .alignmentGuide(.top) { d in -cl(top, 8, size.height - d.height - 8) }   // one fixed spot: never follows the graph
     }
 }
 
@@ -351,6 +379,8 @@ struct Rail: View {
                 let on = live && BrushMatch.hl(p, t.hl)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed)) { tapPreset("hl", i, on) }
                     .contextMenu { presetMenu("hl", i, name: p.name ?? "Highlighter preset \(i + 1)", count: t.presets.hl.count) }
+                    .onDrag { PresetDrag.provider("hl", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
                     .popover(isPresented: editBinding("hl:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "hl", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Highlighter preset \(i + 1)")))
             }
@@ -360,6 +390,8 @@ struct Rail: View {
                 let on = live && BrushMatch.pen(p, t.pen)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on) { tapPreset("pen", i, on) }
                     .contextMenu { presetMenu("pen", i, name: p.name ?? "Pen preset \(i + 1)", count: t.presets.pen.count) }
+                    .onDrag { PresetDrag.provider("pen", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
                     .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
             }
@@ -382,8 +414,6 @@ struct Rail: View {
         Text(name)
         Button("Edit…", systemImage: "slider.horizontal.3") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = "\(kind):\(i)" } }
         Button("Update to current brush", systemImage: "arrow.triangle.2.circlepath") { Presets.update(kind, i) }
-        if i > 0 { Button("Move earlier", systemImage: vertical ? "arrow.up" : "arrow.left") { Presets.move(kind, i, by: -1) } }
-        if i < count - 1 { Button("Move later", systemImage: vertical ? "arrow.down" : "arrow.right") { Presets.move(kind, i, by: 1) } }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { Presets.delete(kind, i) }
     }
@@ -495,7 +525,7 @@ struct Rail: View {
             Divider()
             Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
                 Button("Add page after \(i + 1)", systemImage: "plus") { ed.addPage(after: i) }
-                Button("Insert PDF after \(i + 1)…", systemImage: "doc.richtext") { ed.pdfAt = i }
+                Button("Insert PDF after \(i + 1)…", systemImage: "doc.richtext") { ed.pdfAsk = i }
                 Button("Duplicate page \(i + 1)", systemImage: Icon.sf("dup")) { ed.dupPage(i) }
                 if ed.nb.pages.count > 1, i < ed.nb.pages.count {
                     let pid = ed.nb.pages[i].id
@@ -544,10 +574,40 @@ extension Presets {
         if kind == "hl" { if i < s.t.presets.hl.count { s.t.presets.hl.remove(at: i) } }
         else { if i < s.t.presets.pen.count { s.t.presets.pen.remove(at: i) } }
     }
+    /// Drag one preset onto another: it takes that one's place.
+    @MainActor static func move(_ kind: String, from i: Int, to j: Int) {
+        let s = Settings.shared
+        func go<T>(_ l: inout [T]) { guard i != j, i < l.count, j < l.count else { return }; let x = l.remove(at: i); l.insert(x, at: j) }
+        withAnimation(.snappy(duration: 0.2)) { if kind == "hl" { go(&s.t.presets.hl) } else { go(&s.t.presets.pen) } }
+    }
     @MainActor static func move(_ kind: String, _ i: Int, by d: Int) {
         let s = Settings.shared, j = i + d
         if kind == "hl" { guard i < s.t.presets.hl.count, j >= 0, j < s.t.presets.hl.count else { return }; s.t.presets.hl.swapAt(i, j) }
         else { guard i < s.t.presets.pen.count, j >= 0, j < s.t.presets.pen.count else { return }; s.t.presets.pen.swapAt(i, j) }
+    }
+}
+
+/// Dragging presets to reorder them (in the toolbar and in the brush options).
+enum PresetDrag {
+    static let prefix = "sn-preset:"
+    nonisolated(unsafe) static var started = Date.distantPast
+    static func provider(_ kind: String, _ i: Int) -> NSItemProvider { started = Date(); return NSItemProvider(object: "\(prefix)\(kind):\(i)" as NSString) }
+}
+struct PresetDrop: DropDelegate {
+    let kind: String
+    let to: Int
+    func validateDrop(info: DropInfo) -> Bool { Date().timeIntervalSince(PresetDrag.started) < 120 && info.hasItemsConforming(to: [.plainText]) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool {
+        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
+        let pre = PresetDrag.prefix, kind = self.kind, to = self.to
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String, s.hasPrefix(pre) else { return }
+            let bits = s.dropFirst(pre.count).split(separator: ":")
+            guard bits.count == 2, String(bits[0]) == kind, let from = Int(bits[1]) else { return }
+            Task { @MainActor in Presets.move(kind, from: from, to: to) }
+        }
+        return true
     }
 }
 
@@ -862,6 +922,8 @@ struct FlyPanel: View {
                         InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: BrushMatch.hl(p, t.hl), badge: HLRole.badge(p, ed)) { set.t.hl = p }
                         removeX { Presets.delete("hl", i) }
                     }
+                    .onDrag { PresetDrag.provider("hl", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
                 }
             } else {
                 ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
@@ -869,6 +931,8 @@ struct FlyPanel: View {
                         InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: BrushMatch.pen(p, t.pen)) { set.t.pen = p }
                         removeX { Presets.delete("pen", i) }
                     }
+                    .onDrag { PresetDrag.provider("pen", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
                 }
             }
         }

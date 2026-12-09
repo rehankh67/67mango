@@ -66,6 +66,7 @@ final class EditorController: ObservableObject {
     @Published var askPicture = false       // open the Add picture menu (from the ring, a gesture or the picture tool)
     @Published var pdfAt: Int?              // insert a PDF after this page: the file picker is open
     var pdfLast: Int?                       // (kept while the picker closes, for its answer)
+    @Published var pdfAsk: Int?             // insert a PDF after this page: choose it (your library's PDFs, or Files)
     @Published var aiUnread = 0               // AI replies waiting (a dot on the AI button instead of popping the panel open)
     // counts live on the pulse; the toolbar only needs to know when undo/redo become possible or not
     var undoN: Int { get { pulse.undoN } set { if pulse.undoN != newValue { pulse.undoN = newValue }; if canUndo != (newValue > 0) { canUndo = newValue > 0 } } }
@@ -739,7 +740,9 @@ final class EditorController: ObservableObject {
     func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
     func paste(_ c: ClipData? = nil, atView: Bool = true, at spot: (Int, Double, Double)? = nil) {
         guard let data = c ?? Self.clips.first, !(data.ss.isEmpty && data.ims.isEmpty) else { return }
-        let i = min(spot?.0 ?? sel?.page ?? cp, nb.pages.count - 1)
+        // the page you're looking at (pasting after scrolling used to land back on the copied selection's page);
+        // Duplicate keeps the copy beside the original
+        let i = min(spot?.0 ?? (atView ? cp : (sel?.page ?? cp)), nb.pages.count - 1)
         guard i >= 0 else { return }
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)

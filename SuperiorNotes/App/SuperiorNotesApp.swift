@@ -55,6 +55,8 @@ final class UIState: ObservableObject {
     @Published var peek = false                         // quick view open
     @Published var peekOpen: String?                    // a notebook asked to show in the side window
     @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
+    @Published var tabTop: CGFloat = 0                  // room the floating tab bar takes at the top (or bottom)
+    @Published var tabBottom: CGFloat = 0
     // library: choosing several items, renaming in place
     @Published var picking = false
     @Published var picked: Set<String> = []
@@ -137,11 +139,18 @@ struct RootView: View {
     var body: some View {
         ZStack {
             DeskBackground()
-            VStack(spacing: 0) {
-                // tabs only while a notebook is open; the library is home
-                if inDoc && set.t.tabsPos != "bottom" { TabBar().padding(.horizontal, 8).padding(.top, 8) }
+            // the tab bar floats over the page (the paper scrolls under it, like Apple's own bars); tabs only
+            // while a notebook is open — the library is home
+            ZStack(alignment: set.t.tabsPos == "bottom" ? .bottom : .top) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if inDoc && set.t.tabsPos == "bottom" { TabBar().padding(.horizontal, 8).padding(.bottom, 8) }
+                if inDoc {
+                    TabBar().padding(.horizontal, 8).padding(set.t.tabsPos == "bottom" ? .bottom : .top, 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height + 8 } action: { h in
+                            let top = set.t.tabsPos != "bottom"
+                            if top { if ui.tabTop != h || ui.tabBottom != 0 { ui.tabTop = h; ui.tabBottom = 0 } }
+                            else if ui.tabBottom != h || ui.tabTop != 0 { ui.tabBottom = h; ui.tabTop = 0 }
+                        }
+                }
             }
             .sheet(item: $ui.modal) { m in
                 ModalHost(kind: m)
@@ -234,9 +243,9 @@ struct RootView: View {
                             SplitPane(left: id, right: s)
                         }
                     }
-                    // the bars sit on one grid over the whole screen, so split view doesn't move them
-                    BarGrid(docID: id)
-                    PeekLayer()
+                    // the bars sit on one grid over the whole screen (below the floating tab bar), so split view doesn't move them
+                    BarGrid(docID: id).padding(.top, ui.tabTop).padding(.bottom, ui.tabBottom)
+                    PeekLayer().padding(.top, ui.tabTop).padding(.bottom, ui.tabBottom)
                     DocDropZones(zone: tabZone)
                 }
                 // a tab dragged down onto the page: close it, or (right side) open it in the side window

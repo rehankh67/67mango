@@ -59,6 +59,19 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Pages (`Editor/PageOps.swift`): `rearrange` keeps index/comments with their pages; move/duplicate/delete several; `insertPDF` joins a PDF onto source.pdf (`PDFMerge`) and inserts its pages (Undo removes them). Index → Pages: drag to reorder, Select, + Page, + PDF, per-page menu. Also in the hold-on-paper menu, More → Page, library item menu (Add PDF pages), tab menu (groups, show in library).
 - Toolbar buttons are tappable across their whole cell (Pencil taps were missing the small icon frames).
 
+## Round 3 (Dec 8 evening)
+- One window: `UIApplicationSupportsMultipleScenes: false` (opening files from other apps reused to spawn new windows).
+- Toolbars are inside one `GlassEffectContainer(spacing: 0)` in BarGrid (they looked different shades as separate glass).
+- Tab bar floats over the page (`ui.tabTop/tabBottom`; canvas `railPad` adds it; BarGrid/PeekLayer are padded below it). Library header is a `safeAreaBar` over the grid.
+- Arrange mode (`Editor/Arrange.swift`): toolbars show their buttons as `BarChip`s; hold a button then drag it into a toolbar (`BarDrop`), back to the `ArrangeTray` (removes), or onto empty grid (`GridDrop` → new 1×1 toolbar). Quick drag moves a bar (`moveGesture`, min 10 pt); corner resizes. `@GestureState dragging` ends a cancelled drag (the stuck green outline). Done removes empty toolbars. The badge/ToolbarEditor popover is no longer used.
+- Presets reorder by drag (`PresetDrag`/`PresetDrop`) in the toolbar and brush options.
+- Graph panel: `SidePlace` sits past the toolbars on that side, below the tab bar, scrolls if taller than the screen; custom equations use `MathKeypad` (no system keyboard).
+- Selections dropped over another page move there (`moveSelection`); paste lands on the page in view (Duplicate stays beside the original).
+- Index Pages: pick circles instead of a Select mode, pick bar (move/duplicate/copy to/paper/delete), + between pages, 1–2 columns, titles and bookmarks on thumbnails. Drag pages: within the list (move), onto a tab / group name / side window (copy, `PageTransfer`), into other apps (PDF).
+- Insert PDF opens `PDFChooser`: library PDFs first (searchable), or Files.
+- Groups: tapping a group's name in the tab bar opens `GroupPanel` (everything in it, open/close, add, customize, open all); "Move to group" shows colours (`GroupDot`); explorer: groups tinted, tap opens the group, drag items onto folders/groups.
+- Siri: the app has no Siri code; any "Ask Siri" is iOS's own menu item.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

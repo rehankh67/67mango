@@ -310,6 +310,7 @@ struct CurvePanel: View {
     @Environment(\.pal) var pal
     @State private var expr = ""
     @State private var bad = false
+    @State private var typing = false
 
     var axes: ShapeGeo? {
         guard let s = ed.shpStroke, let sh = ed.shp, var A = ed.axesByID(sh.page, s.geo?.gid)?.geo else { return nil }
@@ -359,12 +360,20 @@ struct CurvePanel: View {
         HStack(spacing: 8) {
             Text(lead).font(.system(.title2, design: .serif).italic()).foregroundStyle(.secondary)
             if g.tpl == "custom" {
-                TextField("x^2 + 1", text: $expr).font(.system(.title3, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .keyboardType(.asciiCapable).submitLabel(.done)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .fieldBG()
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(bad ? Color.red : .clear, lineWidth: 1.5))
-                    .onSubmit(applyExpr)
+                // the app's own math keypad (no system keyboard covering the page)
+                Button { typing = true } label: {
+                    Text(expr.isEmpty ? "x^2 + 1" : expr).font(.system(.title3, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5)
+                        .foregroundStyle(expr.isEmpty ? Color.secondary : Color.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .fieldBG()
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(bad ? Color.red : typing ? Color.accentColor : .clear, lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $typing, arrowEdge: .leading) {
+                    MathKeypad(expr: $expr, polar: g.polar == true) { applyExpr(); if !bad { typing = false } }
+                        .presentationCompactAdaptation(.popover)
+                }
             } else {
                 Text(Plots.text(g)).font(.system(.title3, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5)
             }
@@ -462,5 +471,52 @@ struct CurvePanel: View {
         }
         push(g, commit: true)
         expr = Plots.text(g)
+    }
+}
+
+/// Typing an equation without the system keyboard: numbers, x, operators, powers, roots and the usual functions.
+/// It adds to the end; ⌫ takes off the last thing (a whole "sin(" at once).
+struct MathKeypad: View {
+    @Binding var expr: String
+    var polar = false
+    let done: () -> Void
+    let rows: [[(String, String)]] = [
+        [("7", "7"), ("8", "8"), ("9", "9"), ("÷", "/"), ("(", "(")],
+        [("4", "4"), ("5", "5"), ("6", "6"), ("×", "*"), (")", ")")],
+        [("1", "1"), ("2", "2"), ("3", "3"), ("−", "-"), ("xʸ", "^")],
+        [("0", "0"), (".", "."), ("x", "x"), ("+", "+"), ("x²", "^2")],
+        [("sin", "sin("), ("cos", "cos("), ("tan", "tan("), ("√", "sqrt("), ("|x|", "abs(")],
+        [("ln", "ln("), ("log", "log("), ("eˣ", "exp("), ("π", "pi"), ("e", "e")],
+    ]
+    var ok: Bool { Plots.parse(expr) != nil }
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(expr.isEmpty ? " " : expr).font(.system(.title2, design: .monospaced).weight(.medium)).lineLimit(1).minimumScaleFactor(0.4)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).frame(height: 52)
+                .fieldBG()
+                .overlay(RoundedRectangle(cornerRadius: UIK.field, style: .continuous).stroke(expr.isEmpty || ok ? .clear : Color.red, lineWidth: 1.5))
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(rows.indices, id: \.self) { r in
+                    GridRow { ForEach(rows[r], id: \.0) { k in key(polar && k.0 == "x" ? "θ" : k.0, k.1) } }
+                }
+                GridRow {
+                    Button { expr = "" } label: { Text("Clear").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
+                    Button { back() } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
+                    Button { done() } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44) }
+                        .buttonStyle(.borderedProminent).gridCellColumns(3).disabled(!ok)
+                }
+            }
+        }
+        .padding(14).frame(width: 330)
+    }
+    func key(_ label: String, _ ins: String) -> some View {
+        Button { expr += ins } label: {
+            Text(label).font(.system(size: label.count > 2 ? 15 : 19, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+    }
+    func back() {
+        for f in ["sqrt(", "sin(", "cos(", "tan(", "abs(", "exp(", "log(", "ln(", "pi"] where expr.hasSuffix(f) { expr.removeLast(f.count); return }
+        if !expr.isEmpty { expr.removeLast() }
     }
 }
