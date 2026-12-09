@@ -77,7 +77,7 @@ struct ArrangeBar: View {
     var landed: () -> Void = {}
     @EnvironmentObject var set: Settings
     @State private var at: Int?
-    var items: [String] { set.t.barList.first { $0.id == barID }?.items ?? [] }
+    var items: [String] { self.set.t.barList.first { $0.id == barID }?.items ?? [] }
     var body: some View {
         let list = items, cap = max(1, cols * rows)
         let shown = list.count > cap ? Array(list.prefix(cap - 1)) : list
