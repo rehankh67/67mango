@@ -46,13 +46,14 @@ final class PageTiles: UIView {
 
     // drawn-tile counts, for the memory profile
     private static let statLock = NSLock()
-    nonisolated(unsafe) private static var drawnCount = 0, drawnBytes = 0
-    static func stats() -> (count: Int, bytes: Int) { statLock.lock(); defer { statLock.unlock() }; return (drawnCount, drawnBytes) }
+    nonisolated(unsafe) private static var drawnCount = 0, drawnBytes = 0, lastDrawn = 0.0
+    static func stats() -> (count: Int, bytes: Int, last: Double) { statLock.lock(); defer { statLock.unlock() }; return (drawnCount, drawnBytes, lastDrawn) }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         lock.lock(); let s = _snap, v = _version, w = _w, f = _onDrawn; lock.unlock()
         do { let d = abs(ctx.ctm.a); Self.statLock.lock(); Self.drawnCount += 1; Self.drawnBytes += Int(rect.width * d * rect.height * d * 4); Self.statLock.unlock() }
+        defer { Self.statLock.lock(); Self.lastDrawn = CFAbsoluteTimeGetCurrent(); Self.statLock.unlock() }
         // no size yet: draw nothing and ask again (painting it blank left pages white until something else
         // happened to redraw them — the "page disappeared" bug)
         guard w > 0 else { DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }; return }

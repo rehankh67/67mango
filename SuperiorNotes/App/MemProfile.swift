@@ -67,22 +67,53 @@ enum MemProfile {
                       cv.pages.count, tilesOn, st.count, Double(st.bytes) / 1_048_576, Double(under) / 1_048_576, liveN, Double(live) / 1_048_576)
     }
 
-    /// Pinches to `z` and times how long until every tile on screen has drawn at the new size.
+    /// How sharp the middle of the screen looks, as the user sees it: mean absolute Laplacian of a 300×300 pt
+    /// patch of the rendered screen (higher = crisper edges). Compared against the same spot once drawing is done.
+    static func sharpness(_ cv: CanvasView) -> Double {
+        guard let win = cv.window else { return 0 }
+        let r = CGRect(x: win.bounds.midX - 150, y: win.bounds.midY - 150, width: 300, height: 300)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = win.screen.scale; fmt.opaque = true
+        let img = UIGraphicsImageRenderer(size: r.size, format: fmt).image { _ in
+            win.drawHierarchy(in: CGRect(origin: CGPoint(x: -r.minX, y: -r.minY), size: win.bounds.size), afterScreenUpdates: false)
+        }
+        guard let cg = img.cgImage else { return 0 }
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 0 }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var sum = 0.0
+        for y in 1..<(h - 1) { for x in 1..<(w - 1) {
+            let c = Int(px[y * w + x]) * 4 - Int(px[y * w + x - 1]) - Int(px[y * w + x + 1]) - Int(px[(y - 1) * w + x]) - Int(px[(y + 1) * w + x])
+            sum += Double(abs(c))
+        } }
+        return sum / Double((w - 2) * (h - 2))
+    }
+
+    /// Pinches to `z` and times how long until every tile on screen has drawn at the new size; and how sharp
+    /// the screen looks along the way, as a share of how sharp it ends up.
     static func zoomTimed(_ cv: CanvasView, _ z: CGFloat) async -> Double {
         let before = PageTiles.stats().count
         let t = Date()
         cv.setZoomScale(z, animated: false)
         cv.scrollViewDidEndZooming(cv, with: cv.content, atScale: z)
-        // done when no tile has drawn for 150 ms
-        var last = PageTiles.stats().count, quiet = Date()
-        while Date().timeIntervalSince(t) < 6 {
-            await wait(0.01)
-            let n = PageTiles.stats().count
-            if n != last { last = n; quiet = Date() }
-            else if Date().timeIntervalSince(quiet) > 0.15 && n > before { break }
+        var early: [(Int, Double)] = []
+        for ms in [16, 50, 120, 250] {
+            let left = Double(ms) / 1000 - Date().timeIntervalSince(t)
+            if left > 0 { await wait(left) }
+            early.append((ms, sharpness(cv)))
         }
-        let ms = quiet.timeIntervalSince(t) * 1000
-        write(String(format: "        zoom %.1f×: sharp after %.0f ms (%d tiles drawn)", z, ms, last - before))
+        // done when no tile has drawn for 200 ms
+        while Date().timeIntervalSince(t) < 6 {
+            await wait(0.02)
+            let st = PageTiles.stats()
+            if st.count > before && CFAbsoluteTimeGetCurrent() - st.last > 0.2 { break }
+        }
+        let st = PageTiles.stats(), last = st.count
+        let ms = max(0, st.last - t.timeIntervalSinceReferenceDate) * 1000
+        await wait(0.3)
+        let final = max(0.0001, sharpness(cv))
+        let seen = early.map { String(format: "%d ms %.0f%%", $0.0, 100 * $0.1 / final) }.joined(separator: ", ")
+        write(String(format: "        zoom %.1f×: tiles done after %.0f ms (%d tiles drawn) · sharpness vs final: %@", z, ms, last - before, seen))
         return ms
     }
 
