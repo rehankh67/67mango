@@ -1,0 +1,196 @@
+import UIKit
+
+/// CI only (`-SNSnap memprofile`, or `membare` for the floor): where the app's memory goes in ordinary use.
+/// A 24-page notebook of handwriting (engineering paper, ~350 strokes a page, some highlighter), opened,
+/// scrolled, zoomed, written on, the index opened, then closed. At each step it logs the footprint, and at the
+/// heaviest point it switches parts off one at a time so each one's cost shows as the drop.
+/// Also times how long the page stays soft after a zoom (until every tile on screen has drawn at the new size).
+/// Writes Documents/memprofile.txt.
+@MainActor
+enum MemProfile {
+    static var file: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("memprofile.txt") }
+    nonisolated(unsafe) static var peak = 0.0
+    static var t0 = Date()
+    static var sampler: DispatchSourceTimer?
+
+    static func write(_ s: String) {
+        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(Data((s + "\n").utf8)); try? h.close() }
+        else { try? (s + "\n").write(to: file, atomically: true, encoding: .utf8) }
+    }
+    static func mb() -> Double { MemTest.footprint() }
+    @discardableResult static func log(_ m: String) -> Double {
+        let f = mb()
+        write(String(format: "%6.1fs  %7.1f MB  %@", Date().timeIntervalSince(t0), f, m))
+        return f
+    }
+    static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+    /// Settles (memory freed by Core Animation and autorelease pools shows up a moment later), then measures.
+    static func settle(_ s: Double = 2) async -> Double { await wait(s); return mb() }
+
+    static func start() {
+        try? FileManager.default.removeItem(at: file)
+        t0 = Date()
+        let t = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+        t.schedule(deadline: .now(), repeating: .milliseconds(20))
+        t.setEventHandler { let f = MemTest.footprint(); if f > peak { peak = f } }
+        t.resume(); sampler = t
+        let s = UIScreen.main
+        write("device \(model()) · \(ProcessInfo.processInfo.physicalMemory >> 20) MB RAM · screen \(Int(s.bounds.width))×\(Int(s.bounds.height)) pt @\(s.scale)x")
+        write(String(format: "one screenful of pixels: %.1f MB", screenMB()))
+    }
+    static func screenMB() -> Double { let s = UIScreen.main; return Double(s.bounds.width * s.scale * s.bounds.height * s.scale * 4) / 1_048_576 }
+    static func model() -> String {
+        if let m = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return m }
+        var u = utsname(); uname(&u)
+        return withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    /// The floor: the app with no screen built at all (frameworks, the app's code and settings).
+    static func bare() {
+        start()
+        Task { @MainActor in
+            for s in [2, 4, 6] { await wait(2); log("bare process, \(s) s in") }
+            finish()
+        }
+    }
+
+    /// What the page views hold right now, from their own sizes.
+    static func inventory(_ cv: CanvasView) -> String {
+        var under = 0, live = 0, liveN = 0, tilesOn = 0
+        for p in cv.pages {
+            if let i = p.under.image, let cg = i.cgImage { under += cg.bytesPerRow * cg.height }
+            if !p.live.isHidden { liveN += 1; let s = p.live.contentScaleFactor; live += Int(p.live.bounds.width * s * p.live.bounds.height * s * 4) }
+            if p.tiles.superview != nil { tilesOn += 1 }
+        }
+        let st = PageTiles.stats()
+        return String(format: "pages %d · tile layers attached %d · tiles drawn %d (%.1f MB drawn in all) · page pictures %.1f MB · live layers %d (%.1f MB)",
+                      cv.pages.count, tilesOn, st.count, Double(st.bytes) / 1_048_576, Double(under) / 1_048_576, liveN, Double(live) / 1_048_576)
+    }
+
+    /// Pinches to `z` and times how long until every tile on screen has drawn at the new size.
+    static func zoomTimed(_ cv: CanvasView, _ z: CGFloat) async -> Double {
+        let before = PageTiles.stats().count
+        let t = Date()
+        cv.setZoomScale(z, animated: false)
+        cv.scrollViewDidEndZooming(cv, with: cv.content, atScale: z)
+        // done when no tile has drawn for 150 ms
+        var last = PageTiles.stats().count, quiet = Date()
+        while Date().timeIntervalSince(t) < 6 {
+            await wait(0.01)
+            let n = PageTiles.stats().count
+            if n != last { last = n; quiet = Date() }
+            else if Date().timeIntervalSince(quiet) > 0.15 && n > before { break }
+        }
+        let ms = quiet.timeIntervalSince(t) * 1000
+        write(String(format: "        zoom %.1f×: sharp after %.0f ms (%d tiles drawn)", z, ms, last - before))
+        return ms
+    }
+
+    static func run() {
+        start()
+        Task { @MainActor in
+            Settings.shared.t.localOcr = false
+            let base = await settle(4); log("in the library, nothing open (base)")
+            // a realistic notebook
+            let lib = Library.shared
+            guard let id = lib.newNotebook("MemProfile", in: nil, paper: "eng"), let it = lib.items[id] else { write("FAIL: couldn't make the notebook"); return finish() }
+            var nb = Notebook(); nb.paper = "eng"
+            nb.pages = (0..<24).map { i in var p = Page(); p.strokes = handwriting(seed: i); return p }
+            _ = NotebookFile.save(nb, at: it.url)
+            await wait(0.5)
+            let a = log("made a 24-page notebook (\(nb.pages.reduce(0) { $0 + $1.strokes.count }) strokes)")
+            lib.openDoc(it.id)
+            await wait(3)
+            guard let ed = UIState.shared.editor, let cv = ed.canvas else { write("FAIL: the notebook didn't open"); return finish() }
+            let open = await settle(); log("opened at 1×")
+            write("        " + inventory(cv))
+            for i in 0..<ed.nb.pages.count { cv.jump(page: i, y: nil, animated: false); await wait(0.35) }
+            cv.jump(page: 0, y: nil, animated: false)
+            let scrolled = await settle(); log("scrolled through every page and back")
+            write("        " + inventory(cv))
+
+            // what each part costs: switch it off, measure the drop
+            write("  parts (switched off one at a time):")
+            cv.dropOffscreenTiles()
+            let dropped = await settle(); write(String(format: "        tiles of pages not on screen: %.1f MB", scrolled - dropped))
+            write("        " + inventory(cv))
+            let pics = cv.pages.map { $0.under.image }
+            cv.pages.forEach { $0.under.image = nil }
+            let noPics = await settle(); write(String(format: "        page pictures: %.1f MB", dropped - noPics))
+            for (p, i) in zip(cv.pages, pics) { p.under.image = i }
+            cv.isHidden = true
+            let hidden = await settle(); write(String(format: "        everything on screen in the page view: %.1f MB", noPics - hidden))
+            cv.isHidden = false
+            await wait(1.5)
+            write(String(format: "        the rest with a notebook open (its data, the editor, toolbars): %.1f MB", hidden - base))
+
+            write("  zoom:")
+            _ = await zoomTimed(cv, 2)
+            let z2 = await settle(); log("zoomed 2×"); write("        " + inventory(cv))
+            _ = await zoomTimed(cv, cv.maximumZoomScale)
+            let zmax = await settle(); log(String(format: "zoomed %.0f× (most)", cv.maximumZoomScale)); write("        " + inventory(cv))
+            _ = await zoomTimed(cv, 3)
+            _ = await zoomTimed(cv, 1)
+            let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
+
+            // writing: a stroke goes through the live layer until the tiles have it
+            var s = Stroke(); s.pts = (0..<80).flatMap { k -> [Double] in [100 + Double(k) * 6, 300 + sin(Double(k) / 5) * 20, 0.5] }
+            ed.commit(s, page: 0)
+            let wrote = await settle(1); log("wrote a stroke")
+
+            ed.fly = "index"; let idx = await settle(4); log("index open")
+            ed.fly = nil; await wait(1)
+
+            lib.closeTab(it.id); lib.go(.library(nil))
+            let closed = await settle(4); log("closed the notebook (should be back near base)")
+
+            write("")
+            write("SUMMARY (MB)")
+            write(String(format: "base %.0f · open %.0f (+%.0f) · scrolled %.0f (+%.0f) · zoom 2× %.0f · zoom max %.0f · back 1× %.0f · writing %.0f · index %.0f · closed %.0f (leak %+.0f) · peak %.0f",
+                         base, open, open - base, scrolled, scrolled - base, z2, zmax, back, wrote, idx, closed, closed - base, peak))
+            write(String(format: "notebook file made: %.0f MB above base before opening", a - base))
+            finish()
+        }
+    }
+
+    static func finish() {
+        sampler?.cancel()
+        write(String(format: "peak %.0f MB", peak))
+        write("RESULT DONE")
+    }
+
+    /// Handwriting-like strokes: lines of short words, each letter a small looping stroke.
+    nonisolated static func handwriting(seed: Int) -> [Stroke] {
+        var r = UInt64(seed + 1) &* 6364136223846793005
+        func rnd() -> Double { r = r &* 6364136223846793005 &+ 1442695040888963407; return Double(r >> 11) / Double(1 << 53) }
+        var out: [Stroke] = []
+        var y = 70.0
+        while y < 980 && out.count < 340 {
+            var x = 50.0
+            while x < 740 {
+                let letters = 2 + Int(rnd() * 5)
+                for _ in 0..<letters {
+                    var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.0
+                    let n = 14 + Int(rnd() * 18)
+                    var px = x, py = y
+                    for k in 0..<n {
+                        let a = Double(k) / Double(n) * 2 * .pi * (1 + rnd())
+                        px += cos(a) * 1.6 + 0.5; py = y - 8 * sin(a) * rnd()
+                        s.pts += [px, py, 0.35 + rnd() * 0.4]
+                    }
+                    out.append(s)
+                    x = px + 2
+                }
+                x += 14
+            }
+            y += 34
+        }
+        for k in 0..<6 {
+            var h = Stroke(); h.tool = "hl"; h.color = "#ffd60a"; h.w = 14
+            let yy = 90.0 + Double(k) * 150
+            h.pts = [60, yy, 0.5, 300, yy, 0.5, 520, yy, 0.5]
+            out.append(h)
+        }
+        return out
+    }
+}

@@ -221,6 +221,60 @@ jobs:
             mem
             sim.log
 
+  mem:
+    # where the memory goes in ordinary use (and the floor): only on request
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mem]')
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Generate the Xcode project, without Google's handwriting library (it has no Apple-silicon simulator build)
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
+      - name: Build for the iPad simulator (Release, like TestFlight)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+      - name: Profile
+        run: |
+          pick() { python3 Tools/ci/pickdev.py "$@" | tr ' ' '|'; }
+          mkdir -p mem
+          for spec in "Air11|$(pick 'iPad Air 11-inch (M4)' 'iPad Air 11-inch')" "Pro13|$(pick 'iPad Pro 13-inch (M5)' 'iPad Pro 13-inch (M4)' 'iPad Pro 13-inch')"; do
+            name=${spec%%|*}; rest=${spec#*|}; RT=${rest%%|*}; DT=${rest#*|}
+            [ -z "$rest" ] && { echo "no simulator for $name"; continue; }
+            UDID=$(xcrun simctl create "mem-$name" "$DT" "$RT")
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" simbuild/Build/Products/Release-iphonesimulator/SuperiorNotes.app
+            C=$(xcrun simctl get_app_container "$UDID" com.rehankh67.superiornotes data)
+            for mode in membare memprofile; do
+              xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
+              rm -f "$C/Documents/memprofile.txt"
+              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap $mode
+              for i in $(seq 1 120); do
+                sleep 3
+                grep -q "RESULT" "$C/Documents/memprofile.txt" 2>/dev/null && break
+                if [ $i -gt 5 ] && ! pgrep -f "SuperiorNotes.app/SuperiorNotes" >/dev/null; then echo "RESULT CRASH" >> "$C/Documents/memprofile.txt"; break; fi
+              done
+              xcrun simctl io "$UDID" screenshot "mem/$name-$mode.png" || true
+              echo "=== $name $mode ($DT on $RT)" | tee -a mem/report.txt
+              cat "$C/Documents/memprofile.txt" | tee -a mem/report.txt
+            done
+            xcrun simctl shutdown "$UDID"; xcrun simctl delete "$UDID"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mem
+          path: |
+            mem
+            sim.log
+
   robot:
     # UI robot: drives every screen of the app in the simulator; any crash fails it, with the crash log attached
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[robot]')

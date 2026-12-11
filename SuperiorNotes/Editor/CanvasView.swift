@@ -44,9 +44,15 @@ final class PageTiles: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    // drawn-tile counts, for the memory profile
+    private static let statLock = NSLock()
+    nonisolated(unsafe) private static var drawnCount = 0, drawnBytes = 0
+    static func stats() -> (count: Int, bytes: Int) { statLock.lock(); defer { statLock.unlock() }; return (drawnCount, drawnBytes) }
+
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         lock.lock(); let s = _snap, v = _version, w = _w, f = _onDrawn; lock.unlock()
+        do { let d = abs(ctx.ctm.a); Self.statLock.lock(); Self.drawnCount += 1; Self.drawnBytes += Int(rect.width * d * rect.height * d * 4); Self.statLock.unlock() }
         // no size yet: draw nothing and ask again (painting it blank left pages white until something else
         // happened to redraw them — the "page disappeared" bug)
         guard w > 0 else { DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }; return }
@@ -557,7 +563,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     /// iOS is short of memory: let go of the drawn tiles of pages that aren't on screen (they redraw
     /// when you scroll back) and of live layers with nothing on them.
-    @objc func lowMemory() {
+    @objc func lowMemory() { dropOffscreenTiles() }
+    func dropOffscreenTiles() {
         let vis = CGRect(origin: contentOffset, size: bounds.size).insetBy(dx: 0, dy: -bounds.height)
         for p in pages {
             let f = content.convert(p.frame, to: self)

@@ -20,6 +20,9 @@ struct SuperiorNotesApp: App {
 
     var body: some Scene {
         WindowGroup {
+            if UserDefaults.standard.string(forKey: "SNSnap") == "membare" {
+                Color.white.onAppear { MemProfile.bare() }      // CI: the memory floor, with no screen built
+            } else {
             RootView()
                 .environmentObject(lib)
                 .environmentObject(set)
@@ -32,6 +35,7 @@ struct SuperiorNotesApp: App {
                     Memory.start()
                     Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); ImageCache.clear(); PDFText.clear() }
                 }
+            }
         }
     }
 }

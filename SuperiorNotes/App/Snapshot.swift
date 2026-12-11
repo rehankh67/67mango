@@ -30,6 +30,7 @@ enum Snapshot {
             case "group": if let g = find("Lab 4 — Projectile motion") { lib.openGroup(g.id) }
             case "search": lib.query = "lab"
             case "memtest": MemTest.run()
+            case "memprofile": MemProfile.run()
             default:
                 if let sc = find("Scratch") {
                     lib.openDoc(sc.id)
