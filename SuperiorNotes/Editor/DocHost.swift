@@ -383,6 +383,9 @@ struct Rail: View {
                 let on = live && BrushMatch.hl(p, t.hl)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed)) { tapPreset("hl", i, on) }
                     .contextMenu { presetMenu("hl", i, name: p.name ?? "Highlighter preset \(i + 1)", count: t.presets.hl.count) }
+                    // hold and drag to move it along the toolbar
+                    .onDrag { PresetDrag.provider("hl", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
                     .popover(isPresented: editBinding("hl:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "hl", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Highlighter preset \(i + 1)")))
             }
@@ -392,6 +395,9 @@ struct Rail: View {
                 let on = live && BrushMatch.pen(p, t.pen)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on) { tapPreset("pen", i, on) }
                     .contextMenu { presetMenu("pen", i, name: p.name ?? "Pen preset \(i + 1)", count: t.presets.pen.count) }
+                    // hold and drag to move it along the toolbar
+                    .onDrag { PresetDrag.provider("pen", i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
                     .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
             }
@@ -669,12 +675,9 @@ struct PresetEditor: View {
                     Seg(options: [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted")], value: Binding(get: { set.t.presets.pen[safe: index]?.dash ?? "solid" }, set: { v in edit(pen: { $0.dash = v }) }))
                     ToolSlider(label: "Opacity", value: Binding(get: { set.t.presets.pen[safe: index]?.op ?? 1 }, set: { v in edit(pen: { $0.op = v > 0.99 ? nil : v }) }), lo: 0.1, hi: 1, step: 0.05)
                 }
-                HStack {
-                    Button("Delete", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
-                    Spacer()
-                    Button("Done") { done() }.buttonStyle(.borderedProminent)
-                }
-                .padding(.top, 4)
+                // tap outside to close: no Done button
+                Button("Delete preset", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
+                    .padding(.top, 4)
             }
         }
         .padding(16)
@@ -1772,7 +1775,15 @@ struct QuickFace: View {
     var body: some View {
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.pen.count {
             let p = Settings.shared.t.presets.pen[n]
-            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
+            if let d = p.dash, d != "solid" {
+                // dashed and dotted pens show their line, so they're told apart from the solid one
+                let lw = max(2.5, min(6, p.w * 1.4))
+                Path { q in q.move(to: CGPoint(x: 2, y: 11)); q.addLine(to: CGPoint(x: 24, y: 11)) }
+                    .stroke(Color(hex: p.color), style: StrokeStyle(lineWidth: lw, lineCap: .round, dash: d == "dot" ? [0.1, lw * 2.2] : [lw * 2, lw * 1.6]))
+                    .frame(width: 26, height: 22)
+            } else {
+                Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
+            }
         } else if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.hl.count {
             RoundedRectangle(cornerRadius: 3).fill(Color(hex: Settings.shared.t.presets.hl[n].color).opacity(0.6)).frame(width: 22, height: 11)
         } else if k.hasPrefix("addon:") {

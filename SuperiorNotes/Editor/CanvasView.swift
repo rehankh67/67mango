@@ -110,7 +110,8 @@ final class PageTiles: UIView {
             let t = Tile()
             t.layer.frame = frameOf(k).intersection(bounds)
             t.layer.contentsGravity = .resize
-            t.layer.isOpaque = true
+            // not opaque: a tile still being drawn shows what's under it (opaque, it could flash black)
+            t.layer.isOpaque = false
             t.layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
             layer.addSublayer(t.layer)
             tiles[k] = t
@@ -119,7 +120,10 @@ final class PageTiles: UIView {
         pump()
         dropCoveredStale()
     }
-    private func frameOf(_ k: Key) -> CGRect { let T = Self.T / scale; return CGRect(x: CGFloat(k.c) * T, y: CGFloat(k.r) * T, width: T, height: T) }
+    /// A tile reaches 1 px into the next one: the page sits at a fraction of a pixel on screen at most zooms, and
+    /// two tiles meeting exactly there each half-cover the pixels along the seam, so what's behind showed through
+    /// as thin lines (the "grid lines" while zooming). Overlapping, the seam pixels are fully covered, same ink.
+    private func frameOf(_ k: Key) -> CGRect { let T = Self.T / scale, o = 1 / scale; return CGRect(x: CGFloat(k.c) * T, y: CGFloat(k.r) * T, width: T + o, height: T + o) }
 
     /// Lets go of every bitmap (the page is off screen, or iOS is short of memory).
     func purge() {
@@ -1099,7 +1103,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if abs(contentInset.left - ox) > 0.5 { contentInset.left = ox; contentInset.right = ox }
         // no free room above the first page: it sat half a screen below the tab bar (free room stays at the
         // sides and below the last page, where it's for writing near an edge)
-        if abs(contentInset.top) > 0.5 { contentInset.top = 0 }
+        // ...but zoomed out the page's own top margin shrinks with it and the page slid under the tab bar:
+        // make up the difference on screen
+        let topWant = 10 + UIState.shared.tabTop, topHave = railPad.t * zoomScale
+        let top = max(0, topWant - topHave)
+        if abs(contentInset.top - top) > 0.5 { contentInset.top = top }
         let bot = max(ey, kbOverlap)
         if abs(contentInset.bottom - bot) > 0.5 { contentInset.bottom = bot }
         isDirectionalLockEnabled = free      // a plain scroll doesn't drift sideways

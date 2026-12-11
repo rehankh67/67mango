@@ -77,9 +77,6 @@ struct CommentPop: View {
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14)
         .frame(width: 300)
         .glassRect(UIK.panel)
-        .overlay(alignment: .leading) {
-            if let cm = c { UnevenRoundedRectangle(topLeadingRadius: UIK.panel, bottomLeadingRadius: UIK.panel).fill(Color(hex: cm.color)).frame(width: 4) }
-        }
         .onAppear {
             c = ed.nb.comments.first { $0.id == id }
             if let cm = c, !cm.ink.isEmpty, cm.text.isEmpty { mode = "write" }
