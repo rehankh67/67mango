@@ -72,6 +72,15 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Groups: tapping a group's name in the tab bar opens `GroupPanel` (everything in it, open/close, add, customize, open all); "Move to group" shows colours (`GroupDot`); explorer: groups tinted, tap opens the group, drag items onto folders/groups.
 - Siri: the app has no Siri code; any "Ask Siri" is iOS's own menu item.
 
+## Round 4 (Dec 11)
+- **Problem reports**: a ladybug button in the library header and the tab bar (every screen). It sends what you write, a screenshot, and app state (build, device, memory, screen, page-view diagnostics) to `POST /report` on the connector worker. Reports from every tester land in one store (newest 300) that only Rehan's connector key can read:
+  `GET /reports/<key>` (list), `GET /reports/<key>/<id>/shot` (JPEG), `DELETE /reports/<key>/<id>`. The key is the one in the Superior Notes connector's upload URL; the store is already claimed by it (`POST /reports/<key>/claim`). Never put the key in the repo. To check reports: curl the list, look at screenshots, then delete what's handled.
+- Less space above the first page (no half-screen top inset; toolbars pad by the tab bar height).
+- Scroll freeze: tiles that drew before their width was known stayed white (fixed: width tracks frame/bounds, draw retries). `CanvasView.heal()` runs on every touch and undoes stuck states (bad zoom/offset, keyboard inset with no text box, scrolling off, hidden content). `diagnostics` goes into reports — if it happens again, ask for a report from that screen.
+- Presets: brush panel has "Save this brush" / "Saved", and an Edit list (drag handles to reorder, swipe to delete, rename). Toolbar preset menu: Earlier / Later, Arrange presets…. The system drag on toolbar presets was removed (it fought the context menu).
+- Toolbar arranging: only one gesture moves a bar at a time (hold-drag vs drag vs resize corner); the dotted target outline only shows while a finger is moving a bar.
+- Pencil ring editor (`UI/RingEditor.swift`): the ring drawn as it looks; drag items from the tray onto it (lands where dropped), drag around to reorder, drag off to remove, tap a tray item to add. `QuickFace` is the shared item look. `ToolbarCustomizer` is now unused.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
