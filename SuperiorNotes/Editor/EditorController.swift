@@ -295,7 +295,9 @@ final class EditorController: ObservableObject {
             if thumb { NotebookFile.writeThumb(nb, at: u) }
             if read { await OCR.index(u, final: true) }
             // after reading, so the PDF copy carries the text (never from a notebook that couldn't be read)
-            if keep { let r = NotebookFile.read(u); if r.state != .broken { Exporter.writeSibling(r.nb, pkg: u) } }
+            // from the notebook as it is in memory (it was just saved): reading the whole file back first cost as
+            // much as opening it. The handwriting text comes from ocr.json, which the PDF copy reads itself.
+            if keep, !NotebookFile.isBroken(u) { Exporter.writeSibling(nb, pkg: u) }
             relieveMemory()
         }
     }

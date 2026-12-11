@@ -57,6 +57,7 @@ enum NotebookFile {
         }
         mark(u, broken: false)
         if applyJournal(&nb, at: u) { state = .recovered }
+        nb.pages = nb.pages.map { $0.compact() }
         return (nb, state)
     }
     static func load(_ u: URL) -> Notebook { read(u).nb }
@@ -115,7 +116,7 @@ enum NotebookFile {
             for (i, p) in nb.pages.enumerated() {
                 try autoreleasepool {
                     if i > 0 { try h.write(contentsOf: Data(",".utf8)) }
-                    try h.write(contentsOf: try enc.encode(p))
+                    try h.write(contentsOf: try enc.encode(p.compact()))
                 }
             }
             try h.write(contentsOf: Data("]".utf8) + Data(ss[r.upperBound...].utf8))
@@ -127,7 +128,7 @@ enum NotebookFile {
     // MARK: journal — the pages changed since the last save
     struct Journal: Codable { var t: Double; var pages: [Page] }
     static func writeJournal(_ pages: [Page], at u: URL) {
-        guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages)) else { return }
+        guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages.map { $0.compact() })) else { return }
         try? d.write(to: u.appendingPathComponent(journalName), options: .atomic)
         relieveMemory()
     }
