@@ -40,6 +40,7 @@ enum NotebookFile {
     }
 
     static func read(_ u: URL) -> (nb: Notebook, state: State) {
+        let et = Energy.begin(); defer { Energy.end("Reading notebook file", et) }
         let fm = FileManager.default
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
         var nb: Notebook, state = State.ok

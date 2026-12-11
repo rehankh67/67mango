@@ -42,7 +42,7 @@ enum CPUProfile {
     static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
 
     static func run() {
-        MemProfile.start()
+        MemProfile.start(sampling: false)
         Meter.mainPort = mach_thread_self()
         Task { @MainActor in
             Settings.shared.t.localOcr = false

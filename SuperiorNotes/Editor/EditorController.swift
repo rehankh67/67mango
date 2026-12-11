@@ -113,6 +113,7 @@ final class EditorController: ObservableObject {
     deinit { Self.alive -= 1 }
     init(item: Item) {
         Self.made += 1; Self.alive += 1
+        let et = Energy.begin(); defer { Energy.end("Opening editor (main)", et) }
         pkg = item.url
         itemID = item.id
         // a save of this notebook may still be finishing in the background (you just left it): wait for it,
@@ -126,6 +127,15 @@ final class EditorController: ObservableObject {
         // (only around the page you'll land on: the rest are read when you get to them — reading 300 pages up
         // front made opening a long PDF slow on an M1, and the cache only keeps 60 anyway)
         let start = min(max(0, LastPage.get(item.url)), max(0, nb.pages.count - 1))
+        exportedPage = start
+        // a PDF copy missing or older than the notebook (made before this version, or the app was closed early):
+        // the first close or trip to the background makes it
+        do {
+            let fm = FileManager.default
+            let pdfU = item.url.deletingPathExtension().appendingPathExtension("pdf")
+            func date(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
+            if let nd = date(item.url.appendingPathComponent(NotebookFile.mainName)), (date(pdfU) ?? .distantPast) < nd { exportedRev = -1 }
+        }
         for p in nb.pages[max(0, start - 3)..<min(nb.pages.count, start + 6)].compactMap(\.pdf) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
         // pages not read yet (or read by an older version): read them in the background now, not later
         if Settings.shared.t.localOcr && Settings.shared.t.hwWhen != "charging" && OCR.unread(item.url, nb) > 0 {
@@ -138,7 +148,7 @@ final class EditorController: ObservableObject {
             DispatchQueue.main.async { UIState.shared.say("This notebook couldn't be opened, so nothing will be saved to it. The file wasn't changed.") }
         case .recovered:
             // writing from before a crash (or the last good copy) came back: save it properly now
-            Task { @MainActor [weak self] in self?.saveInBackground() }
+            Task { @MainActor [weak self] in self?.savedRev = -1; self?.saveInBackground() }
         case .ok: break
         }
     }
@@ -217,8 +227,14 @@ final class EditorController: ObservableObject {
     private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
     nonisolated private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
+    /// The `rev` the file on disk has: switching tabs or leaving the app with nothing changed writes nothing.
+    private var savedRev = 0
+    /// Changes since the PDF copy and thumbnail were last made in this session.
+    private var exportedRev = 0, exportedPage = -1
     private func saveInBackground() {
         guard !gone else { return }
+        if rev == savedRev && !structural && !metaPending && dirtyPages.isEmpty { saveTask?.cancel(); return }
+        savedRev = rev
         // everything so far is in this save: the journal and the timers start over
         firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg
@@ -249,10 +265,13 @@ final class EditorController: ObservableObject {
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
         saveNow()
-        let nb = self.nb, u = pkg, keep = t.keepPDF
+        // the PDF copy (seconds of work on a long notebook) and the thumbnail only when something changed
+        let nb = self.nb, u = pkg, keep = t.keepPDF && rev != exportedRev, thumb = rev != exportedRev || cp != exportedPage
+        exportedRev = rev; exportedPage = cp
+        guard keep || thumb else { UIApplication.shared.endBackgroundTask(bg); return }
         Self.saveQ.async {
             DispatchQueue.global(qos: .utility).async {
-                NotebookFile.writeThumb(nb, at: u)
+                if thumb { NotebookFile.writeThumb(nb, at: u) }
                 if keep { Exporter.writeSibling(nb, pkg: u) }
                 relieveMemory()
                 DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(bg) }
@@ -264,15 +283,19 @@ final class EditorController: ObservableObject {
         if !inPeek || hasRail { LastPage.set(pkg, cp) }
         saveNow()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
-        let nb = self.nb, u = pkg, keep = t.keepPDF, read = t.hwWhen != "charging"
+        // nothing changed since the PDF copy and thumbnail were made: nothing to redo (closing used to re-read the
+        // whole notebook and rebuild its PDF copy every time — seconds of processor on a long notebook)
+        let changed = rev != exportedRev
+        let nb = self.nb, u = pkg, keep = t.keepPDF && changed, read = t.hwWhen != "charging" && changed, thumb = changed || cp != exportedPage
+        exportedRev = rev; exportedPage = cp
         readTask?.cancel()
+        guard keep || read || thumb else { return }
         Task.detached(priority: .utility) {
             Self.saveQ.sync {}       // after the save above has landed
-            NotebookFile.writeThumb(nb, at: u)
+            if thumb { NotebookFile.writeThumb(nb, at: u) }
             if read { await OCR.index(u, final: true) }
             // after reading, so the PDF copy carries the text (never from a notebook that couldn't be read)
-            let r = NotebookFile.read(u)
-            if keep, r.state != .broken { Exporter.writeSibling(r.nb, pkg: u) }
+            if keep { let r = NotebookFile.read(u); if r.state != .broken { Exporter.writeSibling(r.nb, pkg: u) } }
             relieveMemory()
         }
     }
@@ -396,7 +419,7 @@ final class EditorController: ObservableObject {
         nb.pages[i].strokes.append(st)
         // adding a stroke: the page before it shares all its ink with the page now, so it costs nothing extra
         push([before], st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen", cost: 0)
-        canvas?.refresh(i, rect: Geo.bb(st))
+        canvas?.refresh(i, rect: Geo.bb(st), added: st)
         if st.tool == "hl", st.cm != nil { cmNew(i, Geo.bb(st), st.color, sid: st.id) }
     }
 

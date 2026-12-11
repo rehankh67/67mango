@@ -28,13 +28,16 @@ enum MemProfile {
     /// Settles (memory freed by Core Animation and autorelease pools shows up a moment later), then measures.
     static func settle(_ s: Double = 2) async -> Double { await wait(s); return mb() }
 
-    static func start() {
+    static func start(sampling: Bool = true) {
         try? FileManager.default.removeItem(at: file)
         t0 = Date()
-        let t = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
-        t.schedule(deadline: .now(), repeating: .milliseconds(20))
-        t.setEventHandler { let f = MemTest.footprint(); if f > peak { peak = f }; if f > stepPeak { stepPeak = f } }
-        t.resume(); sampler = t
+        // the 20 ms memory sampler wakes the app 50 times a second: off for the performance profile
+        if sampling {
+            let t = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+            t.schedule(deadline: .now(), repeating: .milliseconds(20))
+            t.setEventHandler { let f = MemTest.footprint(); if f > peak { peak = f }; if f > stepPeak { stepPeak = f } }
+            t.resume(); sampler = t
+        }
         let s = UIScreen.main
         write("device \(model()) · \(ProcessInfo.processInfo.physicalMemory >> 20) MB RAM · screen \(Int(s.bounds.width))×\(Int(s.bounds.height)) pt @\(s.scale)x")
         write(String(format: "one screenful of pixels: %.1f MB", screenMB()))
