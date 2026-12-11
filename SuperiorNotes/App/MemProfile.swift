@@ -206,6 +206,7 @@ enum MemProfile {
         _ = await zoomTimed(cv, 1)
         let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
 
+        _ = await zoomTimed(cv, 2)      // write zoomed in: where blur would show
         // writing: the stroke in progress is drawn on the live layer, a point a frame, like the Pencil
         let pv = cv.pages[0], k = pv.bounds.width / Ink.PW
         var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.0
@@ -217,6 +218,7 @@ enum MemProfile {
             await wait(1.0 / 120)
         }
         let mid = await settle(0.3); log("writing a word (pen down)"); write("        " + inventory(cv))
+        write(String(format: "        resolution: screen × zoom %.2f · live ink drawn at %.2f · tiles drawn at %.2f", (cv.window?.screen.scale ?? 2) * cv.zoomScale, pv.live.contentScaleFactor, pv.tiles.scale))
         pv.live.stroke = nil; ed.commit(s, page: 0)
         let wrote = await settle(1); log("pen up, stroke kept"); write("        " + inventory(cv))
         _ = mid

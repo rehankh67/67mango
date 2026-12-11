@@ -1775,7 +1775,8 @@ struct QuickFace: View {
     var body: some View {
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.pen.count {
             let p = Settings.shared.t.presets.pen[n]
-            if let d = p.dash, d != "solid" {
+            if p.dash == "dash" || p.dash == "dot" {
+                let d = p.dash
                 // dashed and dotted pens show their line, so they're told apart from the solid one
                 let lw = max(2.5, min(6, p.w * 1.4))
                 Path { q in q.move(to: CGPoint(x: 2, y: 11)); q.addLine(to: CGPoint(x: 24, y: 11)) }

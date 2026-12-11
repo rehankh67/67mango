@@ -1241,6 +1241,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             + " · scroll \(isScrollEnabled) pan \(panGestureRecognizer.isEnabled) \(panGestureRecognizer.state.rawValue) pinch \(pinchGestureRecognizer?.state.rawValue ?? -1)"
             + " · dragging \(isDragging) decel \(isDecelerating) zooming \(isZooming) · content hidden \(content.isHidden) alpha \(content.alpha)"
             + " · pages \(pages.count) visible \(visible) · tiles w \(pages.first.map { $0.tiles.drawWidth } ?? -1) · text \(textView != nil) · stroke \(cur != nil)"
+            + " · resolution wanted \((window?.screen.scale ?? 0) * zoomScale) · tiles drawn at \(visible.first.map { pages[$0].tiles.scale } ?? -1) · live ink at \(visible.first.map { pages[$0].live.contentScaleFactor } ?? -1)"
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
