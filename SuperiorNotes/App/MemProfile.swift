@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 enum MemProfile {
     static var file: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("memprofile.txt") }
-    nonisolated(unsafe) static var peak = 0.0
+    nonisolated(unsafe) static var peak = 0.0, stepPeak = 0.0
     static var t0 = Date()
     static var sampler: DispatchSourceTimer?
 
@@ -20,7 +20,8 @@ enum MemProfile {
     static func mb() -> Double { MemTest.footprint() }
     @discardableResult static func log(_ m: String) -> Double {
         let f = mb()
-        write(String(format: "%6.1fs  %7.1f MB  %@", Date().timeIntervalSince(t0), f, m))
+        write(String(format: "%6.1fs  %7.1f MB  (highest since last line %6.1f)  %@", Date().timeIntervalSince(t0), f, stepPeak, m))
+        stepPeak = f
         return f
     }
     static func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -32,7 +33,7 @@ enum MemProfile {
         t0 = Date()
         let t = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
         t.schedule(deadline: .now(), repeating: .milliseconds(20))
-        t.setEventHandler { let f = MemTest.footprint(); if f > peak { peak = f } }
+        t.setEventHandler { let f = MemTest.footprint(); if f > peak { peak = f }; if f > stepPeak { stepPeak = f } }
         t.resume(); sampler = t
         let s = UIScreen.main
         write("device \(model()) · \(ProcessInfo.processInfo.physicalMemory >> 20) MB RAM · screen \(Int(s.bounds.width))×\(Int(s.bounds.height)) pt @\(s.scale)x")
@@ -178,16 +179,29 @@ enum MemProfile {
             _ = await zoomTimed(cv, 1)
             let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
 
-            // writing: a stroke goes through the live layer until the tiles have it
-            var s = Stroke(); s.pts = (0..<80).flatMap { k -> [Double] in [100 + Double(k) * 6, 300 + sin(Double(k) / 5) * 20, 0.5] }
-            ed.commit(s, page: 0)
-            let wrote = await settle(1); log("wrote a stroke")
+            // writing: the stroke in progress is drawn on the live layer, a point a frame, like the Pencil
+            let pv = cv.pages[0], k = pv.bounds.width / Ink.PW
+            var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.0
+            for f in 0..<60 {
+                s.pts += [120 + Double(f) * 4, 400 + sin(Double(f) / 4) * 14, 0.5]
+                pv.live.stroke = s
+                let x = 120 + Double(f) * 4, y = 400.0
+                pv.live.setNeedsDisplay(CGRect(x: (x - 30) * k, y: (y - 30) * k, width: 60 * k, height: 60 * k).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY))
+                await wait(1.0 / 120)
+            }
+            let mid = await settle(0.3); log("writing a word (pen down)"); write("        " + inventory(cv))
+            pv.live.stroke = nil; ed.commit(s, page: 0)
+            let wrote = await settle(1); log("pen up, stroke kept"); write("        " + inventory(cv))
+            _ = mid
 
             ed.fly = "index"; let idx = await settle(4); log("index open")
             ed.fly = nil; await wait(1)
 
             lib.closeTab(it.id); lib.go(.library(nil))
-            let closed = await settle(4); log("closed the notebook (should be back near base)")
+            let closed = await settle(6); log("closed the notebook (should be back near base)")
+            write("        editors still alive: \(UIState.shared.editors.allObjects.count)")
+            PageThumb.cache.removeAllObjects(); DocThumb.cache.removeAllObjects()
+            let noCache = await settle(2); write(String(format: "        thumbnail caches: %.1f MB", closed - noCache))
 
             write("")
             write("SUMMARY (MB)")

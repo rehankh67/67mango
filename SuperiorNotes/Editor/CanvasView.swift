@@ -252,8 +252,42 @@ final class LiveLayer: UIView {
     var pageW: CGFloat = 0
 
     override init(frame: CGRect) {
-        super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .redraw
+        super.init(frame: frame); isOpaque = false; backgroundColor = .clear; isUserInteractionEnabled = false; contentMode = .topLeft
         isHidden = true      // starts parked: nothing to draw yet
+    }
+
+    // MARK: size — only as big as what it's drawing
+    /// Where it may draw: the part of the page on screen plus a margin (page-view points), set by the canvas.
+    /// The layer itself covers only what it's drawing right now (a word being written, a lasso, a selection box),
+    /// snapped out to a grid so it grows in a few steps rather than every frame. Before, it was the whole screen
+    /// at full resolution whenever anything was on it — a second screenful of memory all the time you wrote.
+    var limit: CGRect = .zero
+    private static let step: CGFloat = 96
+    /// What it's drawing, in page-view points (nil: something without a simple box — use all of `limit`).
+    private func need() -> CGRect? {
+        guard pageW > 0 else { return nil }
+        if !marks.isEmpty || !notes.isEmpty { return nil }
+        var r = CGRect.null
+        func add(_ s: Stroke) -> Bool { if s.shape == true || s.kind != nil { return false }; r = r.union(s.bounds); return true }
+        if var st = stroke { if !predicted.isEmpty { st.pts += predicted }; if !add(st) { return nil } }
+        for st in committed where !add(st) { return nil }
+        for st in floating where !add(st) { return nil }
+        for st in extra where !add(st) { return nil }
+        for o in objs + floatObjs { r = r.union(CGRect(x: o.x, y: o.y, width: o.w, height: o.h)) }
+        r = r.union(lassoRect).union(eraserRect).union(hoverRect)
+        if let f = flash { r = r.union(f.insetBy(dx: -10, dy: -10)) }
+        if let b = selBox, b.count == 4 { r = r.union(CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1]).insetBy(dx: -40, dy: -40)) }
+        for h in handles { r = r.union(CGRect(x: h.x - 20, y: h.y - 20, width: 40, height: 40)) }
+        if let m = moveHandle { r = r.union(CGRect(x: m.x - 26, y: m.y - 26, width: 52, height: 52)) }
+        guard !r.isNull else { return .zero }
+        let k = pageW / Ink.PW
+        return CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).insetBy(dx: -24, dy: -24)
+    }
+    private func snapped(_ r: CGRect) -> CGRect {
+        let g = Self.step
+        let x0 = floor(r.minX / g) * g, y0 = floor(r.minY / g) * g, x1 = ceil(r.maxX / g) * g, y1 = ceil(r.maxY / g) * g
+        let o = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).intersection(limit)
+        return o.isNull ? .zero : o.integral
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -269,15 +303,22 @@ final class LiveLayer: UIView {
     private var parked = true
     override func setNeedsDisplay() {
         if isEmpty {
-            if !parked { parked = true; isHidden = true; layer.contents = nil }
+            if !parked { parked = true; isHidden = true; layer.contents = nil; frame = .zero }
             return
         }
         if parked { parked = false; isHidden = false }
+        // fit what's drawn now (it can shrink here: a whole redraw is happening anyway)
+        let f = need().map(snapped) ?? limit
+        if frame != f { frame = f }
         super.setNeedsDisplay()
     }
+    /// `r` in the layer's own coordinates. Ink that reaches past the layer grows it (and redraws it whole).
     override func setNeedsDisplay(_ r: CGRect) {
         if isEmpty || parked { setNeedsDisplay(); return }   // coming back from parked: draw it all
-        super.setNeedsDisplay(r)
+        let rv = r.offsetBy(dx: frame.minX, dy: frame.minY).intersection(limit)
+        if rv.isNull || frame.contains(rv) { super.setNeedsDisplay(r); return }
+        frame = snapped(frame.union(rv))
+        super.setNeedsDisplay()
     }
     /// Repaint just this part (in page units): the hover dot, eraser ring and lasso only touch a small area.
     func dirty(_ r: CGRect) {
@@ -569,7 +610,7 @@ final class PageView: UIView {
         tiles.drawWidth = bounds.width
         live.pageW = bounds.width
         let a = liveArea.intersection(bounds)
-        if live.frame != (a.isNull ? .zero : a) { live.frame = a.isNull ? .zero : a }
+        if live.limit != (a.isNull ? .zero : a) { live.limit = a.isNull ? .zero : a; live.setNeedsDisplay() }
         if resized { tiles.resized(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
@@ -1042,7 +1083,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let scaleChanged = abs(p.live.contentScaleFactor - s) > 0.01
             guard area != p.liveArea || scaleChanged else { continue }
             p.liveArea = area
-            p.live.frame = area
+            p.live.limit = area
             if scaleChanged { p.live.contentScaleFactor = s }
             p.live.setNeedsDisplay()
         }
