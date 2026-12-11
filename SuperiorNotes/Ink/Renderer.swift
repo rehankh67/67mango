@@ -4,7 +4,11 @@ import ImageIO
 /// Paper and ink drawing, ported from the prototype's canvas code (paper, drawStroke, drawPencil, drawInk).
 /// All drawing happens in page units (800 wide); `k` is device pixels per page unit, used for hairlines.
 enum Paper {
-    static let ENG = (g: 800.0 / 8.5 / 5.0, L: 94.1, R: 753.0, top: 66.0)
+    /// Engineering paper, measured off a standard sheet (8.5 × 11 in; the page is 800 units wide, 94.12 a inch):
+    /// 5 squares an inch (0.2 in), heavier every inch; header band 0.498 in with dividers at 3.00 and 5.25 in;
+    /// margin lines at 0.872 in from the left and 0.628 in from the right (35 squares between them = 7.0 in);
+    /// the grid starts at the margin and header lines and runs to the bottom edge.
+    static let ENG = (g: 800.0 / 8.5 / 5.0, L: 82.04, R: 740.86, top: 46.90, div: [282.2, 494.0])
 
     static func grid(_ p: String) -> (gx: Double, gy: Double, ox: Double, oy: Double)? {
         if p == "eng" { return (ENG.g, ENG.g, ENG.L, ENG.top) }
@@ -38,21 +42,22 @@ enum Paper {
         switch type {
         case "eng":
             let g = CGFloat(ENG.g), L = CGFloat(ENG.L), R = CGFloat(ENG.R), top = CGFloat(ENG.top)
-            ctx.setFillColor(UIColor(hex: "#fdfcf2").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            let minor = max(0.6, 0.45 / k)
-            stroke(UIColor(red: 150/255, green: 185/255, blue: 125/255, alpha: 0.11), minor) {
+            // white sheet; colours and weights as on the reference: hairline grey-green squares, wider pale green
+            // inch lines, solid dark green margin, header and divider lines
+            let minor = max(0.32, 0.6 / k)
+            stroke(UIColor(red: 215/255, green: 220/255, blue: 216/255, alpha: 1), minor) {
                 var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g }
                 var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g }
             }
-            stroke(UIColor(red: 130/255, green: 175/255, blue: 110/255, alpha: 0.3), minor) {
-                var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g * 5 }
-                var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g * 5 }
+            stroke(UIColor(red: 213/255, green: 229/255, blue: 215/255, alpha: 1), max(1.4, 0.8 / k)) {
+                var x = L + g * 5; while x < R - 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g * 5 }
+                var y = top + g * 5; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g * 5 }
             }
-            stroke(UIColor(hex: "#8cc68a"), max(1.4, 0.8 / k)) {
+            stroke(UIColor(red: 18/255, green: 125/255, blue: 26/255, alpha: 1), max(1.25, 0.8 / k)) {
                 ctx.move(to: CGPoint(x: 0, y: top)); ctx.addLine(to: CGPoint(x: W, y: top))
                 ctx.move(to: CGPoint(x: L, y: 0)); ctx.addLine(to: CGPoint(x: L, y: H))
                 ctx.move(to: CGPoint(x: R, y: 0)); ctx.addLine(to: CGPoint(x: R, y: H))
-                for x in [319.0, 530.0] { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: top)) }
+                for x in ENG.div { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: top)) }
             }
         case "lined":
             let lw = max(0.9, 0.7 / k)
