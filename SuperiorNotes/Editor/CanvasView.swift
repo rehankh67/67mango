@@ -123,7 +123,7 @@ final class PageTiles: UIView {
 
     /// Lets go of every bitmap (the page is off screen, or iOS is short of memory).
     func purge() {
-        guard !tiles.isEmpty || !stale.isEmpty else { return }
+        guard !tiles.isEmpty || !stale.isEmpty else { want = .null; scale = 0; return }
         gen &+= 1
         CATransaction.begin(); CATransaction.setDisableActions(true)
         tiles.values.forEach { $0.layer.removeFromSuperlayer() }; tiles.removeAll()
