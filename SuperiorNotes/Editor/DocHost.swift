@@ -17,9 +17,13 @@ struct DocHost: View {
     init(item: Item, showsRail: Bool = true, peek: Bool = false) {
         self.item = item
         self.showsRail = showsRail
-        let e = EditorController(item: item); e.hasRail = showsRail; e.inPeek = peek
-        if peek { e.viewOnly = !UserDefaults.standard.bool(forKey: "peek.write") }
-        _ed = StateObject(wrappedValue: e)
+        // made once, by SwiftUI, the first time this tab appears. (It used to be made on every rebuild of the
+        // view — each time reading and decoding the whole notebook from disk, then throwing it away.)
+        _ed = StateObject(wrappedValue: {
+            let e = EditorController(item: item); e.hasRail = showsRail; e.inPeek = peek
+            if peek { e.viewOnly = !UserDefaults.standard.bool(forKey: "peek.write") }
+            return e
+        }())
     }
     /// The editor the rail works on: the side last touched (split view), otherwise this one.
     var railTarget: EditorController {

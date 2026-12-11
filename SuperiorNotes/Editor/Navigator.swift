@@ -334,6 +334,15 @@ struct Scrubber: View {
     }
 }
 
+/// Page thumbnails are drawn two at a time: opening the index used to draw every page at once, each with its
+/// own bitmap and working memory (measured: a 40 MB spike).
+enum ThumbQueue {
+    static let q: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility; return q }()
+    static func image(page: Page, nb: Notebook, pkg: URL, width: CGFloat) async -> UIImage {
+        await withCheckedContinuation { c in q.addOperation { c.resume(returning: PageRenderer.image(page: page, nb: nb, pkg: pkg, width: width)) } }
+    }
+}
+
 /// One page, drawn small off the main thread and remembered until its ink changes.
 struct PageThumb: View {
     let pkg: URL
@@ -362,7 +371,7 @@ struct PageThumb: View {
             if let c = PageThumb.cache.object(forKey: key as NSString) { img = c; return }
             let k = key, p = page, n = nb, u = pkg
             let w: CGFloat = px
-            let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: w) }.value
+            let r = await ThumbQueue.image(page: p, nb: n, pkg: u, width: w)
             PageThumb.cache.setObject(r, forKey: k as NSString, cost: Int(r.size.width * r.size.height * r.scale * r.scale * 4))
             img = r
         }

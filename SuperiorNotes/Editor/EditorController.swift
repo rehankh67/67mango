@@ -108,7 +108,11 @@ final class EditorController: ObservableObject {
     private var saveTask: Task<Void, Never>?
     static var clips: [ClipData] = []
 
+    /// For the memory profile: editors made, and still alive.
+    nonisolated(unsafe) static var made = 0, alive = 0
+    deinit { Self.alive -= 1 }
     init(item: Item) {
+        Self.made += 1; Self.alive += 1
         pkg = item.url
         itemID = item.id
         // a save of this notebook may still be finishing in the background (you just left it): wait for it,

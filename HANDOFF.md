@@ -81,6 +81,14 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Toolbar arranging: only one gesture moves a bar at a time (hold-drag vs drag vs resize corner); the dotted target outline only shows while a finger is moving a bar.
 - Pencil ring editor (`UI/RingEditor.swift`): the ring drawn as it looks; drag items from the tray onto it (lands where dropped), drag around to reorder, drag off to remove, tap a tray item to add. `QuickFace` is the shared item look. `ToolbarCustomizer` is now unused.
 
+## Memory and the renderer (Dec 11, round 4b)
+- **Page tiles are no longer CATiledLayer.** `PageTiles` (Editor/CanvasView.swift) keeps plain `CALayer` tiles (256 px) drawn off the main thread (`OperationQueue`, 2–4 at once, nearest the screen middle first) at the exact screen resolution for the zoom. A tile being redrawn keeps its old bitmap until the new one is ready (never blank). After a zoom, old tiles stay underneath, scaled, until the new ones cover them. Mid-pinch, tiles redraw whenever the zoom is 15% off what they were drawn at. Only the page area on screen plus 25% above and below (10% in Lighter mode) has tiles; everything else is freed at once. `CanvasView.updateTiles(pinching:)` drives it from scroll/zoom/layout.
+  Why: CATiledLayer blanked tiles on every zoom-level change and every stroke (the small page picture showed through: the blur), drew at power-of-two levels, and kept tiles of every page and level ever shown.
+- **Live layer** is only as big as what it's drawing (`LiveLayer.need()`, snapped to a 96 pt grid, inside `limit` = screen area). It was a full screenful at full resolution whenever anything was on it.
+- `relieveMemory()` (Services/Awake.swift) = `malloc_zone_pressure_relief`: runs after reading/saving a notebook, the journal, closing, and memory warnings. The allocator otherwise kept ~50 MB of freed JSON work counted against the app.
+- Index thumbnails are drawn at the size shown (64 px steps); caches: PageThumb 40 MB, DocThumb 24 MB.
+- **Memory profile**: commit message containing `[mem]` runs the `mem` CI job (`App/MemProfile.swift`, `-SNSnap memprofile` and `membare`) on two iPad simulators and uploads `mem/report.txt`: floor, each step's footprint and peak, per-part costs, tile memory in screenfuls, and on-screen sharpness right after a pinch. Run it after any change to drawing or caching. If the `mem` job sits queued 15 min it gets cancelled (runner busy with TestFlight): `gh run rerun <id> --failed`.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

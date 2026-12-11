@@ -199,7 +199,9 @@ enum MemProfile {
 
             lib.closeTab(it.id); lib.go(.library(nil))
             let closed = await settle(6); log("closed the notebook (should be back near base)")
-            write("        editors still alive: \(UIState.shared.editors.allObjects.count)")
+            write("        editors made while it was open: \(EditorController.made) (should be 1) · still alive: \(EditorController.alive)")
+            _ = await settle(20); log("20 s later")
+            write("        still alive: \(EditorController.alive)")
             PageThumb.cache.removeAllObjects(); DocThumb.cache.removeAllObjects()
             let noCache = await settle(2); write(String(format: "        thumbnail caches: %.1f MB", closed - noCache))
 

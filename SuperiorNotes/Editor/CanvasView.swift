@@ -186,6 +186,15 @@ final class PageTiles: UIView {
     private func reportIfDone() {
         guard !tiles.values.contains(where: { $0.dirty || $0.busy }) else { return }
         onDrawn?(version)
+        Self.relieveSoon()
+    }
+    /// After a burst of drawing (a zoom, a fast scroll) the freed bitmaps go back to iOS once things are quiet.
+    private static var relief: DispatchWorkItem?
+    private static func relieveSoon() {
+        relief?.cancel()
+        let w = DispatchWorkItem { DispatchQueue.global(qos: .utility).async { relieveMemory() } }
+        relief = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
     }
     /// Old-zoom tiles go once every new tile is drawn (all at once, so the page never shows a patchwork).
     private func dropCoveredStale() {
