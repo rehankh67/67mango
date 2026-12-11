@@ -230,7 +230,8 @@ final class EditorController: ObservableObject {
     /// The `rev` the file on disk has: switching tabs or leaving the app with nothing changed writes nothing.
     private var savedRev = 0
     /// Changes since the PDF copy and thumbnail were last made in this session.
-    private var exportedRev = 0, exportedPage = -1
+    private var exportedRev = 0, exportedPage = -1, thumbRev = 0
+    private var lastExport = Date.distantPast
     private func saveInBackground() {
         guard !gone else { return }
         if rev == savedRev && !structural && !metaPending && dirtyPages.isEmpty { saveTask?.cancel(); return }
@@ -266,8 +267,12 @@ final class EditorController: ObservableObject {
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
         saveNow()
         // the PDF copy (seconds of work on a long notebook) and the thumbnail only when something changed
-        let nb = self.nb, u = pkg, keep = t.keepPDF && rev != exportedRev, thumb = rev != exportedRev || cp != exportedPage
-        exportedRev = rev; exportedPage = cp
+        // The PDF copy is seconds of processor on a long notebook, and you may switch apps every few minutes while
+        // writing: going to the background remakes it at most every 5 minutes (closing the notebook always does)
+        let soon = Date().timeIntervalSince(lastExport) < 300
+        let nb = self.nb, u = pkg, keep = t.keepPDF && rev != exportedRev && !soon, thumb = rev != thumbRev || cp != exportedPage
+        if keep { exportedRev = rev; lastExport = Date() }
+        thumbRev = rev; exportedPage = cp
         guard keep || thumb else { UIApplication.shared.endBackgroundTask(bg); return }
         Self.saveQ.async {
             DispatchQueue.global(qos: .utility).async {
@@ -286,8 +291,8 @@ final class EditorController: ObservableObject {
         // nothing changed since the PDF copy and thumbnail were made: nothing to redo (closing used to re-read the
         // whole notebook and rebuild its PDF copy every time — seconds of processor on a long notebook)
         let changed = rev != exportedRev
-        let nb = self.nb, u = pkg, keep = t.keepPDF && changed, read = t.hwWhen != "charging" && changed, thumb = changed || cp != exportedPage
-        exportedRev = rev; exportedPage = cp
+        let nb = self.nb, u = pkg, keep = t.keepPDF && changed, read = t.hwWhen != "charging" && changed, thumb = rev != thumbRev || cp != exportedPage
+        exportedRev = rev; thumbRev = rev; exportedPage = cp
         readTask?.cancel()
         guard keep || read || thumb else { return }
         Task.detached(priority: .utility) {

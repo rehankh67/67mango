@@ -128,6 +128,7 @@ enum NotebookFile {
     // MARK: journal — the pages changed since the last save
     struct Journal: Codable { var t: Double; var pages: [Page] }
     static func writeJournal(_ pages: [Page], at u: URL) {
+        let et = Energy.begin(); defer { Energy.end("Journal (changed pages)", et) }
         guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages.map { $0.compact() })) else { return }
         try? d.write(to: u.appendingPathComponent(journalName), options: .atomic)
         relieveMemory()

@@ -58,7 +58,8 @@ enum Exporter {
         defer { try? fm.removeItem(at: tmp) }
         let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
         guard (try? r.writePDF(to: tmp) { ctx in render(nb, pkg: pkg, pages: pages, o: o, ctx) }) != nil else { return false }
-        if o.marks, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
+        // bookmarks need the PDF opened again and rewritten: only when there are any
+        if o.marks, !nb.index.isEmpty || !(Brain.load(pkg)?.outline ?? []).isEmpty, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
             let t2 = tmp.appendingPathExtension("o")
             defer { try? fm.removeItem(at: t2) }
             if doc.write(to: t2) { _ = try? fm.replaceItemAt(url, withItemAt: t2); return true }

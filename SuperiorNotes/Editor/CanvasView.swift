@@ -264,10 +264,14 @@ final class PageTiles: UIView {
         let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
         ctx.clip(to: clip)
         UIGraphicsPushContext(ctx); defer { UIGraphicsPopContext() }
+        let e1 = Energy.begin()
         PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
+        Energy.end("  of which paper/PDF", e1)
         // Claude's marks that you haven't kept float on the live layer, not on the paper
         ObjectDraw.draw(s.page.images.filter { $0.ai == nil && $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
+        let e2 = Energy.begin()
         StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+        Energy.end("  of which ink", e2)
         let now = CFAbsoluteTimeGetCurrent()
         statLock.lock(); drawnCount += 1; drawnBytes += pw * ph * 4; lastDrawn = now; drawSecs += now - t0; statLock.unlock()
         return ctx.makeImage()
