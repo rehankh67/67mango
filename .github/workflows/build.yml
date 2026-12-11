@@ -34,7 +34,7 @@ jobs:
           xcodegen generate
           pod install
 
-      - name: Build (unsigned — SideStore signs it on the iPad)
+      - name: Build (unsigned check)
         run: |
           set -o pipefail
           xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes \
@@ -52,58 +52,10 @@ jobs:
           cp -R "$APP" dist/Payload/
           cd dist && zip -qry SuperiorNotes.ipa Payload && ls -la
 
-      - name: Write the SideStore source
-        run: |
-          python3 - <<'PY'
-          import json, os, datetime
-          n = os.environ["GITHUB_RUN_NUMBER"]; repo = os.environ["GITHUB_REPOSITORY"]
-          size = os.path.getsize("dist/SuperiorNotes.ipa")
-          src = {
-            "name": "Superior Notes", "identifier": "com.rehankh67.superiornotes.source",
-            "subtitle": "Rehan's iPad notes app", "website": f"https://github.com/{repo}",
-            "apps": [{
-              "name": "Superior Notes", "bundleIdentifier": "com.rehankh67.superiornotes",
-              "developerName": "rehankh67", "subtitle": "Handwritten notes with Claude",
-              "localizedDescription": "Handwritten notes, PDFs and a Claude tutor for iPad.",
-              "iconURL": f"https://raw.githubusercontent.com/{repo}/main/SuperiorNotes/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
-              "tintColor": "#1E7A5E",
-              "versions": [{
-                "version": f"1.0.{n}", "buildVersion": n,
-                "date": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "downloadURL": f"https://github.com/{repo}/releases/download/build-{n}/SuperiorNotes.ipa",
-                "size": size, "minOSVersion": "26.0"
-              }],
-              "appPermissions": {"entitlements": [], "privacy": {}}
-            }],
-            "news": []
-          }
-          json.dump(src, open("dist/source.json", "w"), indent=2)
-          PY
-
       - uses: actions/upload-artifact@v4
         with:
           name: SuperiorNotes-ipa
           path: dist/SuperiorNotes.ipa
-
-      - name: Publish a release (SideStore pulls updates from here)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "build-${{ github.run_number }}" dist/SuperiorNotes.ipa dist/source.json \
-            --title "Superior Notes 1.0.${{ github.run_number }}" \
-            --notes "Built from ${{ github.sha }}" --latest
-
-      - name: Keep only the newest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          keep="build-${{ github.run_number }}"
-          for t in $(gh api "repos/${{ github.repository }}/releases" --paginate -q '.[].tag_name'); do
-            [ "$t" = "$keep" ] || gh release delete "$t" -R "${{ github.repository }}" --yes --cleanup-tag || true
-          done
-          for t in $(gh api "repos/${{ github.repository }}/tags" --paginate -q '.[].name' | grep '^build-'); do
-            [ "$t" = "$keep" ] || gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$t" || true
-          done
 
       - name: Keep the build log
         if: always()
