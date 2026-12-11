@@ -1062,7 +1062,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        let et = Energy.begin(); defer { Energy.end("Zoom bookkeeping (main)", et) } centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
+        let et = Energy.begin(); defer { Energy.end("Zoom bookkeeping (main)", et) }
+        centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         ctrl?.zoom = scale; updateLiveScale(); updateTiles()
         DispatchQueue.main.async { [weak self] in self?.settle() }
@@ -1081,9 +1082,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
         // a small margin: the live layer is a full-resolution bitmap, so every bit of margin is memory
         let margin: CGFloat = Power.lite ? 0.04 : 0.1
+        // runs every scroll frame: one conversion up front, then pages far off screen with nothing to let go
+        // of are skipped with a rectangle check (it converted a rectangle for every page, every frame)
+        let inContent = convert(bounds, to: content)
         for p in pages {
+            let on = p.frame.intersects(inContent)
+            if !on && p.liveArea == .zero && p.under.image == nil { continue }
             p.live.pageW = p.bounds.width
-            let vis = convert(bounds, to: p).intersection(p.bounds)
+            let vis = on ? convert(bounds, to: p).intersection(p.bounds) : .null
             underlay(p, visible: !(vis.isNull || vis.isEmpty))
             var area = p.liveArea
             if vis.isNull || vis.isEmpty { if !p.live.isEmpty || area == .zero { continue }; area = .zero }
@@ -1198,10 +1204,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func currentPage() -> Int {
-        let mid = CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2)
+        // in the pages' own coordinates: one conversion, not one per page per scroll frame
+        let mid = convert(CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2), to: content)
         var best = 0, bd = CGFloat.greatestFiniteMagnitude
         for (i, p) in pages.enumerated() {
-            let f = content.convert(p.frame, to: self)
+            let f = p.frame
             let dy = mid.y < f.minY ? f.minY - mid.y : mid.y > f.maxY ? mid.y - f.maxY : 0
             let dx = mid.x < f.minX ? f.minX - mid.x : mid.x > f.maxX ? mid.x - f.maxX : 0
             if dy * 3 + dx < bd { bd = dy * 3 + dx; best = i }

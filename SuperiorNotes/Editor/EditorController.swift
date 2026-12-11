@@ -152,7 +152,7 @@ final class EditorController: ObservableObject {
     // without a pause never saved until you stopped). In between, the pages you changed go to a small journal
     // every few seconds, so a crash costs at most a few seconds. Both run on one background queue, in order.
     private var firstChange: Date?          // first change not saved yet
-    private var dirtyPages = Set<String>()  // pages changed since the last journal write
+    private var dirtyPages = Set<String>()  // pages changed since the last full save (every journal holds all of them)
     private var structural = false          // pages added, removed or moved: save soon (the journal holds pages only)
     private var journalTask: Task<Void, Never>?
     private var journalFirst: Date?
@@ -161,8 +161,15 @@ final class EditorController: ObservableObject {
         let now = Date()
         if firstChange == nil { firstChange = now }
         let waited = now.timeIntervalSince(firstChange ?? now)
-        let delay = structural ? 0.8 : max(0.25, min(2.5, 20 - waited))
-        let idle = delay >= 2.5
+        // The full file is rewritten after 30 s without changes (at most a minute after the first one), and right
+        // away when you switch tabs, leave the app or close it. Until then each pause writes only the pages you
+        // changed (the journal, below), which is all a crash needs. It used to rewrite the whole notebook at every
+        // 2.5 s pause in your writing: on a long notebook, most of the app's work while writing.
+        // Changes the journal can't hold (comments, the index, the chat, Claude's marks) still save within seconds.
+        if !justTouched { metaPending = true }
+        justTouched = false
+        let delay = structural ? 0.8 : metaPending ? max(0.25, min(2.5, 20 - waited)) : max(0.25, min(30, 60 - waited))
+        let idle = delay >= 30
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
@@ -182,7 +189,9 @@ final class EditorController: ObservableObject {
         scheduleJournal()
     }
     /// Notes which pages an edit touched (for the journal).
-    func touched(_ pages: [Int]) { for i in pages where i < nb.pages.count { dirtyPages.insert(nb.pages[i].id) } }
+    func touched(_ pages: [Int]) { for i in pages where i < nb.pages.count { dirtyPages.insert(nb.pages[i].id) }; justTouched = true }
+    private var justTouched = false     // the change being reported was to pages (the journal can hold it)
+    private var metaPending = false     // a change the journal can't hold is waiting for the full save
     private func scheduleJournal() {
         guard !dirtyPages.isEmpty, !gone else { return }
         let now = Date()
@@ -195,12 +204,15 @@ final class EditorController: ObservableObject {
             self.writeJournal()
         }
     }
+    /// Writes every page changed since the last full save (not just since the last journal: a journal replaces
+    /// the one before, so writing only the newest changes could drop earlier ones if the app crashed).
     private func writeJournal() {
         journalFirst = nil
-        let ids = dirtyPages; dirtyPages = []
+        let ids = dirtyPages
         guard !gone, !ids.isEmpty else { return }
         let pages = nb.pages.filter { ids.contains($0.id) }, u = pkg
         Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.writeJournal(pages, at: u) } }
+        NotificationCenter.default.post(name: .snDocSaved, object: itemID)      // the side window follows along
     }
     private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
@@ -208,7 +220,7 @@ final class EditorController: ObservableObject {
     private func saveInBackground() {
         guard !gone else { return }
         // everything so far is in this save: the journal and the timers start over
-        firstChange = nil; structural = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
+        firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg
         Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
@@ -225,7 +237,7 @@ final class EditorController: ObservableObject {
     func flush() {
         saveTask?.cancel()
         guard !gone else { return }
-        firstChange = nil; structural = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
+        firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg
         Self.saveQ.sync { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
     }
