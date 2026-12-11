@@ -1061,7 +1061,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     private var kbOverlap: CGFloat = 0
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        let et = Energy.begin(); defer { Energy.end("Zoom bookkeeping (main)", et) } centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         ctrl?.zoom = scale; updateLiveScale(); updateTiles()
         DispatchQueue.main.async { [weak self] in self?.settle() }
@@ -1105,6 +1106,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var simulatingPinch = false     // the memory profile's pinch (a real one sets isZooming)
     func updateTiles(pinching: Bool = false) {
         guard window != nil, bounds.width > 0 else { return }
+        let et = Energy.begin(); defer { Energy.end("Tile bookkeeping (main)", et) }
         let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
         let m: CGFloat = Power.lite ? 0.1 : 0.25
         let area = bounds.insetBy(dx: -bounds.width * 0.04, dy: -bounds.height * m)
@@ -1170,6 +1172,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let c = ctrl else { return }
+        let et = Energy.begin(); defer { Energy.end("Scroll bookkeeping (main)", et) }
         let cp = currentPage()
         if cp != c.curPage {
             c.curPage = cp

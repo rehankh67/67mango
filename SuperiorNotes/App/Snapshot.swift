@@ -31,6 +31,7 @@ enum Snapshot {
             case "search": lib.query = "lab"
             case "memtest": MemTest.run()
             case "memprofile": MemProfile.run()
+            case "cpuprofile": CPUProfile.run()
             default:
                 if let sc = find("Scratch") {
                     lib.openDoc(sc.id)

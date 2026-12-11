@@ -23,6 +23,9 @@ final class Energy: ObservableObject {
         let d = threadCPU() - t0
         shared.lock.lock(); shared.cpu[k, default: 0] += d; shared.calls[k, default: 0] += 1; shared.lock.unlock()
     }
+    /// Seconds of processor time per section so far (for the performance profile).
+    static func sectionTimes() -> [String: Double] { shared.lock.lock(); defer { shared.lock.unlock() }; return shared.cpu }
+    static func resetSections() { shared.lock.lock(); shared.cpu = [:]; shared.calls = [:]; shared.lock.unlock() }
     static func processCPU() -> Double {
         var u = rusage(); getrusage(RUSAGE_SELF, &u)
         func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1e6 }

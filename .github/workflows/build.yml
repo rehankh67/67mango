@@ -252,7 +252,7 @@ jobs:
             xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
             xcrun simctl install "$UDID" simbuild/Build/Products/Release-iphonesimulator/SuperiorNotes.app
             C=$(xcrun simctl get_app_container "$UDID" com.rehankh67.superiornotes data)
-            for mode in membare memprofile; do
+            for mode in membare memprofile cpuprofile; do
               xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
               rm -f "$C/Documents/memprofile.txt"
               xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap $mode
