@@ -114,6 +114,13 @@ enum CPUProfile {
         end("writing 12 words (≈5 s)", frames: n)
         begin(); await wait(6); end("after writing, 6 s (autosave)")
 
+        // what a pause in writing costs, then and now: rewriting the whole notebook vs. the changed page
+        let nb = ed.nb, u = ed.pkg
+        let full = await Task.detached { () -> Double in let t = Energy.threadCPU(); _ = NotebookFile.save(nb, at: u); return Energy.threadCPU() - t }.value
+        let one = await Task.detached { () -> Double in let t = Energy.threadCPU(); NotebookFile.writeJournal([nb.pages[0]], at: u); return Energy.threadCPU() - t }.value
+        MemProfile.write(String(format: "a pause while writing, before: rewrite the whole notebook (%d pages) %.0f ms of processor · now: write the changed page %.1f ms (%.0f× less; grows with the notebook, so ~%.0f ms before on a 300-page one)",
+                                nb.pages.count, full * 1000, one * 1000, full / max(one, 0.0001), full * 1000 * 300 / Double(nb.pages.count)))
+
         begin(); ed.fly = "index"; await wait(4); end("index open (4 s)")
         ed.fly = nil; await wait(1)
         begin(); await wait(10); end("notebook open again, idle 10 s")
