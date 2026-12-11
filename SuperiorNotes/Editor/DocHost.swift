@@ -933,8 +933,16 @@ struct FlyPanel: View {
 
     /// The presets of this tool: tap to use, × to delete; save the brush as a new one, or update the one in use.
     @ViewBuilder var presetsEditor: some View {
-        let t = set.t, hl = t.tool == "hl", kind = hl ? "hl" : "pen"
-        let count = hl ? t.presets.hl.count : t.presets.pen.count
+        let hl = set.t.tool == "hl"
+        let count = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        presetsHeader(count)
+        if editingPresets && count > 0 { presetList(hl, count) }
+        else if count > 0 { presetSwatches(hl) }
+        Color.clear.frame(height: 0).onAppear { if ed.presetsEdit { ed.presetsEdit = false; editingPresets = true } }
+        if !editingPresets { presetSave(hl) }
+    }
+
+    func presetsHeader(_ count: Int) -> some View {
         HStack {
             h4("Presets")
             Spacer()
@@ -943,71 +951,88 @@ struct FlyPanel: View {
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor).buttonStyle(.plain)
             }
         }
-        if editingPresets && count > 0 {
-            // a real list: drag the handles to reorder, swipe or tap − to delete, tap a name to rename
-            List {
-                ForEach(0..<count, id: \.self) { i in
-                    HStack(spacing: 10) {
-                        if hl, let p = t.presets.hl[safe: i] {
-                            InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: false, badge: HLRole.badge(p, ed)) {}
-                                .allowsHitTesting(false)
-                        } else if let p = t.presets.pen[safe: i] {
-                            InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: false) {}
-                                .allowsHitTesting(false)
-                        }
-                        TextField("Preset \(i + 1)", text: Binding(
-                            get: { (hl ? set.t.presets.hl[safe: i]?.name : set.t.presets.pen[safe: i]?.name) ?? "" },
-                            set: { v in
-                                let n = v.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v
-                                if hl, i < set.t.presets.hl.count { set.t.presets.hl[i].name = n }
-                                else if !hl, i < set.t.presets.pen.count { set.t.presets.pen[i].name = n }
-                            }))
-                        .font(.system(size: 15))
-                    }
-                    .listRowBackground(Color.clear)
-                }
-                .onMove { from, to in
-                    if hl { set.t.presets.hl.move(fromOffsets: from, toOffset: to) } else { set.t.presets.pen.move(fromOffsets: from, toOffset: to) }
-                }
-                .onDelete { at in
-                    if hl { set.t.presets.hl.remove(atOffsets: at) } else { set.t.presets.pen.remove(atOffsets: at) }
-                    if (hl ? set.t.presets.hl : set.t.presets.pen).isEmpty { editingPresets = false }
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.editMode, .constant(.active))
-            .frame(height: min(CGFloat(count) * 52, 320))
-            .padding(.bottom, 10)
-        } else if count > 0 {
-            FlowRow {
-                if hl {
-                    ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { _, p in
-                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: BrushMatch.hl(p, t.hl), badge: HLRole.badge(p, ed)) { set.t.hl = p }
-                    }
-                } else {
-                    ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { _, p in
-                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: BrushMatch.pen(p, t.pen)) { set.t.pen = p }
-                    }
-                }
-            }
-            .padding(.bottom, 10)
+    }
+
+    /// A real list: drag the handles to reorder, swipe or tap − to delete, tap a name to rename.
+    func presetList(_ hl: Bool, _ count: Int) -> some View {
+        List {
+            ForEach(0..<count, id: \.self) { i in presetRow(hl, i) }
+                .onMove { from, to in presetMove(hl, from, to) }
+                .onDelete { at in presetDelete(hl, at) }
         }
-        let exists = hl ? t.presets.hl.contains { BrushMatch.hl($0, t.hl) } : t.presets.pen.contains { BrushMatch.pen($0, t.pen) }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, .constant(.active))
+        .frame(height: min(CGFloat(count) * 52, 320))
+        .padding(.bottom, 10)
+    }
+
+    func presetRow(_ hl: Bool, _ i: Int) -> some View {
+        HStack(spacing: 10) {
+            presetSwatch(hl, i, on: false) {}.allowsHitTesting(false)
+            TextField("Preset \(i + 1)", text: presetName(hl, i)).font(.system(size: 15))
+        }
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder func presetSwatch(_ hl: Bool, _ i: Int, on: Bool, _ tap: @escaping () -> Void) -> some View {
+        if hl, let p = set.t.presets.hl[safe: i] {
+            InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed), action: tap)
+        } else if !hl, let p = set.t.presets.pen[safe: i] {
+            InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on, action: tap)
+        }
+    }
+
+    func presetName(_ hl: Bool, _ i: Int) -> Binding<String> {
+        Binding(
+            get: { (hl ? self.set.t.presets.hl[safe: i]?.name : self.set.t.presets.pen[safe: i]?.name) ?? "" },
+            set: { v in
+                let n: String? = v.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v
+                if hl { if i < self.set.t.presets.hl.count { self.set.t.presets.hl[i].name = n } }
+                else if i < self.set.t.presets.pen.count { self.set.t.presets.pen[i].name = n }
+            })
+    }
+    func presetMove(_ hl: Bool, _ from: IndexSet, _ to: Int) {
+        if hl { set.t.presets.hl.move(fromOffsets: from, toOffset: to) } else { set.t.presets.pen.move(fromOffsets: from, toOffset: to) }
+    }
+    func presetDelete(_ hl: Bool, _ at: IndexSet) {
+        if hl { set.t.presets.hl.remove(atOffsets: at) } else { set.t.presets.pen.remove(atOffsets: at) }
+        let left = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        if left == 0 { editingPresets = false }
+    }
+
+    func presetSwatches(_ hl: Bool) -> some View {
+        let n = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        return FlowRow {
+            ForEach(0..<n, id: \.self) { i in
+                presetSwatch(hl, i, on: presetOn(hl, i)) { presetUse(hl, i) }
+            }
+        }
+        .padding(.bottom, 10)
+    }
+    func presetOn(_ hl: Bool, _ i: Int) -> Bool {
+        if hl { guard let p = set.t.presets.hl[safe: i] else { return false }; return BrushMatch.hl(p, set.t.hl) }
+        guard let p = set.t.presets.pen[safe: i] else { return false }; return BrushMatch.pen(p, set.t.pen)
+    }
+    func presetUse(_ hl: Bool, _ i: Int) {
+        if hl { if let p = set.t.presets.hl[safe: i] { set.t.hl = p } }
+        else if let p = set.t.presets.pen[safe: i] { set.t.pen = p }
+    }
+
+    @ViewBuilder func presetSave(_ hl: Bool) -> some View {
+        let kind = hl ? "hl" : "pen"
+        let exists = hl ? set.t.presets.hl.contains { BrushMatch.hl($0, self.set.t.hl) } : set.t.presets.pen.contains { BrushMatch.pen($0, self.set.t.pen) }
         // the brush started from a preset and was changed since: offer to update that preset
-        let from = hl ? t.presets.hl.firstIndex { $0.name != nil && $0.name == t.hl.name } : t.presets.pen.firstIndex { $0.name != nil && $0.name == t.pen.name }
-        Color.clear.frame(height: 0).onAppear { if ed.presetsEdit { ed.presetsEdit = false; editingPresets = true } }
-        if !editingPresets {
-            HStack(spacing: 8) {
-                Button { Presets.saveCurrent(kind) } label: {
-                    Label(exists ? "Saved" : "Save this brush", systemImage: exists ? "checkmark" : "plus").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(exists)
-                if !exists, let i = from {
-                    Button { Presets.update(kind, i) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
-                }
+        let from: Int? = hl ? set.t.presets.hl.firstIndex { $0.name != nil && $0.name == self.set.t.hl.name } : set.t.presets.pen.firstIndex { $0.name != nil && $0.name == self.set.t.pen.name }
+        HStack(spacing: 8) {
+            Button { Presets.saveCurrent(kind) } label: {
+                Label(exists ? "Saved" : "Save this brush", systemImage: exists ? "checkmark" : "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(exists)
+            if !exists, let i = from {
+                Button { Presets.update(kind, i) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
             }
         }
     }
