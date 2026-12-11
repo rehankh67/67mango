@@ -94,6 +94,66 @@ enum MemProfile {
         return sum / Double((w - 2) * (h - 2))
     }
 
+    /// A crop of the screen as shown (2× pixels) around `c` (window points): saved as a PNG for a person to look at.
+    static func crop(_ cv: CanvasView, around c: CGPoint, name: String) -> Double {
+        guard let win = cv.window else { return 0 }
+        let r = CGRect(x: c.x - 90, y: c.y - 45, width: 180, height: 90)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = win.screen.scale; fmt.opaque = true
+        let img = UIGraphicsImageRenderer(size: r.size, format: fmt).image { _ in
+            win.drawHierarchy(in: CGRect(origin: CGPoint(x: -r.minX, y: -r.minY), size: win.bounds.size), afterScreenUpdates: false)
+        }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try? img.pngData()?.write(to: dir.appendingPathComponent("ink-\(name).png"))
+        guard let cg = img.cgImage else { return 0 }
+        let w = cg.width, h = cg.height
+        var px = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return 0 }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var sum = 0.0
+        for y in 1..<(h - 1) { for x in 1..<(w - 1) {
+            let v = Int(px[y * w + x]) * 4 - Int(px[y * w + x - 1]) - Int(px[y * w + x + 1]) - Int(px[(y - 1) * w + x]) - Int(px[(y + 1) * w + x])
+            sum += Double(abs(v))
+        } }
+        return sum / Double((w - 2) * (h - 2))
+    }
+
+    /// The stroke while the pen is still down vs. the same stroke once kept, at the same spot on screen.
+    static func inkWhileDrawing(_ cv: CanvasView, _ ed: EditorController, zoom z: CGFloat) async {
+        cv.setZoomScale(z, animated: false); cv.scrollViewDidEndZooming(cv, with: cv.content, atScale: z)
+        // a scroll position that isn't a whole pixel, like after a flick
+        cv.setContentOffset(CGPoint(x: cv.contentOffset.x + 0.37, y: cv.contentOffset.y + 0.29), animated: false)
+        await wait(1.5)
+        guard let win = cv.window else { return }
+        let mid = CGPoint(x: win.bounds.midX, y: win.bounds.midY)
+        let inContent = win.convert(mid, to: cv.content)
+        guard let (i, p) = cv.pageAt(inContent) else { write("        (no page at the middle of the screen)"); return }
+        let pv = cv.pages[i], k = pv.bounds.width / Ink.PW
+        var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.2
+        s.pts = [Double(p.x) - 50, Double(p.y), 0.5]
+        cv.updateLiveScale()
+        pv.live.stroke = s; pv.live.setNeedsDisplay()
+        for f in 1...50 {
+            let x = Double(p.x) - 50 + Double(f) * 2, y = Double(p.y) + sin(Double(f) / 5) * 8
+            s.pts += [x, y, 0.4 + 0.3 * sin(Double(f) / 7)]       // pressure varies, like a real hand
+            pv.live.stroke = s
+            pv.live.predicted = [x + 2, y, 0.5]
+            pv.live.strokeGrew()                                  // exactly what the Pencil path calls
+            await wait(1.0 / 60)
+        }
+        await wait(0.3)
+        pv.live.predicted = []
+        let tag = String(format: "%.1fx", z) + (Settings.shared.t.pen.taper == true ? "-taper" : "")
+        let during = crop(cv, around: mid, name: "\(tag)-pen-down")
+        // kept the way the Pencil path keeps it (smoothing and taper applied once, at the end)
+        var fin = s; if Settings.shared.t.pen.taper == true || (Settings.shared.t.pen.smooth ?? 0) > 0 { fin.pts = Geo.finishPen(s.pts, smooth: Settings.shared.t.pen.smooth ?? 0, taper: Settings.shared.t.pen.taper == true) }
+        pv.live.stroke = nil; ed.commit(fin, page: i)
+        await wait(1.2)
+        let kept = crop(cv, around: mid, name: "\(tag)-kept")
+        write(String(format: "        zoom %@: sharpness pen down %.1f · kept %.1f (%.0f%%) · live ink at %.2f px/pt, tiles at %.2f, screen×zoom %.2f · live frame %@ page origin on screen %@",
+                     tag, during, kept, 100 * during / max(kept, 0.001), pv.live.contentScaleFactor, pv.tiles.scale, (win.screen.scale) * z,
+                     NSCoder.string(for: pv.live.frame), NSCoder.string(for: pv.convert(CGPoint.zero, to: win))))
+    }
+
     /// Pinches to `z` and times how long until every tile on screen has drawn at the new size; and how sharp
     /// the screen looks along the way, as a share of how sharp it ends up.
     static func zoomTimed(_ cv: CanvasView, _ z: CGFloat) async -> Double {
@@ -206,6 +266,12 @@ enum MemProfile {
         _ = await zoomTimed(cv, 1)
         let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
 
+        write("  ink while drawing (pictures in the CI files: ink-*.png):")
+        for z in [1.0, 1.6, 2.4] as [CGFloat] { await inkWhileDrawing(cv, ed, zoom: z) }
+        // and with smoothing and the thin start and end on
+        Settings.shared.t.pen.smooth = 0.5; Settings.shared.t.pen.taper = true
+        for z in [1.0, 1.6] as [CGFloat] { await inkWhileDrawing(cv, ed, zoom: z) }
+        Settings.shared.t.pen.smooth = nil; Settings.shared.t.pen.taper = nil
         _ = await zoomTimed(cv, 2)      // write zoomed in: where blur would show
         // writing: the stroke in progress is drawn on the live layer, a point a frame, like the Pencil
         let pv = cv.pages[0], k = pv.bounds.width / Ink.PW

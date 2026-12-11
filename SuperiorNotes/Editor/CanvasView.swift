@@ -377,6 +377,26 @@ final class LiveLayer: UIView {
         frame = snapped(frame.union(rv))
         super.setNeedsDisplay()
     }
+    /// The stroke in progress grew: repaint every part of it that can still change. That's not just the newest
+    /// segment: smoothing and the thin end (when on) reshape the last points as you keep going, the thin start
+    /// changes until the stroke is long enough, and the Pencil corrects its pressure readings a moment late.
+    /// Repainting only around the newest points left older copies of those parts next to the new ones — doubled,
+    /// soft edges until the pen lifted and the stroke was drawn fresh (the "blurry while drawing").
+    func strokeGrew() {
+        guard let s = stroke, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
+        let n = s.pts.count / 3
+        guard n > 0 else { return }
+        var r = CGRect.null
+        var j = n <= 48 ? 0 : n - 24
+        while j < n { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
+        var now = CGRect.null
+        if predicted.count >= 2 { now = CGRect(x: predicted[0], y: predicted[1], width: 0, height: 0).union(CGRect(x: s.pts[(n - 1) * 3], y: s.pts[(n - 1) * 3 + 1], width: 0, height: 0)) }
+        r = r.union(now).union(lastPred); lastPred = now
+        let k = pageW / Ink.PW
+        let w = max(CGFloat(s.tool == "hl" ? s.w + 10 : s.w * 2.4) * k + 8, 16)
+        setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2).offsetBy(dx: -frame.minX, dy: -frame.minY))
+    }
+
     /// Repaint just this part (in page units): the hover dot, eraser ring and lasso only touch a small area.
     func dirty(_ r: CGRect) {
         guard !r.isNull, !r.isInfinite, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
@@ -1557,16 +1577,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 anchor = last; armHold()
             }
             pv.live.stroke = s; pv.live.predicted = pred
-            // redraw only around the new ink (plus where the predicted tail was and now is) — not the whole page
-            var r = dirty
-            if pred.count >= 2, let n = s.pts.count >= 3 ? s.pts.count : nil {
-                r = r.union(CGRect(x: pred[0], y: pred[1], width: 0, height: 0)).union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0))
-            }
-            let newPred = pred.count >= 2 ? CGRect(x: pred[0], y: pred[1], width: 0, height: 0).union(CGRect(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2], width: 0, height: 0)) : .null
-            r = r.union(pv.live.lastPred); pv.live.lastPred = newPred
-            let w = CGFloat(max(s.w * 1.6, s.tool == "hl" ? s.w + 10 : 24))
-            if r.isNull { pv.live.setNeedsDisplay() }
-            else { pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY)) }
+            _ = dirty
+            pv.live.strokeGrew()
         case .erase(let i):
             for ct in all {
                 let pt = ct.location(in: content)
@@ -1628,9 +1640,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         cur = .ink(page: i, stroke: s)
         let pv = pages[i], k = pv.bounds.width / Ink.PW
         pv.live.stroke = s
-        var r = CGRect.null, j = max(0, lo - 2)
+        // a corrected pressure changes the width from that point on, and smoothing reaches a few points back
+        var r = CGRect.null, j = max(0, lo - 6)
         while j * 3 + 1 < s.pts.count { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
-        let w = CGFloat(max(s.w * 1.6, 24))
+        let w = CGFloat(max(s.w * 2.4 * k + 8, 24))
         pv.live.setNeedsDisplay(CGRect(x: r.minX * k - w, y: r.minY * k - w, width: r.width * k + w * 2, height: r.height * k + w * 2).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY))
     }
 

@@ -262,6 +262,7 @@ jobs:
                 if [ $i -gt 5 ] && ! pgrep -f "SuperiorNotes.app/SuperiorNotes" >/dev/null; then echo "RESULT CRASH" >> "$C/Documents/memprofile.txt"; break; fi
               done
               xcrun simctl io "$UDID" screenshot "mem/$name-$mode.png" || true
+              mkdir -p "mem/$name"; cp "$C"/Documents/ink-*.png "mem/$name/" 2>/dev/null || true
               echo "=== $name $mode ($DT on $RT)" | tee -a mem/report.txt
               cat "$C/Documents/memprofile.txt" | tee -a mem/report.txt
             done
