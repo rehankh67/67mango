@@ -91,6 +91,16 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Index thumbnails are drawn at the size shown (64 px steps); caches: PageThumb 40 MB, DocThumb 24 MB.
 - **Memory profile**: commit message containing `[mem]` runs the `mem` CI job (`App/MemProfile.swift`, `-SNSnap memprofile` and `membare`) on two iPad simulators and uploads `mem/report.txt`: floor, each step's footprint and peak, per-part costs, tile memory in screenfuls, and on-screen sharpness right after a pinch. Run it after any change to drawing or caching. If the `mem` job sits queued 15 min it gets cancelled (runner busy with TestFlight): `gh run rerun <id> --failed`.
 
+## Battery / performance (Dec 11, round 4c)
+- `App/CPUProfile.swift` (`-SNSnap cpuprofile`, runs in the `[mem]` job): CPU %, main-thread %, wakeups/s per step and section times from `Energy` (`Energy.begin/end` labels: Drawing pages, of which ink/paper, Live ink, Journal, Saving, PDF copy, Reading notebook file, bookkeeping). The memory sampler is off for this run (it woke the app 50×/s).
+- Saving: each pause writes only the changed pages (journal, which now always holds *every* page changed since the last full save — it used to hold only the newest, so a crash could drop earlier edits). The full file is rewritten after 30 s idle (max 60 s), at once for page add/delete/move (`structural`) and within 2.5 s for changes the journal can't hold (comments, index, chat, marks: `metaPending`). Tab switch / background / close save immediately, and only if `rev` changed (`savedRev`).
+- Closing / backgrounding: thumbnail, PDF copy and handwriting reading only when something changed (`exportedRev`, `thumbRev`); PDF copy on backgrounding at most every 5 min (always on close); no re-read of the file for the PDF copy. A missing/stale PDF copy is made on the first close.
+- New pen strokes are drawn over the tile's existing bitmap (`PageTiles.addInk` → `renderAdding`); highlighters and see-through pens redraw the tile.
+- Mid-pinch tile redraws only when the pinch has slowed (`pinchRate < 0.9`/s) and only the visible area.
+- Points are rounded to 0.01 page unit on read/save (`Page.compact()`): files 2.5× smaller.
+- Tiles overlap by 1 px (no seams at fractional positions) and aren't opaque.
+- Profile (sims): idle 0.0% CPU / ~0.5 wakeups/s; writing ~7% (main 0.7 ms/frame); scrolling ~25–30% (tile drawing, ink is 75% of it); pinch ~65% (was ~105%); a writing pause ~5 ms (was 110–185 ms, scales with notebook size); opening ~0.5 s decoding JSON (one-off); PDF copy ~2.8 s per changed 24-page notebook.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
