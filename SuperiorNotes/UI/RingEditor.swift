@@ -15,7 +15,7 @@ struct RingEditor: View {
     @GestureState private var live = false              // a drag is under way (resets itself if the touch is cancelled)
 
     static let space = "ringEditor"
-    var ring: [String] { set.t.quickList.filter(valid) }
+    var ring: [String] { self.set.t.quickList.filter(valid) }
     var R: CGFloat { let n = max(shown.count, 1); return n <= 8 ? 104 : n <= 12 ? 126 : 146 }
 
     /// Where a drop at the finger would land in the ring (nil when the finger is off the ring).
