@@ -147,55 +147,8 @@ enum MemProfile {
             let a = log("made a 24-page notebook (\(n) strokes), not open yet")
             lib.openDoc(it.id)
             await wait(3)
-            guard let ed = UIState.shared.editor, let cv = ed.canvas else { write("FAIL: the notebook didn't open"); return finish() }
-            let open = await settle(); log("opened at 1×")
-            write("        " + inventory(cv))
-            for i in 0..<ed.nb.pages.count { cv.jump(page: i, y: nil, animated: false); await wait(0.35) }
-            cv.jump(page: 0, y: nil, animated: false)
-            let scrolled = await settle(); log("scrolled through every page and back")
-            write("        " + inventory(cv))
-
-            // what each part costs: switch it off, measure the drop
-            write("  parts (switched off one at a time):")
-            cv.dropOffscreenTiles()
-            let dropped = await settle(); write(String(format: "        tiles of pages not on screen: %.1f MB", scrolled - dropped))
-            write("        " + inventory(cv))
-            let pics = cv.pages.map { $0.under.image }
-            cv.pages.forEach { $0.under.image = nil }
-            let noPics = await settle(); write(String(format: "        page pictures: %.1f MB", dropped - noPics))
-            for (p, i) in zip(cv.pages, pics) { p.under.image = i }
-            cv.isHidden = true
-            let hidden = await settle(); write(String(format: "        everything on screen in the page view: %.1f MB", noPics - hidden))
-            cv.isHidden = false
-            await wait(1.5)
-            write(String(format: "        the rest with a notebook open (its data, the editor, toolbars): %.1f MB", hidden - base))
-
-            write("  zoom:")
-            _ = await zoomTimed(cv, 2)
-            let z2 = await settle(); log("zoomed 2×"); write("        " + inventory(cv))
-            _ = await zoomTimed(cv, cv.maximumZoomScale)
-            let zmax = await settle(); log(String(format: "zoomed %.0f× (most)", cv.maximumZoomScale)); write("        " + inventory(cv))
-            _ = await zoomTimed(cv, 3)
-            _ = await zoomTimed(cv, 1)
-            let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
-
-            // writing: the stroke in progress is drawn on the live layer, a point a frame, like the Pencil
-            let pv = cv.pages[0], k = pv.bounds.width / Ink.PW
-            var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.0
-            for f in 0..<60 {
-                s.pts += [120 + Double(f) * 4, 400 + sin(Double(f) / 4) * 14, 0.5]
-                pv.live.stroke = s
-                let x = 120 + Double(f) * 4, y = 400.0
-                pv.live.setNeedsDisplay(CGRect(x: (x - 30) * k, y: (y - 30) * k, width: 60 * k, height: 60 * k).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY))
-                await wait(1.0 / 120)
-            }
-            let mid = await settle(0.3); log("writing a word (pen down)"); write("        " + inventory(cv))
-            pv.live.stroke = nil; ed.commit(s, page: 0)
-            let wrote = await settle(1); log("pen up, stroke kept"); write("        " + inventory(cv))
-            _ = mid
-
-            ed.fly = "index"; let idx = await settle(4); log("index open")
-            ed.fly = nil; await wait(1)
+            guard let m = await session(base: base) else { return finish() }
+            let open = m["open"]!, scrolled = m["scrolled"]!, z2 = m["z2"]!, zmax = m["zmax"]!, back = m["back"]!, wrote = m["wrote"]!, idx = m["idx"]!
 
             lib.closeTab(it.id); lib.go(.library(nil))
             let closed = await settle(6); log("closed the notebook (should be back near base)")
@@ -212,6 +165,62 @@ enum MemProfile {
             write(String(format: "notebook file made: %.0f MB above base before opening", a - base))
             finish()
         }
+    }
+
+    /// The notebook open: its editor and canvas live only inside here, so after closing nothing of the
+    /// profile's own keeps them alive.
+    static func session(base: Double) async -> [String: Double]? {
+        guard let ed = UIState.shared.editor, let cv = ed.canvas else { write("FAIL: the notebook didn't open"); return nil }
+        let open = await settle(); log("opened at 1×")
+        write("        " + inventory(cv))
+        for i in 0..<ed.nb.pages.count { cv.jump(page: i, y: nil, animated: false); await wait(0.35) }
+        cv.jump(page: 0, y: nil, animated: false)
+        let scrolled = await settle(); log("scrolled through every page and back")
+        write("        " + inventory(cv))
+
+        // where it goes, from the parts' own sizes
+        var tiles = 0, pics = 0
+        for p in cv.pages { tiles += p.tiles.heldBytes; if let cg = p.under.image?.cgImage { pics += cg.bytesPerRow * cg.height } }
+        let pts = ed.nb.pages.reduce(0) { $0 + $1.strokes.reduce(0) { $0 + $1.pts.count } }
+        let strokes = ed.nb.pages.reduce(0) { $0 + $1.strokes.count }
+        let data = Double(pts * 8 + strokes * 260) / 1_048_576        // point arrays + each stroke's fields and id
+        let mbT = Double(tiles) / 1_048_576, mbP = Double(pics) / 1_048_576
+        write("  where it goes (notebook open, after scrolling):")
+        write(String(format: "        the library and app, nothing open: %.1f MB", base))
+        write(String(format: "        page tiles on screen: %.1f MB = %.2f screenfuls", mbT, mbT / screenMB()))
+        write(String(format: "        small page pictures under them: %.1f MB", mbP))
+        write(String(format: "        the notebook's ink (%d strokes, %d points): %.1f MB", strokes, pts / 3, data))
+        write(String(format: "        everything else (editor, toolbars, page views): %.1f MB", scrolled - base - mbT - mbP - data))
+        cv.dropOffscreenTiles()
+        let dropped = await settle(); write(String(format: "        (check: dropping tiles of pages off screen frees %.1f MB — nothing is kept for them)", scrolled - dropped))
+
+        write("  zoom:")
+        _ = await zoomTimed(cv, 2)
+        let z2 = await settle(); log("zoomed 2×"); write("        " + inventory(cv))
+        _ = await zoomTimed(cv, cv.maximumZoomScale)
+        let zmax = await settle(); log(String(format: "zoomed %.0f× (most)", cv.maximumZoomScale)); write("        " + inventory(cv))
+        _ = await zoomTimed(cv, 3)
+        _ = await zoomTimed(cv, 1)
+        let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
+
+        // writing: the stroke in progress is drawn on the live layer, a point a frame, like the Pencil
+        let pv = cv.pages[0], k = pv.bounds.width / Ink.PW
+        var s = Stroke(); s.color = "#1d1d1f"; s.w = 2.0
+        for f in 0..<60 {
+            s.pts += [120 + Double(f) * 4, 400 + sin(Double(f) / 4) * 14, 0.5]
+            pv.live.stroke = s
+            let x = 120 + Double(f) * 4, y = 400.0
+            pv.live.setNeedsDisplay(CGRect(x: (x - 30) * k, y: (y - 30) * k, width: 60 * k, height: 60 * k).offsetBy(dx: -pv.live.frame.minX, dy: -pv.live.frame.minY))
+            await wait(1.0 / 120)
+        }
+        let mid = await settle(0.3); log("writing a word (pen down)"); write("        " + inventory(cv))
+        pv.live.stroke = nil; ed.commit(s, page: 0)
+        let wrote = await settle(1); log("pen up, stroke kept"); write("        " + inventory(cv))
+        _ = mid
+
+        ed.fly = "index"; let idx = await settle(4); log("index open")
+        ed.fly = nil; await wait(1)
+        return ["open": open, "scrolled": scrolled, "z2": z2, "zmax": zmax, "back": back, "wrote": wrote, "idx": idx]
     }
 
     static func finish() {
