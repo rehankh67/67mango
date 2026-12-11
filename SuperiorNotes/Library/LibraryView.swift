@@ -178,6 +178,7 @@ struct LibraryView: View {
                 }
                 .buttonStyle(.plain)
                 bar
+                ReportButton(size: 40)
                 headIcon("puzzlepiece.extension", "Add-ons") { showStore = true }
                 if !compact { headIcon("folder", "Show in Files") { lib.showInFiles(folder) } }
                 Button { ui.modal = .settings } label: {

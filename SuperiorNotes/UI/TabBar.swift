@@ -176,6 +176,7 @@ struct TabBar: View {
                 .contentShape(Capsule())
                 .glassEffect(.regular, in: Capsule())
 
+                ReportButton(size: 44).glass(Circle())
                 Button { withAnimation(Motion.panel) { ui.peek.toggle() } } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                         .foregroundStyle(ui.peek || sideOver ? Color.accentColor : .primary)

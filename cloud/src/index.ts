@@ -12,6 +12,13 @@
  * Files: POST bytes to /up/<key>?name=…&folder=… and they're imported into the app (the iPad fetches
  * them from /dl/<key>/<id>). The app uses the same store for exports, so an AI gets a link instead of
  * megabytes of base64 in a tool call. Files are deleted after an hour.
+ *
+ * Problem reports (from any copy of the app, any tester): POST /report with JSON { text, state, shot (base64
+ * JPEG) }. They're kept in one shared store (the newest 300). Only the owner reads them:
+ *   POST   /reports/<key>/claim      the first key to claim the store owns it (the owner's connector key)
+ *   GET    /reports/<key>            all reports, newest first (no screenshots)
+ *   GET    /reports/<key>/<id>/shot  a report's screenshot (JPEG)
+ *   DELETE /reports/<key>/<id>       remove one
  */
 export interface Env { HUB: DurableObjectNamespace }
 
@@ -20,6 +27,7 @@ const KEY = /^\/(mcp|ipad|up|dl)\/([A-Za-z0-9_-]{24,64})(?:\/([A-Za-z0-9-]{8,64}
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    if (url.pathname === "/report" || url.pathname.startsWith("/reports/")) return env.HUB.get(env.HUB.idFromName("__reports__")).fetch(req)
     const m = url.pathname.match(KEY)
     if (!m) return new Response("Superior Notes connector. Add /mcp/<your key> in Claude.", { status: 404 })
     return env.HUB.get(env.HUB.idFromName(m[2])).fetch(req)
@@ -35,6 +43,7 @@ export class Hub {
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
+    if (url.pathname === "/report" || url.pathname.startsWith("/reports/")) return this.reports(req, url)
     const [, kind, key, fid] = url.pathname.match(KEY) ?? []
     if (kind === "ipad") return this.ipad(req)
     if (kind === "up") return this.upload(req, url, key)
@@ -94,6 +103,73 @@ export class Hub {
     })
     ws.send(JSON.stringify({ id, name, args }))
     return answer
+  }
+
+  // MARK: problem reports
+  private static REP = /^\/reports\/([A-Za-z0-9_-]{24,64})(?:\/(claim)|\/([a-z0-9-]{6,40})(?:\/(shot))?)?\/?$/
+  private static RCH = 400 * 1024
+  private async reports(req: Request, url: URL): Promise<Response> {
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
+    const st = this.state.storage
+    if (url.pathname === "/report") {
+      if (req.method !== "POST") return new Response("POST a report here", { status: 405, headers: CORS })
+      const raw = await req.text()
+      if (raw.length > 4 * 1024 * 1024) return new Response("Too big", { status: 413, headers: CORS })
+      let b: any
+      try { b = JSON.parse(raw) } catch { return new Response("Bad JSON", { status: 400, headers: CORS }) }
+      const id = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
+      const state: Record<string, string> = {}
+      for (const [k, v] of Object.entries(b?.state ?? {}).slice(0, 60)) state[String(k).slice(0, 60)] = String(v).slice(0, 2000)
+      let n = 0
+      if (typeof b?.shot === "string" && b.shot.length < 3 * 1024 * 1024) {
+        try {
+          const bytes = Uint8Array.from(atob(b.shot), c => c.charCodeAt(0))
+          n = Math.ceil(bytes.length / Hub.RCH)
+          const puts: Record<string, unknown> = {}
+          for (let i = 0; i < n; i++) puts[`rs:${id}:${i}`] = bytes.slice(i * Hub.RCH, (i + 1) * Hub.RCH)
+          await st.put(puts)
+        } catch { n = 0 }
+      }
+      await st.put(`r:${id}`, { id, at: Date.now(), text: String(b?.text ?? "").slice(0, 8000), state, shot: n })
+      // keep the newest 300
+      const all = [...(await st.list({ prefix: "r:" })).keys()]
+      if (all.length > 300) {
+        for (const k of all.slice(0, all.length - 300)) {
+          const old = (await st.get<any>(k))
+          const del = [k]; for (let i = 0; i < (old?.shot ?? 0); i++) del.push(`rs:${old.id}:${i}`)
+          await st.delete(del)
+        }
+      }
+      return this.json({ ok: true, id })
+    }
+    const m = url.pathname.match(Hub.REP)
+    if (!m) return new Response("Not found", { status: 404, headers: CORS })
+    const [, key, claim, rid, shot] = m
+    const owner = await st.get<string>("owner")
+    if (claim) {
+      if (req.method !== "POST") return new Response("POST to claim", { status: 405, headers: CORS })
+      if (!owner) { await st.put("owner", key); return this.json({ ok: true, owner: true }) }
+      return owner === key ? this.json({ ok: true, owner: true }) : new Response("Forbidden", { status: 403, headers: CORS })
+    }
+    if (!owner || owner !== key) return new Response("Forbidden", { status: 403, headers: CORS })
+    if (rid && req.method === "DELETE") {
+      const r = await st.get<any>(`r:${rid}`)
+      const del = [`r:${rid}`]; for (let i = 0; i < (r?.shot ?? 0); i++) del.push(`rs:${rid}:${i}`)
+      await st.delete(del)
+      return new Response(null, { status: 204, headers: CORS })
+    }
+    if (rid && shot) {
+      const r = await st.get<any>(`r:${rid}`)
+      if (!r?.shot) return new Response("No screenshot", { status: 404, headers: CORS })
+      const parts: Uint8Array[] = []
+      for (let i = 0; i < r.shot; i++) { const c = await st.get<Uint8Array>(`rs:${rid}:${i}`); if (c) parts.push(new Uint8Array(c)) }
+      const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0
+      for (const p of parts) { out.set(p, o); o += p.length }
+      return new Response(out, { headers: { "Content-Type": "image/jpeg", ...CORS } })
+    }
+    if (rid) return this.json((await st.get(`r:${rid}`)) ?? null)
+    const list = [...(await st.list({ prefix: "r:" })).values()].reverse()
+    return this.json(list)
   }
 
   // MARK: files

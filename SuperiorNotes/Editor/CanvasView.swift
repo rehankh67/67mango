@@ -14,6 +14,9 @@ final class PageTiles: UIView {
     /// (SwiftUI's main-thread check in CAImageProviderThread). Drawing only ever reads this copy.
     private var _w: CGFloat = 0
     var drawWidth: CGFloat { get { lock.lock(); defer { lock.unlock() }; return _w } set { lock.lock(); _w = newValue; lock.unlock() } }
+    // the copy follows the size the moment it changes (on the main thread), before any tile can draw at it
+    override var frame: CGRect { didSet { if frame.width != oldValue.width { drawWidth = frame.width } } }
+    override var bounds: CGRect { didSet { if bounds.width != oldValue.width { drawWidth = bounds.width } } }
     private var _onDrawn: ((Int) -> Void)?
     var onDrawn: ((Int) -> Void)? { get { lock.lock(); defer { lock.unlock() }; return _onDrawn } set { lock.lock(); _onDrawn = newValue; lock.unlock() } }   // a tile finished drawing this version
     let pkg: URL
@@ -44,7 +47,9 @@ final class PageTiles: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         lock.lock(); let s = _snap, v = _version, w = _w, f = _onDrawn; lock.unlock()
-        guard w > 0 else { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect); return }
+        // no size yet: draw nothing and ask again (painting it blank left pages white until something else
+        // happened to redraw them — the "page disappeared" bug)
+        guard w > 0 else { DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }; return }
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         defer { DispatchQueue.main.async { f?(v) } }
         let k = w / Ink.PW
@@ -756,7 +761,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // the page keeps clear of the bars on the screen grid that sit along its edges (and the AI panel when open)
         let me = convert(bounds, to: nil)
         // the floating tab bar: pages start below it and scroll under it
-        var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 18 + UIState.shared.tabTop, b: CGFloat = 20 + UIState.shared.tabBottom
+        var l: CGFloat = 20, r: CGFloat = 20, t: CGFloat = 10 + UIState.shared.tabTop, b: CGFloat = 20 + UIState.shared.tabBottom
         let near = 3 * BarGrid.cell
         for f in UIState.shared.barFrames where f.intersects(me) {
             if f.height >= f.width || f.height > me.height * 0.4 {
@@ -833,7 +838,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let ex = free ? bounds.width * 0.5 : 0, ey = free ? bounds.height * 0.5 : 0
         let ox = max(0, (bounds.width - w) / 2) + ex
         if abs(contentInset.left - ox) > 0.5 { contentInset.left = ox; contentInset.right = ox }
-        if abs(contentInset.top - ey) > 0.5 { contentInset.top = ey }
+        // no free room above the first page: it sat half a screen below the tab bar (free room stays at the
+        // sides and below the last page, where it's for writing near an edge)
+        if abs(contentInset.top) > 0.5 { contentInset.top = 0 }
         let bot = max(ey, kbOverlap)
         if abs(contentInset.bottom - bot) > 0.5 { contentInset.bottom = bot }
         isDirectionalLockEnabled = free      // a plain scroll doesn't drift sideways
@@ -902,6 +909,33 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
     func resetZoom() { setZoomScale(1, animated: true) }
+
+    /// Puts scrolling back in working order if something left it stuck (a zoom or scroll animation cut off,
+    /// the keyboard's room left behind after it went away, a page left hidden mid-drag). Cheap; runs at every
+    /// touch, so a stuck view comes back the moment you touch it instead of needing a relaunch.
+    func heal() {
+        if !zoomScale.isFinite || zoomScale <= 0 { setZoomScale(1, animated: false) }
+        if !contentOffset.x.isFinite || !contentOffset.y.isFinite { contentOffset = CGPoint(x: -contentInset.left, y: 0) }
+        if textView == nil, kbOverlap > 0 { kbOverlap = 0; verticalScrollIndicatorInsets.bottom = 0; centerContent() }
+        if !isScrollEnabled { isScrollEnabled = true }
+        if !panGestureRecognizer.isEnabled { panGestureRecognizer.isEnabled = true }
+        if content.isHidden || content.alpha < 0.05 { content.isHidden = false; content.alpha = 1 }
+        // way past the pages (an offset left behind by a cut-off animation): back to the nearest page
+        let maxY = max(0, contentSize.height - bounds.height) + bounds.height
+        if contentOffset.y > maxY + 40 || contentOffset.y < -bounds.height { setContentOffset(CGPoint(x: contentOffset.x, y: min(max(0, contentOffset.y), max(0, contentSize.height - bounds.height))), animated: true) }
+    }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if event?.type == .touches { heal() }
+        return super.hitTest(point, with: event)
+    }
+    /// For a problem report: the state that decides whether you can scroll and see the page.
+    var diagnostics: String {
+        let visible = pages.filter { content.convert($0.frame, to: self).intersects(bounds) }.map(\.index)
+        return "zoom \(zoomScale) [\(minimumZoomScale)–\(maximumZoomScale)] · offset \(contentOffset) · size \(contentSize) · bounds \(bounds.size) · inset \(contentInset) · kb \(kbOverlap)"
+            + " · scroll \(isScrollEnabled) pan \(panGestureRecognizer.isEnabled) \(panGestureRecognizer.state.rawValue) pinch \(pinchGestureRecognizer?.state.rawValue ?? -1)"
+            + " · dragging \(isDragging) decel \(isDecelerating) zooming \(isZooming) · content hidden \(content.isHidden) alpha \(content.alpha)"
+            + " · pages \(pages.count) visible \(visible) · tiles w \(pages.first.map { $0.tiles.drawWidth } ?? -1) · text \(textView != nil) · stroke \(cur != nil)"
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let c = ctrl else { return }

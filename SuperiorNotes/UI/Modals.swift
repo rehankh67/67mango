@@ -54,7 +54,7 @@ struct ModalHost: View {
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
         case .snippet(let e): SnippetDialog(existing: e)
-        case .toolbar: ToolbarCustomizer()
+        case .toolbar: RingEditor()
         }
     }
 }

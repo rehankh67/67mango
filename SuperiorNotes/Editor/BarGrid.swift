@@ -66,6 +66,7 @@ struct BarGrid: View {
     @State private var ok = false
     @State private var tick = 0
     @GestureState private var dragging = false   // a bar is being moved or resized (resets itself if the touch is cancelled)
+    @State private var owner: String?            // which gesture is moving the bar right now ("hold" | "move" | "size"): only that one moves it
     @State private var newOver: CGPoint?         // a button dragged over empty grid: where a new toolbar would start
 
     struct M { let cols: Int, rows: Int, ox: CGFloat, oy: CGFloat }
@@ -154,7 +155,7 @@ struct BarGrid: View {
                 if let e = editor {
                     ForEach(ids, id: \.self) { id in bar(id, e, m) }
                 }
-                if let t = target, dragID != nil {
+                if dragging, let t = target, dragID != nil {      // only while a finger is actually moving a bar
                     let f = frame(t, m)
                     RoundedRectangle(cornerRadius: 18).fill((ok ? Color.green : Color.red).opacity(0.14))
                         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ok ? Color.green : Color.red, style: StrokeStyle(lineWidth: 2, dash: [7, 5])))
@@ -168,8 +169,8 @@ struct BarGrid: View {
                 }
             }
             }
-            .onChange(of: dragging) { _, d in if !d, let id = dragID { end(id, m) } }
-            .onChange(of: ui.arranging) { _, a in if !a { dragID = nil; target = nil; off = .zero; resizing = false; newOver = nil } }
+            .onChange(of: dragging) { _, d in if !d { if let id = dragID { end(id, m) }; owner = nil } }
+            .onChange(of: ui.arranging) { _, a in if !a { dragID = nil; target = nil; off = .zero; resizing = false; newOver = nil; owner = nil } }
             .onAppear { publish(g, m) }
             .onChange(of: frameKey(m, g.size)) { publish(g, m) }
         }
@@ -228,15 +229,18 @@ struct BarGrid: View {
                 .frame(width: 44, height: 44, alignment: .bottomTrailing).contentShape(Rectangle())
                 .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($dragging) { _, st, _ in st = true }
-                    .onChanged { v in move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
+                    .onChanged { v in owner = "size"; move(id, v.translation, m, resize: true) }.onEnded { _ in end(id, m) })
                 .accessibilityLabel("Resize")
         }
     }
     func moveGesture(_ id: String, _ m: M) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($dragging) { _, st, _ in st = true }
-            .onChanged { v in move(id, v.translation, m, resize: false) }
-            .onEnded { _ in end(id, m) }
+            .onChanged { v in
+                if owner == nil { owner = "move" }
+                if owner == "move" { move(id, v.translation, m, resize: false) }
+            }
+            .onEnded { _ in if owner == "move" { end(id, m) } }
     }
     func cellAt(_ p: CGPoint, _ m: M) -> (Int, Int) {
         (min(max(0, Int((p.x - m.ox) / Self.cell)), m.cols - 1), min(max(0, Int((p.y - m.oy) / Self.cell)), m.rows - 1))
@@ -293,9 +297,10 @@ struct BarGrid: View {
             .onChanged { v in
                 guard case .second(true, let d) = v else { return }
                 if !ui.arranging { withAnimation(.snappy(duration: 0.2)) { ui.arranging = true } }
-                if let d { move(id, d.translation, m, resize: false) }
+                if owner == nil { owner = "hold" }
+                if let d, owner == "hold" { move(id, d.translation, m, resize: false) }
             }
-            .onEnded { _ in end(id, m) }
+            .onEnded { _ in if owner == "hold" { end(id, m) } }
     }
     func move(_ id: String, _ t: CGSize, _ m: M, resize: Bool) {
         if dragID != id { dragID = id; resizing = resize }

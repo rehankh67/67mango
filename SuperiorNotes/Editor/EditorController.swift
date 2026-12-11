@@ -59,6 +59,7 @@ final class EditorController: ObservableObject {
     var curPage: Int { get { pulse.page } set { if pulse.page != newValue { pulse.page = newValue } } }
     var zoom: CGFloat { get { pulse.zoom } set { if pulse.zoom != newValue { pulse.zoom = newValue } } }
     @Published var sel: Selection?
+    var presetsEdit = false            // the brush panel opens with its presets list in edit mode
     @Published var fly: String? { didSet { if fly == "ai" && Power.aiOff { fly = nil; UIState.shared.say("AI is turned off in Settings") } } }   // tool | index | clip | hist | ai
     let pulse = DocPulse()
     var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }

@@ -379,8 +379,6 @@ struct Rail: View {
                 let on = live && BrushMatch.hl(p, t.hl)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed)) { tapPreset("hl", i, on) }
                     .contextMenu { presetMenu("hl", i, name: p.name ?? "Highlighter preset \(i + 1)", count: t.presets.hl.count) }
-                    .onDrag { PresetDrag.provider("hl", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
                     .popover(isPresented: editBinding("hl:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "hl", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Highlighter preset \(i + 1)")))
             }
@@ -390,8 +388,6 @@ struct Rail: View {
                 let on = live && BrushMatch.pen(p, t.pen)
                 v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on) { tapPreset("pen", i, on) }
                     .contextMenu { presetMenu("pen", i, name: p.name ?? "Pen preset \(i + 1)", count: t.presets.pen.count) }
-                    .onDrag { PresetDrag.provider("pen", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
                     .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
                     .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
             }
@@ -414,6 +410,15 @@ struct Rail: View {
         Text(name)
         Button("Edit…", systemImage: "slider.horizontal.3") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { editing = "\(kind):\(i)" } }
         Button("Update to current brush", systemImage: "arrow.triangle.2.circlepath") { Presets.update(kind, i) }
+        if count > 1 {
+            ControlGroup {
+                Button("Earlier", systemImage: "arrow.left") { Presets.move(kind, i, by: -1) }.disabled(i == 0)
+                Button("Later", systemImage: "arrow.right") { Presets.move(kind, i, by: 1) }.disabled(i >= count - 1)
+            }
+            Button("Arrange presets…", systemImage: "list.bullet") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { use(kind); ed.presetsEdit = true; ed.fly = "tool" }
+            }
+        }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { Presets.delete(kind, i) }
     }
@@ -575,6 +580,20 @@ extension Presets {
         else { if i < s.t.presets.pen.count { s.t.presets.pen.remove(at: i) } }
     }
     /// Drag one preset onto another: it takes that one's place.
+    /// Saves the brush you're using as a new preset (at the end of the row).
+    @MainActor static func saveCurrent(_ kind: String) {
+        let s = Settings.shared
+        if kind == "hl" {
+            guard !s.t.presets.hl.contains(where: { BrushMatch.hl($0, s.t.hl) }) else { return }
+            var p = s.t.hl; p.name = nil; s.t.presets.hl.append(p)
+            if s.t.presets.hl.count > BrushMatch.maxPresets { s.t.presets.hl.removeFirst() }
+        } else {
+            guard !s.t.presets.pen.contains(where: { BrushMatch.pen($0, s.t.pen) }) else { return }
+            var p = s.t.pen; p.name = nil; s.t.presets.pen.append(p)
+            if s.t.presets.pen.count > BrushMatch.maxPresets { s.t.presets.pen.removeFirst() }
+        }
+        UIState.shared.say("Preset saved")
+    }
     @MainActor static func move(_ kind: String, from i: Int, to j: Int) {
         let s = Settings.shared
         func go<T>(_ l: inout [T]) { guard i != j, i < l.count, j < l.count else { return }; let x = l.remove(at: i); l.insert(x, at: j) }
@@ -800,6 +819,7 @@ struct InkPreset: View {
 struct FlyPanel: View {
     @ObservedObject var ed: EditorController
     let kind: String
+    @State var editingPresets = false
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
 
@@ -913,44 +933,81 @@ struct FlyPanel: View {
 
     /// The presets of this tool: tap to use, × to delete; save the brush as a new one, or update the one in use.
     @ViewBuilder var presetsEditor: some View {
-        let t = set.t, hl = t.tool == "hl"
-        h4("Presets")
-        FlowRow {
-            if hl {
-                ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: BrushMatch.hl(p, t.hl), badge: HLRole.badge(p, ed)) { set.t.hl = p }
-                        removeX { Presets.delete("hl", i) }
-                    }
-                    .onDrag { PresetDrag.provider("hl", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
-                }
-            } else {
-                ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { i, p in
-                    HStack(spacing: -6) {
-                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: BrushMatch.pen(p, t.pen)) { set.t.pen = p }
-                        removeX { Presets.delete("pen", i) }
-                    }
-                    .onDrag { PresetDrag.provider("pen", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
-                }
+        let t = set.t, hl = t.tool == "hl", kind = hl ? "hl" : "pen"
+        let count = hl ? t.presets.hl.count : t.presets.pen.count
+        HStack {
+            h4("Presets")
+            Spacer()
+            if count > 0 {
+                Button(editingPresets ? "Done" : "Edit") { withAnimation(.snappy(duration: 0.2)) { editingPresets.toggle() } }
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor).buttonStyle(.plain)
             }
         }
-        .padding(.bottom, 10)
+        if editingPresets && count > 0 {
+            // a real list: drag the handles to reorder, swipe or tap − to delete, tap a name to rename
+            List {
+                ForEach(0..<count, id: \.self) { i in
+                    HStack(spacing: 10) {
+                        if hl, let p = t.presets.hl[safe: i] {
+                            InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: false, badge: HLRole.badge(p, ed)) {}
+                                .allowsHitTesting(false)
+                        } else if let p = t.presets.pen[safe: i] {
+                            InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: false) {}
+                                .allowsHitTesting(false)
+                        }
+                        TextField("Preset \(i + 1)", text: Binding(
+                            get: { (hl ? set.t.presets.hl[safe: i]?.name : set.t.presets.pen[safe: i]?.name) ?? "" },
+                            set: { v in
+                                let n = v.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v
+                                if hl, i < set.t.presets.hl.count { set.t.presets.hl[i].name = n }
+                                else if !hl, i < set.t.presets.pen.count { set.t.presets.pen[i].name = n }
+                            }))
+                        .font(.system(size: 15))
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                .onMove { from, to in
+                    if hl { set.t.presets.hl.move(fromOffsets: from, toOffset: to) } else { set.t.presets.pen.move(fromOffsets: from, toOffset: to) }
+                }
+                .onDelete { at in
+                    if hl { set.t.presets.hl.remove(atOffsets: at) } else { set.t.presets.pen.remove(atOffsets: at) }
+                    if (hl ? set.t.presets.hl : set.t.presets.pen).isEmpty { editingPresets = false }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(.active))
+            .frame(height: min(CGFloat(count) * 52, 320))
+            .padding(.bottom, 10)
+        } else if count > 0 {
+            FlowRow {
+                if hl {
+                    ForEach(Array(t.presets.hl.enumerated()), id: \.offset) { _, p in
+                        InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: BrushMatch.hl(p, t.hl), badge: HLRole.badge(p, ed)) { set.t.hl = p }
+                    }
+                } else {
+                    ForEach(Array(t.presets.pen.enumerated()), id: \.offset) { _, p in
+                        InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: BrushMatch.pen(p, t.pen)) { set.t.pen = p }
+                    }
+                }
+            }
+            .padding(.bottom, 10)
+        }
         let exists = hl ? t.presets.hl.contains { BrushMatch.hl($0, t.hl) } : t.presets.pen.contains { BrushMatch.pen($0, t.pen) }
         // the brush started from a preset and was changed since: offer to update that preset
         let from = hl ? t.presets.hl.firstIndex { $0.name != nil && $0.name == t.hl.name } : t.presets.pen.firstIndex { $0.name != nil && $0.name == t.pen.name }
-        HStack(spacing: 8) {
-            Button {
-                if hl { var p = t.hl; p.name = nil; set.t.presets.hl.append(p); if set.t.presets.hl.count > BrushMatch.maxPresets { set.t.presets.hl.removeFirst() } }
-                else { var p = t.pen; p.name = nil; set.t.presets.pen.append(p); if set.t.presets.pen.count > BrushMatch.maxPresets { set.t.presets.pen.removeFirst() } }
-                UIState.shared.say("Preset saved")
-            } label: { Label("Save as preset", systemImage: "plus").frame(maxWidth: .infinity) }
-            .buttonStyle(.bordered)
-            .disabled(exists)
-            if !exists, let i = from {
-                Button { Presets.update(hl ? "hl" : "pen", i) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered)
+        Color.clear.frame(height: 0).onAppear { if ed.presetsEdit { ed.presetsEdit = false; editingPresets = true } }
+        if !editingPresets {
+            HStack(spacing: 8) {
+                Button { Presets.saveCurrent(kind) } label: {
+                    Label(exists ? "Saved" : "Save this brush", systemImage: exists ? "checkmark" : "plus").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(exists)
+                if !exists, let i = from {
+                    Button { Presets.update(kind, i) } label: { Label("Update", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                }
             }
         }
     }
@@ -1657,22 +1714,7 @@ struct QuickMenu: View {
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count { let p = set.t.presets.pen[n]; return set.t.tool == "pen" && p.color == set.t.pen.color && abs(p.w - set.t.pen.w) < 0.05 }
         return ["pen", "pencil", "hl", "eraser", "lasso", "text"].contains(k) && set.t.tool == k
     }
-    @ViewBuilder func face(_ k: String) -> some View {
-        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count {
-            let p = set.t.presets.pen[n]
-            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
-        } else if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < set.t.presets.hl.count {
-            RoundedRectangle(cornerRadius: 3).fill(Color(hex: set.t.presets.hl[n].color).opacity(0.6)).frame(width: 22, height: 11)
-        } else if k.hasPrefix("addon:") {
-            let b = k.split(separator: ":").map(String.init)
-            let a = Addons.shared.list.first { $0.id == b[1] }
-            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
-        } else if ["ai", "image", "addpage"].contains(k) {
-            Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
-        } else {
-            Ic(name: k, size: 20).foregroundStyle(Color.primary)
-        }
-    }
+    func face(_ k: String) -> some View { QuickFace(k: k) }
     func run(_ k: String) {
         ed.quick = nil
         func tool(_ x: String) { if set.t.tool != x { ed.prevTool = set.t.tool; set.t.tool = x } }
@@ -1690,6 +1732,28 @@ struct QuickMenu: View {
         case "addpage": ed.addPage(after: ed.cp)
         case "image": ed.askPicture = true     // the Add picture menu (paste is one of its choices), not a silent paste of an old clipboard
         default: tool(k)
+        }
+    }
+}
+
+/// What one Pencil ring item looks like (the ring and its editor).
+struct QuickFace: View {
+    let k: String
+    @EnvironmentObject var set: Settings
+    var body: some View {
+        if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.pen.count {
+            let p = Settings.shared.t.presets.pen[n]
+            Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
+        } else if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.hl.count {
+            RoundedRectangle(cornerRadius: 3).fill(Color(hex: Settings.shared.t.presets.hl[n].color).opacity(0.6)).frame(width: 22, height: 11)
+        } else if k.hasPrefix("addon:") {
+            let b = k.split(separator: ":").map(String.init)
+            let a = Addons.shared.list.first { $0.id == b[1] }
+            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+        } else if ["ai", "image", "addpage"].contains(k) {
+            Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+        } else {
+            Ic(name: k, size: 20).foregroundStyle(Color.primary)
         }
     }
 }
