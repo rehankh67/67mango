@@ -341,8 +341,9 @@ struct PageThumb: View {
     let page: Page
     let rev: Int
     @State private var img: UIImage?
-    static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 160; c.totalCostLimit = 120 << 20; return c }()
-    var key: String { "\(pkg.path)|\(page.id)|\(OCR.sig(page))|\(page.strokes.count)|\(page.images.count)" }
+    @State private var px: CGFloat = 0           // drawn this many pixels wide: the size it's shown at, no bigger
+    static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 120; c.totalCostLimit = 40 << 20; return c }()
+    var key: String { "\(pkg.path)|\(page.id)|\(OCR.sig(page))|\(page.strokes.count)|\(page.images.count)|\(Int(px))" }
     var body: some View {
         let aspect = CGFloat(page.height) / Ink.PW
         Group {
@@ -350,10 +351,17 @@ struct PageThumb: View {
         }
         .aspectRatio(1 / max(aspect, 0.1), contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        // sized to the cell in steps of 64 px, so resizing the panel a little doesn't redraw them all
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            let s = UIScreen.main.scale * (Power.lite ? 0.75 : 1)
+            let p = max(128, (w * s / 64).rounded(.up) * 64)
+            if p != px { px = p }
+        }
         .task(id: key) {
+            guard px > 0 else { return }
             if let c = PageThumb.cache.object(forKey: key as NSString) { img = c; return }
             let k = key, p = page, n = nb, u = pkg
-            let w: CGFloat = Power.lite ? 360 : 640
+            let w: CGFloat = px
             let r = await Task.detached(priority: .utility) { PageRenderer.image(page: p, nb: n, pkg: u, width: w) }.value
             PageThumb.cache.setObject(r, forKey: k as NSString, cost: Int(r.size.width * r.size.height * r.scale * r.scale * 4))
             img = r

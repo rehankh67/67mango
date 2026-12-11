@@ -175,7 +175,7 @@ struct DocThumb: View {
     var height: CGFloat = 150
     @State private var img: UIImage?
     /// Covers already decoded, so scrolling the library or coming back to it doesn't read and decode them again.
-    static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; c.totalCostLimit = 80 << 20; return c }()
+    static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 200; c.totalCostLimit = 24 << 20; return c }()
 
     var body: some View {
         Group {

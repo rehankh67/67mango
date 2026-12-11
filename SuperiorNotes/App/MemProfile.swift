@@ -56,15 +56,16 @@ enum MemProfile {
 
     /// What the page views hold right now, from their own sizes.
     static func inventory(_ cv: CanvasView) -> String {
-        var under = 0, live = 0, liveN = 0, tilesOn = 0
+        var under = 0, live = 0, liveN = 0, tilesOn = 0, held = 0
         for p in cv.pages {
+            held += p.tiles.heldBytes
             if let i = p.under.image, let cg = i.cgImage { under += cg.bytesPerRow * cg.height }
             if !p.live.isHidden { liveN += 1; let s = p.live.contentScaleFactor; live += Int(p.live.bounds.width * s * p.live.bounds.height * s * 4) }
             if p.tiles.superview != nil { tilesOn += 1 }
         }
         let st = PageTiles.stats()
-        return String(format: "pages %d · tile layers attached %d · tiles drawn %d (%.1f MB drawn in all) · page pictures %.1f MB · live layers %d (%.1f MB)",
-                      cv.pages.count, tilesOn, st.count, Double(st.bytes) / 1_048_576, Double(under) / 1_048_576, liveN, Double(live) / 1_048_576)
+        return String(format: "tile bitmaps held %.1f MB (%.2f screenfuls) · tiles drawn so far %d · page pictures %.1f MB · live layers %d (%.1f MB)",
+                      Double(held) / 1_048_576, Double(held) / 1_048_576 / screenMB(), st.count, Double(under) / 1_048_576, liveN, Double(live) / 1_048_576)
     }
 
     /// How sharp the middle of the screen looks, as the user sees it: mean absolute Laplacian of a 300×300 pt
@@ -92,9 +93,18 @@ enum MemProfile {
     /// Pinches to `z` and times how long until every tile on screen has drawn at the new size; and how sharp
     /// the screen looks along the way, as a share of how sharp it ends up.
     static func zoomTimed(_ cv: CanvasView, _ z: CGFloat) async -> Double {
+        // a pinch: 18 frames over 300 ms, the way fingers move, then let go
+        let z0 = cv.zoomScale
+        cv.simulatingPinch = true
+        for f in 1...18 {
+            let u = Double(f) / 18, e = u * u * (3 - 2 * u)
+            cv.setZoomScale(z0 + (z - z0) * CGFloat(e), animated: false)
+            cv.updateTiles(pinching: true)
+            await wait(1.0 / 60)
+        }
+        cv.simulatingPinch = false
         let before = PageTiles.stats().count
         let t = Date()
-        cv.setZoomScale(z, animated: false)
         cv.scrollViewDidEndZooming(cv, with: cv.content, atScale: z)
         var early: [(Int, Double)] = []
         for ms in [16, 50, 120, 250] {
@@ -113,7 +123,8 @@ enum MemProfile {
         await wait(0.3)
         let final = max(0.0001, sharpness(cv))
         let seen = early.map { String(format: "%d ms %.0f%%", $0.0, 100 * $0.1 / final) }.joined(separator: ", ")
-        write(String(format: "        zoom %.1f×: tiles done after %.0f ms (%d tiles drawn) · sharpness vs final: %@", z, ms, last - before, seen))
+        write(String(format: "        pinch to %.1f×, after letting go: tiles done after %.0f ms (%d tiles drawn) · sharpness vs final: %@", z, ms, last - before, seen))
+        write(String(format: "        drawing so far: %d tiles, %.1f ms each on average", st.count, st.count > 0 ? st.secs * 1000 / Double(st.count) : 0))
         return ms
     }
 
@@ -125,11 +136,14 @@ enum MemProfile {
             // a realistic notebook
             let lib = Library.shared
             guard let id = lib.newNotebook("MemProfile", in: nil, paper: "eng"), let it = lib.items[id] else { write("FAIL: couldn't make the notebook"); return finish() }
-            var nb = Notebook(); nb.paper = "eng"
-            nb.pages = (0..<24).map { i in var p = Page(); p.strokes = handwriting(seed: i); return p }
-            _ = NotebookFile.save(nb, at: it.url)
-            await wait(0.5)
-            let a = log("made a 24-page notebook (\(nb.pages.reduce(0) { $0 + $1.strokes.count }) strokes)")
+            let n = await Task.detached { () -> Int in
+                var nb = Notebook(); nb.paper = "eng"
+                nb.pages = (0..<24).map { i in var p = Page(); p.strokes = handwriting(seed: i); return p }
+                _ = NotebookFile.save(nb, at: it.url)
+                return nb.pages.reduce(0) { $0 + $1.strokes.count }
+            }.value
+            await wait(1)
+            let a = log("made a 24-page notebook (\(n) strokes), not open yet")
             lib.openDoc(it.id)
             await wait(3)
             guard let ed = UIState.shared.editor, let cv = ed.canvas else { write("FAIL: the notebook didn't open"); return finish() }

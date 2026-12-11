@@ -1,7 +1,17 @@
 import UIKit
 import SwiftUI
 
-/// Committed page content (paper, PDF, objects, ink), drawn in tiles so it stays sharp at any zoom.
+/// Committed page content (paper, PDF, objects, ink), drawn in tiles at exactly the zoom on screen.
+///
+/// Why not CATiledLayer (what this used to be): it draws at power-of-two zoom levels (a 1.5× page is drawn at
+/// 2×: 1.8× the pixels, then scaled down), keeps tiles of pages long gone off screen and of other zoom levels,
+/// and blanks a tile the moment it needs redrawing — so after every zoom and every stroke, what showed through
+/// for a moment was the small picture of the page underneath: the blur.
+///
+/// Here: a tile is a plain layer holding one bitmap drawn off the main thread at the exact screen resolution.
+/// A tile being redrawn keeps showing its old bitmap until the new one is ready (never blank), and after a zoom
+/// the old tiles stay (scaled) until the sharp ones replace them. Only tiles on screen, plus a small margin for
+/// scrolling, exist at all; everything else is let go at once. Memory is about one screenful of pixels.
 final class PageTiles: UIView {
     struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = [] }
     private let lock = NSLock()
@@ -9,65 +19,209 @@ final class PageTiles: UIView {
     private var _version = 0
     var snap: Snap { get { lock.lock(); defer { lock.unlock() }; return _snap } set { lock.lock(); _snap = newValue; _version &+= 1; lock.unlock() } }
     var version: Int { lock.lock(); defer { lock.unlock() }; return _version }
-    /// The page width in points, set on the main thread. Tiles draw on Core Animation's own threads, and touching
-    /// the view there (even reading `bounds`) let iOS lay out SwiftUI off the main thread — the TestFlight crash
-    /// (SwiftUI's main-thread check in CAImageProviderThread). Drawing only ever reads this copy.
-    private var _w: CGFloat = 0
-    var drawWidth: CGFloat { get { lock.lock(); defer { lock.unlock() }; return _w } set { lock.lock(); _w = newValue; lock.unlock() } }
-    // the copy follows the size the moment it changes (on the main thread), before any tile can draw at it
-    override var frame: CGRect { didSet { if frame.width != oldValue.width { drawWidth = frame.width } } }
-    override var bounds: CGRect { didSet { if bounds.width != oldValue.width { drawWidth = bounds.width } } }
-    private var _onDrawn: ((Int) -> Void)?
-    var onDrawn: ((Int) -> Void)? { get { lock.lock(); defer { lock.unlock() }; return _onDrawn } set { lock.lock(); _onDrawn = newValue; lock.unlock() } }   // a tile finished drawing this version
+    /// Page width in points (kept for the problem report; tiles use the size they're given on the main thread).
+    var drawWidth: CGFloat = 0
+    /// All tiles are drawn up to this version (called on the main thread; the live layer hands its copies off).
+    var onDrawn: ((Int) -> Void)?
     let pkg: URL
     let pdf: CGPDFDocument?
 
-    final class Tiled: CATiledLayer { override class func fadeDuration() -> CFTimeInterval { 0 } }
-    override class var layerClass: AnyClass { Tiled.self }
+    /// Tile edge in pixels. Small enough that edge tiles waste little, big enough to keep the layer count low.
+    static let T: CGFloat = 256
+    struct Key: Hashable { let c: Int, r: Int }
+    private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false }
+    private var tiles: [Key: Tile] = [:]          // at `scale`
+    private var stale: [CALayer] = []             // from before a zoom: shown until the new ones are ready
+    private(set) var scale: CGFloat = 0           // pixels per page-view point the tiles are drawn at
+    private var want: CGRect = .null              // page-view points that should have tiles
+    private var genAt: CFTimeInterval = 0         // when the zoom the tiles are drawn at last changed
+    private var pending: (CGRect, CGFloat)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let p = pending, bounds.width > 0 { pending = nil; show(p.0.intersection(bounds), scale: p.1) }
+    }
+    private var gen = 0 { didSet { lock.lock(); _gen = gen; lock.unlock() } }   // bumps when the zoom or size changes: older jobs are dropped
+    nonisolated(unsafe) private var _gen = 0      // the same, readable off the main thread (under the lock)
+    nonisolated private func current(_ g: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return _gen == g }
 
     init(snap: Snap, pkg: URL, pdf: CGPDFDocument?) {
         _snap = snap; self.pkg = pkg; self.pdf = pdf
         super.init(frame: .zero)
-        let tl = layer as! CATiledLayer
-        tl.levelsOfDetail = 5
-        // sharp tiles only as far as you can zoom (each extra level is more tiles to draw and keep); on 4 GB
-        // iPads and in Lighter mode at most 4× sharp
-        let need = Int(ceil(log2(max(2, Settings.shared.t.maxZoom))))
-        let small = ProcessInfo.processInfo.physicalMemory < 6_000_000_000
-        tl.levelsOfDetailBias = min(Power.lite || small ? 2 : 3, need)
-        tl.tileSize = CGSize(width: 512, height: 512)
-        backgroundColor = .white
-        // not opaque: an opaque tiled layer shows uninitialised (black) tiles for a frame while they
-        // redraw — after a resize, a zoom, or the first stroke on a page. That was the black flicker.
+        backgroundColor = .clear
         isOpaque = false
         isUserInteractionEnabled = false
+        layer.masksToBounds = false
     }
     required init?(coder: NSCoder) { fatalError() }
 
     // drawn-tile counts, for the memory profile
     private static let statLock = NSLock()
-    nonisolated(unsafe) private static var drawnCount = 0, drawnBytes = 0, lastDrawn = 0.0
-    static func stats() -> (count: Int, bytes: Int, last: Double) { statLock.lock(); defer { statLock.unlock() }; return (drawnCount, drawnBytes, lastDrawn) }
+    nonisolated(unsafe) private static var drawnCount = 0, drawnBytes = 0, lastDrawn = 0.0, drawSecs = 0.0
+    static func stats() -> (count: Int, bytes: Int, last: Double, secs: Double) { statLock.lock(); defer { statLock.unlock() }; return (drawnCount, drawnBytes, lastDrawn, drawSecs) }
+    /// Bytes of bitmaps this page holds right now.
+    var heldBytes: Int {
+        let b = { (l: CALayer) -> Int in guard let c = l.contents else { return 0 }; let i = c as! CGImage; return i.bytesPerRow * i.height }
+        return tiles.values.reduce(0) { $0 + b($1.layer) } + stale.reduce(0) { $0 + b($1) }
+    }
 
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        lock.lock(); let s = _snap, v = _version, w = _w, f = _onDrawn; lock.unlock()
-        do { let d = abs(ctx.ctm.a); Self.statLock.lock(); Self.drawnCount += 1; Self.drawnBytes += Int(rect.width * d * rect.height * d * 4); Self.statLock.unlock() }
-        defer { Self.statLock.lock(); Self.lastDrawn = CFAbsoluteTimeGetCurrent(); Self.statLock.unlock() }
-        // no size yet: draw nothing and ask again (painting it blank left pages white until something else
-        // happened to redraw them — the "page disappeared" bug)
-        guard w > 0 else { DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }; return }
+    /// Drawing happens here: a few at a time, nearest the middle of the screen first.
+    private static let q: OperationQueue = {
+        let q = OperationQueue(); q.name = "page-tiles"; q.qualityOfService = .userInitiated
+        q.maxConcurrentOperationCount = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2))
+        return q
+    }()
+
+    /// What should be on screen: `rect` (page-view points, already clipped to the page) at `scale` pixels per point.
+    /// A null rect lets go of every tile. While zooming, pass `keepScale` so nothing is redrawn mid-pinch.
+    func show(_ rect: CGRect, scale newScale: CGFloat, keepScale: Bool = false) {
+        if rect.isNull || rect.isEmpty { pending = nil; purge(); return }
+        // not laid out yet (a page just made): done as soon as it has its size
+        guard bounds.width > 0 else { pending = (rect, newScale); return }
+        if keepScale && scale > 0 {
+            // mid-pinch: the tiles scale with the page; once the zoom is 15% off what they were drawn at (and
+            // the last redraw has finished) they redraw at this zoom, so the page is still sharp when you let go
+            let busy = tiles.values.contains { $0.busy || $0.layer.contents == nil }
+            if abs(newScale / scale - 1) < 0.15 || busy || CACurrentMediaTime() - genAt < 0.1 { return }
+        }
+        if scale == 0 || abs(newScale - scale) / scale > 0.01 {
+            // a new zoom: what's drawn stays underneath, scaled, until the sharp tiles cover it
+            gen &+= 1; genAt = CACurrentMediaTime()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            let drawn = tiles.values.filter { $0.layer.contents != nil }
+            // the drawn tiles are the better stand-in: older stand-ins go (at most two zooms' worth at once)
+            if !drawn.isEmpty && drawn.count == tiles.count { stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll() }
+            for t in tiles.values {
+                if t.layer.contents != nil { t.layer.zPosition = -1; stale.append(t.layer) } else { t.layer.removeFromSuperlayer() }
+            }
+            CATransaction.commit()
+            tiles.removeAll()
+            scale = newScale
+        }
+        want = rect
+        let s = scale, T = Self.T / s
+        let c0 = max(0, Int(floor(rect.minX / T))), c1 = Int(ceil(rect.maxX / T)) - 1
+        let r0 = max(0, Int(floor(rect.minY / T))), r1 = Int(ceil(rect.maxY / T)) - 1
+        var keep = Set<Key>()
+        if c1 >= c0 && r1 >= r0 { for r in r0...r1 { for c in c0...c1 { keep.insert(Key(c: c, r: r)) } } }
+        // tiles that scrolled out of range go right away
+        for (k, t) in tiles where !keep.contains(k) { t.layer.removeFromSuperlayer(); tiles[k] = nil }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for k in keep where tiles[k] == nil {
+            let t = Tile()
+            t.layer.frame = frameOf(k).intersection(bounds)
+            t.layer.contentsGravity = .resize
+            t.layer.isOpaque = true
+            t.layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
+            layer.addSublayer(t.layer)
+            tiles[k] = t
+        }
+        CATransaction.commit()
+        pump()
+        dropCoveredStale()
+    }
+    private func frameOf(_ k: Key) -> CGRect { let T = Self.T / scale; return CGRect(x: CGFloat(k.c) * T, y: CGFloat(k.r) * T, width: T, height: T) }
+
+    /// Lets go of every bitmap (the page is off screen, or iOS is short of memory).
+    func purge() {
+        guard !tiles.isEmpty || !stale.isEmpty else { return }
+        gen &+= 1
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        tiles.values.forEach { $0.layer.removeFromSuperlayer() }; tiles.removeAll()
+        stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll()
+        CATransaction.commit()
+        want = .null; scale = 0
+    }
+
+    /// The content changed in `r` (page-view points): those tiles redraw, keeping their old picture until then.
+    override func setNeedsDisplay(_ r: CGRect) {
+        guard scale > 0 else { return }
+        for (k, t) in tiles where frameOf(k).intersects(r) { t.dirty = true }
+        // anything changed under an old-zoom tile can't be shown stale
+        if !stale.isEmpty { CATransaction.begin(); CATransaction.setDisableActions(true); stale.removeAll { l in let hit = l.frame.intersects(r); if hit { l.removeFromSuperlayer() }; return hit }; CATransaction.commit() }
+        pump()
+    }
+    override func setNeedsDisplay() {
+        for t in tiles.values { t.dirty = true }
+        if !stale.isEmpty { CATransaction.begin(); CATransaction.setDisableActions(true); stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll(); CATransaction.commit() }
+        pump()
+    }
+    /// A new page size: every tile is the wrong shape, start over at the same zoom.
+    func resized() {
+        let s = scale, w = want
+        purge()
+        if s > 0, !w.isNull { show(w.intersection(bounds), scale: s) }
+    }
+
+    /// Starts drawing every dirty tile that isn't already being drawn, nearest the middle of the wanted area first.
+    private func pump() {
+        guard scale > 0, bounds.width > 0 else { return }
+        lock.lock(); let snap = _snap, v = _version; lock.unlock()
+        let mid = CGPoint(x: want.midX, y: want.midY)
+        let jobs = tiles.filter { $0.value.dirty && !$0.value.busy }
+            .sorted { a, b in let fa = frameOf(a.key), fb = frameOf(b.key); return hypot(fa.midX - mid.x, fa.midY - mid.y) < hypot(fb.midX - mid.x, fb.midY - mid.y) }
+        guard !jobs.isEmpty else { return }
+        let w = bounds.width, s = scale, g = gen, pkg = pkg, pdf = pdf, page = bounds
+        for (k, t) in jobs {
+            t.dirty = false; t.busy = true
+            let r = frameOf(k).intersection(page)
+            Self.q.addOperation { [weak self] in
+                // gone, or the zoom changed while it waited: skip
+                guard let self, self.current(g) else { DispatchQueue.main.async { t.busy = false }; return }
+                let img = Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf)
+                DispatchQueue.main.async { [weak self] in
+                    t.busy = false
+                    guard let self, self.gen == g, self.tiles[k] === t else { return }
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    t.layer.contents = img
+                    CATransaction.commit()
+                    t.drawnV = max(t.drawnV, v)
+                    if t.dirty { self.pump() }       // changed again while drawing
+                    self.dropCoveredStale()
+                    self.reportIfDone()
+                }
+            }
+        }
+    }
+    /// Nothing left to draw: every tile shows the page as it is now.
+    private func reportIfDone() {
+        guard !tiles.values.contains(where: { $0.dirty || $0.busy }) else { return }
+        onDrawn?(version)
+    }
+    /// Old-zoom tiles go once every new tile is drawn (all at once, so the page never shows a patchwork).
+    private func dropCoveredStale() {
+        guard !stale.isEmpty, !tiles.values.contains(where: { $0.layer.contents == nil }) else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll()
+        CATransaction.commit()
+    }
+
+    /// One tile's bitmap: paper or PDF, pictures, then ink, at `scale` pixels per point.
+    nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
-        defer { DispatchQueue.main.async { f?(v) } }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let pw = max(1, Int((rect.width * scale).rounded(.up))), ph = max(1, Int((rect.height * scale).rounded(.up)))
+        // 4 bytes a pixel, no alpha (tiles are opaque paper), standard range even on wide-colour screens (8 bytes)
+        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        // UIKit-style coordinates: origin top-left, in page units
+        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect)
         let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = abs(ctx.ctm.a)
         let clip = CGRect(x: rect.minX / k, y: rect.minY / k, width: rect.width / k, height: rect.height / k)
         ctx.clip(to: clip)
+        UIGraphicsPushContext(ctx); defer { UIGraphicsPopContext() }
         PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
         // Claude's marks that you haven't kept float on the live layer, not on the paper
         ObjectDraw.draw(s.page.images.filter { $0.ai == nil && $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
         StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+        let now = CFAbsoluteTimeGetCurrent()
+        statLock.lock(); drawnCount += 1; drawnBytes += pw * ph * 4; lastDrawn = now; drawSecs += now - t0; statLock.unlock()
+        return ctx.makeImage()
     }
 }
 
@@ -416,7 +570,7 @@ final class PageView: UIView {
         live.pageW = bounds.width
         let a = liveArea.intersection(bounds)
         if live.frame != (a.isNull ? .zero : a) { live.frame = a.isNull ? .zero : a }
-        if resized { tiles.setNeedsDisplay(); live.setNeedsDisplay() }
+        if resized { tiles.resized(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
     }
@@ -569,7 +723,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let vis = CGRect(origin: contentOffset, size: bounds.size).insetBy(dx: 0, dy: -bounds.height)
         for p in pages {
             let f = content.convert(p.frame, to: self)
-            if !f.intersects(vis) { p.tiles.layer.contents = nil; p.tiles.setNeedsDisplay() }
+            if !f.intersects(vis) { p.tiles.purge() }
             if p.live.isEmpty { p.live.setNeedsDisplay() }
         }
     }
@@ -824,6 +978,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         refreshSel()
         refreshPins()
         updateLiveScale(force: true)
+        updateTiles()
     }
 
     func stylePull() {
@@ -858,7 +1013,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        ctrl?.zoom = scale; updateLiveScale()
+        ctrl?.zoom = scale; updateLiveScale(); updateTiles()
         DispatchQueue.main.async { [weak self] in self?.settle() }
     }
     func scrollViewWillBeginDragging(_ s: UIScrollView) { setMoving(true) }
@@ -873,7 +1028,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// whatever the zoom. It moves only when the screen leaves that area, not on every scroll frame.
     func updateLiveScale(force: Bool = false) {
         let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
-        let margin: CGFloat = Power.lite ? 0.1 : 0.25
+        // a small margin: the live layer is a full-resolution bitmap, so every bit of margin is memory
+        let margin: CGFloat = Power.lite ? 0.04 : 0.1
         for p in pages {
             p.live.pageW = p.bounds.width
             let vis = convert(bounds, to: p).intersection(p.bounds)
@@ -891,7 +1047,24 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             p.live.setNeedsDisplay()
         }
     }
-    override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale() }
+    override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale(); updateTiles() }
+
+    /// Gives each page the part of it that's on screen (plus a margin for scrolling) to keep drawn, at the
+    /// screen's exact resolution for this zoom; pages off screen let go of everything. Mid-pinch nothing is
+    /// redrawn: the tiles just scale with the page until the pinch ends.
+    var simulatingPinch = false     // the memory profile's pinch (a real one sets isZooming)
+    func updateTiles(pinching: Bool = false) {
+        guard window != nil, bounds.width > 0 else { return }
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
+        let m: CGFloat = Power.lite ? 0.1 : 0.25
+        let area = bounds.insetBy(dx: -bounds.width * 0.04, dy: -bounds.height * m)
+        let inContent = convert(area, to: content)       // one conversion, then cheap rectangle checks per page
+        for p in pages {
+            guard p.frame.intersects(inContent) else { if p.tiles.scale > 0 { p.tiles.purge() }; continue }
+            let r = convert(area, to: p).intersection(p.bounds)
+            p.tiles.show(r.isNull || r.isEmpty ? .null : r, scale: s, keepScale: pinching)
+        }
+    }
 
     /// The small picture under a page's tiles: made (off the main thread, one at a time) while the page is on
     /// screen, let go when it isn't, so it costs a couple of MB per visible page and nothing for the rest.
@@ -905,7 +1078,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard key != pv.underKey, !underBusy.contains(key) else { return }
         if let img = PageThumb.cache.object(forKey: key as NSString) { pv.under.image = img; pv.underKey = key; return }
         underBusy.insert(key)
-        let nb = c.nb, u = c.pkg, w: CGFloat = Power.lite ? 360 : 520
+        let nb = c.nb, u = c.pkg, w: CGFloat = Power.lite ? 240 : 360
         Self.underQ.async { [weak self, weak pv] in
             let img = PageRenderer.image(page: pg, nb: nb, pkg: u, width: w)
             DispatchQueue.main.async {
@@ -963,6 +1136,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if !c.cmOpens.isEmpty { refreshPins() }
         if textView != nil { refreshTextRect() }
         if !isZooming { updateLiveScale() }
+        updateTiles(pinching: isZooming || simulatingPinch)
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }

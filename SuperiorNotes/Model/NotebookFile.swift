@@ -84,6 +84,7 @@ enum NotebookFile {
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
         let meta = DocMeta(pages: nb.pages.count, isPDF: nb.isPDF, created: old?.created ?? Date())
         if let d = try? JSONEncoder.sn.encode(meta) { try? d.write(to: u.appendingPathComponent("meta.json"), options: .atomic) }
+        relieveMemory()
         return true
     }
 
@@ -127,6 +128,7 @@ enum NotebookFile {
     static func writeJournal(_ pages: [Page], at u: URL) {
         guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages)) else { return }
         try? d.write(to: u.appendingPathComponent(journalName), options: .atomic)
+        relieveMemory()
     }
     /// Puts the journal's pages back (only when it's newer than the saved file; a save removes it).
     static func applyJournal(_ nb: inout Notebook, at u: URL) -> Bool {

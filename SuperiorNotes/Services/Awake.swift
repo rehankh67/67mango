@@ -61,10 +61,16 @@ enum Power {
 
 /// Frees caches when iOS says memory is low, so the app gives memory back instead of being closed.
 @MainActor
+/// Gives memory that's been freed back to iOS. Big one-off jobs (reading or saving a notebook, making its PDF
+/// copy) free what they used, but the allocator keeps those pages for reuse, and they count against the app as
+/// if still in use: measured, that was ~50 MB left behind after opening and saving a 24-page notebook.
+/// Cheap (a few ms), so it runs after each such job.
+nonisolated func relieveMemory() { _ = malloc_zone_pressure_relief(nil, 0) }
+
 enum Memory {
     static var purgers: [() -> Void] = []
     static func onLow(_ f: @escaping () -> Void) { purgers.append(f) }
-    static func purge() { for f in purgers { f() } }
+    static func purge() { for f in purgers { f() }; DispatchQueue.global(qos: .utility).async { relieveMemory() } }
     private static var started = false
     static func start() {
         guard !started else { return }; started = true

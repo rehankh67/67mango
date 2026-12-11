@@ -117,6 +117,7 @@ final class EditorController: ObservableObject {
         let r = NotebookFile.read(item.url)
         nb = r.nb
         pdf = NotebookFile.pdf(item.url)
+        DispatchQueue.global(qos: .utility).async { relieveMemory() }      // what reading the file used
         // start reading PDF words so highlights can snap right away
         // (only around the page you'll land on: the rest are read when you get to them — reading 300 pages up
         // front made opening a long PDF slow on an M1, and the cache only keeps 60 anyway)
@@ -237,6 +238,7 @@ final class EditorController: ObservableObject {
             DispatchQueue.global(qos: .utility).async {
                 NotebookFile.writeThumb(nb, at: u)
                 if keep { Exporter.writeSibling(nb, pkg: u) }
+                relieveMemory()
                 DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(bg) }
             }
         }
@@ -255,6 +257,7 @@ final class EditorController: ObservableObject {
             // after reading, so the PDF copy carries the text (never from a notebook that couldn't be read)
             let r = NotebookFile.read(u)
             if keep, r.state != .broken { Exporter.writeSibling(r.nb, pkg: u) }
+            relieveMemory()
         }
     }
 
