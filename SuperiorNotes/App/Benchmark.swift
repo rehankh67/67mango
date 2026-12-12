@@ -122,7 +122,7 @@ struct BenchmarkSettings: View {
     @State private var minutes = 15.0
     var body: some View {
         Section {
-            Picker("Run for", selection: $minutes) { Text("5 min").tag(5.0); Text("15 min").tag(15.0); Text("30 min").tag(30.0); Text("60 min").tag(60.0) }
+            Pk("Run for", "How long the test routine loops", $minutes) { Text("5 min").tag(5.0); Text("15 min").tag(15.0); Text("30 min").tag(30.0); Text("60 min").tag(60.0) }
             Button("Start benchmark", systemImage: "stopwatch") { b.run(minutes: minutes) }.disabled(b.running)
             if let r = b.result { Text(r).font(.footnote).foregroundStyle(.secondary) }
         } header: { Text("Benchmark") } footer: {

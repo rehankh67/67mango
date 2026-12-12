@@ -487,9 +487,9 @@ struct HandwritingSettings: View {
         Section {
             Sw("Read handwriting", "Makes your writing searchable; it never leaves this iPad unless you turn on the double-check", $set.t.localOcr)
             if set.t.localOcr {
-                Picker("Recognition", selection: $set.t.hwEngine) { Text("Google + Apple").tag("both"); Text("Apple only").tag("apple") }
-                Picker("Read it", selection: $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
-                Picker("Language", selection: $set.t.hwLang) { ForEach(Self.langs, id: \.0) { Text($0.1).tag($0.0) } }
+                Pk("Recognition", "Two readers catch more words; one is smaller", $set.t.hwEngine) { Text("Google + Apple").tag("both"); Text("Apple only").tag("apple") }
+                Pk("Read it", "When new writing is read for search", $set.t.hwWhen) { Text("After you write").tag("idle"); Text("When you close a notebook").tag("close"); Text("Only while charging").tag("charging") }
+                Pk("Language", "The language you write in", $set.t.hwLang) { ForEach(Self.langs, id: \.0) { Text($0.1).tag($0.0) } }
                 if !set.t.aiOff { Toggle(isOn: $set.t.cloudRead) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Double-check with the AI service")
@@ -521,10 +521,10 @@ struct HandwritingSettings: View {
         }
         if !set.t.aiOff {
         Section {
-            Picker("Done by", selection: $set.t.cloudNotes) { Text("This iPad").tag(false); Text("AI service").tag(true) }
+            Pk("Done by", "Where names, contents and summaries are made", $set.t.cloudNotes) { Text("This iPad").tag(false); Text("AI service").tag(true) }
             if !set.t.cloudNotes {
                 HStack { Text("Apple Intelligence"); Spacer(); Text(ai.text).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
-                if ai.ok { Toggle("On", isOn: $set.t.ai) }
+                if ai.ok { Sw("On", "Apple Intelligence makes the smart features below", $set.t.ai) }
             }
             if set.t.cloudNotes ? true : (ai.ok && set.t.ai) {
                 Sw("Fix reading mistakes", "Corrects words the handwriting reader got wrong, using the sentence around them", $set.t.aiFix)
@@ -552,7 +552,7 @@ struct ConnectorSettings: View {
     @ObservedObject var remote = Remote.shared
     var body: some View {
         Section {
-            Toggle("Connect an AI app", isOn: $set.t.remoteOn)
+            Sw("Connect an AI app", "Lets Claude read and write your notebooks while the app is open", $set.t.remoteOn)
             TextField("Server (https://…workers.dev)", text: $set.t.remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack { Text("Status"); Spacer(); Text(remote.state).foregroundStyle(remote.state == "Connected" ? Color.green : .secondary) }
             if let c = remote.lastCall { HStack { Text("Last request"); Spacer(); Text(c).foregroundStyle(.secondary) } }
@@ -618,7 +618,7 @@ struct CloudSettings: View {
     var body: some View {
         let p = AI.provider
         Section {
-            Picker("Service", selection: $set.t.cloudProvider) { ForEach(AI.providers) { Text($0.name).tag($0.id) } }
+            Pk("Service", "Who runs the AI features that use a key", $set.t.cloudProvider) { ForEach(AI.providers) { Text($0.name).tag($0.id) } }
             if p.id == "custom" {
                 TextField("Address, e.g. http://192.168.1.5:11434/v1", text: $set.t.cloudBase).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
