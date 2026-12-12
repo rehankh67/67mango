@@ -36,7 +36,7 @@ struct DocHost: View {
     var body: some View {
         Group {
             if item.type == .link { LinkView(item: item) }
-            else if Locks.blocked(item.id) { LockedView(id: item.id, compact: peek) }
+            else if Locks.blocked(item.id) { LockedView(id: item.id, compact: !showsRail) }
             else { editor }
         }
     }
