@@ -42,18 +42,19 @@ enum Paper {
         switch type {
         case "eng":
             let g = CGFloat(ENG.g), L = CGFloat(ENG.L), R = CGFloat(ENG.R), top = CGFloat(ENG.top)
-            // white sheet; colours and weights as on the reference: hairline grey-green squares, wider pale green
-            // inch lines, solid dark green margin, header and divider lines
-            let minor = max(0.32, 0.6 / k)
-            stroke(UIColor(red: 215/255, green: 220/255, blue: 216/255, alpha: 1), minor) {
+            // the measured layout in the app's own colours: a cream sheet, soft green squares and inch lines,
+            // lighter green margin and header lines
+            ctx.setFillColor(UIColor(hex: "#fdfcf2").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let minor = max(0.6, 0.45 / k)
+            stroke(UIColor(red: 150/255, green: 185/255, blue: 125/255, alpha: 0.11), minor) {
                 var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g }
                 var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g }
             }
-            stroke(UIColor(red: 213/255, green: 229/255, blue: 215/255, alpha: 1), max(1.4, 0.8 / k)) {
-                var x = L + g * 5; while x < R - 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g * 5 }
-                var y = top + g * 5; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g * 5 }
+            stroke(UIColor(red: 130/255, green: 175/255, blue: 110/255, alpha: 0.3), minor) {
+                var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g * 5 }
+                var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g * 5 }
             }
-            stroke(UIColor(red: 18/255, green: 125/255, blue: 26/255, alpha: 1), max(1.25, 0.8 / k)) {
+            stroke(UIColor(hex: "#8cc68a"), max(1.4, 0.8 / k)) {
                 ctx.move(to: CGPoint(x: 0, y: top)); ctx.addLine(to: CGPoint(x: W, y: top))
                 ctx.move(to: CGPoint(x: L, y: 0)); ctx.addLine(to: CGPoint(x: L, y: H))
                 ctx.move(to: CGPoint(x: R, y: 0)); ctx.addLine(to: CGPoint(x: R, y: H))
