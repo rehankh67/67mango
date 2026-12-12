@@ -246,7 +246,7 @@ final class PageTiles: UIView {
         ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
-        ctx.translateBy(x: o.x, y: o.y)               // this view's coordinates → the page's
+        ctx.translateBy(x: -o.x, y: -o.y)             // the page's coordinates → this view's (its origin sits at `o` on the page)
         let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let clip = CGRect(x: (rect.minX + o.x) / k, y: (rect.minY + o.y) / k, width: rect.width / k, height: rect.height / k)
