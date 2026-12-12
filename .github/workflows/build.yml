@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ship:
+        description: Upload this build to TestFlight (testers get an email)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -69,6 +74,8 @@ jobs:
     # (signing the archive made a new development certificate on every run until Apple's limit was hit).
     # Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
+    # Only on purpose: every upload emails the testers. Commit message with [ship], or run by hand with "ship".
+    if: inputs.ship || contains(github.event.head_commit.message, '[ship]')
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -113,7 +120,7 @@ jobs:
 
   screens:
     # simulator screenshots + stress test: only on request (slow)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[screens]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[screens]')
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -167,7 +174,7 @@ jobs:
 
   m1:
     # memory and heavy-use test on M1 iPads and a lower-memory iPad: only on request
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[m1]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[m1]')
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -223,7 +230,7 @@ jobs:
 
   mem:
     # where the memory goes in ordinary use (and the floor): only on request
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mem]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[mem]')
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -278,7 +285,7 @@ jobs:
 
   robot:
     # UI robot: drives every screen of the app in the simulator; any crash fails it, with the crash log attached
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[robot]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[robot]')
     runs-on: xcode-27
     timeout-minutes: 75
     steps:
@@ -319,7 +326,7 @@ jobs:
 
   logic:
     # rules + speed budgets, only on request now (it held up a Mac that TestFlight was waiting for)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tests]')
+    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[tests]')
     runs-on: xcode-27
     timeout-minutes: 40
     steps:

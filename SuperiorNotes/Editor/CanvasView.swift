@@ -235,17 +235,28 @@ final class PageTiles: UIView {
         CATransaction.commit()
     }
 
+    /// A tile's bitmap with `rect` (page-view points) mapped onto every pixel of it, edge to edge. The pixel size is
+    /// rounded up, so the scale is stretched by under a pixel to fill it: no pixel is ever half inside the tile.
+    /// (A half-covered edge pixel was the "grid lines": the bitmap starts black, and that black half stayed in an
+    /// opaque edge pixel that covered the neighbouring tile.) Opaque tiles are filled white first, all of it.
+    nonisolated static func tileContext(_ rect: CGRect, scale: CGFloat, opaque: Bool) -> CGContext? {
+        let pw = max(1, Int((rect.width * scale).rounded(.up))), ph = max(1, Int((rect.height * scale).rounded(.up)))
+        let info = (opaque ? CGImageAlphaInfo.noneSkipFirst : .premultipliedFirst).rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info) else { return nil }
+        if opaque { ctx.setFillColor(UIColor.white.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: pw, height: ph)) }
+        // UIKit-style coordinates: origin top-left, `rect` exactly covering the bitmap
+        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: CGFloat(pw) / max(rect.width, 0.0001), y: CGFloat(ph) / max(rect.height, 0.0001))
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        return ctx
+    }
+
     /// A tile of the writing room around a page: see-through, only the marker ink.
     nonisolated static func renderOutside(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, shift o: CGPoint, dark: Bool) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing beside pages", et) }
         let ink = s.page.strokes.filter { $0.tool == "marker" && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }
-        let pw = max(1, Int((rect.width * scale).rounded(.up))), ph = max(1, Int((rect.height * scale).rounded(.up)))
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        guard let ctx = tileContext(rect, scale: scale, opaque: false) else { return nil }
         ctx.translateBy(x: -o.x, y: -o.y)             // the page's coordinates → this view's (its origin sits at `o` on the page)
         let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
@@ -266,8 +277,9 @@ final class PageTiles: UIView {
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
         ctx.draw(base, in: CGRect(x: 0, y: 0, width: pw, height: ph))
+        // the same mapping the base picture was drawn with (rect edge to edge)
         ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
-        ctx.scaleBy(x: scale, y: scale)
+        ctx.scaleBy(x: CGFloat(pw) / max(rect.width, 0.0001), y: CGFloat(ph) / max(rect.height, 0.0001))
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
@@ -285,16 +297,9 @@ final class PageTiles: UIView {
     nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let pw = max(1, Int((rect.width * scale).rounded(.up))), ph = max(1, Int((rect.height * scale).rounded(.up)))
         // 4 bytes a pixel, no alpha (tiles are opaque paper), standard range even on wide-colour screens (8 bytes)
-        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        // UIKit-style coordinates: origin top-left, in page units
-        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: -rect.minX, y: -rect.minY)
-        ctx.setFillColor(UIColor.white.cgColor); ctx.fill(rect)
+        guard let ctx = tileContext(rect, scale: scale, opaque: true) else { return nil }
+        let pw = ctx.width, ph = ctx.height
         let k = w / Ink.PW
         ctx.scaleBy(x: k, y: k)
         let dev = abs(ctx.ctm.a)
@@ -1811,6 +1816,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         guard let c = ctrl, let cu = cur else { return }
         cur = nil
+        defer { if !cancelled { c.endOneShot() } }       // a double-tapped tool lasts one stroke
         guard pageOK(cu) else { snapped = nil; return }
         let wasSnapped = snapped
         snapped = nil

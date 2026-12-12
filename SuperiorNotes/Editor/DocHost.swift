@@ -303,6 +303,8 @@ struct Rail: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var picking = false
+    @State private var lastTap: (k: String, at: Date, from: String)?   // for double-tap: which tool, when, what was on before
+    private func oneShotOK(_ k: String) -> Bool { ToolState.isInk(k) || k == "eraser" }
     @State private var heldAt: Date?          // when a hold opened the eraser's options (its release isn't a tap)
     @State private var adding = false
     @State private var scanning = false
@@ -507,6 +509,13 @@ struct Rail: View {
         // holding the eraser just opened its options: the release right after isn't a tap. Only right
         // after — a flag that waited for the release swallowed the next real tap when the release didn't come.
         if let h = heldAt { heldAt = nil; if Date().timeIntervalSince(h) < 1.5 { return } }
+        // double-tap (setting): the tool is on for one stroke, then back to the one before the first tap
+        let now = Date(), first = lastTap
+        lastTap = (k, now, t.tool)
+        if t.tapTwice, oneShotOK(k), let f = first, f.k == k, now.timeIntervalSince(f.at) < 0.35, f.from != k, t.tool == k {
+            ed.oneShot = f.from; ed.fly = nil; lastTap = nil; return
+        }
+        if ed.oneShot != nil && k != t.tool { ed.oneShot = nil }      // picked another tool by hand: no going back
         // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
         if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ToolState.isInk(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }

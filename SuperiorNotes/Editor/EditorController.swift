@@ -104,6 +104,14 @@ final class EditorController: ObservableObject {
     var redoS: [UndoOp] = []
     weak var canvas: CanvasView?
     var prevTool = "pen"
+    /// Double-tapped a tool: the tool to go back to once the stroke is done.
+    var oneShot: String?
+    /// The stroke after a double-tap is done: back to the tool from before.
+    func endOneShot() {
+        guard let back = oneShot else { return }
+        oneShot = nil
+        if t.tool != back { prevTool = t.tool; set.t.tool = back }
+    }
     var lastAdd = Date.distantPast
     private var saveTask: Task<Void, Never>?
     static var clips: [ClipData] = []

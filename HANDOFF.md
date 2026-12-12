@@ -109,6 +109,11 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Benchmark (Settings → Performance → Benchmark, 5–60 min): throwaway 24-page notebook, loops scroll/pinch/write/undo, reports CPU % and battery used. For comparing against GoodNotes by hand (can't run GoodNotes in CI).
 - Profile sharpness check (`inkWhileDrawing`): pen-down vs kept 94–100% at 1.0/1.6/2.4×.
 
+## Builds (Dec 11)
+- A push only compiles (plus test jobs by tag). TestFlight uploads email every tester, so they happen only with `[ship]` in the commit message or a manual run with `ship` checked: once per batch of fixes, never per fix.
+- Tile seams, real cause: a tile bitmap starts black and only `rect × scale` was filled, so at fractional sizes the opaque edge pixel kept part of that black and covered the neighbour. `tileContext` now maps the rect onto every pixel (edge to edge) and fills white first. The profile's `seamCheck` measures edge pixels on blank paper.
+- Setting "Double-tap for one stroke" (`tapTwice`): double-tap an ink tool or the eraser → `ed.oneShot` remembers the tool before; `inkEnded` calls `endOneShot()`.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

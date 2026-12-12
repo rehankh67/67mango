@@ -138,6 +138,7 @@ struct SettingsDialog: View {
                 Sw("Hover preview", "A dot shows where the Pencil will land before it touches", $set.t.hoverPreview)
                 Sw("Circle to select", "Draw a loop around writing and hold to select it", $set.t.loopSel)
                 Sw("Scribble to erase", "Scribble over writing to rub it out", $set.t.scribble)
+                Sw("Double-tap for one stroke", "Double-tap a tool to use it once, then go back", $set.t.tapTwice)
                 Picker("Tapping the eraser again", selection: $set.t.eraserAgain) { Text("Shows eraser size and mode").tag("options"); Text("Goes back to the last pen").tag("back") }
             } header: { Text("Apple Pencil") } footer: { Text("With \"Goes back to the last pen\", touch and hold the eraser for its size and mode.") }
             Section {

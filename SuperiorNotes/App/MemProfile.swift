@@ -154,6 +154,29 @@ enum MemProfile {
                      NSCoder.string(for: pv.live.frame), NSCoder.string(for: pv.convert(CGPoint.zero, to: win))))
     }
 
+    /// Tile edges on a blank page at zooms where tiles end partway through a pixel: the darkest pixel in each
+    /// tile's outer rows and columns, against the paper colour in the middle. Any difference is a seam line.
+    static func seamCheck(_ nb: Notebook, pkg: URL) {
+        var page = Page(); page.paper = "plain"
+        let snap = PageTiles.Snap(page: page, nb: nb, hideObj: nil)
+        let w: CGFloat = 1000, h = w * CGFloat(page.height) / Ink.PW
+        var worst = 0
+        for z in [0.83, 1.0477, 1.37, 1.6038, 2.71, 3.3] as [CGFloat] {
+            let sc = 2 * z, T = 256 / sc, o = 3 / sc
+            for r in 0..<3 { for c in 0..<3 {
+                let rect = CGRect(x: CGFloat(c) * T, y: CGFloat(r) * T, width: T + o, height: T + o).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                guard let img = PageTiles.render(snap, rect: rect, pageW: w, scale: sc, pkg: pkg, pdf: nil),
+                      let d = img.dataProvider?.data, let b = CFDataGetBytePtr(d) else { continue }
+                let bpr = img.bytesPerRow, W = img.width, H = img.height
+                func px(_ x: Int, _ y: Int) -> Int { let i = y * bpr + x * 4; return min(Int(b[i]), Int(b[i + 1]), Int(b[i + 2])) }
+                let paper = px(W / 2, H / 2)
+                for x in 0..<W { worst = max(worst, paper - px(x, 0), paper - px(x, H - 1)) }
+                for y in 0..<H { worst = max(worst, paper - px(0, y), paper - px(W - 1, y)) }
+            } }
+        }
+        write("        tile edges on blank paper: edge pixels up to \(worst)/255 darker than the paper (0 = no seam line)")
+    }
+
     /// The marker as drawn: a round stroke running off the left edge of the page, a chisel stroke over writing,
     /// and one entirely beside the page. Saved as pictures for a person to look at.
     static func markerPictures(_ cv: CanvasView, _ ed: EditorController) async {
@@ -290,6 +313,7 @@ enum MemProfile {
         _ = await zoomTimed(cv, 1)
         let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
 
+        seamCheck(ed.nb, pkg: ed.pkg)
         await markerPictures(cv, ed)
         write("  ink while drawing (pictures in the CI files: ink-*.png):")
         for z in [1.0, 1.6, 2.4] as [CGFloat] { await inkWhileDrawing(cv, ed, zoom: z) }
