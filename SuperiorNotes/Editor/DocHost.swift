@@ -52,6 +52,7 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
+                if ed.magOn { MagPanel(ed: ed, height: max(230, geo.size.height * 0.36)).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -488,6 +489,9 @@ struct Rail: View {
             RailButton(on: ed.fly == "addons") { Image(systemName: "puzzlepiece.extension").font(.system(size: 18)) } action: { ed.fly = ed.fly == "addons" ? nil : "addons" }
                 .accessibilityLabel("Add-ons")
                 .modifier(FlyPopover(ed: ed, kinds: ["addons"], active: true, edge: arrow))
+        case "magnifier":
+            RailButton(on: ed.magOn) { Image(systemName: "plus.magnifyingglass").font(.system(size: 18)) } action: { withAnimation(.snappy) { ed.toggleMag() } }
+                .accessibilityLabel("Magnifier")
         case "timer":
             RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
                 if ed.study.shown { ed.study.shown = false } else { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
@@ -550,6 +554,8 @@ struct Rail: View {
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
+            Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.startReveal() }
+            Button(ed.magOn ? "Close magnifier" : "Magnifier", systemImage: "plus.magnifyingglass") { withAnimation(.snappy) { ed.toggleMag() } }
             if !Locks.isLocked(ed.itemID) { Button("Lock with Face ID", systemImage: "lock") { Task { await Locks.shared.lock(ed.itemID) } } }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
@@ -980,7 +986,8 @@ struct FlyPanel: View {
                         Button("Show all") { ed.showAllTape(true) }.buttonStyle(.glass)
                         Button("Cover all") { ed.showAllTape(false) }.buttonStyle(.glass)
                     }
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
+                    Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.fly = nil; ed.startReveal() }.buttonStyle(.glass).padding(.bottom, 10)
                     Label("Tap tape to see under it. Not in exports.", systemImage: "info.circle")
                         .font(.system(size: 13)).foregroundStyle(Color.secondary)
                 }
@@ -1942,5 +1949,30 @@ struct AddonBar: View {
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
             .glassRect(UIK.bar)
             .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
+    }
+}
+
+
+/// The magnifier's writing panel along the bottom: the page around the box, big. Write in it and the ink lands in
+/// the box; scroll or pinch it to move or size the box. It's a second live view of the notebook (the same one
+/// split view uses), so everything you can do on the page works here too.
+struct MagPanel: View {
+    @ObservedObject var ed: EditorController
+    let height: CGFloat
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            MirrorHost(ctrl: ed)
+                .background(DeskBackground())
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Button { withAnimation(.snappy) { ed.toggleMag() } } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
+            }
+            .buttonStyle(.glass).buttonBorderShape(.circle).padding(8)
+            .accessibilityLabel("Close magnifier")
+        }
+        .padding(8)
+        .frame(height: height)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 10).padding(.bottom, 10)
     }
 }

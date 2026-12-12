@@ -843,6 +843,109 @@ final class PageView: UIView {
         if resized { tiles.resized(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
+        layoutCard(); layoutMagBox()
+    }
+
+    // MARK: magnifier box
+    var magBox: MagBox?
+    var magRect: [Double] = []
+    func showMagBox(_ r: [Double], drag: @escaping (Double, Double, Bool) -> Void) {
+        if magBox == nil { let b = MagBox(); addSubview(b); magBox = b }
+        magRect = r; magBox?.onDrag = drag
+        bringSubviewToFront(magBox!)
+        layoutMagBox()
+    }
+    func hideMagBox() { magBox?.removeFromSuperview(); magBox = nil }
+    private func layoutMagBox() {
+        guard let b = magBox, magRect.count == 4, bounds.width > 0 else { return }
+        let k = bounds.width / Ink.PW
+        b.frame = CGRect(x: CGFloat(magRect[0]) * k, y: CGFloat(magRect[1]) * k, width: CGFloat(magRect[2] - magRect[0]) * k, height: CGFloat(magRect[3] - magRect[1]) * k)
+    }
+
+    // MARK: step-by-step reveal card
+    var card: RevealCard?
+    func showCard(at y: Double, next: @escaping () -> Void, moved: @escaping (Double) -> Void, close: @escaping () -> Void) {
+        if card == nil {
+            let c = RevealCard()
+            addSubview(c); card = c
+        }
+        card?.y = y; card?.onNext = next; card?.onMove = moved; card?.onClose = close
+        bringSubviewToFront(card!)
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { self.layoutCard() }
+    }
+    func hideCard() { card?.removeFromSuperview(); card = nil }
+    private func layoutCard() {
+        guard let c = card, bounds.width > 0 else { return }
+        let top = min(bounds.height, CGFloat(c.y) * bounds.width / Ink.PW)
+        c.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    }
+}
+
+/// The magnifier's box on the page: where the panel's writing lands. Drag it (with a finger) to move it.
+final class MagBox: UIView {
+    var onDrag: ((Double, Double, Bool) -> Void)?
+    private let line = CAShapeLayer()
+    private var last: CGPoint?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.systemBlue.withAlphaComponent(0.05)
+        line.strokeColor = UIColor.systemBlue.cgColor; line.fillColor = nil; line.lineWidth = 1.5; line.lineDashPattern = [5, 4]
+        layer.addSublayer(line)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged)); pan.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+        addGestureRecognizer(pan)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() { super.layoutSubviews(); line.frame = bounds; line.path = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath }
+    @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        guard let pv = superview, pv.bounds.width > 0 else { return }
+        let k = Double(Ink.PW / pv.bounds.width), p = g.location(in: pv)
+        switch g.state {
+        case .began: last = p
+        case .changed: if let l = last { onDrag?(Double(p.x - l.x) * k, Double(p.y - l.y) * k, false); last = p }
+        case .ended, .cancelled: onDrag?(0, 0, true); last = nil
+        default: break
+        }
+    }
+}
+
+/// A sheet over the rest of the page: tap it for the next step (it slides down to the next gap between lines of
+/// writing), drag its top edge to move it, × to take it away. Only on screen: never saved or exported.
+final class RevealCard: UIView {
+    var y: Double = 0
+    var onNext: (() -> Void)?, onMove: ((Double) -> Void)?, onClose: (() -> Void)?
+    private let label = UILabel(), grip = UIView(), close = UIButton(type: .system)
+    private var dragFrom: (CGFloat, Double)?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 0.95, green: 0.94, blue: 0.9, alpha: 1)
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.22; layer.shadowRadius = 6; layer.shadowOffset = CGSize(width: 0, height: -2)
+        grip.backgroundColor = UIColor(white: 0.55, alpha: 0.6); grip.layer.cornerRadius = 2.5
+        label.text = "Tap for the next step"; label.font = .systemFont(ofSize: 13, weight: .medium); label.textColor = UIColor(white: 0.4, alpha: 1)
+        close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal); close.tintColor = UIColor(white: 0.5, alpha: 1)
+        close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
+        [grip, label, close].forEach(addSubview)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped)); tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged)); pan.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+        addGestureRecognizer(tap); addGestureRecognizer(pan)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        grip.frame = CGRect(x: bounds.midX - 22, y: 7, width: 44, height: 5)
+        label.sizeToFit(); label.center = CGPoint(x: bounds.midX, y: 26)
+        close.frame = CGRect(x: bounds.width - 40, y: 4, width: 36, height: 36)
+        layer.shadowPath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: bounds.width, height: 8)).cgPath
+    }
+    @objc private func tapped() { onNext?() }
+    @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        guard let pv = superview, pv.bounds.width > 0 else { return }
+        let k = Double(Ink.PW / pv.bounds.width)
+        switch g.state {
+        case .began: dragFrom = (g.location(in: pv).y, y)
+        case .changed: if let d = dragFrom { y = max(0, d.1 + Double(g.location(in: pv).y - d.0) * k); (pv as? PageView)?.setNeedsLayout() }
+        case .ended, .cancelled: dragFrom = nil; onMove?(y)
+        default: break
+        }
     }
 }
 
@@ -1067,6 +1170,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         baseW = 0
         layoutPages()
         if pages.map({ $0.syncOutside() }).contains(true) { updateTiles() }      // marker ink beside pages
+        if c.reveal != nil { c.showReveal() }      // the reveal card stays where it was
         refreshSel()
         refreshMarks()
     }
@@ -1221,8 +1325,48 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages() }
+        if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false }
         centerContent()
+        // the magnifier's panel opens on its box
+        if isMirror, !magPlaced, bounds.width > 0, let m = ctrl?.mag, ctrl?.magOn == true { magPlaced = true; showMag(m, animated: false) }
+    }
+
+    // MARK: magnifier
+    private var magPlaced = false
+    /// The panel (a mirror view): zoomed and scrolled so the box fills it.
+    func showMag(_ m: EditorController.Mag, animated: Bool) {
+        guard m.page < pages.count, bounds.width > 0, m.w > 0 else { return }
+        let pv = pages[m.page], k = pv.bounds.width / Ink.PW
+        let z = min(maximumZoomScale, max(minimumZoomScale, bounds.width / (CGFloat(m.w) * k)))
+        if abs(zoomScale - z) > 0.0005 { setZoomScale(z, animated: false) }
+        let at = content.convert(CGPoint(x: pv.frame.minX + CGFloat(m.x) * k, y: pv.frame.minY + CGFloat(m.y) * k), to: self)
+        setContentOffset(CGPoint(x: at.x, y: at.y), animated: animated)
+    }
+    /// What the panel shows, in the page's units.
+    func magVisible() -> EditorController.Mag? {
+        let i = currentPage()
+        guard i < pages.count else { return nil }
+        let pv = pages[i], r = convert(bounds, to: pv), k = pv.bounds.width / Ink.PW
+        guard k > 0 else { return nil }
+        return .init(page: i, x: Double(r.minX / k), y: Double(r.minY / k), w: Double(r.width / k), h: Double(r.height / k))
+    }
+    /// The box on the page (main view), and the page scrolled so it stays above the panel.
+    func showMagBox(_ m: EditorController.Mag?) {
+        guard !isMirror else { return }
+        for (j, p) in pages.enumerated() where j != m?.page { p.hideMagBox() }
+        guard let m, m.page < pages.count else { return }
+        let pv = pages[m.page]
+        pv.showMagBox([m.x, m.y, m.x + m.w, m.y + m.h]) { [weak self] dx, dy, done in
+            guard let c = self?.ctrl, var n = c.mag else { return }
+            n.x += dx; n.y += dy; c.magDragged(n, done: done)
+        }
+        // keep the box in the part of the screen above the panel
+        let k = pv.bounds.width / Ink.PW
+        let r = content.convert(CGRect(x: pv.frame.minX + CGFloat(m.x) * k, y: pv.frame.minY + CGFloat(m.y) * k, width: CGFloat(m.w) * k, height: CGFloat(m.h) * k), to: self)
+        let top = contentOffset.y + 40, bottom = contentOffset.y + bounds.height * 0.58
+        if !isDragging, r.minY < top || r.maxY > bottom {
+            setContentOffset(CGPoint(x: contentOffset.x, y: max(-adjustedContentInset.top, r.minY - bounds.height * 0.22)), animated: true)
+        }
     }
 
     func layoutPages() {
@@ -1303,7 +1447,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let et = Energy.begin(); defer { Energy.end("Zoom bookkeeping (main)", et) }
         centerContent(); if let c = ctrl, abs(c.zoom - zoomScale) > 0.02 { c.zoom = zoomScale }; refreshSel(); refreshShape(); refreshPins(); if textView != nil { placeGrips() } }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        ctrl?.zoom = scale; updateLiveScale(); updateTiles()
+        if isMirror, let c = ctrl, c.magOn { if let m = magVisible() { c.magScrolled(m) } }     // pinching the panel sizes the box
+        else { ctrl?.zoom = scale }
+        updateLiveScale(); updateTiles()
         DispatchQueue.main.async { [weak self] in self?.settle() }
     }
     func scrollViewWillBeginDragging(_ s: UIScrollView) { setMoving(true) }
@@ -1437,6 +1583,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard let c = ctrl else { return }
         let et = Energy.begin(); defer { Energy.end("Scroll bookkeeping (main)", et) }
+        if isMirror, c.magOn {
+            // the magnifier's panel: its view is the box (the page you're on is the main view's business)
+            if !isZooming, let m = magVisible() { c.magScrolled(m) }
+            if !isZooming { updateLiveScale() }
+            updateTiles(pinching: isZooming || simulatingPinch)
+            return
+        }
         let cp = currentPage()
         if cp != c.curPage {
             c.curPage = cp

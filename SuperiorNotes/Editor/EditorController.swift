@@ -106,6 +106,109 @@ final class EditorController: ObservableObject {
     var redoS: [UndoOp] = []
     weak var canvas: CanvasView?
     var prevTool = "pen"
+    // MARK: magnifier
+    /// The magnifier's box: the part of a page shown big in the writing panel (page units).
+    struct Mag: Equatable { var page: Int; var x, y, w, h: Double }
+    var mag: Mag?
+    @Published var magOn = false
+    func toggleMag() {
+        if magOn { magOn = false; mag = nil; canvas?.showMagBox(nil); return }
+        if mirror != nil { UIState.shared.say("Close the split view first"); return }
+        let i = cp, w = 240.0, h = 110.0
+        let v = canvas?.visibleCenter(page: i) ?? (400, 300)
+        var m = Mag(page: i, x: v.x - w / 2, y: v.y - h / 2 - 120, w: w, h: h)
+        clampMag(&m)
+        if let r = rows(i) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
+        mag = m; magOn = true
+        canvas?.showMagBox(m)
+    }
+    func clampMag(_ m: inout Mag) {
+        guard m.page < nb.pages.count else { return }
+        m.x = min(max(0, m.x), max(0, Double(Ink.PW) - m.w)); m.y = min(max(0, m.y), max(0, nb.pages[m.page].height - m.h))
+    }
+    /// The paper's rows (first line, spacing), so the box lands on whole rows of lined and squared paper.
+    func rows(_ i: Int) -> (Double, Double)? {
+        guard i < nb.pages.count else { return nil }
+        switch nb.pages[i].paper ?? nb.paper {
+        case "lined": return (112, 32)
+        case "college", "legal": return (112, 24)
+        case "grid", "dots": return (0, 32)
+        case "eng": return (ENG.top, ENG.g)
+        default: return nil
+        }
+    }
+    /// The panel was scrolled or pinched: the box follows it.
+    func magScrolled(_ m: Mag) {
+        guard magOn, m != mag else { return }
+        mag = m; canvas?.showMagBox(m)
+    }
+    /// The box was dragged on the page: the panel follows it.
+    func magDragged(_ m: Mag, done: Bool) {
+        guard magOn else { return }
+        var n = m; clampMag(&n)
+        if done, let r = rows(n.page) { n.y = r.0 + ((n.y - r.0) / r.1).rounded() * r.1; clampMag(&n) }
+        mag = n; mirror?.showMag(n, animated: false); canvas?.showMagBox(n)
+    }
+    /// After each stroke: the box moves on once the writing gets near its edge (not for small strokes in the
+    /// middle), so the panel always has room for the next word, and drops a row when you start a new line.
+    func magFollow(_ s: Stroke, page i: Int) {
+        guard magOn, var m = mag, i == m.page, s.ai == nil, s.pts.count >= 3 else { return }
+        let b = Geo.ptsBox(s.pts)
+        var nx = m.x, ny = m.y
+        if b[2] > m.x + m.w * 0.8 { nx = b[2] - m.w * 0.45 }            // near the right edge: room opens to the right
+        else if b[0] < m.x + m.w * 0.05 { nx = b[0] - m.w * 0.5 }      // writing off to the left
+        let cy = (b[1] + b[3]) / 2
+        if cy > m.y + m.h * 0.82 || cy < m.y + m.h * 0.18 {
+            ny = cy - m.h / 2
+            if let r = rows(i) { ny = r.0 + ((ny - r.0) / r.1).rounded() * r.1 }
+        }
+        guard abs(nx - m.x) > 1 || abs(ny - m.y) > 1 else { return }
+        m.x = nx; m.y = ny; clampMag(&m)
+        mag = m
+        mirror?.showMag(m, animated: true); canvas?.showMagBox(m)
+    }
+
+    // MARK: step-by-step reveal
+    /// The reveal card: on which page, and where its top edge is (page units). Only on screen.
+    var reveal: (page: Int, y: Double)?
+    /// Where the card stops on a page: the gaps between rows of writing (and the bottom of the page).
+    func revealStops(_ i: Int) -> [Double] {
+        guard i < nb.pages.count else { return [] }
+        let p = nb.pages[i]
+        var spans: [(Double, Double)] = p.strokes.filter { $0.tool != "hl" && $0.tool != "tape" && $0.ai == nil }.map { let b = Geo.ptsBox($0.pts); return (b[1], b[3]) }
+        spans += p.images.map { ($0.y, $0.y + $0.h) }
+        spans.sort { $0.0 < $1.0 }
+        var rows: [(Double, Double)] = []
+        for s in spans {
+            if let l = rows.last, s.0 <= l.1 + 4 { rows[rows.count - 1].1 = max(l.1, s.1) } else { rows.append(s) }
+        }
+        var stops: [Double] = []
+        for k in 0..<rows.count { stops.append(k + 1 < rows.count ? (rows[k].1 + rows[k + 1].0) / 2 : rows[k].1 + 6) }
+        stops.append(p.height)
+        return stops
+    }
+    /// Covers the page on screen below its first row of writing.
+    func startReveal() {
+        let i = cp
+        reveal = (i, revealStops(i).first ?? 0)
+        showReveal()
+    }
+    func nextStep() {
+        guard let r = reveal else { return }
+        if let n = revealStops(r.page).first(where: { $0 > r.y + 2 }), n < nb.pages[r.page].height - 1 { reveal = (r.page, n); showReveal(); return }
+        // the page is all shown: on to the next page, or done
+        if r.page + 1 < nb.pages.count { reveal = (r.page + 1, revealStops(r.page + 1).first ?? 0); canvas?.jump(page: r.page + 1, y: nil, animated: true); showReveal() }
+        else { endReveal(); UIState.shared.say("All shown") }
+    }
+    func endReveal() { reveal = nil; showReveal() }
+    func showReveal() {
+        guard let cv = canvas else { return }
+        for (j, pv) in cv.pages.enumerated() where j != reveal?.page { pv.hideCard() }
+        guard let r = reveal, r.page < cv.pages.count else { return }
+        cv.pages[r.page].showCard(at: r.y, next: { [weak self] in self?.nextStep() },
+                                  moved: { [weak self] y in self?.reveal = (r.page, y) }, close: { [weak self] in self?.endReveal() })
+    }
+
     // MARK: tape
     /// Tape tapped open in this session (opening the notebook again covers everything again).
     var tapeOpen: Set<String> = []
@@ -477,6 +580,7 @@ final class EditorController: ObservableObject {
     }
     func commit(_ s: Stroke, page i: Int) {
         guard i < nb.pages.count else { return }
+        defer { if magOn { magFollow(s, page: i) } }
         let before = snap(i)
         var st = s
         // highlighting a PDF snaps to the words underneath
