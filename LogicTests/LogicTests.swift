@@ -131,6 +131,16 @@ final class LogicTests: XCTestCase {
     }
 
     // MARK: connector
+    func testClosedPageMovesKeepCommentsAndBookmarks() {
+        var n = Notebook(); n.pages = [Page(), Page(), Page()]
+        n.comments = [Comment(page: 2, y: 5, text: "c")]; n.index = [IndexEntry(page: 1, y: 0, label: "b")]
+        var ps = n.pages; let p = ps.remove(at: 2); ps.insert(p, at: 0)
+        Tools.reorder(&n, ps)
+        XCTAssertEqual(n.comments.first?.page, 0); XCTAssertEqual(n.index.first?.page, 2)
+        var q = n.pages; q.remove(at: 0); Tools.reorder(&n, q)
+        XCTAssertTrue(n.comments.isEmpty, "a comment on a deleted page goes with it")
+        XCTAssertEqual(n.index.first?.page, 1)
+    }
     func testSettingsToolChecksTypes() {
         let before = Settings.shared.t
         defer { Settings.shared.t = before }

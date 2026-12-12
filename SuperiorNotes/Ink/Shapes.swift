@@ -250,6 +250,10 @@ enum Shapes {
         case "ellipse": let a = f(g.cx!, g.cy!); g.cx = a.0; g.cy = a.1; g.rx = g.rx! * sc; g.ry = g.ry! * sc
         case "sine": let a = f(g.x0!, g.c!), b = f(g.x1!, g.c!), z = f(g.xz!, g.c!); g.x0 = a.0; g.x1 = b.0; g.xz = z.0; g.c = z.1; g.A = g.A! * sc; g.lam = g.lam! * sc
         case "axes": let o = f(g.ox!, g.oy!), xe = f(g.xe!, g.oy!), ye = f(g.ox!, g.ye!); g.ox = o.0; g.oy = o.1; g.xe = xe.0; g.ye = ye.1
+        case "plot":
+            // the equation and key points move with the curve while it's dragged (they're placed again after)
+            if let l = g.la, l.count == 2 { let r = f(l[0], l[1]); g.la = [r.0, r.1] }
+            if var kp = g.kp { var i = 0; while i + 3 < kp.count { let r = f(kp[i], kp[i + 1]); kp[i] = r.0; kp[i + 1] = r.1; i += 4 }; g.kp = kp }
         default: if let v = g.v { g.v = v.map { let r = f($0[0], $0[1]); return [r.0, r.1] } }
         }
         return g

@@ -249,8 +249,8 @@ struct AxisPanel: View {
                                                  set: { v in xn = v ? (xn.isEmpty ? "x" : xn) : ""; yn = v ? (yn.isEmpty ? "y" : yn) : ""; edit(true) { $0.xname = v ? xn : nil; $0.yname = v ? yn : nil } })).labelsHidden()
                     }
                     if !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty {
-                        MathRow(label: "x axis") { nameField("x", $xn) { v in edit(true) { $0.xname = v } } }
-                        MathRow(label: "y axis") { nameField("y", $yn) { v in edit(true) { $0.yname = v } } }
+                        MathRow(label: "x axis") { nameField("x", $xn) { v in if v != geo?.xname { edit(true) { $0.xname = v } } } }
+                        MathRow(label: "y axis") { nameField("y", $yn) { v in if v != geo?.yname { edit(true) { $0.yname = v } } } }
                     }
                 }
                 if polar { MathRow(label: "Ticks") { Toggle("", isOn: Binding(get: { g.ticks != false }, set: { v in edit(true) { $0.ticks = v } })).labelsHidden() } }

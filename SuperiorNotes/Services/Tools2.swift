@@ -28,6 +28,15 @@ import UIKit
             if let gid = p.strokes[k].geo?.gid, let A = axes[gid] { p.strokes[k] = Plots.place(p.strokes[k], on: A) }
         }
     }
+    /// New page order for a closed notebook: bookmarks, index entries and comments follow their pages (those on
+    /// a page that's gone go too).
+    nonisolated static func reorder(_ n: inout Notebook, _ pages: [Page]) {
+        let old = n.pages.map(\.id)
+        let pos = Dictionary(pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        n.index = n.index.compactMap { e in guard e.page >= 0, e.page < old.count, let p = pos[old[e.page]] else { return nil }; var x = e; x.page = p; return x }
+        n.comments = n.comments.compactMap { c in guard c.page >= 0, c.page < old.count, let p = pos[old[c.page]] else { return nil }; var x = c; x.page = p; return x }
+        n.pages = pages
+    }
     /// A structural change (pages added, removed, moved): through the editor when open, else in the file.
     static func structural(_ it: Item, open: (EditorController) -> Bool, closed: (inout Notebook) -> Bool) -> Bool {
         if let ed = editor(it.id) { return open(ed) }
@@ -189,7 +198,7 @@ import UIKit
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"]], required: ["page"]) { a in
             guard let (it, nb, i) = target(a) else { return .fail("Notebook or page not found.") }
             guard nb.pages.count > 1 else { return .fail("A notebook keeps at least one page.") }
-            let ok = structural(it, open: { $0.deletePage(i); return true }, closed: { $0.pages.remove(at: i); return true })
+            let ok = structural(it, open: { $0.deletePage(i); return true }, closed: { n in var p = n.pages; p.remove(at: i); reorder(&n, p); return true })
             return ok ? ToolResult(text: "Deleted page \(i + 1); \(nb.pages.count - 1) left.") : .fail("Couldn't delete it.")
         },
         ToolDef(name: "move_page", about: "Move a page so it becomes page `to` (1-based).",
@@ -199,7 +208,7 @@ import UIKit
             guard to != i else { return ToolResult(text: "It's already there.") }
             let pid = nb.pages[i].id
             let ok = structural(it, open: { $0.movePages([pid], before: to > i ? to + 1 : to); return true },
-                                closed: { n in let p = n.pages.remove(at: i); n.pages.insert(p, at: to); return true })
+                                closed: { n in var ps = n.pages; let p = ps.remove(at: i); ps.insert(p, at: to); reorder(&n, ps); return true })
             return ok ? ToolResult(text: "Page \(i + 1) is now page \(to + 1).") : .fail("Couldn't move it.")
         },
         ToolDef(name: "duplicate_page", about: "Copy a page; the copy goes right after it.",
@@ -209,7 +218,7 @@ import UIKit
                 var p = n.pages[i]; p.id = UID.make()
                 p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
                 p.images = p.images.map { var o = $0; o.id = UID.make(); return o }
-                n.pages.insert(p, at: i + 1); return true })
+                var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); return true })
             return ok ? ToolResult(text: "Page \(i + 1) copied to page \(i + 2).") : .fail("Couldn't copy it.")
         },
         ToolDef(name: "set_paper", about: "Change the paper (background) of one page, or of the whole notebook when page is omitted. Papers: \(Ink.builtInPapers.map(\.0).joined(separator: ", ")).",
