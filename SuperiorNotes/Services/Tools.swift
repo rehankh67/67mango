@@ -37,6 +37,11 @@ struct ToolDef {
 
     /// A notebook by id, exact name, or the closest name. Falls back to the one open on screen.
     static func doc(_ a: [String: Any]) -> Item? {
+        // a locked notebook isn't there for Claude until you unlock it on the iPad
+        guard let it = findDoc(a), !Locks.blocked(it.id) else { return nil }
+        return it
+    }
+    static func findDoc(_ a: [String: Any]) -> Item? {
         let docs = lib.allDocs
         guard let q = str(a, "notebook") else {
             if case .doc(let id) = lib.view { return lib.items[id] }
@@ -154,6 +159,7 @@ struct ToolDef {
             for it in lib.items.values.sorted(by: { $0.id.localizedStandardCompare($1.id) == .orderedAscending }) {
                 if let f = str(a, "folder"), !(it.id.lowercased().hasPrefix(f.lowercased() + "/") || it.parent.flatMap { lib.items[$0]?.name.lowercased() } == f.lowercased()) { continue }
                 var s = "- [\(it.type.rawValue)] \(it.id)"
+                if Locks.blocked(it.id) { lines.append(s + " (locked)"); continue }
                 if it.isDoc {
                     let n = editor(it.id)?.nb.pages.count ?? it.pages
                     s += " (\(n) page\(n == 1 ? "" : "s"))"
@@ -167,7 +173,7 @@ struct ToolDef {
         ToolDef(name: "search", about: "Search all notes: handwriting (read on the iPad), typed text, PDF text, titles, comments.",
                 params: ["query": ["type": "string"]], required: ["query"]) { a in
             guard let q = str(a, "query") else { return .fail("Give a query.") }
-            let hits = Search.run(q, docs: lib.allDocs)
+            let hits = Search.run(q, docs: lib.allDocs.filter { !Locks.blocked($0.id) })
             if hits.isEmpty { return ToolResult(text: "Nothing found for “\(q)”.") }
             return ToolResult(text: hits.prefix(40).map { "- \($0.doc), page \(($0.page ?? 0) + 1) [\($0.kind)]: \($0.snippet)" }.joined(separator: "\n"))
         },
@@ -488,20 +494,20 @@ struct ToolDef {
             return ToolResult(text: (ss.count > 60 ? "First 60 of \(ss.count) strokes.\n" : "") + (String(data: data, encoding: .utf8) ?? "[]"))
         },
         ToolDef(name: "get_selection", about: "What's selected on the iPad right now: its page, box and the handwriting inside it.", params: [:], required: []) { _ in
-            guard case .doc(let id) = lib.view, let ed = editor(id), let sel = ed.sel else { return ToolResult(text: "Nothing is selected.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id), let sel = ed.sel else { return ToolResult(text: "Nothing is selected.") }
             let lines = (OCR.load(ed.pkg)[ed.nb.pages[sel.page].id]?.lines ?? []).filter { l in
                 l.box[0] >= sel.box[0] - 6 && l.box[2] <= sel.box[2] + 6 && l.box[1] >= sel.box[1] - 6 && l.box[3] <= sel.box[3] + 6 }
             return ToolResult(text: "\(id), page \(sel.page + 1), box \(sel.box.map { String(Int($0)) }.joined(separator: ",")), \(sel.strokes.count) strokes, \(sel.objects.count) objects\n" + lines.map(\.text).joined(separator: "\n"))
         },
         ToolDef(name: "select_area", about: "Select everything inside a box on the page on screen (the user then sees the selection bar).",
                 params: ["page": ["type": "integer"], "x1": ["type": "number"], "y1": ["type": "number"], "x2": ["type": "number"], "y2": ["type": "number"]], required: ["x1", "y1", "x2", "y2"]) { a in
-            guard case .doc(let id) = lib.view, let ed = editor(id), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Open a notebook first.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Open a notebook first.") }
             let i = max(0, min(ed.nb.pages.count - 1, (int(a, "page") ?? ed.curPage + 1) - 1))
             ed.finishLasso([x1, y1, x2, y1, x2, y2, x1, y2], page: i)
             return ToolResult(text: ed.sel == nil ? "Nothing there." : "Selected.")
         },
         ToolDef(name: "go_to_page", about: "Scroll the notebook on screen to a page.", params: ["page": ["type": "integer"]], required: ["page"]) { a in
-            guard case .doc(let id) = lib.view, let ed = editor(id), let p = int(a, "page") else { return .fail("Open a notebook first.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id), let p = int(a, "page") else { return .fail("Open a notebook first.") }
             ed.canvas?.jump(page: max(0, min(ed.nb.pages.count - 1, p - 1)), y: nil)
             return ToolResult(text: "On page \(p).")
         },
@@ -511,7 +517,7 @@ struct ToolDef {
             return ToolResult(text: "Pen is now \(Settings.shared.t.pen.color), width \(Settings.shared.t.pen.w).")
         },
         ToolDef(name: "undo", about: "Undo the last change in the notebook open on screen.", params: [:], required: []) { _ in
-            guard case .doc(let id) = lib.view, let ed = editor(id) else { return .fail("No notebook open.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id) else { return .fail("No notebook open.") }
             ed.undo(); return ToolResult(text: "Undone.")
         },
     ]

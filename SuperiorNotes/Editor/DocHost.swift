@@ -12,6 +12,7 @@ struct DocHost: View {
     @Environment(\.pal) var pal
     @StateObject private var ed: EditorController
     @ObservedObject private var adds = Addons.shared
+    @ObservedObject private var locks = Locks.shared
     @State private var opened = Date()
 
     init(item: Item, showsRail: Bool = true, peek: Bool = false) {
@@ -35,6 +36,7 @@ struct DocHost: View {
     var body: some View {
         Group {
             if item.type == .link { LinkView(item: item) }
+            else if Locks.blocked(item.id) { LockedView(id: item.id, compact: peek) }
             else { editor }
         }
     }
@@ -304,7 +306,7 @@ struct Rail: View {
     @Environment(\.pal) var pal
     @State private var picking = false
     @State private var lastTap: (k: String, at: Date, from: String)?   // for double-tap: which tool, when, what was on before
-    private func oneShotOK(_ k: String) -> Bool { ToolState.isInk(k) || k == "eraser" }
+    private func oneShotOK(_ k: String) -> Bool { ToolState.isInk(k) || k == "eraser" || k == "tape" }
     @State private var heldAt: Date?          // when a hold opened the eraser's options (its release isn't a tap)
     @State private var adding = false
     @State private var scanning = false
@@ -449,11 +451,11 @@ struct Rail: View {
 
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
         switch k {
-        case "pen", "hl", "marker", "eraser", "lasso", "text", "image":
+        case "pen", "hl", "marker", "eraser", "lasso", "text", "image", "tape", "laser":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldAt = Date(); if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
-                .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image", edge: arrow))
+                .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image" && k != "laser", edge: arrow))
         case "undo":
             RailButton(on: false) { Ic(name: "undo", size: 21) } action: { ed.undo() }
                 .disabled(!ed.canUndo).opacity(ed.canUndo ? 1 : 0.3)
@@ -548,6 +550,7 @@ struct Rail: View {
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
+            if !Locks.isLocked(ed.itemID) { Button("Lock with Face ID", systemImage: "lock") { Locks.shared.lock(ed.itemID) } }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
@@ -959,6 +962,31 @@ struct FlyPanel: View {
                 }
                 .frame(width: 252)
             }
+        case "tape":
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Colour", first: true)
+                    colorGrid(Ink.penColors + t.cpen, t.tp.color, add: true) { c in set.t.tp.color = c }
+                    slider("Size", $set.t.tp.w, 6...60, 1)
+                    Seg(options: [("flat", "Square ends"), ("round", "Round ends")], value: $set.t.tp.cap)
+                }
+                .frame(width: 252)
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Pattern", first: true)
+                    Seg(options: [("solid", "Solid"), ("stripes", "Stripes"), ("dots", "Dots"), ("grid", "Grid")], value: $set.t.tpPat).padding(.bottom, 12)
+                    h4("Studying")
+                    Toggle("Cover answer highlights", isOn: $set.t.tpHide).padding(.bottom, 10)
+                    HStack(spacing: 8) {
+                        Button("Show all") { ed.showAllTape(true) }.buttonStyle(.glass)
+                        Button("Cover all") { ed.showAllTape(false) }.buttonStyle(.glass)
+                    }
+                    .padding(.bottom, 10)
+                    Label("Tap tape to see under it. Not in exports.", systemImage: "info.circle")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondary)
+                }
+                .frame(width: 252)
+            }
+            .onChange(of: set.t.tpHide) { _, _ in ed.tapeOpen = []; ed.refreshTape() }
         case "text":
             h4("Font", first: true)
             Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }
@@ -1683,7 +1711,7 @@ struct FlyPopover: ViewModifier {
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
         ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
-                .frame(width: ed.fly == "tool" ? (ToolState.isInk(set.t.tool) ? 548 : 290) : 330)
+                .frame(width: ed.fly == "tool" ? (ToolState.isInk(set.t.tool) || set.t.tool == "tape" ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)

@@ -177,13 +177,18 @@ struct DocThumb: View {
     /// Covers already decoded, so scrolling the library or coming back to it doesn't read and decode them again.
     static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 200; c.totalCostLimit = 24 << 20; return c }()
 
+    @ObservedObject private var locks = Locks.shared
     var body: some View {
         Group {
-            if let img { Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
+            if Locks.blocked(item.id) {
+                Color(hex: "#fdfcf2").overlay(Image(systemName: "lock.fill").font(.system(size: height * 0.18, weight: .semibold)).foregroundStyle(Color(hex: "#8e8e93")))
+            }
+            else if let img { Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
             else { Color(hex: "#fdfcf2") }
         }
         .frame(width: (height * Ink.PW / Ink.PH).rounded(), height: height)
         .task(id: item.modified) {
+            if Locks.blocked(item.id) { return }      // a locked notebook's preview isn't read or made
             let u = item.url, mod = item.modified
             let key = "\(u.path)|\(mod.timeIntervalSince1970)" as NSString
             if let c = DocThumb.cache.object(forKey: key) { img = c; return }

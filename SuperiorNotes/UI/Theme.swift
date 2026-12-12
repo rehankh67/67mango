@@ -130,6 +130,8 @@ enum Icon {
         case "pencil": return "pencil.and.outline"
         case "hl": return "highlighter"
         case "marker": return "paintbrush.pointed"
+        case "tape": return "bandage"
+        case "laser": return "laser.burst"
         case "eraser": return "eraser"
         case "lasso": return "lasso"
         case "review": return "hand.point.up.left"

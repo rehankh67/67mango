@@ -88,7 +88,7 @@ struct LibraryView: View {
             let q = lib.query.trimmingCharacters(in: .whitespaces)
             guard q.count >= 2 else { hits = []; return }
             try? await Task.sleep(for: .milliseconds(140))
-            let docs = lib.allDocs
+            let docs = lib.allDocs.filter { !Locks.blocked($0.id) }      // locked notebooks stay out of search
             hits = await Task.detached { Search.run(q, docs: docs) }.value
         }
     }
@@ -581,6 +581,10 @@ struct ItemMenu: View {
         }
         Button("Show in Files", systemImage: "folder") { lib.showInFiles(item.id) }
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }
+        if item.type != .link {
+            if Settings.shared.t.locked.contains(item.id) { Button("Remove lock", systemImage: "lock.open") { Task { await Locks.shared.removeLock(item.id) } } }
+            else if !Locks.isLocked(item.id) { Button("Lock with Face ID", systemImage: "lock") { Locks.shared.lock(item.id) } }
+        }
         if item.type == .notebook || item.type == .pdf { Button("Versions…", systemImage: "clock.badge.checkmark") { ui.modal = .versions(item.id) } }
         Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }
         Divider()
@@ -627,7 +631,7 @@ struct AIMenu: View {
     @ObservedObject var ai = AICache.shared
     var body: some View {
         let names = Brain.names(item)
-        if let a = ai.info[item.id], !(a.summary.isEmpty && a.title.isEmpty) {
+        if !Locks.blocked(item.id), let a = ai.info[item.id], !(a.summary.isEmpty && a.title.isEmpty) {
             Section(a.summary.isEmpty ? a.title : a.summary) {
                 if !names.isEmpty {
                     Menu {
@@ -659,7 +663,7 @@ struct TileDescription: View {
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
     var body: some View {
-        if set.t.aiDescribe, let d = ai.info[id]?.summary, !d.isEmpty {
+        if set.t.aiDescribe, !Locks.blocked(id), let d = ai.info[id]?.summary, !d.isEmpty {
             Text(d).font(.system(size: 11)).foregroundStyle(Color.secondary).multilineTextAlignment(.center).lineLimit(2).padding(.top, 2)
         }
     }

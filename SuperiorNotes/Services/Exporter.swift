@@ -89,7 +89,7 @@ enum Exporter {
                 // Claude's marks you haven't kept aren't part of the page; the marker only if you asked for it (and then
                 // only what's on the page: the PDF page is the page)
                 let mk = MarkerExport.on
-                let st = p.strokes.filter { $0.ai == nil && ($0.tool != "marker" || mk) && (($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink)) }
+                let st = p.strokes.filter { $0.ai == nil && $0.tool != "tape" && ($0.tool != "marker" || mk) && (($0.tool == "hl" && o.hl) || ($0.tool != "hl" && o.ink)) }
                 StrokeDraw.drawInk(st, ctx: cg, k: scale * 2)
                 // the recognized handwriting as invisible text, so Files, Spotlight and any PDF app can search it
                 if let lines = ocr[p.id]?.lines, !lines.isEmpty { textLayer(lines, cg) }
@@ -166,7 +166,7 @@ enum ZipExport {
             for k in lib.sorted(lib.kids(pid), by: "name") {
                 switch k.type {
                 case .folder, .group: let p = pre + uniq(safe(k.name)) + "/"; dirs.append(p); walk(k.id, p)
-                case .notebook, .pdf: jobs.append(Job(path: pre + uniq(safe(k.name)) + ".pdf", url: k.url, link: nil, isDoc: true))
+                case .notebook, .pdf: if !Locks.blocked(k.id) { jobs.append(Job(path: pre + uniq(safe(k.name)) + ".pdf", url: k.url, link: nil, isDoc: true)) }
                 case .link: jobs.append(Job(path: pre + uniq(safe(k.name)) + ".url", url: k.url, link: k.link, isDoc: false))
                 }
             }

@@ -151,6 +151,8 @@ enum StrokeDraw {
         guard n > 0 else { return }
         if s.tool == "pencil" { Graphite.draw(s, ctx: ctx); return }
         if s.tool == "marker" { MarkerDraw.draw(s, ctx: ctx); return }
+        if s.tool == "tape" { TapeDraw.draw(s, ctx: ctx, open: false); return }
+        if s.tool == "laser" { TapeDraw.laser(s, ctx: ctx, alpha: 1); return }
         if s.kind == "fill" {
             // a shaded area of a graph: see-through, so the grid and curves show through it
             guard n >= 3 else { return }
@@ -269,7 +271,9 @@ enum StrokeDraw {
     }
 
     /// Highlighters share one translucent layer so overlaps never get darker; everything else on top.
-    static func drawInk(_ strokes: [Stroke], ctx: CGContext, k: CGFloat, clip: CGRect? = nil) {
+    /// `open`: tape shown see-through (tapped, or the Pencil hovering over it); `cover`: highlighter colours
+    /// covered with tape too (studying: the Answer colour).
+    static func drawInk(_ strokes: [Stroke], ctx: CGContext, k: CGFloat, clip: CGRect? = nil, open: Set<String> = [], cover: Set<String> = []) {
         let vis = clip.map { c in strokes.filter { $0.bounds.intersects(c) } } ?? strokes
         let hs = vis.filter { $0.tool == "hl" }
         if !hs.isEmpty {
@@ -279,7 +283,72 @@ enum StrokeDraw {
         }
         // the marker sits between the highlighter and the pen: your writing always stays readable on top of it
         for s in vis where s.tool == "marker" { draw(s, ctx: ctx, k: k) }
-        for s in vis where s.tool != "hl" && s.tool != "marker" { draw(s, ctx: ctx, k: k) }
+        for s in vis where s.tool != "hl" && s.tool != "marker" && s.tool != "tape" { draw(s, ctx: ctx, k: k) }
+        // tape on top of everything (it hides what's under it until tapped)
+        if !cover.isEmpty { for s in hs where cover.contains(s.color.lowercased()) { TapeDraw.draw(TapeDraw.covering(s), ctx: ctx, open: open.contains(s.id)) } }
+        for s in vis where s.tool == "tape" { TapeDraw.draw(s, ctx: ctx, open: open.contains(s.id)) }
+    }
+}
+
+/// Tape: an opaque strip with a pattern that hides what's under it; tapped, it shows as a faint outline instead.
+/// And the laser pointer's glowing line.
+enum TapeDraw {
+    static func band(_ s: Stroke) -> CGPath? {
+        let P = s.pts, n = P.count / 3
+        guard n > 0 else { return nil }
+        let p = CGMutablePath(); p.move(to: CGPoint(x: P[0], y: P[1]))
+        if n == 1 { p.addLine(to: CGPoint(x: P[0] + 0.1, y: P[1])) }
+        var i = 3; while i < P.count { p.addLine(to: CGPoint(x: P[i], y: P[i + 1])); i += 3 }
+        return p.copy(strokingWithWidth: CGFloat(max(2, s.w)), lineCap: s.cap == "round" ? .round : .butt, lineJoin: .round, miterLimit: 4)
+    }
+    /// A highlight covered in study mode: tape over the same band.
+    static func covering(_ h: Stroke) -> Stroke { var t = h; t.tool = "tape"; t.color = "#f2c12e"; t.pat = "stripes"; t.cap = "flat"; return t }
+    static func draw(_ s: Stroke, ctx: CGContext, open: Bool) {
+        guard let b = band(s) else { return }
+        let col = UIColor(hex: s.color), bb = b.boundingBox
+        guard bb.width.isFinite, bb.height.isFinite else { return }
+        ctx.saveGState(); defer { ctx.restoreGState() }
+        ctx.setLineDash(phase: 0, lengths: [])
+        if open {
+            ctx.addPath(b); ctx.setFillColor(col.withAlphaComponent(0.1).cgColor); ctx.fillPath()
+            ctx.addPath(b); ctx.setStrokeColor(col.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(0.8); ctx.setLineDash(phase: 0, lengths: [3, 2.5]); ctx.strokePath()
+            return
+        }
+        ctx.addPath(b); ctx.setFillColor(col.cgColor); ctx.fillPath()
+        ctx.addPath(b); ctx.clip()
+        let ink = UIColor.white.withAlphaComponent(0.3).cgColor
+        switch s.pat ?? "solid" {
+        case "stripes":
+            ctx.setStrokeColor(ink); ctx.setLineWidth(2.4)
+            let p = CGMutablePath(); var x = bb.minX - bb.height
+            while x < bb.maxX { p.move(to: CGPoint(x: x, y: bb.maxY)); p.addLine(to: CGPoint(x: x + bb.height, y: bb.minY)); x += 7 }
+            ctx.addPath(p); ctx.strokePath()
+        case "dots" where bb.width * bb.height < 250_000:
+            ctx.setFillColor(ink)
+            var y = bb.minY + 3.5
+            while y < bb.maxY { var x = bb.minX + 3.5; while x < bb.maxX { ctx.fillEllipse(in: CGRect(x: x - 1.3, y: y - 1.3, width: 2.6, height: 2.6)); x += 7 }; y += 7 }
+        case "grid":
+            ctx.setStrokeColor(ink); ctx.setLineWidth(0.7)
+            let p = CGMutablePath()
+            var x = bb.minX; while x < bb.maxX { p.move(to: CGPoint(x: x, y: bb.minY)); p.addLine(to: CGPoint(x: x, y: bb.maxY)); x += 6 }
+            var y = bb.minY; while y < bb.maxY { p.move(to: CGPoint(x: bb.minX, y: y)); p.addLine(to: CGPoint(x: bb.maxX, y: y)); y += 6 }
+            ctx.addPath(p); ctx.strokePath()
+        default: break
+        }
+    }
+    /// The laser: a bright red line with a soft glow, faded by `alpha`.
+    static func laser(_ s: Stroke, ctx: CGContext, alpha: CGFloat) {
+        let P = s.pts, n = P.count / 3
+        guard n > 0, alpha > 0 else { return }
+        let p = CGMutablePath(); p.move(to: CGPoint(x: P[0], y: P[1]))
+        if n == 1 { p.addLine(to: CGPoint(x: P[0] + 0.1, y: P[1])) }
+        var i = 3; while i < P.count { p.addLine(to: CGPoint(x: P[i], y: P[i + 1])); i += 3 }
+        let red = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
+        ctx.saveGState(); defer { ctx.restoreGState() }
+        ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.setLineDash(phase: 0, lengths: [])
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(0.22 * alpha).cgColor); ctx.setLineWidth(10); ctx.strokePath()
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(alpha).cgColor); ctx.setLineWidth(3.2); ctx.strokePath()
+        ctx.addPath(p); ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.7 * alpha).cgColor); ctx.setLineWidth(1); ctx.strokePath()
     }
 }
 

@@ -13,7 +13,8 @@ import SwiftUI
 /// the old tiles stay (scaled) until the sharp ones replace them. Only tiles on screen, plus a small margin for
 /// scrolling, exist at all; everything else is let go at once. Memory is about one screenful of pixels.
 final class PageTiles: UIView {
-    struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = [] }
+    struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = []
+                  var open: Set<String> = []; var cover: Set<String> = [] }     // tape shown see-through; highlight colours covered by tape
     private let lock = NSLock()
     private var _snap: Snap
     private var _version = 0
@@ -312,7 +313,7 @@ final class PageTiles: UIView {
         // Claude's marks that you haven't kept float on the live layer, not on the paper
         ObjectDraw.draw(s.page.images.filter { $0.ai == nil && $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
         let e2 = Energy.begin()
-        StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40))
+        StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40), open: s.open, cover: s.cover)
         Energy.end("  of which ink", e2)
         let now = CFAbsoluteTimeGetCurrent()
         statLock.lock(); drawnCount += 1; drawnBytes += pw * ph * 4; lastDrawn = now; drawSecs += now - t0; statLock.unlock()
@@ -342,6 +343,25 @@ final class LiveLayer: UIView {
     var floating: [Stroke] = []          // Claude's ink not kept yet: drawn lifted off the paper
     var floatObjs: [PageObject] = []
     var extra: [Stroke] = []             // an add-on's clean part, shown while the pen is still down
+    var lasers: [(s: Stroke, t: CFTimeInterval)] = []    // laser lines fading out (when each was finished)
+    private var laserLink: CADisplayLink?
+    static let laserHold = 0.7, laserFade = 0.9
+    /// A finished laser line: it stays a moment, then fades away (never kept).
+    func addLaser(_ s: Stroke) {
+        lasers.append((s, CACurrentMediaTime()))
+        if laserLink == nil {
+            let l = CADisplayLink(target: self, selector: #selector(laserTick))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            l.add(to: .main, forMode: .common); laserLink = l
+        }
+        setNeedsDisplay()
+    }
+    @objc private func laserTick() {
+        let now = CACurrentMediaTime()
+        lasers.removeAll { now - $0.t > Self.laserHold + Self.laserFade }
+        if lasers.isEmpty { laserLink?.invalidate(); laserLink = nil }
+        setNeedsDisplay()
+    }
     /// The page's width: the layer itself only covers the part of the page on screen (its frame, in page-view
     /// points), so it can always draw at full screen resolution for the zoom without holding a whole-page bitmap.
     var pageW: CGFloat = 0
@@ -368,6 +388,7 @@ final class LiveLayer: UIView {
         for st in committed where !add(st) { return nil }
         for st in floating where !add(st) { return nil }
         for st in extra where !add(st) { return nil }
+        for l in lasers { r = r.union(l.s.bounds.insetBy(dx: -6, dy: -6)) }
         for o in objs + floatObjs { r = r.union(CGRect(x: o.x, y: o.y, width: o.w, height: o.h)) }
         r = r.union(lassoRect).union(eraserRect).union(hoverRect)
         if let f = flash { r = r.union(f.insetBy(dx: -10, dy: -10)) }
@@ -393,7 +414,7 @@ final class LiveLayer: UIView {
     var isEmpty: Bool {
         stroke == nil && committed.isEmpty && objs.isEmpty && lasso.isEmpty && eraser == nil && selBox == nil && hover == nil
             && marks.isEmpty && notes.isEmpty && handles.isEmpty && moveHandle == nil && flash == nil
-            && floating.isEmpty && floatObjs.isEmpty && extra.isEmpty
+            && floating.isEmpty && floatObjs.isEmpty && extra.isEmpty && lasers.isEmpty
     }
     private var parked = true
     override func setNeedsDisplay() {
@@ -525,6 +546,10 @@ final class LiveLayer: UIView {
         }
         if let pkg, !objs.isEmpty { ObjectDraw.draw(objs, pkg: pkg, ctx: ctx) }
         for s in committed { drawOne(s, ctx, dev) }
+        if !lasers.isEmpty {
+            let now = CACurrentMediaTime()
+            for l in lasers { let age = now - l.t; TapeDraw.laser(l.s, ctx: ctx, alpha: CGFloat(age < Self.laserHold ? 1 : max(0, 1 - (age - Self.laserHold) / Self.laserFade))) }
+        }
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
             if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
@@ -1036,7 +1061,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         c.shp = nil
         pages.forEach { $0.removeFromSuperview() }
         pages = c.nb.pages.enumerated().map { i, p in
-            PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil), pkg: c.pkg, pdf: c.pdf))
+            PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover), pkg: c.pkg, pdf: c.pdf))
         }
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
@@ -1064,7 +1089,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pv = pages[i], ids = Set(ss.map(\.id)), oids = Set(objs.map(\.id))
         if pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids {
             let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
-            pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids)
+            pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
             // the tiles only need redrawing where the hidden things were
             let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
             let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
@@ -1118,7 +1143,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pv = pages[i]
         guard pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids else { return }
         let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
-        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids)
+        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
         let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
         let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
         if !bs.isEmpty || !bo.isEmpty { let b = Geo.bounds(bs, bo); refresh(i, rect: [b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30], keepHidden: true) }
@@ -1161,11 +1186,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         // things mid-drag stay hidden from the tiles (they're on the live layer) whatever else refreshes
         pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
-                              hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs)
+                              hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs,
+                              open: c.tapeShown, cover: c.tapeCover)
         if let r = rect {
             let k = pv.bounds.width / Ink.PW
             let rv = CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6)
-            if let a = added, !pv.tiles.snap.hideStrokes.contains(a.id) { pv.tiles.addInk(a, rect: rv) } else { pv.tiles.setNeedsDisplay(rv) }
+            // new ink drawn over the tiles' picture, unless tape is on the page (tape always goes on top)
+            let taped = !c.tapeCover.isEmpty || c.nb.pages[i].strokes.contains { $0.tool == "tape" && $0.id != added?.id }
+            if let a = added, !taped, !pv.tiles.snap.hideStrokes.contains(a.id) { pv.tiles.addInk(a, rect: rv) } else { pv.tiles.setNeedsDisplay(rv) }
         } else { pv.tiles.setNeedsDisplay() }
         if pv.syncOutside(rect: rect) { updateTiles() }
         refreshSel()
@@ -1638,6 +1666,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
             case "marker":
                 s.tool = "marker"; s.color = c.t.mk.color; s.w = c.t.mk.w; if c.t.mk.cap == "flat" { s.cap = "flat" }
+            case "tape":
+                s.tool = "tape"; s.color = c.t.tp.color; s.w = c.t.tp.w; s.cap = c.t.tp.cap; s.pat = c.t.tpPat
+            case "laser":
+                s.tool = "laser"; s.color = "#ff3b30"; s.w = 3; clearHover()
             default:
                 s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
                 s.ps = c.t.pen.sens; if let o = c.t.pen.op, o < 0.99 { s.op = o }
@@ -1657,7 +1689,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, snapped == nil else { return }
-        if case .ink(_, let s)? = cur, s.tool == "marker" { return }      // a marker stroke stays as drawn
+        if case .ink(_, let s)? = cur, ["marker", "tape", "laser"].contains(s.tool) { return }      // these stay as drawn
         let k = c.t.holdTime == "fast" ? 0.7 : c.t.holdTime == "slow" ? 1.45 : 1
         let h = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1846,6 +1878,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pv.live.predicted = []
             pv.live.stroke = nil
             if cancelled { pv.live.setNeedsDisplay(); return }
+            // the laser is never kept: it fades away a moment after the Pencil lifts
+            if s.tool == "laser" { pv.live.addLaser(s); return }
             // circle, then tap inside → select what was circled
             if let lc = loopCand, c.t.loopSel, s.tool == "pen" || s.tool == "pencil", lc.page == i, Date().timeIntervalSince(lc.t) < 3, s.count < 12 {
                 let b = Geo.ptsBox(s.pts)
@@ -1939,6 +1973,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pt = g.location(in: content)
         if Addons.shared.pending != nil, let h = pageAt(pt) { Addons.shared.place(at: h.1, page: h.0, editor: c); return }
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
+        // a tap on tape shows what's under it (and a second tap covers it again)
+        if c.sel == nil, let h = pageAt(pt), let tp = c.tapeAt(h.0, Double(h.1.x), Double(h.1.y)) { c.toggleTape(tp, page: h.0); return }
         if let s = c.sel {
             // a tap inside the selection keeps it; anywhere else drops it and acts on what was tapped
             if let h = pageAt(pt), h.0 == s.page {
@@ -2073,7 +2109,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     @objc func hovered(_ g: UIHoverGestureRecognizer) {
         guard let c = ctrl else { return }
         Awake.shared.pencil()
-        guard Settings.shared.t.hoverPreview, !Power.lite, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { clearHover(); return }
+        peekTape(g)
+        // the laser's dot follows the Pencil whatever the hover-preview setting
+        let laser = c.t.tool == "laser"
+        guard (Settings.shared.t.hoverPreview && !Power.lite) || laser, ink.touch == nil, g.state == .began || g.state == .changed, let hit = pageAt(g.location(in: content)) else { clearHover(); return }
         for (j, pv) in pages.enumerated() where j != hit.0 && pv.live.hover != nil { let r = pv.live.hoverRect; pv.live.hover = nil; pv.live.dirty(r) }
         let (i, p) = hit
         let tool = c.t.tool
@@ -2082,6 +2121,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case "eraser": r = CGFloat(c.t.er.r); col = "#3c3c43"
         case "hl": r = CGFloat(c.t.hl.w / 2); col = c.t.hl.color
         case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6)); col = c.t.pen.color
+        case "laser": r = 4; col = "#ff3b30"
         default: clearHover(); return
         }
         let was = pages[i].live.hoverRect
@@ -2089,6 +2129,17 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages[i].live.dirty(was.union(pages[i].live.hoverRect))
     }
 
+    /// The Pencil hovering over tape peeks under it (without uncovering it).
+    private func peekTape(_ g: UIHoverGestureRecognizer) {
+        guard let c = ctrl else { return }
+        var now: (String, Int, [Double])?
+        if g.state == .began || g.state == .changed, let h = pageAt(g.location(in: content)), let s = c.tapeAt(h.0, Double(h.1.x), Double(h.1.y)) { now = (s.id, h.0, Geo.bb(s)) }
+        guard now?.0 != c.tapePeek?.id else { return }
+        let old = c.tapePeek
+        c.tapePeek = now.map { (id: $0.0, page: $0.1, box: $0.2) }
+        if let o = old, o.page < pages.count { refresh(o.page, rect: o.box) }
+        if let n = c.tapePeek { refresh(n.page, rect: n.box) }
+    }
     /// Opens the quick menu (tools and presets) where the pencil is hovering, or mid-screen if it isn't.
     /// Only one canvas answers the Pencil's tap or squeeze: the one it's hovering over, or with no hover
     /// the one last written on (so the quick view and split view don't each open their own menu).

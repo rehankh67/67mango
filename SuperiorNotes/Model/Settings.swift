@@ -59,6 +59,10 @@ struct ToolState: Codable, Equatable {
     var pen = PenCfg()
     var hl = HLCfg()
     var mk = HLCfg(color: "#1d1d1f", w: 8)     // the marker
+    var tp = HLCfg(color: "#f2c12e", w: 18, cap: "flat")    // tape: covers what's under it until tapped
+    var tpPat = "stripes"                       // tape pattern: solid | stripes | dots | grid
+    var tpHide = false                          // tape mode: highlights in the Answer colour are covered too
+    var locked: [String] = []                   // notebooks and folders that open with Face ID (ids)
     var exportMarker = false                    // marker ink in exports (only the part on the page)
     var markerAdded = false                     // the marker button was put in your toolbar once
     var er = EraserCfg()
@@ -143,7 +147,7 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var freePan = true        // pages can be dragged past their edges, half a screen each way
@@ -303,13 +307,14 @@ enum RailItem {
     static let all: [(String, String, String)] = [
         ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("marker", "Marker", "marker"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("presets", "Presets", "circle.grid.2x1.fill"),
+        ("tape", "Tape", "tape"), ("laser", "Laser", "laser"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
         ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
     static func known(_ k: String) -> Bool { all.contains { $0.0 == k } }
     static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
-    static let tools: Set<String> = ["pen", "hl", "marker", "eraser", "lasso", "text", "image"]
+    static let tools: Set<String> = ["pen", "hl", "marker", "eraser", "lasso", "text", "image", "tape", "laser"]
 }
 
 /// One toolbar on the screen: its id (its place on the grid is stored under it) and its buttons in order.

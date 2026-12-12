@@ -44,7 +44,8 @@ import UIKit
         return NotebookFile.update(it.url, closed)
     }
     static let hiddenSettings: Set<String> = ["markerAdded", "railAt", "railAt2", "bars", "dock", "railItems", "starred", "remoteKey", "awake",
-                                               "railColl", "lockFree", "lockRatio", "quickItems", "toolbars", "presets", "cpen", "chl", "smart"]
+                                               "railColl", "lockFree", "lockRatio", "quickItems", "toolbars", "presets", "cpen", "chl", "smart",
+                                               "locked"]      // locks are only changed on the iPad, with Face ID
     static let lockedSettings: Set<String> = ["remoteOn", "remoteURL", "aiOff"]     // would cut this connection
 
     static let more: [ToolDef] = [
@@ -54,6 +55,7 @@ import UIKit
             var o = "Superior Notes \(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?"))\n"
             switch lib.view {
             case .library(let f): o += "Screen: the library" + (f.flatMap { lib.items[$0]?.name }.map { ", folder \"\($0)\"" } ?? ", top level") + "\n"
+            case .doc(let id) where Locks.blocked(id): o += "Screen: a locked notebook (the user has to unlock it on the iPad)\n"
             case .doc(let id):
                 o += "Screen: notebook \"\(id)\""
                 if let ed = editor(id) {
@@ -264,13 +266,13 @@ import UIKit
             return ToolResult(text: "Made \(lib.newFolder(name, in: pid, meta: FolderMeta())).")
         },
         ToolDef(name: "redo", about: "Redo what undo took back, in the notebook on screen.", params: [:], required: []) { _ in
-            guard case .doc(let id) = lib.view, let ed = editor(id) else { return .fail("No notebook open.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id) else { return .fail("No notebook open.") }
             guard !ed.redoS.isEmpty else { return ToolResult(text: "Nothing to redo.") }
             ed.redo(); return ToolResult(text: "Redone.")
         },
-        ToolDef(name: "set_tool", about: "Pick the user's tool: pen, pencil, hl (highlighter), marker, eraser, lasso (select) or text. Optional color and width for the pen, highlighter or marker.",
-                params: ["tool": ["type": "string", "enum": ["pen", "pencil", "hl", "marker", "eraser", "lasso", "text"]], "color": ["type": "string"], "width": ["type": "number"]], required: ["tool"]) { a in
-            guard let k = str(a, "tool"), ["pen", "pencil", "hl", "marker", "eraser", "lasso", "text"].contains(k) else { return .fail("Unknown tool.") }
+        ToolDef(name: "set_tool", about: "Pick the user's tool: pen, pencil, hl (highlighter), marker, eraser, lasso (select), text, tape (covers answers until tapped) or laser (a fading pointer). Optional color and width for the pen, highlighter or marker.",
+                params: ["tool": ["type": "string", "enum": ["pen", "pencil", "hl", "marker", "eraser", "lasso", "text", "tape", "laser"]], "color": ["type": "string"], "width": ["type": "number"]], required: ["tool"]) { a in
+            guard let k = str(a, "tool"), ["pen", "pencil", "hl", "marker", "eraser", "lasso", "text", "tape", "laser"].contains(k) else { return .fail("Unknown tool.") }
             var t = Settings.shared.t
             t.tool = k
             if k == "hl" { if a["color"] != nil { t.hl.color = color(a, t.hl.color) }; if let w = num(a, "width") { t.hl.w = max(4, min(60, w)) } }
@@ -281,7 +283,7 @@ import UIKit
         },
         ToolDef(name: "zoom", about: "Zoom the notebook on screen (1 = page fits the width; up to the user's maximum).",
                 params: ["level": ["type": "number"]], required: ["level"]) { a in
-            guard case .doc(let id) = lib.view, let ed = editor(id), let cv = ed.canvas, let z = num(a, "level") else { return .fail("Open a notebook first.") }
+            guard case .doc(let id) = lib.view, !Locks.blocked(id), let ed = editor(id), let cv = ed.canvas, let z = num(a, "level") else { return .fail("Open a notebook first.") }
             let s = max(cv.minimumZoomScale, min(cv.maximumZoomScale, CGFloat(z)))
             cv.setZoomScale(s, animated: true)
             return ToolResult(text: "Zoom \(fmt(Double(s)))×.")
@@ -543,6 +545,7 @@ enum SettingsDocs {
         "aiOutline": "contents with levels", "aiDescribe": "descriptions under notebooks and pages",
         "dots": "resize dots shown on: shape, graph, select (false hides them)",
         "pageGap": "space between pages: tight | normal | roomy",
+        "tp": "tape: color, w, cap (flat|round)", "tpPat": "tape pattern: solid | stripes | dots | grid", "tpHide": "tape covers highlights in the Answer colour (studying)",
         "pageShadow": "pages cast a shadow",
         "zoomTo": "how far the zoom-in gesture zooms (1.5, 2, 3)",
     ]

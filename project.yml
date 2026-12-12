@@ -40,6 +40,7 @@ targets:
         UIFileSharingEnabled: true
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Scan pages and take photos for your notes.
+        NSFaceIDUsageDescription: Locked notebooks open with Face ID.
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:

@@ -106,6 +106,41 @@ final class EditorController: ObservableObject {
     var redoS: [UndoOp] = []
     weak var canvas: CanvasView?
     var prevTool = "pen"
+    // MARK: tape
+    /// Tape tapped open in this session (opening the notebook again covers everything again).
+    var tapeOpen: Set<String> = []
+    /// The tape the Pencil is hovering over: shown see-through while it's there.
+    var tapePeek: (id: String, page: Int, box: [Double])?
+    var tapeShown: Set<String> { tapePeek.map { tapeOpen.union([$0.id]) } ?? tapeOpen }
+    /// Studying: highlights in the Answer colour are covered with tape too.
+    var tapeCover: Set<String> {
+        guard t.tpHide else { return [] }
+        return Set((nb.smart ?? t.smart).filter { $0.label.lowercased().contains("answer") }.map { $0.color.lowercased() })
+    }
+    /// The tape (or covered highlight) under a point, topmost first.
+    func tapeAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
+        guard i < nb.pages.count else { return nil }
+        let cover = tapeCover
+        return nb.pages[i].strokes.last { s in
+            (s.tool == "tape" || (s.tool == "hl" && cover.contains(s.color.lowercased()))) && Geo.hits(s, x, y, s.w / 2 + 3)
+        }
+    }
+    func toggleTape(_ s: Stroke, page i: Int) {
+        if tapeOpen.contains(s.id) { tapeOpen.remove(s.id) } else { tapeOpen.insert(s.id) }
+        if t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        canvas?.refresh(i, rect: Geo.bb(s))
+    }
+    /// Show or cover every piece of tape in the notebook.
+    func showAllTape(_ show: Bool) {
+        let cover = tapeCover
+        tapeOpen = show ? Set(nb.pages.flatMap { $0.strokes.filter { $0.tool == "tape" || ($0.tool == "hl" && cover.contains($0.color.lowercased())) }.map(\.id) }) : []
+        refreshTape()
+    }
+    /// Pages with tape (or answer highlights) draw again.
+    func refreshTape() {
+        for (i, p) in nb.pages.enumerated() where p.strokes.contains(where: { $0.tool == "tape" || $0.tool == "hl" }) { canvas?.refresh(i) }
+    }
+
     /// Double-tapped a tool: the tool to go back to once the stroke is done.
     var oneShot: String?
     /// A stroke is done: a double-tapped tool goes back to the tool from before, and so does the eraser when its
@@ -117,7 +152,7 @@ final class EditorController: ObservableObject {
             return
         }
         if t.tool == "eraser", t.er.back == true {
-            let back = prevTool != "eraser" && (ToolState.isInk(prevTool) || ["pencil", "lasso", "text"].contains(prevTool)) ? prevTool : "pen"
+            let back = prevTool != "eraser" && (ToolState.isInk(prevTool) || ["pencil", "lasso", "text", "tape"].contains(prevTool)) ? prevTool : "pen"
             prevTool = "eraser"; set.t.tool = back
         }
     }
@@ -292,7 +327,9 @@ final class EditorController: ObservableObject {
         // The PDF copy is seconds of processor on a long notebook, and you may switch apps every few minutes while
         // writing: going to the background remakes it at most every 5 minutes (closing the notebook always does)
         let soon = Date().timeIntervalSince(lastExport) < 300
-        let nb = self.nb, u = pkg, keep = t.keepPDF && rev != exportedRev && !soon, thumb = rev != thumbRev || cp != exportedPage
+        // a locked notebook gets no PDF copy in Files and no preview
+        let locked = Locks.isLocked(itemID)
+        let nb = self.nb, u = pkg, keep = t.keepPDF && !locked && rev != exportedRev && !soon, thumb = !locked && (rev != thumbRev || cp != exportedPage)
         if keep { exportedRev = rev; lastExport = Date() }
         thumbRev = rev; exportedPage = cp
         guard keep || thumb else { UIApplication.shared.endBackgroundTask(bg); return }
@@ -313,7 +350,8 @@ final class EditorController: ObservableObject {
         // nothing changed since the PDF copy and thumbnail were made: nothing to redo (closing used to re-read the
         // whole notebook and rebuild its PDF copy every time — seconds of processor on a long notebook)
         let changed = rev != exportedRev
-        let nb = self.nb, u = pkg, keep = t.keepPDF && changed, read = t.hwWhen != "charging" && changed, thumb = rev != thumbRev || cp != exportedPage
+        let locked = Locks.isLocked(itemID)
+        let nb = self.nb, u = pkg, keep = t.keepPDF && !locked && changed, read = t.hwWhen != "charging" && changed, thumb = !locked && (rev != thumbRev || cp != exportedPage)
         exportedRev = rev; thumbRev = rev; exportedPage = cp
         readTask?.cancel()
         guard keep || read || thumb else { return }

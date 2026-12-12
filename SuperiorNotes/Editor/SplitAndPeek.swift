@@ -14,7 +14,11 @@ struct RefView: View {
 
     var liveEditor: EditorController? { ui.editors.allObjects.first { $0.itemID == item.id && !$0.gone } }
 
+    @ObservedObject private var locks = Locks.shared
     var body: some View {
+        if Locks.blocked(item.id) { LockedView(id: item.id, compact: true) } else { pages }
+    }
+    var pages: some View {
         GeometryReader { geo in
             let w = max(120, (geo.size.width - 24) * scale)
             ScrollView([.vertical, .horizontal]) {

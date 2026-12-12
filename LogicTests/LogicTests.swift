@@ -164,6 +164,35 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(up[0], m.X(-5), accuracy: 0.5); XCTAssertEqual(up[2], m.X(5), accuracy: 0.5); XCTAssertEqual(up[1], m.Y(5), accuracy: 0.5)
     }
 
+    func testLocksCoverFoldersAndFollowRenames() {
+        XCTAssertEqual(Locks.lockOf("School/ES201", in: ["School"]), "School")
+        XCTAssertEqual(Locks.lockOf("School", in: ["School"]), "School")
+        XCTAssertNil(Locks.lockOf("Schoolwork", in: ["School"]), "a name that only starts the same isn't inside")
+        let before = Settings.shared.t
+        defer { Settings.shared.t = before }
+        Settings.shared.t.locked = ["A/B"]
+        Locks.moved("A", to: "C")
+        XCTAssertEqual(Settings.shared.t.locked, ["C/B"])
+        XCTAssertTrue(Tools.run("set_settings", ["changes": ["locked": [] as [String]] as [String: Any]]).isError, "Claude can't take a lock off")
+    }
+    func testTapeTapsOpenAndCoversAnswers() {
+        let before = Settings.shared.t
+        defer { Settings.shared.t = before }
+        let ed = editor(pages: 1)
+        var tp = line([(100, 100), (300, 100)], w: 18, tool: "tape")
+        tp.cap = "flat"
+        var hl = line([(100, 200), (300, 200)], w: 20, tool: "hl"); hl.color = "#ffd60a"
+        ed.nb.pages[0].strokes = [hl, tp]
+        XCTAssertEqual(ed.tapeAt(0, 200, 104)?.id, tp.id)
+        XCTAssertNil(ed.tapeAt(0, 200, 140))
+        ed.toggleTape(tp, page: 0); XCTAssertTrue(ed.tapeOpen.contains(tp.id))
+        ed.toggleTape(tp, page: 0); XCTAssertFalse(ed.tapeOpen.contains(tp.id))
+        XCTAssertNil(ed.tapeAt(0, 200, 200), "highlights aren't covered unless studying")
+        Settings.shared.t.tpHide = true; Settings.shared.t.smart = [SmartRule(color: "#FFD60A", label: "Answer")]
+        XCTAssertEqual(ed.tapeAt(0, 200, 200)?.id, hl.id, "the Answer colour is covered while studying")
+        ed.showAllTape(true); XCTAssertEqual(ed.tapeOpen, [tp.id, hl.id])
+    }
+
     // MARK: connector
     func testClosedPageMovesKeepCommentsAndBookmarks() {
         var n = Notebook(); n.pages = [Page(), Page(), Page()]

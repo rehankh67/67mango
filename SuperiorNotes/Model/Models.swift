@@ -27,6 +27,7 @@ struct Stroke: Codable, Equatable {
     var ps: Double? = nil               // pen: pressure sensitivity (nil = 1)
     var op: Double? = nil               // pen: opacity (nil = 1)
     var ai: String? = nil               // written by Claude/the Assistant and not kept yet: floats above the page (batch id)
+    var pat: String? = nil              // tape: pattern (solid | stripes | dots | grid)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -66,6 +67,7 @@ struct Stroke: Codable, Equatable {
         ai = try? c.decode(String.self, forKey: .ai)
         op = try? c.decode(Double.self, forKey: .op)
         ps = try? c.decode(Double.self, forKey: .ps)
+        pat = try? c.decode(String.self, forKey: .pat)
     }
 }
 
