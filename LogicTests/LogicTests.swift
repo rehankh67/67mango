@@ -571,4 +571,91 @@ final class LogicTests: XCTestCase {
         let t = ms { for _ in 0..<20 { _ = Shapes.recognize(cv.pts, force: false, ctx: ed.shapeCtx(0, cv.pts, free: false), xshapes: true) } }
         XCTAssertLessThan(t / 20, 6, "hold-to-snap check: \(t / 20) ms")
     }
+
+    // MARK: round 8 — whiteboards, reveal card, magnifier rows
+
+    func testBoardFramePaperShapes() {
+        var f = BoardFrame(x: 0, y: 0, w: 200)
+        XCTAssertEqual(f.paper.w, 612); XCTAssertEqual(f.paper.h, 792)
+        XCTAssertEqual(f.h, 200 * 792 / 612, accuracy: 0.001)
+        f.land = true; XCTAssertEqual(f.paper.w, 792); XCTAssertLessThan(f.h, f.w)
+        f.size = "slide"; XCTAssertEqual(f.paper.w, 720); XCTAssertEqual(f.paper.h, 405)
+        f.land = false; XCTAssertEqual(f.paper.w, 405)
+        f.size = "a4"; XCTAssertEqual(f.paper.h, 842)
+    }
+
+    func testBoardGrowsDownAndUp() {
+        var nb = Notebook(); nb.board = true
+        var p = Page(); p.h = 600; p.bs = 4; p.strokes = [line([(300, 300), (320, 310), (340, 300)])]; nb.pages = [p]
+        nb.comments = [Comment(page: 0, y: 300, box: [290, 290, 350, 320])]
+        nb.frames = [BoardFrame(x: 100, y: 100, w: 200)]
+        // nowhere near an edge: nothing
+        XCTAssertNil(EditorController.grown(nb, page: 0, box: [300, 300, 340, 310]))
+        // near the bottom: taller, nothing moves, scale stays
+        let d = EditorController.grown(nb, page: 0, box: [300, 570, 340, 590])!
+        XCTAssertEqual(d.nb.pages[0].height, 800, accuracy: 0.01)
+        XCTAssertEqual(d.nb.pages[0].strokes[0].pts[1], 300, accuracy: 0.01)
+        XCTAssertEqual(d.nb.pages[0].bs, 4); XCTAssertEqual(d.f, 1)
+        // near the top: taller, everything (comments, frames) shifts down together
+        let u = EditorController.grown(nb, page: 0, box: [300, 10, 340, 30])!
+        XCTAssertEqual(u.up, 200, accuracy: 0.01)
+        XCTAssertEqual(u.nb.pages[0].height, 800, accuracy: 0.01)
+        XCTAssertEqual(u.nb.pages[0].strokes[0].pts[1], 500, accuracy: 0.01)
+        XCTAssertEqual(u.nb.comments[0].y, 500, accuracy: 0.01)
+        XCTAssertEqual(u.nb.comments[0].box?[1] ?? 0, 490, accuracy: 0.01)
+        XCTAssertEqual(u.nb.frames?[0].y ?? 0, 300, accuracy: 0.01)
+    }
+
+    func testBoardGrowsSideways() {
+        var nb = Notebook(); nb.board = true
+        var p = Page(); p.h = 600; p.bs = 4; p.strokes = [line([(100, 300), (120, 310), (790, 300)], w: 2)]; nb.pages = [p]
+        nb.frames = [BoardFrame(x: 100, y: 100, w: 200)]
+        // right edge: everything fits into 80% of the width, the scale goes up so it looks the same size
+        let r = EditorController.grown(nb, page: 0, box: [100, 300, 790, 310])!
+        XCTAssertEqual(r.f, 0.8); XCTAssertEqual(r.dx, 0)
+        let s = r.nb.pages[0].strokes[0]
+        XCTAssertEqual(s.pts[0], 80, accuracy: 0.01); XCTAssertEqual(s.pts[1], 240, accuracy: 0.01)
+        XCTAssertEqual(s.w, 1.6, accuracy: 0.01)
+        XCTAssertEqual(r.nb.pages[0].bs ?? 0, 5, accuracy: 0.001)
+        XCTAssertEqual(r.nb.pages[0].height, 480, accuracy: 0.01)
+        XCTAssertEqual(r.nb.frames?[0].w ?? 0, 160, accuracy: 0.01)
+        XCTAssertLessThan(Geo.ptsBox(s.pts)[2], 800 * 0.95)       // the stroke is clear of the edge now
+        // left edge: shrinks toward the right, so there's room on the left
+        let l = EditorController.grown(nb, page: 0, box: [10, 300, 120, 310])!
+        XCTAssertEqual(l.dx, 160, accuracy: 0.01)
+        XCTAssertEqual(l.nb.pages[0].strokes[0].pts[0], 240, accuracy: 0.01)
+        XCTAssertEqual(l.nb.frames?[0].x ?? 0, 240, accuracy: 0.01)
+    }
+
+    func testBoardDrawingGrowsAndUndoes() {
+        let e = editor(pages: 1) { nb in nb.board = true; nb.pages[0].h = 600; nb.pages[0].bs = 4 }
+        e.commit(line([(300, 560), (320, 590), (340, 595)]), page: 0)
+        XCTAssertEqual(e.nb.pages[0].height, 800, accuracy: 0.01)
+        XCTAssertEqual(e.unit(0), 4)
+        e.undo()
+        XCTAssertEqual(e.nb.pages[0].height, 600, accuracy: 0.01)
+        XCTAssertEqual(e.nb.pages[0].strokes.count, 1)            // one Undo takes back the growth, the stroke stays
+    }
+
+    func testRevealStopsFollowRows() {
+        let e = editor(pages: 1) { nb in
+            nb.pages[0].strokes = [self.line([(100, 100), (200, 120)]), self.line([(100, 110), (300, 130)]),
+                                   self.line([(100, 200), (200, 220)]), self.line([(100, 300), (200, 320)])]
+        }
+        let st = e.revealStops(0)
+        XCTAssertEqual(st.count, 4)
+        XCTAssertEqual(st[0], 165, accuracy: 0.01)               // between the first row (100–130) and the second (200–220)
+        XCTAssertEqual(st[1], 260, accuracy: 0.01)
+        XCTAssertEqual(st.last!, e.nb.pages[0].height, accuracy: 0.01)
+        e.startReveal(); XCTAssertEqual(e.reveal?.y ?? 0, 165, accuracy: 0.01)
+        e.nextStep(); XCTAssertEqual(e.reveal?.y ?? 0, 260, accuracy: 0.01)
+        e.nextStep(); e.nextStep()
+        XCTAssertNil(e.reveal)                                    // all shown on the last page
+    }
+
+    func testMagnifierRowsByPaper() {
+        let e = editor(pages: 1) { nb in nb.pages[0].paper = "lined" }
+        XCTAssertEqual(e.rows(0)?.1, 32)
+        e.nb.pages[0].paper = "blank"; XCTAssertNil(e.rows(0))
+    }
 }

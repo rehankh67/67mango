@@ -163,11 +163,11 @@ struct BoardFrame: Codable, Equatable, Identifiable {
     var size = "letter"                 // letter | a4 | slide
     var land = false
     static let sizes: [String: (Double, Double)] = ["letter": (612, 792), "a4": (595, 842), "slide": (720, 405)]
-    /// The paper in points, turned for landscape.
+    /// The paper in points, turned for landscape (a slide is picked landscape).
     var paper: (w: Double, h: Double) {
         let s = Self.sizes[size] ?? (612, 792)
-        let (a, b) = size == "slide" ? (s.0, s.1) : (min(s.0, s.1), max(s.0, s.1))
-        return land != (size == "slide") ? (b, a) : (a, b)
+        let a = min(s.0, s.1), b = max(s.0, s.1)
+        return land ? (b, a) : (a, b)
     }
     var h: Double { w * paper.h / paper.w }
 }

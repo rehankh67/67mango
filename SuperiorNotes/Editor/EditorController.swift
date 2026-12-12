@@ -113,37 +113,37 @@ final class EditorController: ObservableObject {
     /// everything into less of its width (so the screen still shows things the same size). One Undo step.
     func growBoard(_ s: Stroke, page i: Int) {
         guard nb.isBoard, i < nb.pages.count, s.ai == nil, s.pts.count >= 3, s.tool != "laser" else { return }
-        let b = Geo.ptsBox(s.pts), W = Double(Ink.PW), H = nb.pages[i].height
-        let mx = W * 0.05, my = W * 0.05
-        let side = b[2] > W - mx ? 1 : b[0] < mx ? -1 : 0
-        let up = b[1] < my ? W * 0.25 : 0, down = b[3] > H - my ? W * 0.25 : 0
-        guard side != 0 || up > 0 || down > 0 else { return }
         let before = snap(i)
-        var p = nb.pages[i]
-        var f = 1.0, dx = 0.0
-        if side != 0 {
-            f = 0.8; dx = side < 0 ? W * (1 - f) : 0
-            let m: (Double, Double) -> (Double, Double) = { (x, y) in (x * f + dx, y * f) }
-            p.strokes = p.strokes.map { Geo.xf($0, m, sc: f, scaleWidth: true) }
-            p.images = p.images.map { Geo.xf($0, m, sc: f) }
-            p.h = H * f; p.bs = (p.bs ?? 4) / f
-            nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y *= f }; return c }
-            nb.index = nb.index.map { var e = $0; if e.page == i { e.y *= f }; return e }
-        }
-        if up > 0 {
-            let m: (Double, Double) -> (Double, Double) = { (x, y) in (x, y + up) }
-            p.strokes = p.strokes.map { Geo.xf($0, m, sc: 1, scaleWidth: false) }
-            p.images = p.images.map { Geo.xf($0, m, sc: 1) }
-            nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y += up }; return c }
-            nb.index = nb.index.map { var e = $0; if e.page == i { e.y += up }; return e }
-            nb.frames = nb.frames?.map { var fr = $0; fr.y += up; return fr }
-        }
-        if side != 0 { nb.frames = nb.frames?.map { var fr = $0; fr.x = fr.x * f + dx; fr.y *= f; fr.w *= f; return fr } }
-        p.h = (p.h ?? H) + up + down
-        nb.pages[i] = p
+        guard let g = Self.grown(nb, page: i, box: Geo.ptsBox(s.pts)) else { return }
+        nb = g.nb
         push(i, before, "Board grew")
         changed()       // comments, bookmarks and frames moved too (the full save, not just the page journal)
-        canvas?.boardGrew(page: i, f: f, dx: dx, up: up)
+        canvas?.boardGrew(page: i, f: g.f, dx: g.dx, up: g.up)
+    }
+    /// The board after making room for writing in box `b` (page units), or nil when it's not near an edge.
+    nonisolated static func grown(_ n: Notebook, page i: Int, box b: [Double]) -> (nb: Notebook, f: Double, dx: Double, up: Double)? {
+        guard i < n.pages.count else { return nil }
+        var nb = n
+        let W = Double(Ink.PW), H = nb.pages[i].height, m = W * 0.05
+        let side = b[2] > W - m ? 1 : b[0] < m ? -1 : 0
+        let up = b[1] < m ? W * 0.25 : 0, down = b[3] > H - m ? W * 0.25 : 0
+        guard side != 0 || up > 0 || down > 0 else { return nil }
+        var p = nb.pages[i]
+        let f = side != 0 ? 0.8 : 1.0, dx = side < 0 ? W * (1 - f) : 0
+        let mv: (Double, Double) -> (Double, Double) = { (x, y) in (x * f + dx, y * f + up) }
+        let box: ([Double]?) -> [Double]? = { b in
+            guard let b, b.count == 4 else { return b }
+            let a = mv(b[0], b[1]), c = mv(b[2], b[3]); return [a.0, a.1, c.0, c.1]
+        }
+        p.strokes = p.strokes.map { Geo.xf($0, mv, sc: f, scaleWidth: true) }
+        p.images = p.images.map { Geo.xf($0, mv, sc: f) }
+        p.h = H * f + up + down
+        if f != 1 { p.bs = (p.bs ?? 4) / f }
+        nb.pages[i] = p
+        nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y = c.y * f + up; c.box = box(c.box) }; return c }
+        nb.index = nb.index.map { var e = $0; if e.page == i { e.y = e.y * f + up; e.box = box(e.box) }; return e }
+        nb.frames = nb.frames?.map { var fr = $0; let a = mv(fr.x, fr.y); fr.x = a.0; fr.y = a.1; fr.w *= f; return fr }
+        return (nb, f, dx, up)
     }
 
     // MARK: whiteboard export frames

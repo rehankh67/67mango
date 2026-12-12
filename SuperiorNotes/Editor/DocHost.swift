@@ -1988,7 +1988,7 @@ struct FrameBar: View {
         HStack(spacing: 10) {
             Button("Page", systemImage: "plus") { ed.addFrame() }.buttonStyle(.bordered)
             if var f = sel {
-                Picker("Paper", selection: Binding(get: { f.size }, set: { f.size = $0; ed.updateFrame(f) })) {
+                Picker("Paper", selection: Binding(get: { f.size }, set: { f.size = $0; if $0 == "slide" { f.land = true }; ed.updateFrame(f) })) {
                     Text("Letter").tag("letter"); Text("A4").tag("a4"); Text("Slide").tag("slide")
                 }
                 .pickerStyle(.menu)
