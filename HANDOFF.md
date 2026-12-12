@@ -98,10 +98,19 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - New pen strokes are drawn over the tile's existing bitmap (`PageTiles.addInk` → `renderAdding`); highlighters and see-through pens redraw the tile.
 - Mid-pinch tile redraws only when the pinch has slowed (`pinchRate < 0.9`/s) and only the visible area.
 - Points are rounded to 0.01 page unit on read/save (`Page.compact()`): files 2.5× smaller.
-- Tiles overlap by 1 px (no seams at fractional positions) and aren't opaque.
+- Tiles overlap by 3 px (1 px still showed seams on device) and aren't opaque.
 - Profile (sims): idle 0.0% CPU / ~0.5 wakeups/s; writing ~7% (main 0.7 ms/frame); scrolling ~25–30% (tile drawing, ink is 75% of it); pinch ~65% (was ~105%); a writing pause ~5 ms (was 110–185 ms, scales with notebook size); opening ~0.5 s decoding JSON (one-off); PDF copy ~2.8 s per changed 24-page notebook.
+
+## Marker, live ink, benchmark (Dec 11, round 5, build 186+)
+- Live ink (`LiveLayer`) draws into its own exact-pixel CGContext bitmap and sets `layer.contents` (same path as the tiles). UIKit's `draw(_:)` came out soft on the iPad while drawing. `paint(_:)` is the old draw; `invalidate` collects dirty rects; parking drops the bitmap.
+- Marker brush (`"marker"`, `ToolState.mk`, presets `Presets.mk`): round or chisel tip at a fixed angle (no tilt), grain + dry streaks (`MarkerDraw`, seeded by stroke id). Can be drawn beside the page (`PageView.reach`, `outside` tile layer, `renderOutside`). Left out of PDF exports unless "Include in exports" (`MarkerExport.on`), and then only the on-page part. Layer order: paper → highlighter → marker → pen. No hold-to-shape. Claude/MCP reading of marker ink: later, with the MCP rehaul.
+- Pen presets edit pressure, smoothing and tapered ends.
+- Engineering paper: measured layout (`ENG`) with the original cream/green colours, for all notebooks.
+- Benchmark (Settings → Performance → Benchmark, 5–60 min): throwaway 24-page notebook, loops scroll/pinch/write/undo, reports CPU % and battery used. For comparing against GoodNotes by hand (can't run GoodNotes in CI).
+- Profile sharpness check (`inkWhileDrawing`): pen-down vs kept 94–100% at 1.0/1.6/2.4×.
 
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
+- Blur while drawing and tile seams: fixed twice already; confirm on device with build 186+.
 - Build 149's eraser changes and everything in the Dec 8 build haven't been confirmed on device yet.

@@ -708,23 +708,25 @@ final class PageView: UIView {
     /// Tiles for the writing room: only made while the page has marker ink off its edges.
     private(set) var outside: PageTiles?
     /// Makes, updates or drops the writing-room tiles after the page changed.
-    func syncOutside(rect: [Double]? = nil) {
+    /// Returns true when the tiles were just made (they then need `updateTiles` to be shown at all).
+    @discardableResult func syncOutside(rect: [Double]? = nil) -> Bool {
         let page = CGRect(x: 0, y: 0, width: Ink.PW, height: CGFloat(tiles.snap.page.height))
         let need = tiles.snap.page.strokes.contains { $0.tool == "marker" && !page.contains($0.bounds) }
-        if !need { if let o = outside { o.purge(); o.removeFromSuperview(); outside = nil }; return }
-        let o: PageTiles
+        if !need { if let o = outside { o.purge(); o.removeFromSuperview(); outside = nil }; return false }
+        let o: PageTiles, made = outside == nil
         if let have = outside { o = have } else {
             o = PageTiles(snap: tiles.snap, pkg: tiles.pkg, pdf: nil)
-            o.dark = Settings.shared.dark
             insertSubview(o, at: 0)
             outside = o
             layoutOutside()
         }
         o.snap = tiles.snap
+        if o.dark != Settings.shared.dark { o.dark = Settings.shared.dark; o.setNeedsDisplay(); return made }
         if let r = rect, bounds.width > 0 {
             let k = bounds.width / Ink.PW
             o.setNeedsDisplay(CGRect(x: r[0] * k - o.frame.minX, y: r[1] * k - o.frame.minY, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -12, dy: -12))
         } else { o.setNeedsDisplay() }
+        return made
     }
     private func layoutOutside() {
         guard let o = outside else { return }
@@ -1031,7 +1033,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
         layoutPages()
-        pages.forEach { $0.syncOutside() }      // marker ink beside pages
+        if pages.map({ $0.syncOutside() }).contains(true) { updateTiles() }      // marker ink beside pages
         refreshSel()
         refreshMarks()
     }
@@ -1157,7 +1159,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let rv = CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6)
             if let a = added, !pv.tiles.snap.hideStrokes.contains(a.id) { pv.tiles.addInk(a, rect: rv) } else { pv.tiles.setNeedsDisplay(rv) }
         } else { pv.tiles.setNeedsDisplay() }
-        pv.syncOutside(rect: rect)
+        if pv.syncOutside(rect: rect) { updateTiles() }
         refreshSel()
     }
 
