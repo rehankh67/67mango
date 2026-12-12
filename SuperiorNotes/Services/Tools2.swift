@@ -455,8 +455,11 @@ import UIKit
     SETTINGS
     - get_settings lists every setting with its value and meaning; set_settings changes them (nested ones take just the parts to change). The connection's own switches are read only.
 
+    BOOKMARKS AND COMMENTS
+    - add_bookmark marks a spot in the notebook's index; add_comment pins a comment in a page's margin; list_index shows both; delete_index_item removes one.
+
     MESSAGES
-    - The user can send you messages from the app (get_messages); reply_message shows your answer in the app's AI panel. add_comment pins a comment in a page's margin.
+    - The user can send you messages from the app (get_messages); reply_message shows your answer in the app's AI panel.
 
     The app must be open on the iPad for tools to work. Files: export_notebook returns a download link; to import a file you have, POST its bytes to the upload address in import_file's description.
     """

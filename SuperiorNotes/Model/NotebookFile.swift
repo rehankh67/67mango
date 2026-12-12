@@ -150,7 +150,7 @@ enum NotebookFile {
     nonisolated(unsafe) static var keepDays = 30
     static let versionsName = "versions"
     struct Version: Identifiable, Hashable { let url: URL; let date: Date; let pages: Int; var id: URL { url } }
-    /// Newest first. The file name holds the time and page count, so listing reads nothing.
+    /// Newest first. The file name holds the time (ms) and page count, so listing reads nothing.
     static func versions(_ u: URL) -> [Version] {
         let dir = u.appendingPathComponent(versionsName)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
@@ -158,7 +158,7 @@ enum NotebookFile {
             guard n.hasSuffix(".lzfse") else { return nil }
             let parts = n.dropLast(6).split(separator: "-")
             guard parts.count == 2, let t = Double(parts[0]), let p = Int(parts[1]) else { return nil }
-            return Version(url: dir.appendingPathComponent(n), date: Date(timeIntervalSince1970: t), pages: p)
+            return Version(url: dir.appendingPathComponent(n), date: Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t), pages: p)
         }.sorted { $0.date > $1.date }
     }
     /// After a save: a compressed copy of the saved file, at most every 15 minutes (or now, with `force`).
@@ -169,7 +169,7 @@ enum NotebookFile {
               let z = try? (d as NSData).compressed(using: .lzfse) as Data else { return }
         let dir = u.appendingPathComponent(versionsName)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? z.write(to: dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(pages).lzfse"), options: .atomic)
+        try? z.write(to: dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970 * 1000))-\(pages).lzfse"), options: .atomic)     // milliseconds: two in one second don't collide
         prune(versions(u))
     }
     /// Keeps every version from the last 2 hours, then the newest of each hour for 2 days, then of each day,

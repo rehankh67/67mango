@@ -37,6 +37,122 @@ final class LogicTests: XCTestCase {
     }
     func ms(_ f: () -> Void) -> Double { let t = CFAbsoluteTimeGetCurrent(); f(); return (CFAbsoluteTimeGetCurrent() - t) * 1000 }
 
+    // MARK: never losing work
+    func testVersionsKeptAndRestorable() {
+        let ed = editor(pages: 2)
+        let first = NotebookFile.versions(ed.pkg)          // made when the notebook was created
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(NotebookFile.loadVersion(first[0])?.pages.count, 2)
+        ed.nb.pages[0].strokes.append(line([(10, 10), (100, 100)])); ed.changed(); ed.flush()
+        XCTAssertEqual(NotebookFile.versions(ed.pkg).count, 1, "at most one version every 15 minutes")
+        XCTAssertTrue(ed.restoreVersion(first[0]))
+        XCTAssertEqual(ed.nb.pages[0].strokes.count, 0)
+        XCTAssertEqual(NotebookFile.versions(ed.pkg).count, 2, "the state before restoring is kept as a version")
+        ed.undo()
+        XCTAssertEqual(ed.nb.pages[0].strokes.count, 1, "Undo takes a restore back")
+    }
+    func testClosedNotebookEditWaitsForPendingSave() {
+        var nb = Notebook(); nb.pages = [Page()]
+        let u = dir.appendingPathComponent("Q.snote"); try? NotebookFile.create(at: u, nb)
+        // a save of an older copy still on its way (an editor that was just closed)
+        let stale = NotebookFile.load(u)
+        NotebookFile.queue.async { Thread.sleep(forTimeInterval: 0.3); _ = NotebookFile.save(stale, at: u) }
+        // Claude's change waits for it, then goes on top instead of being overwritten
+        let s = line([(1, 1), (50, 50)])
+        XCTAssertTrue(NotebookFile.update(u) { $0.pages[0].strokes.append(s); return true })
+        NotebookFile.queue.sync {}
+        XCTAssertEqual(NotebookFile.load(u).pages[0].strokes.count, 1)
+    }
+    func testSecondEditorTakesOverSafely() {
+        let e1 = editor(pages: 1)
+        UIState.shared.editors.add(e1)
+        defer { UIState.shared.editors.remove(e1) }
+        e1.nb.pages[0].strokes.append(line([(10, 10), (90, 90)])); e1.changed()
+        let it = Item(id: e1.itemID, type: .notebook, name: "N", parent: nil, url: e1.pkg, created: Date(), modified: Date())
+        let e2 = EditorController(item: it)
+        XCTAssertEqual(e2.nb.pages[0].strokes.count, 1, "the first editor saved before the second read the file")
+        XCTAssertTrue(e1.gone); XCTAssertTrue(e1.viewOnly)
+    }
+    func testOldVersionsThinOut() throws {
+        let u = dir.appendingPathComponent("P.snote"), d = u.appendingPathComponent("versions")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let now = Date().timeIntervalSince1970
+        for k in 0..<216 { FileManager.default.createFile(atPath: d.appendingPathComponent("\(Int((now - Double(k) * 1200) * 1000))-1.lzfse").path, contents: Data()) }  // every 20 min for 3 days
+        NotebookFile.keepDays = 30
+        NotebookFile.prune(NotebookFile.versions(u))
+        let ages = NotebookFile.versions(u).map { now - $0.date.timeIntervalSince1970 }
+        XCTAssertEqual(ages.filter { $0 < 7200 }.count, 6, "everything from the last two hours")
+        let hourly = ages.filter { $0 >= 7200 && $0 < 172_800 }.count
+        XCTAssertTrue((44...47).contains(hourly), "one an hour for two days: \(hourly)")
+        XCTAssertLessThanOrEqual(ages.filter { $0 >= 172_800 }.count, 2, "one a day after that")
+    }
+
+    // MARK: graphs
+    func axes() -> ShapeGeo {
+        var A = ShapeGeo(); A.ox = 100; A.xe = 500; A.oy = 500; A.ye = 100
+        A.xmin = -5; A.xmax = 5; A.ymin = -5; A.ymax = 5; A.xstep = 1; A.ystep = 1; A.gid = "g"
+        return A
+    }
+    func testCurvesStopAtTheEdgesAndSkipAsymptotes() {
+        let A = axes()
+        var g = ShapeGeo(); g.tpl = "custom"; g.expr = "x^2"
+        let P = Plots.gen(g, A, 0.5)
+        var i = 0
+        while i < P.count { XCTAssertTrue((99.99...500.01).contains(P[i]) && (99.99...500.01).contains(P[i + 1])); i += 3 }
+        XCTAssertEqual(P[1], 100, accuracy: 0.01, "starts exactly on the top edge")
+        XCTAssertEqual(P[P.count - 2], 100, accuracy: 0.01, "ends exactly on the top edge")
+        g.expr = "tan(x)"
+        let T = Plots.gen(g, A, 0.5)
+        i = 3
+        while i < T.count { if T[i + 2] >= 0 { XCTAssertLessThan(abs(T[i + 1] - T[i - 2]), 300, "no line through an asymptote") }; i += 3 }
+    }
+    func testKeyPointsParserAndKeypad() {
+        var g = ShapeGeo(); g.tpl = "custom"; g.expr = "x^2 - 1"
+        let k = Plots.keyPoints(g, axes())
+        for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0)] {
+            XCTAssertTrue(k.contains { abs($0.0 - x) < 1e-3 && abs($0.1 - y) < 1e-3 }, "\(x), \(y) in \(k)")
+        }
+        XCTAssertEqual(Plots.parse("sin(90)", deg: true)?(0) ?? 0, 1, accuracy: 1e-9)
+        XCTAssertEqual(Plots.parse("asin(1)", deg: true)?(0) ?? 0, 90, accuracy: 1e-9)
+        XCTAssertEqual(Plots.parse("2x^(2)3")?(1) ?? 0, 6, accuracy: 1e-9, "x² then 3 is 2·x²·3, not x^23")
+        XCTAssertEqual(MathKeypad.tokens("sin(x)^(2)+sqrt(2)"), ["sin(", "x", ")", "^(2)", "+", "sqrt(", "2", ")"])
+        XCTAssertEqual(Plots.pretty("x^(2)-sqrt(pi)"), "x²−√(π)")
+    }
+    func testCurvesFollowGraphOnPage() {
+        var p = Page()
+        var ax = Stroke(); ax.kind = "axes"; ax.geo = axes()
+        var g = ShapeGeo(); g.tpl = "custom"; g.expr = "x"; g.gid = "g"; g.keyPts = true; g.eqLabel = true
+        var c = Stroke(); c.kind = "plot"; c.geo = g; c.pts = [0, 0, 0.5]
+        p.strokes = [ax, c]
+        Tools.replot(&p)
+        XCTAssertGreaterThan(p.strokes[1].pts.count, 6)
+        XCTAssertNotNil(p.strokes[1].geo?.la, "where the equation goes")
+        XCTAssertEqual(p.strokes[1].geo?.kp?.count, 4, "y = x has one key point, (0, 0)")
+    }
+
+    // MARK: connector
+    func testSettingsToolChecksTypes() {
+        let before = Settings.shared.t
+        defer { Settings.shared.t = before }
+        let bad = Tools.run("set_settings", ["changes": ["theme": 5] as [String: Any]])
+        XCTAssertTrue(bad.isError); XCTAssertEqual(Settings.shared.t.theme, before.theme)
+        let ok = Tools.run("set_settings", ["changes": ["pen": ["color": "#123456"] as [String: Any], "pageGap": "roomy"] as [String: Any]])
+        XCTAssertFalse(ok.isError, ok.text)
+        XCTAssertEqual(Settings.shared.t.pen.color, "#123456"); XCTAssertEqual(Settings.shared.t.pageGap, "roomy")
+        XCTAssertEqual(Settings.shared.t.pen.w, before.pen.w, "the rest of the pen is untouched")
+        XCTAssertTrue(Tools.run("set_settings", ["changes": ["remoteKey": "x"] as [String: Any]]).isError)
+        XCTAssertTrue(Tools.run("get_settings", [:]).text.contains("keepDays"))
+        XCTAssertFalse(Tools.run("get_settings", [:]).text.contains("remoteKey"), "the connection key is never shown")
+    }
+    func testEveryToolHasAGuideEntryAndValidSchema() {
+        for t in Tools.all + Tools.more {
+            XCTAssertTrue(Tools.guide.contains(t.name) || ["get_strokes", "select_area"].contains(t.name) || t.name.hasPrefix("list_") || t.name.hasPrefix("get_"), "\(t.name) isn't in the guide")
+            XCTAssertNotNil(try? JSONSerialization.data(withJSONObject: t.schema), "\(t.name)'s schema isn't JSON")
+            for r in t.required { XCTAssertNotNil(t.params[r], "\(t.name) requires \(r) but doesn't describe it") }
+        }
+        XCTAssertEqual(Set((Tools.all + Tools.more).map(\.name)).count, (Tools.all + Tools.more).count, "tool names are unique")
+    }
+
     // MARK: eraser
     func testStrokeEraserRemovesWholeScribble() {
         let ed = editor()
