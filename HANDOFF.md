@@ -122,6 +122,15 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - **Settings.** `Pk` = picker with a gray line; footers only for longer explanations. New: page spacing, page shadow, zoom gesture level, version retention, graph defaults.
 - Tests in LogicTests for all of the above (`[tests]`).
 
+## Round 7 (Dec 12, early): eraser back, hold fix, shading, locks, tape, laser
+- Eraser option "Back to my tool after erasing" (`er.back`), via `ed.endOneShot()` at stroke end.
+- Hold to select: `tap.require(toFail: hold)` so the lift after a hold isn't a tap that closes the shape.
+- Scribble in a graph shades the enclosed area: stroke kind "fill" (seed in graph units in geo x0/y0), `Plots.placeFill` (column march between the same two boundaries), `Plots.refill/refillAll` wherever curves are re-placed. Setting `graph.scribbleFill`.
+- Locks (Services/Locks.swift): `t.locked` ids (folders cover their contents), `Locks.blocked(id)` gates DocHost, RefView, DocThumb, library descriptions, search, Claude tools, export-everything, PDF copy and thumbnails. Unlock with LocalAuthentication; relocks on background. `locked` is hidden from set_settings.
+- Tape tool ("tape", `t.tp`, `tpPat`, `tpHide`): drawn last (`TapeDraw`), `Snap.open/cover`, tap toggles `ed.tapeOpen`, Pencil hover peeks (`tapePeek`), studying covers Answer-colour highlights. Never exported; incremental tile drawing is skipped on pages with tape.
+- Laser ("laser"): never committed; `LiveLayer.addLaser` fades lines (0.7 s hold + 0.9 s fade), hover dot. Tape and laser aren't in the default toolbar (Edit toolbars).
+- Next planned: magnifier that follows the latest stroke (dead zone, snaps to paper rows); whiteboards with draggable export frames; video side window with on-device transcription.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
