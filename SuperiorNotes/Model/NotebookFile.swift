@@ -63,10 +63,11 @@ enum NotebookFile {
         let fm = FileManager.default
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
         var nb: Notebook, state = State.ok
-        if let d = try? Data(contentsOf: mainURL), let r = decode(d) {
+        let sealed = Vault.isSealed(u)
+        if let d = try? Data(contentsOf: mainURL), let r = decode(Vault.open(d, sealed: sealed)) {
             nb = r.0
             if r.1 { keepAside(mainURL, in: u) }
-        } else if let d = try? Data(contentsOf: bakURL), let r = decode(d) {
+        } else if let d = try? Data(contentsOf: bakURL), let r = decode(Vault.open(d, sealed: sealed)) {
             nb = r.0; state = .recovered
             if fm.fileExists(atPath: mainURL.path) { keepAside(mainURL, in: u) }
         } else {
@@ -90,7 +91,13 @@ enum NotebookFile {
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
         let tmp = u.appendingPathComponent("notebook.json.saving")
         var ok = false
-        if streamingWorks, writeStreaming(nb, to: tmp) {
+        let sealed = Vault.isSealed(u)
+        if sealed {
+            // a locked notebook: encrypted in memory, then written in one step (never in plain, not even part-way)
+            guard let d = try? JSONEncoder.sn.encode(nb), let s = Vault.seal(d) else { return false }
+            if fm.fileExists(atPath: mainURL.path) { try? fm.removeItem(at: bakURL); try? fm.copyItem(at: mainURL, to: bakURL) }
+            ok = (try? s.write(to: mainURL, options: .atomic)) != nil
+        } else if streamingWorks, writeStreaming(nb, to: tmp) {
             if fm.fileExists(atPath: mainURL.path) {
                 // the previous version becomes the backup and the new one takes its place, in one step
                 try? fm.removeItem(at: bakURL)
@@ -98,7 +105,7 @@ enum NotebookFile {
             } else { ok = (try? fm.moveItem(at: tmp, to: mainURL)) != nil }
             if !ok { try? fm.removeItem(at: tmp) }
         }
-        if !ok, let d = try? JSONEncoder.sn.encode(nb) { ok = (try? d.write(to: mainURL, options: .atomic)) != nil }     // last resort: the old way
+        if !ok, !sealed, let d = try? JSONEncoder.sn.encode(nb) { ok = (try? d.write(to: mainURL, options: .atomic)) != nil }     // last resort: the old way
         guard ok else { return false }
         // everything the journal held is in the file now
         try? fm.removeItem(at: u.appendingPathComponent(journalName))
@@ -186,8 +193,9 @@ enum NotebookFile {
         }
     }
     static func loadVersion(_ v: Version) -> Notebook? {
+        let pkg = v.url.deletingLastPathComponent().deletingLastPathComponent()
         guard let z = try? Data(contentsOf: v.url), let d = try? (z as NSData).decompressed(using: .lzfse) as Data,
-              var nb = decode(d)?.0 else { return nil }
+              var nb = decode(Vault.open(d, sealed: Vault.isSealed(pkg)))?.0 else { return nil }
         nb.pages = nb.pages.map { $0.compact() }
         return nb
     }
@@ -197,13 +205,13 @@ enum NotebookFile {
     static func writeJournal(_ pages: [Page], at u: URL) {
         let et = Energy.begin(); defer { Energy.end("Journal (changed pages)", et) }
         guard !pages.isEmpty, !isBroken(u), let d = try? JSONEncoder.sn.encode(Journal(t: Date().timeIntervalSinceReferenceDate, pages: pages.map { $0.compact() })) else { return }
-        try? d.write(to: u.appendingPathComponent(journalName), options: .atomic)
+        Vault.write(d, to: u.appendingPathComponent(journalName), in: u)
         relieveMemory()
     }
     /// Puts the journal's pages back (only when it's newer than the saved file; a save removes it).
     static func applyJournal(_ nb: inout Notebook, at u: URL) -> Bool {
         let fm = FileManager.default, jURL = u.appendingPathComponent(journalName)
-        guard let d = try? Data(contentsOf: jURL), let j = try? JSONDecoder.sn.decode(Journal.self, from: d) else { return false }
+        guard let d = Vault.read(jURL, in: u), let j = try? JSONDecoder.sn.decode(Journal.self, from: d) else { return false }
         let saved = ((try? fm.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
         guard j.t > saved else { try? fm.removeItem(at: jURL); return false }
         var any = false
@@ -242,10 +250,24 @@ enum NotebookFile {
 
     static func pdf(_ u: URL) -> CGPDFDocument? {
         let p = u.appendingPathComponent("source.pdf")
-        return FileManager.default.fileExists(atPath: p.path) ? CGPDFDocument(p as CFURL) : nil
+        guard FileManager.default.fileExists(atPath: p.path) else { return nil }
+        guard Vault.isSealed(u) else { return CGPDFDocument(p as CFURL) }
+        guard let d = Vault.read(p, in: u), let prov = CGDataProvider(data: d as CFData) else { return nil }
+        return CGPDFDocument(prov)
+    }
+    /// The PDF for PDFKit (text, outline), decrypted when the notebook is locked.
+    static func pdfKit(_ u: URL) -> PDFDocument? {
+        let p = u.appendingPathComponent("source.pdf")
+        guard FileManager.default.fileExists(atPath: p.path) else { return nil }
+        guard Vault.isSealed(u) else { return PDFDocument(url: p) }
+        return Vault.read(p, in: u).flatMap { PDFDocument(data: $0) }
     }
 
-    static func image(_ u: URL, _ name: String) -> UIImage? { UIImage(contentsOfFile: u.appendingPathComponent("images").appendingPathComponent(name).path) }
+    static func image(_ u: URL, _ name: String) -> UIImage? {
+        let f = u.appendingPathComponent("images").appendingPathComponent(name)
+        guard Vault.isSealed(u) else { return UIImage(contentsOfFile: f.path) }
+        return Vault.read(f, in: u).flatMap { UIImage(data: $0) }
+    }
     static func storeImage(_ u: URL, _ img0: UIImage) -> String? {
         // big photos are stored at a sensible size (keeps notebooks small and fast)
         let alpha: Bool = {
@@ -264,7 +286,7 @@ enum NotebookFile {
         // keep transparency: JPEG would turn see-through areas black
         let name = UID.make() + (alpha ? ".png" : ".jpg")
         guard let d = alpha ? img.pngData() : img.jpegData(compressionQuality: 0.88) else { return nil }
-        guard (try? d.write(to: dir.appendingPathComponent(name))) != nil else { return nil }
+        guard Vault.write(d, to: dir.appendingPathComponent(name), in: u) else { return nil }
         return name
     }
 
@@ -273,7 +295,7 @@ enum NotebookFile {
     /// Renders the first page into thumb.png for library cards.
     static func writeThumb(_ nb: Notebook, at u: URL) {
         let et = Energy.begin(); defer { Energy.end("Thumbnails", et) }
-        guard !nb.pages.isEmpty else { return }
+        guard !nb.pages.isEmpty, !Vault.isSealed(u) else { return }       // a locked notebook has no preview
         // the page you were last on, so the library shows where you left off
         let p = nb.pages[min(max(0, LastPage.get(u)), nb.pages.count - 1)]
         let img = PageRenderer.image(page: p, nb: nb, pkg: u, width: 360)

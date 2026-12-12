@@ -30,7 +30,7 @@ enum PDFText {
     private static func document(_ pkg: URL) -> PDFDocument? {
         lock.lock(); defer { lock.unlock() }
         if let d = doc, d.0 == pkg.path { return d.1 }
-        guard let d = PDFDocument(url: pkg.appendingPathComponent("source.pdf")) else { return nil }
+        guard let d = NotebookFile.pdfKit(pkg) else { return nil }
         doc = (pkg.path, d); return d
     }
 

@@ -902,7 +902,8 @@ final class EditorController: ObservableObject {
         let mine = pkg.appendingPathComponent("images", isDirectory: true)
         if let src = data.src, src.standardizedFileURL != mine.standardizedFileURL {
             try? FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
-            for o in data.ims { if let b = o.blob, !FileManager.default.fileExists(atPath: mine.appendingPathComponent(b).path) { try? FileManager.default.copyItem(at: src.appendingPathComponent(b), to: mine.appendingPathComponent(b)) } }
+            let srcPkg = src.deletingLastPathComponent()
+            for o in data.ims { if let b = o.blob { Vault.copy(src.appendingPathComponent(b), in: srcPkg, to: mine.appendingPathComponent(b), in: pkg) } }
         }
         let ims = data.ims.map { o -> PageObject in var n = Geo.xf(o, f, sc: 1); n.id = UID.make(); return n }
         nb.pages[i].strokes += ss; nb.pages[i].images += ims

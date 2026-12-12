@@ -561,7 +561,19 @@ struct ItemMenu: View {
     let item: Item
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
+    @ObservedObject private var locks = Locks.shared
     var body: some View {
+        if Locks.blocked(item.id) {
+            // locked: only what doesn't need its content (copies and exports would need it unlocked first)
+            Button("Unlock", systemImage: "faceid") { Task { if await Locks.shared.unlock(item.id) { lib.openAny(item.id) } } }
+            if Settings.shared.t.locked.contains(item.id) { Button("Remove lock", systemImage: "lock.open") { Task { await Locks.shared.removeLock(item.id) } } }
+            Button("Rename", systemImage: Icon.sf("rename")) { ui.renaming = item.id }
+            Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { lib.trashWithUndo([item.id]) }
+        } else { full }
+    }
+    @ViewBuilder var full: some View {
         AIMenu(item: item)
         Button("Open", systemImage: "arrow.up.forward.app") { lib.openAny(item.id) }
         if item.isDoc && !lib.tabs.isEmpty { Button("Open in side window", systemImage: "sidebar.right") { lib.openSplit(item.id) } }
@@ -583,7 +595,7 @@ struct ItemMenu: View {
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }
         if item.type != .link {
             if Settings.shared.t.locked.contains(item.id) { Button("Remove lock", systemImage: "lock.open") { Task { await Locks.shared.removeLock(item.id) } } }
-            else if !Locks.isLocked(item.id) { Button("Lock with Face ID", systemImage: "lock") { Locks.shared.lock(item.id) } }
+            else if !Locks.isLocked(item.id) { Button("Lock with Face ID", systemImage: "lock") { Task { await Locks.shared.lock(item.id) } } }
         }
         if item.type == .notebook || item.type == .pdf { Button("Versions…", systemImage: "clock.badge.checkmark") { ui.modal = .versions(item.id) } }
         Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }

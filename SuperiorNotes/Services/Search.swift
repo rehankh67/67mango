@@ -42,7 +42,7 @@ enum OCR {
     static func index(_ u: URL, final: Bool = false) async { await IndexQueue.shared.run(u, final: final) }
     /// Reads every changed page of one notebook (called through IndexQueue, so only one runs at a time).
     static func indexNow(_ u: URL, final: Bool = false) async {
-        guard await Settings.shared.t.localOcr else { return }
+        guard await Settings.shared.t.localOcr, !Vault.isSealed(u) else { return }     // a locked notebook isn't read for search
         let nb = NotebookFile.load(u)
         var idx = load(u)
         var changed = false
@@ -64,7 +64,7 @@ enum OCR {
         let kept = idx.filter { ids.contains($0.key) }
         if kept.count != idx.count { changed = true }
         guard changed else { return }
-        if let d = try? JSONEncoder().encode(kept) { try? d.write(to: u.appendingPathComponent("ocr.json"), options: .atomic) }
+        if !Vault.isSealed(u), let d = try? JSONEncoder().encode(kept) { try? d.write(to: u.appendingPathComponent("ocr.json"), options: .atomic) }     // a locked notebook keeps no plain-text index
         await MainActor.run { NotificationCenter.default.post(name: .snIndexed, object: u) }
     }
     /// Forgets every handwriting index and reads all notebooks again, in the background.
@@ -149,7 +149,7 @@ enum Search {
             for (k, p) in OCR.load(u) {
                 for l in p.lines where l.text.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) { add(pid[k], l.box[1], "Handwriting", l.text) }
             }
-            if let d = try? Data(contentsOf: u.appendingPathComponent("text.json")), let texts = try? JSONDecoder().decode([String].self, from: d) {
+            if let d = Vault.read(u.appendingPathComponent("text.json"), in: u), let texts = try? JSONDecoder().decode([String].self, from: d) {
                 for (i, t) in texts.enumerated() where t.lowercased().contains(n) { add(nb.pages.firstIndex { $0.pdf == i } ?? i, nil, "PDF text", t) }
             }
             for (i, p) in nb.pages.enumerated() { for o in p.images where o.kind == "text" && (o.text ?? "").lowercased().contains(n) { add(i, o.y, "Typed text", o.text ?? "") } }

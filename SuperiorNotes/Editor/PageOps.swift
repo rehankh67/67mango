@@ -105,14 +105,18 @@ extension EditorController {
 enum PDFMerge {
     struct Result { var first: Int; var heights: [Double] }
     static func append(_ src: URL, to pkg: URL, range: ClosedRange<Int>?) -> Result? {
-        guard let add = PDFDocument(url: src), add.pageCount > 0 else { return nil }
+        // pages from a locked notebook's PDF are decrypted to be copied
+        let srcPkg = src.deletingLastPathComponent()
+        let add0 = src.lastPathComponent == "source.pdf" && Vault.isSealed(srcPkg) ? NotebookFile.pdfKit(srcPkg) : PDFDocument(url: src)
+        guard let add = add0, add.pageCount > 0 else { return nil }
         let fm = FileManager.default
         let dest = pkg.appendingPathComponent("source.pdf")
-        let base = (fm.fileExists(atPath: dest.path) ? PDFDocument(url: dest) : nil) ?? PDFDocument()
+        let base = NotebookFile.pdfKit(pkg) ?? PDFDocument()
+        let sealed = Vault.isSealed(pkg)
         let first = base.pageCount
         let lo = max(0, range?.lowerBound ?? 0), hi = min(add.pageCount - 1, range?.upperBound ?? add.pageCount - 1)
         guard lo <= hi else { return nil }
-        var texts: [String] = (try? Data(contentsOf: pkg.appendingPathComponent("text.json"))).flatMap { try? JSONDecoder.sn.decode([String].self, from: $0) } ?? []
+        var texts: [String] = Vault.read(pkg.appendingPathComponent("text.json"), in: pkg).flatMap { try? JSONDecoder.sn.decode([String].self, from: $0) } ?? []
         if texts.count < first { texts += Array(repeating: "", count: first - texts.count) }
         texts = Array(texts.prefix(first))
         for k in lo...hi {
@@ -124,10 +128,14 @@ enum PDFMerge {
         }
         let tmp = pkg.appendingPathComponent("source.pdf.saving")
         guard base.write(to: tmp) else { try? fm.removeItem(at: tmp); return nil }
+        if sealed {
+            // a locked notebook's PDF is encrypted before it takes the old one's place
+            guard let d = try? Data(contentsOf: tmp), let s = Vault.seal(d), (try? s.write(to: tmp, options: .atomic)) != nil else { try? fm.removeItem(at: tmp); return nil }
+        }
         if fm.fileExists(atPath: dest.path) { guard (try? fm.replaceItemAt(dest, withItemAt: tmp)) != nil else { try? fm.removeItem(at: tmp); return nil } }
         else { guard (try? fm.moveItem(at: tmp, to: dest)) != nil else { return nil } }
-        if let d = try? JSONEncoder.sn.encode(texts) { try? d.write(to: pkg.appendingPathComponent("text.json"), options: .atomic) }
-        guard let cg = CGPDFDocument(dest as CFURL) else { return nil }
+        if let d = try? JSONEncoder.sn.encode(texts) { Vault.write(d, to: pkg.appendingPathComponent("text.json"), in: pkg) }
+        guard let cg = NotebookFile.pdf(pkg) else { return nil }
         var hs: [Double] = []
         for k in first..<cg.numberOfPages {
             guard let p = cg.page(at: k + 1) else { continue }
@@ -218,7 +226,7 @@ enum PageTransfer {
                 var o = o; o.id = UID.make()
                 if let b = o.blob {
                     let from = src.appendingPathComponent("images").appendingPathComponent(b), to = dst.appendingPathComponent("images").appendingPathComponent(b)
-                    if !fm.fileExists(atPath: to.path) { try? fm.copyItem(at: from, to: to) }
+                    Vault.copy(from, in: src, to: to, in: dst)
                 }
                 return o
             }

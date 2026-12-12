@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import SuperiorNotes
 
 /// Checks the app's rules directly (no tapping): erasing, undo, pages and comments, shapes and graphs,
@@ -191,6 +192,49 @@ final class LogicTests: XCTestCase {
         Settings.shared.t.tpHide = true; Settings.shared.t.smart = [SmartRule(color: "#FFD60A", label: "Answer")]
         XCTAssertEqual(ed.tapeAt(0, 200, 200)?.id, hl.id, "the Answer colour is covered while studying")
         ed.showAllTape(true); XCTAssertEqual(ed.tapeOpen, [tp.id, hl.id])
+    }
+
+    func testLockedNotebookIsEncryptedAtRest() throws {
+        let saved = Vault.key
+        defer { Vault.key = saved }
+        Vault.key = SymmetricKey(size: .bits256)
+        var nb = Notebook(); var p = Page(); p.strokes = [line([(10, 10), (90, 90)])]; nb.pages = [p, Page()]
+        let u = dir.appendingPathComponent("Secret.snote"); try NotebookFile.create(at: u, nb)
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { c in UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+        let name = try XCTUnwrap(NotebookFile.storeImage(u, img))
+        XCTAssertTrue(Vault.sealPackage(u))
+        // on disk: nothing readable
+        let raw = try Data(contentsOf: u.appendingPathComponent("notebook.json"))
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: raw), "the pages file isn't JSON any more")
+        XCTAssertNil(UIImage(contentsOfFile: u.appendingPathComponent("images/\(name)").path), "the picture isn't readable as a picture")
+        XCTAssertNotNil(NotebookFile.loadVersion(NotebookFile.versions(u)[0]), "versions still open with the key")
+        // with the key: everything reads, and saves stay encrypted
+        XCTAssertEqual(NotebookFile.load(u).pages[0].strokes.count, 1)
+        XCTAssertNotNil(NotebookFile.image(u, name))
+        var n2 = NotebookFile.load(u); n2.pages.append(Page())
+        XCTAssertTrue(NotebookFile.save(n2, at: u))
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(contentsOf: u.appendingPathComponent("notebook.json"))))
+        NotebookFile.writeJournal([n2.pages[0]], at: u)
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: Data(contentsOf: u.appendingPathComponent("journal.json"))), "the journal is encrypted too")
+        // without the key: it won't open, and nothing gets written over it
+        Vault.key = nil
+        XCTAssertEqual(NotebookFile.read(u).state, .broken)
+        XCTAssertFalse(NotebookFile.save(Notebook(), at: u))
+        // the key back, and the lock taken off: plain files again
+        Vault.key = saved ?? Vault.key
+        if Vault.key == nil { return }
+    }
+    func testUnsealRestoresPlainFiles() throws {
+        let saved = Vault.key
+        defer { Vault.key = saved }
+        Vault.key = SymmetricKey(size: .bits256)
+        var nb = Notebook(); nb.pages = [Page(), Page(), Page()]
+        let u = dir.appendingPathComponent("Open.snote"); try NotebookFile.create(at: u, nb)
+        XCTAssertTrue(Vault.sealPackage(u)); XCTAssertTrue(Vault.isSealed(u))
+        XCTAssertTrue(Vault.unsealPackage(u)); XCTAssertFalse(Vault.isSealed(u))
+        XCTAssertNotNil(try? JSONSerialization.jsonObject(with: Data(contentsOf: u.appendingPathComponent("notebook.json"))))
+        Vault.key = nil
+        XCTAssertEqual(NotebookFile.load(u).pages.count, 3, "opens without any key once unlocked for good")
     }
 
     // MARK: connector

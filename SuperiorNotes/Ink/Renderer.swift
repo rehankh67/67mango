@@ -628,7 +628,9 @@ enum ImageCache {
         let key = pkg.path + "/" + name
         lock.lock(); if let i = c[key] { lock.unlock(); return i }; lock.unlock()
         let u = pkg.appendingPathComponent("images").appendingPathComponent(name)
-        guard let i = downsample(u, max: Power.lite ? 1600 : 2400) else { return nil }
+        let src = Vault.isSealed(pkg) ? Vault.read(u, in: pkg).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                                      : CGImageSourceCreateWithURL(u as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        guard let src, let i = downsample(src, max: Power.lite ? 1600 : 2400) else { return nil }
         lock.lock()
         if c[key] == nil { order.append(key) }
         c[key] = i
@@ -639,6 +641,9 @@ enum ImageCache {
     static func clear() { lock.lock(); c.removeAll(); order.removeAll(); lock.unlock() }
     static func downsample(_ u: URL, max px: CGFloat) -> UIImage? {
         guard let src = CGImageSourceCreateWithURL(u as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return downsample(src, max: px)
+    }
+    static func downsample(_ src: CGImageSource, max px: CGFloat) -> UIImage? {
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                      kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: px]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }

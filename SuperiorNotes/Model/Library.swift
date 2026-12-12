@@ -68,6 +68,7 @@ final class Library: ObservableObject {
         if case .library(let f) = view, let f, out[f] == nil { view = .library(nil) }
         rev += 1
         AICache.shared.reloadAll(out)
+        Locks.shared.reconcile()      // notebooks made in, moved into or out of a locked folder catch up
     }
 
     private func rel(_ u: URL) -> String {

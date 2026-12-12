@@ -52,6 +52,7 @@ enum Brain {
         (try? Data(contentsOf: u.appendingPathComponent("ai.json"))).flatMap { try? JSONDecoder().decode(AINote.self, from: $0) }
     }
     static func save(_ a: AINote, _ u: URL) {
+        if Vault.isSealed(u) { return }      // nothing about a locked notebook is written in plain
         if let d = try? JSONEncoder().encode(a) { try? d.write(to: u.appendingPathComponent("ai.json"), options: .atomic) }
     }
 
@@ -69,6 +70,7 @@ enum Brain {
 
     /// Titles, summary and tags for one notebook, from its recognized handwriting (and drawings on iPadOS 27).
     static func run(_ u: URL) async {
+        if Vault.isSealed(u) { return }      // a locked notebook isn't summarised (nothing about it is sent or kept)
         let t = await Settings.shared.t
         let cloud = await MainActor.run { t.cloudNotes && AI.ready }
         guard !t.aiOff, (t.ai && status.ok) || cloud, t.aiTitles || t.aiPageTitles || t.aiSummary || t.aiTags || t.aiDrawings || t.aiOutline else { return }
