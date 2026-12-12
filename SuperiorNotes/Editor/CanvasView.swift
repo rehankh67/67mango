@@ -938,6 +938,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         tap.require(toFail: dtap)
         dtapG = dtap
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(hold(_:))); hold.minimumPressDuration = 0.4; hold.allowableMovement = 10; hold.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        // lifting the finger after a hold isn't also a tap (the tap closed the shape the hold had just selected);
+        // a quick tap still counts the moment the finger lifts, because the hold fails right then
+        tap.require(toFail: hold)
         for g in [two, three, dtap, tap, hold] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
         editGs = [ink, two, three, dtap, tap, hold]
         // more finger gestures (each does nothing until you pick an action in Settings → Gestures)
