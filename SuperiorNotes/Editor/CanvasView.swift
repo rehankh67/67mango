@@ -25,6 +25,12 @@ final class PageTiles: UIView {
     var onDrawn: ((Int) -> Void)?
     let pkg: URL
     let pdf: CGPDFDocument?
+    /// Set for the writing room around a page (off-page marker ink): where this view's origin sits in the
+    /// page's own coordinates. Those tiles are see-through and hold only marker ink.
+    var shift: CGPoint?
+    var dark = false                // dark screen: dark marker ink beside the page is shown light, so it can be seen
+    /// Tiles entirely inside this (the page itself, in this view's coordinates) aren't made: the page covers them.
+    var skip: CGRect = .null
 
     /// Tile edge in pixels. Small enough that edge tiles waste little, big enough to keep the layer count low.
     static let T: CGFloat = 256
@@ -107,11 +113,13 @@ final class PageTiles: UIView {
         for (k, t) in tiles where !keep.contains(k) { t.layer.removeFromSuperlayer(); tiles[k] = nil }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for k in keep where tiles[k] == nil {
+            if !skip.isNull, skip.contains(frameOf(k)) { continue }
             let t = Tile()
             t.layer.frame = frameOf(k).intersection(bounds)
             t.layer.contentsGravity = .resize
             // not opaque: a tile still being drawn shows what's under it (opaque, it could flash black)
             t.layer.isOpaque = false
+            if shift != nil { t.layer.contentsScale = 1 }
             t.layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
             layer.addSublayer(t.layer)
             tiles[k] = t
@@ -177,7 +185,7 @@ final class PageTiles: UIView {
         let jobs = tiles.filter { ($0.value.dirty || !$0.value.ink.isEmpty) && !$0.value.busy }
             .sorted { a, b in let fa = frameOf(a.key), fb = frameOf(b.key); return hypot(fa.midX - mid.x, fa.midY - mid.y) < hypot(fb.midX - mid.x, fb.midY - mid.y) }
         guard !jobs.isEmpty else { return }
-        let w = bounds.width, s = scale, g = gen, pkg = pkg, pdf = pdf, page = bounds
+        let w = shift == nil ? bounds.width : (superview?.bounds.width ?? bounds.width), s = scale, g = gen, pkg = pkg, pdf = pdf, page = bounds, sh = shift, dk = dark
         for (k, t) in jobs {
             // only new strokes on top of a picture it already has: draw just those over it
             let base: CGImage? = t.dirty ? nil : (t.layer.contents.map { $0 as! CGImage })
@@ -187,7 +195,8 @@ final class PageTiles: UIView {
             Self.q.addOperation { [weak self] in
                 // gone, or the zoom changed while it waited: skip
                 guard let self, self.current(g) else { DispatchQueue.main.async { t.busy = false; if base != nil { t.dirty = true } }; return }
-                let img = base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) } ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf)
+                let img = sh != nil ? Self.renderOutside(snap, rect: r, pageW: w, scale: s, shift: sh!, dark: dk)
+                    : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) } ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf)
                 DispatchQueue.main.async { [weak self] in
                     t.busy = false
                     guard let self, self.gen == g, self.tiles[k] === t else { return }
@@ -222,6 +231,28 @@ final class PageTiles: UIView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll()
         CATransaction.commit()
+    }
+
+    /// A tile of the writing room around a page: see-through, only the marker ink.
+    nonisolated static func renderOutside(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, shift o: CGPoint, dark: Bool) -> CGImage? {
+        let et = Energy.begin(); defer { Energy.end("Drawing beside pages", et) }
+        let ink = s.page.strokes.filter { $0.tool == "marker" && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }
+        let pw = max(1, Int((rect.width * scale).rounded(.up))), ph = max(1, Int((rect.height * scale).rounded(.up)))
+        guard let ctx = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        ctx.translateBy(x: o.x, y: o.y)               // this view's coordinates → the page's
+        let k = w / Ink.PW
+        ctx.scaleBy(x: k, y: k)
+        let clip = CGRect(x: (rect.minX + o.x) / k, y: (rect.minY + o.y) / k, width: rect.width / k, height: rect.height / k)
+        ctx.clip(to: clip)
+        UIGraphicsPushContext(ctx); defer { UIGraphicsPopContext() }
+        let page = CGRect(x: 0, y: 0, width: Ink.PW, height: CGFloat(s.page.height))
+        for st in ink where st.bounds.intersects(clip.insetBy(dx: -40, dy: -40)) { MarkerDraw.drawBeside(st, ctx: ctx, page: page, dark: dark) }
+        return ctx.makeImage()
     }
 
     /// A tile's current picture with new strokes drawn over it.
@@ -503,6 +534,11 @@ final class LiveLayer: UIView {
     }
 
     private func drawOne(_ s: Stroke, _ ctx: CGContext, _ dev: CGFloat) {
+        if s.tool == "marker", let pv = superview, pageW > 0 {
+            // beside the page on a dark screen, dark marker ink shows light (the same as once it's kept)
+            MarkerDraw.drawBeside(s, ctx: ctx, page: CGRect(x: 0, y: 0, width: Ink.PW, height: pv.bounds.height * Ink.PW / pageW), dark: Settings.shared.dark)
+            return
+        }
         if s.tool == "hl" { ctx.saveGState(); ctx.setAlpha(StrokeDraw.HLA); StrokeDraw.draw(s, ctx: ctx, k: dev); ctx.restoreGState() }
         else { StrokeDraw.draw(s, ctx: ctx, k: dev) }
     }
@@ -614,6 +650,37 @@ final class PageView: UIView {
     /// A small picture of the page under the tiles (only while the page is on screen).
     let under = UIImageView()
     var underKey = ""
+    /// The page's writing room, in the canvas's coordinates: where off-page marker ink beside it goes.
+    var reach: CGRect = .zero
+    var reachLocal: CGRect { reach == .zero ? bounds : CGRect(x: reach.minX - frame.minX, y: reach.minY - frame.minY, width: reach.width, height: reach.height) }
+    /// Tiles for the writing room: only made while the page has marker ink off its edges.
+    private(set) var outside: PageTiles?
+    /// Makes, updates or drops the writing-room tiles after the page changed.
+    func syncOutside(rect: [Double]? = nil) {
+        let page = CGRect(x: 0, y: 0, width: Ink.PW, height: CGFloat(tiles.snap.page.height))
+        let need = tiles.snap.page.strokes.contains { $0.tool == "marker" && !page.contains($0.bounds) }
+        if !need { if let o = outside { o.purge(); o.removeFromSuperview(); outside = nil }; return }
+        let o: PageTiles
+        if let have = outside { o = have } else {
+            o = PageTiles(snap: tiles.snap, pkg: tiles.pkg, pdf: nil)
+            o.dark = Settings.shared.dark
+            insertSubview(o, at: 0)
+            outside = o
+            layoutOutside()
+        }
+        o.snap = tiles.snap
+        if let r = rect, bounds.width > 0 {
+            let k = bounds.width / Ink.PW
+            o.setNeedsDisplay(CGRect(x: r[0] * k - o.frame.minX, y: r[1] * k - o.frame.minY, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -12, dy: -12))
+        } else { o.setNeedsDisplay() }
+    }
+    private func layoutOutside() {
+        guard let o = outside else { return }
+        let f = reachLocal
+        if o.frame != f { o.frame = f; o.resized() }
+        o.shift = f.origin
+        o.skip = bounds.offsetBy(dx: -f.minX, dy: -f.minY)
+    }
     let num = UILabel()
     let pins = UIView()
     var onPin: ((String) -> Void)?
@@ -686,8 +753,9 @@ final class PageView: UIView {
         tiles.frame = bounds; under.frame = bounds; pins.frame = bounds; chips.frame = bounds
         tiles.drawWidth = bounds.width
         live.pageW = bounds.width
-        let a = liveArea.intersection(bounds)
+        let a = liveArea.intersection(reachLocal)
         if live.limit != (a.isNull ? .zero : a) { live.limit = a.isNull ? .zero : a; live.setNeedsDisplay() }
+        layoutOutside()
         if resized { tiles.resized(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
@@ -911,6 +979,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
         layoutPages()
+        pages.forEach { $0.syncOutside() }      // marker ink beside pages
         refreshSel()
         refreshMarks()
     }
@@ -1036,6 +1105,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let rv = CGRect(x: r[0] * k, y: r[1] * k, width: (r[2] - r[0]) * k, height: (r[3] - r[1]) * k).insetBy(dx: -6, dy: -6)
             if let a = added, !pv.tiles.snap.hideStrokes.contains(a.id) { pv.tiles.addInk(a, rect: rv) } else { pv.tiles.setNeedsDisplay(rv) }
         } else { pv.tiles.setNeedsDisplay() }
+        pv.syncOutside(rect: rect)
         refreshSel()
     }
 
@@ -1080,6 +1150,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let col = i % cols
             if col == 0 && i > 0 { y += rowH + gap; rowH = 0 }
             pv.frame = CGRect(x: x0 + CGFloat(col) * (W + gap), y: y, width: W, height: H)
+            // its writing room: out to the screen's edges (between columns, half way), and half the gap above and below
+            let l: CGFloat = cols == 1 || col == 0 ? -400 : pv.frame.minX - gap / 2
+            let r: CGFloat = cols == 1 || col == cols - 1 ? bounds.width + 400 : pv.frame.maxX + gap / 2
+            pv.reach = CGRect(x: l, y: y - gap / 2, width: r - l, height: H + gap)
             pv.num.isHidden = !Settings.shared.t.pageNums
             rowH = max(rowH, H)
         }
@@ -1160,15 +1234,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // of are skipped with a rectangle check (it converted a rectangle for every page, every frame)
         let inContent = convert(bounds, to: content)
         for p in pages {
-            let on = p.frame.intersects(inContent)
+            let on = p.reach.intersects(inContent)
             if !on && p.liveArea == .zero && p.under.image == nil { continue }
             p.live.pageW = p.bounds.width
-            let vis = on ? convert(bounds, to: p).intersection(p.bounds) : .null
-            underlay(p, visible: !(vis.isNull || vis.isEmpty))
+            let vis = on ? convert(bounds, to: p).intersection(p.reachLocal) : .null
+            underlay(p, visible: p.frame.intersects(inContent))
             var area = p.liveArea
             if vis.isNull || vis.isEmpty { if !p.live.isEmpty || area == .zero { continue }; area = .zero }
             else if force || area == .zero || !area.contains(vis) || abs(p.live.contentScaleFactor - s) > 0.01 {
-                area = vis.insetBy(dx: -vis.width * margin, dy: -vis.height * margin).intersection(p.bounds).integral
+                area = vis.insetBy(dx: -vis.width * margin, dy: -vis.height * margin).intersection(p.reachLocal).integral
             }
             let scaleChanged = abs(p.live.contentScaleFactor - s) > 0.01
             guard area != p.liveArea || scaleChanged else { continue }
@@ -1205,6 +1279,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let area = bounds.insetBy(dx: pinching ? 0 : -bounds.width * 0.04, dy: -bounds.height * m)
         let inContent = convert(area, to: content)       // one conversion, then cheap rectangle checks per page
         for p in pages {
+            if let o = p.outside {
+                if p.reach.intersects(inContent) {
+                    let r = convert(area, to: o).intersection(o.bounds)
+                    o.show(r.isNull || r.isEmpty ? .null : r, scale: s, keepScale: pinching, mayRedraw: slow)
+                } else if o.scale > 0 { o.purge() }
+            }
             guard p.frame.intersects(inContent) else { if p.tiles.scale > 0 { p.tiles.purge() }; continue }
             let r = convert(area, to: p).intersection(p.bounds)
             p.tiles.show(r.isNull || r.isEmpty ? .null : r, scale: s, keepScale: pinching, mayRedraw: slow)
@@ -1356,6 +1436,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         return nil
     }
+    /// The page whose writing room (the space beside it, `reach`) holds this point: off-page marker ink belongs
+    /// to that page and moves with it.
+    func pageNear(_ pt: CGPoint) -> (Int, CGPoint)? {
+        for (i, p) in pages.enumerated() where p.reach.contains(pt) {
+            let k = p.bounds.width / Ink.PW
+            return (i, CGPoint(x: (pt.x - p.frame.minX) / k, y: (pt.y - p.frame.minY) / k))
+        }
+        return nil
+    }
     func pagePoint(_ i: Int, _ pt: CGPoint) -> CGPoint {
         let p = pages[i], k = p.bounds.width / Ink.PW
         return CGPoint(x: (pt.x - p.frame.minX) / k, y: (pt.y - p.frame.minY) / k)
@@ -1450,7 +1539,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             cur = .move(base: s, strokes: c.selStrokes, objs: c.selObjects, start: t.location(in: pages[s.page]), resize: resize)
             return
         }
-        guard let hit = pageAt(pt) else { return }
+        // the marker (and the eraser and select, to tidy what it wrote) also work in the space beside a page
+        let besidePage = ["marker", "eraser", "lasso"].contains(c.t.tool)
+        guard let hit = pageAt(pt) ?? (besidePage ? pageNear(pt) : nil) else { return }
         let (i, p) = hit
         UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
         // circle, then a finger tap inside → select what was circled
@@ -1483,6 +1574,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             switch tool {
             case "hl":
                 s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
+            case "marker":
+                s.tool = "marker"; s.color = c.t.mk.color; s.w = c.t.mk.w; if c.t.mk.cap == "flat" { s.cap = "flat" }
             default:
                 s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
                 s.ps = c.t.pen.sens; if let o = c.t.pen.op, o < 0.99 { s.op = o }
@@ -1502,6 +1595,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, snapped == nil else { return }
+        if case .ink(_, let s)? = cur, s.tool == "marker" { return }      // a marker stroke stays as drawn
         let k = c.t.holdTime == "fast" ? 0.7 : c.t.holdTime == "slow" ? 1.45 : 1
         let h = DispatchWorkItem { [weak self] in
             guard let self else { return }

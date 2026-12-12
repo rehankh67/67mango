@@ -23,6 +23,16 @@ struct TextCfg: Codable, Equatable {
 struct Presets: Codable, Equatable {
     var pen: [PenCfg] = [PenCfg(color: "#1d1d1f", w: 2.2), PenCfg(color: "#1d1d1f", w: 4.2), PenCfg(color: "#0a60ff", w: 3), PenCfg(color: "#e0352b", w: 3), PenCfg(color: "#1d1d1f", w: 2.6, dash: "dash")]
     var hl: [HLCfg] = [HLCfg(color: "#ffd60a", w: 22), HLCfg(color: "#5ee07a", w: 22), HLCfg(color: "#ff7fc4", w: 22), HLCfg(color: "#ffd60a", w: 30, cap: "flat"), HLCfg(color: "#c9a3ff", w: 22, cap: "round", cm: true)]
+    /// Marker presets (the marker's settings have the highlighter's shape: colour, width, tip — "flat" = chisel)
+    var mk: [HLCfg] = [HLCfg(color: "#1d1d1f", w: 8), HLCfg(color: "#e5322d", w: 10, cap: "flat"), HLCfg(color: "#2f7ff0", w: 8)]
+    init() {}
+    // each list on its own, so settings saved before one existed keep the others (instead of all resetting)
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self), z = Presets()
+        pen = (try? c.decode([PenCfg].self, forKey: .pen)) ?? z.pen
+        hl = (try? c.decode([HLCfg].self, forKey: .hl)) ?? z.hl
+        mk = (try? c.decode([HLCfg].self, forKey: .mk)) ?? z.mk
+    }
 }
 struct Gestures: Codable, Equatable {
     var tap = "edit", dtap = "none", tap2 = "undo", tap3 = "redo", finger = "scroll"
@@ -45,6 +55,9 @@ struct ToolState: Codable, Equatable {
     var tool = "pen"
     var pen = PenCfg()
     var hl = HLCfg()
+    var mk = HLCfg(color: "#1d1d1f", w: 8)     // the marker
+    var exportMarker = false                    // marker ink in exports (only the part on the page)
+    var markerAdded = false                     // the marker button was put in your toolbar once
     var er = EraserCfg()
     var sel = "stroke"                 // lasso: stroke | precise
     var wmode = "keep"                 // resize: keep line width | scale
@@ -98,10 +111,18 @@ struct ToolState: Codable, Equatable {
         tool = v(.tool, z.tool); if tool == "review" || tool == "pencil" { tool = "pen" }   // Review and the pencil tool were removed
         // (these used to sit after the comment on the line above, so the last brush was never read back: fixed)
         pen = v(.pen, z.pen); hl = v(.hl, z.hl); er = v(.er, z.er)
+        mk = v(.mk, z.mk); exportMarker = v(.exportMarker, z.exportMarker); markerAdded = v(.markerAdded, z.markerAdded)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
         eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); bars = v(.bars, z.bars); railAt2 = v(.railAt2, z.railAt2)
         toolbars = v(.toolbars, z.toolbars)
+        // the marker arrived after your toolbars were set up: put it next to the highlighter, once
+        if !markerAdded, var bars = toolbars, !bars.contains(where: { $0.items.contains("marker") }) {
+            if let b = bars.firstIndex(where: { $0.items.contains("hl") }), let i = bars[b].items.firstIndex(of: "hl") { bars[b].items.insert("marker", at: i + 1) }
+            else if !bars.isEmpty { bars[0].items.insert("marker", at: 0) }
+            toolbars = bars
+        }
+        markerAdded = true
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
@@ -203,7 +224,7 @@ struct GraphPrefs: Codable, Equatable {
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
-    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t) } } }
+    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t); MarkerExport.on = t.exportMarker } } }
     private let key = "sn.tools.v1"
 
     init() {
@@ -257,7 +278,7 @@ enum Keychain {
 /// Everything the toolbar can hold.
 enum RailItem {
     static let all: [(String, String, String)] = [
-        ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("eraser", "Eraser", "eraser"),
+        ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("marker", "Marker", "marker"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("presets", "Presets", "circle.grid.2x1.fill"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
@@ -265,7 +286,7 @@ enum RailItem {
     static func label(_ k: String) -> String { all.first { $0.0 == k }?.1 ?? k }
     static func known(_ k: String) -> Bool { all.contains { $0.0 == k } }
     static func icon(_ k: String) -> String { all.first { $0.0 == k }?.2 ?? k }
-    static let tools: Set<String> = ["pen", "hl", "eraser", "lasso", "text", "image"]
+    static let tools: Set<String> = ["pen", "hl", "marker", "eraser", "lasso", "text", "image"]
 }
 
 /// One toolbar on the screen: its id (its place on the grid is stored under it) and its buttons in order.
@@ -273,7 +294,7 @@ enum RailItem {
 struct Toolbar: Codable, Equatable, Identifiable {
     var id: String
     var items: [String]
-    static let defaults = [Toolbar(id: "rail0", items: ["pen", "hl", "eraser", "lasso", "text", "image", "presets"]),
+    static let defaults = [Toolbar(id: "rail0", items: ["pen", "hl", "marker", "eraser", "lasso", "text", "image", "presets"]),
                            Toolbar(id: "rail1", items: ["undo", "redo", "ai", "addons", "more"])]
     /// From the old single list, where "|" split the writing tools from the rest: the presets go after the
     /// last writing tool of the first toolbar (they used to follow the last tool of each, so showed twice).
@@ -293,12 +314,13 @@ struct Toolbar: Codable, Equatable, Identifiable {
 /// What can go in the Pencil quick ring: tools, actions, your presets, and add-on buttons ("addon:<id>:<function>").
 enum QuickItem {
     static let defaults = ["pen", "hl", "eraser", "lasso", "text", "undo", "pp0", "pp1", "pp2", "pp3"]
-    static let basics: [(String, String)] = [("pen", "Pen"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
+    static let basics: [(String, String)] = [("pen", "Pen"), ("hl", "Highlighter"), ("marker", "Marker"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
                                              ("undo", "Undo"), ("redo", "Redo"), ("ai", "AI"), ("image", "Add image"), ("addpage", "Add page")]
     @MainActor static func label(_ k: String) -> String {
         let t = Settings.shared.t
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return (n < t.presets.pen.count ? t.presets.pen[n].name : nil) ?? "Pen preset \(n + 1)" }
         if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return (n < t.presets.hl.count ? t.presets.hl[n].name : nil) ?? "Highlighter preset \(n + 1)" }
+        if k.hasPrefix("mp"), let n = Int(k.dropFirst(2)) { return (n < t.presets.mk.count ? t.presets.mk[n].name : nil) ?? "Marker preset \(n + 1)" }
         if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             if b.count == 3, let a = Addons.shared.list.first(where: { $0.id == b[1] }) { return a.name + ": " + ((a.buttons ?? []).first { $0.function == b[2] }?.name ?? b[2]) }
@@ -306,4 +328,16 @@ enum QuickItem {
         }
         return basics.first { $0.0 == k }?.1 ?? k
     }
+}
+
+
+/// Whether marker ink goes into exports, readable from the export code off the main thread.
+enum MarkerExport { nonisolated(unsafe) static var on = false }
+
+/// The highlighter and the marker keep their settings in the same shape (colour, width, tip): these say where
+/// each one's are, so the brush panel, presets and toolbar handle both with the same code.
+extension ToolState {
+    static func hlList(_ tool: String) -> WritableKeyPath<ToolState, [HLCfg]> { tool == "marker" ? \.presets.mk : \.presets.hl }
+    static func hlCur(_ tool: String) -> WritableKeyPath<ToolState, HLCfg> { tool == "marker" ? \.mk : \.hl }
+    static func isInk(_ tool: String) -> Bool { tool == "pen" || tool == "hl" || tool == "marker" }
 }

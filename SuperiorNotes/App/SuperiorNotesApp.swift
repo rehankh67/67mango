@@ -33,6 +33,7 @@ struct SuperiorNotesApp: App {
                 .onAppear {
                     Snapshot.startIfNeeded()
                     Memory.start()
+                    MarkerExport.on = Settings.shared.t.exportMarker
                     Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); ImageCache.clear(); PDFText.clear() }
                 }
             }

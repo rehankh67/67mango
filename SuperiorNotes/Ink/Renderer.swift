@@ -150,6 +150,7 @@ enum StrokeDraw {
         let P = s.pts, n = P.count / 3
         guard n > 0 else { return }
         if s.tool == "pencil" { Graphite.draw(s, ctx: ctx); return }
+        if s.tool == "marker" { MarkerDraw.draw(s, ctx: ctx); return }
         let col = UIColor(hex: s.color).cgColor
         ctx.saveGState()
         // see-through pen: one layer for the whole stroke so its own overlaps don't darken
@@ -267,7 +268,140 @@ enum StrokeDraw {
             for s in hs { draw(s, ctx: ctx, k: k) }
             ctx.endTransparencyLayer(); ctx.restoreGState()
         }
-        for s in vis where s.tool != "hl" { draw(s, ctx: ctx, k: k) }
+        // the marker sits between the highlighter and the pen: your writing always stays readable on top of it
+        for s in vis where s.tool == "marker" { draw(s, ctx: ctx, k: k) }
+        for s in vis where s.tool != "hl" && s.tool != "marker" { draw(s, ctx: ctx, k: k) }
+    }
+}
+
+/// The marker: a solid, slightly dry ink with a felt texture, like a real marker on paper.
+/// Round tip (same width every way) or chisel (a flat nib held at a fixed angle: thick one way, thin the other).
+/// The texture is (1) a fine grain fixed to the page, so neighbouring strokes share it, and (2) dry streaks along
+/// the stroke that grow toward where the pen lifted (the feathered end). Both come from the stroke's id, so a
+/// stroke looks exactly the same every time it's drawn — no shimmer when zooming or redrawing tiles.
+enum MarkerDraw {
+    static let nib = CGFloat.pi * 0.22          // chisel angle (about 40°)
+    static let tile: CGFloat = 36               // grain tile, in page units
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var grainTile: CGImage?
+
+    /// Pinholes of paper showing through: alpha where ink is missing.
+    static func grain() -> CGImage? {
+        lock.lock(); if let g = grainTile { lock.unlock(); return g }; lock.unlock()
+        let N = 192
+        var px = [UInt8](repeating: 0, count: N * N)
+        for y in 0..<N { for x in 0..<N {
+            let a = Graphite.hash(x, y, 41), b = Graphite.hash(x / 3, y / 3, 43)
+            // mostly solid; small clustered gaps
+            let v = max(0, (a * 0.55 + b * 0.45) - 0.74) / 0.26
+            px[y * N + x] = UInt8(min(255, v * 255 * 0.85))
+        } }
+        // a grey image used as a clip mask: white = where ink goes missing (CoreGraphics wants grey, no alpha)
+        guard let c = CGContext(data: &px, width: N, height: N, bitsPerComponent: 8, bytesPerRow: N, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let img = c.makeImage() else { return nil }
+        lock.lock(); grainTile = img; lock.unlock()
+        return img
+    }
+
+    static func seed(_ id: String) -> UInt32 { var h: UInt32 = 2166136261; for u in id.utf8 { h = (h ^ UInt32(u)) &* 16777619 }; return h }
+
+    /// The marker's shape (page units).
+    static func body(_ s: Stroke) -> CGPath {
+        let P = s.pts, n = P.count / 3, w = CGFloat(s.w)
+        let path = CGMutablePath()
+        guard n > 0 else { return path }
+        if s.cap != "flat" {
+            let c = CGMutablePath(); c.move(to: CGPoint(x: P[0], y: P[1]))
+            if n == 1 { c.addLine(to: CGPoint(x: P[0] + 0.01, y: P[1])) }
+            for i in 1..<max(n, 1) { c.addLine(to: CGPoint(x: P[i * 3], y: P[i * 3 + 1])) }
+            return c.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 4)
+        }
+        // chisel: the nib (w long, a quarter as thick) swept along the line; each step a quad, all wound alike
+        let v = CGPoint(x: cos(nib) * w / 2, y: -sin(nib) * w / 2)
+        let thick = max(0.8, w * 0.24)
+        var prev = CGPoint(x: P[0], y: P[1])
+        path.addPath(nibRect(prev, v, thick))
+        for i in 1..<max(n, 1) {
+            let p = CGPoint(x: P[i * 3], y: P[i * 3 + 1])
+            let q = [CGPoint(x: prev.x + v.x, y: prev.y + v.y), CGPoint(x: p.x + v.x, y: p.y + v.y), CGPoint(x: p.x - v.x, y: p.y - v.y), CGPoint(x: prev.x - v.x, y: prev.y - v.y)]
+            var area: CGFloat = 0
+            for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
+            let o = area >= 0 ? q : q.reversed()
+            path.move(to: o[0]); path.addLine(to: o[1]); path.addLine(to: o[2]); path.addLine(to: o[3]); path.closeSubpath()
+            path.addPath(nibRect(p, v, thick))
+            prev = p
+        }
+        return path
+    }
+    private static func nibRect(_ c: CGPoint, _ v: CGPoint, _ t: CGFloat) -> CGPath {
+        let l = hypot(v.x, v.y), nx = -v.y / max(l, 0.001) * t / 2, ny = v.x / max(l, 0.001) * t / 2
+        let q = [CGPoint(x: c.x + v.x + nx, y: c.y + v.y + ny), CGPoint(x: c.x - v.x + nx, y: c.y - v.y + ny), CGPoint(x: c.x - v.x - nx, y: c.y - v.y - ny), CGPoint(x: c.x + v.x - nx, y: c.y + v.y - ny)]
+        var area: CGFloat = 0
+        for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
+        let o = area >= 0 ? q : q.reversed()
+        let p = CGMutablePath(); p.addLines(between: o); p.closeSubpath(); return p
+    }
+
+    /// Beside the page on a dark screen, dark ink would vanish into the background: that part is drawn light.
+    /// On the page it's always the real colour.
+    static func drawBeside(_ s: Stroke, ctx: CGContext, page: CGRect, dark: Bool) {
+        guard dark, Hex.lum(s.color) < 0.35, !page.contains(s.bounds) else { draw(s, ctx: ctx); return }
+        ctx.saveGState(); ctx.clip(to: page); draw(s, ctx: ctx); ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addRect(page.insetBy(dx: -100_000, dy: -100_000)); ctx.addRect(page); ctx.clip(using: .evenOdd)
+        var l = s; l.color = "#e6e6e8"; draw(l, ctx: ctx)
+        ctx.restoreGState()
+    }
+
+    static func draw(_ s: Stroke, ctx: CGContext) {
+        let P = s.pts, n = P.count / 3
+        guard n > 0 else { return }
+        let path = body(s)
+        let bb = path.boundingBoxOfPath
+        guard bb.width.isFinite, bb.height.isFinite, !bb.isNull else { return }
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip(using: .winding)
+        ctx.beginTransparencyLayer(in: bb.insetBy(dx: -1, dy: -1), auxiliaryInfo: nil)
+        ctx.setFillColor(UIColor(hex: s.color).cgColor); ctx.fill(bb)
+        ctx.setBlendMode(.destinationOut)
+        // fine grain, fixed to the page
+        if let g = grain() {
+            ctx.saveGState(); ctx.clip(to: CGRect(x: floor(bb.minX / tile) * tile, y: floor(bb.minY / tile) * tile, width: bb.width + tile * 2, height: bb.height + tile * 2))
+            ctx.setFillColor(UIColor.black.cgColor)
+            var y = floor(bb.minY / tile) * tile
+            while y < bb.maxY { var x = floor(bb.minX / tile) * tile; while x < bb.maxX { ctx.saveGState(); ctx.clip(to: CGRect(x: x, y: y, width: tile, height: tile), mask: g); ctx.fill(CGRect(x: x, y: y, width: tile, height: tile)); ctx.restoreGState(); x += tile }; y += tile }
+            ctx.restoreGState()
+        }
+        // dry streaks: thin gaps running along the stroke at fixed offsets across its width, fainter where the
+        // pen started and stronger toward the end, where a marker runs dry
+        if n >= 3 {
+            var cum = [0.0]; cum.reserveCapacity(n)
+            for i in 1..<n { cum.append(cum[i - 1] + hypot(P[i * 3] - P[i * 3 - 3], P[i * 3 + 1] - P[i * 3 - 2])) }
+            let L = max(cum[n - 1], 0.001), w = Double(s.w)
+            var r = seed(s.id)
+            func rnd() -> Double { r = r &* 1664525 &+ 1013904223; return Double(r >> 8) / Double(1 << 24) }
+            let lines = max(4, min(12, Int(w * 0.9)))
+            ctx.setLineCap(.round)
+            for _ in 0..<lines {
+                let off = (rnd() * 2 - 1) * w * 0.48, lw = w * (0.03 + rnd() * 0.07), start = 0.25 + rnd() * 0.45, strength = 0.35 + rnd() * 0.65
+                ctx.setLineWidth(CGFloat(lw))
+                var i = 1
+                while i < n {
+                    let f = cum[i] / L
+                    let a = f < start ? 0.08 * strength : min(1, (f - start) / max(0.01, 1 - start)) * strength
+                    if a > 0.03 {
+                        // the normal at this point, for the offset
+                        let dx = P[i * 3] - P[i * 3 - 3], dy = P[i * 3 + 1] - P[i * 3 - 2], dl = max(hypot(dx, dy), 0.001)
+                        let nx = -dy / dl * off, ny = dx / dl * off
+                        ctx.setStrokeColor(UIColor(white: 0, alpha: CGFloat(a)).cgColor)
+                        ctx.move(to: CGPoint(x: P[i * 3 - 3] + nx, y: P[i * 3 - 2] + ny)); ctx.addLine(to: CGPoint(x: P[i * 3] + nx, y: P[i * 3 + 1] + ny)); ctx.strokePath()
+                    }
+                    i += 1
+                }
+            }
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 }
 

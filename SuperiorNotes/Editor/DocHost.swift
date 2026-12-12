@@ -311,7 +311,7 @@ struct Rail: View {
     @State private var editing: String?       // the preset being edited ("pen:2"), in a popover on its button
 
     var t: ToolState { self.set.t }
-    var inkTool: Bool { ["pen", "hl"].contains(t.tool) }
+    var inkTool: Bool { ToolState.isInk(t.tool) }
     /// One toolbar presents the Add picture menu for the whole editor: the first one with buttons.
     var presents: Bool { self.set.t.barList.first { !$0.items.isEmpty }?.id == barID }
 
@@ -375,19 +375,22 @@ struct Rail: View {
     /// tapping one switches back). Tap a preset to use it, tap it again to edit it, hold it for more.
     var presetViews: [AnyView] {
         var v: [AnyView] = []
-        let kind = inkTool ? t.tool : (["pen", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen")
+        let kind = inkTool ? t.tool : (ToolState.isInk(ed.prevTool) ? ed.prevTool : "pen")
         let live = inkTool
-        if kind == "hl" {
-            if live, !t.presets.hl.contains(where: { BrushMatch.hl($0, t.hl) }) { v.append(AnyView(current { save("hl") })) }
-            for (i, p) in t.presets.hl.enumerated() {
-                let on = live && BrushMatch.hl(p, t.hl)
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed)) { tapPreset("hl", i, on) }
-                    .contextMenu { presetMenu("hl", i, name: p.name ?? "Highlighter preset \(i + 1)", count: t.presets.hl.count) }
+        if kind != "pen" {
+            // highlighter or marker (same settings shape)
+            let list = t[keyPath: ToolState.hlList(kind)], cur = t[keyPath: ToolState.hlCur(kind)], isHL = kind == "hl"
+            let noun = isHL ? "Highlighter preset" : "Marker preset"
+            if live, !list.contains(where: { BrushMatch.hl($0, cur) }) { v.append(AnyView(current { save(kind) })) }
+            for (i, p) in list.enumerated() {
+                let on = live && BrushMatch.hl(p, cur)
+                v.append(AnyView(InkPreset(color: p.color, w: isHL ? p.w : p.w * 0.6, hl: isHL, dash: "solid", flat: p.cap == "flat", cm: isHL && p.cm == true, on: on, badge: isHL ? HLRole.badge(p, ed) : nil) { tapPreset(kind, i, on) }
+                    .contextMenu { presetMenu(kind, i, name: p.name ?? "\(noun) \(i + 1)", count: list.count) }
                     // hold and drag to move it along the toolbar
-                    .onDrag { PresetDrag.provider("hl", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "hl", to: i))
-                    .popover(isPresented: editBinding("hl:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "hl", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
-                    .accessibilityLabel(p.name ?? "Highlighter preset \(i + 1)")))
+                    .onDrag { PresetDrag.provider(kind, i) }
+                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: kind, to: i))
+                    .popover(isPresented: editBinding("\(kind):\(i)"), arrowEdge: arrow) { PresetEditor(kind: kind, index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
+                    .accessibilityLabel(p.name ?? "\(noun) \(i + 1)")))
             }
         } else {
             if live, !t.presets.pen.contains(where: { BrushMatch.pen($0, t.pen) }) { v.append(AnyView(current { save("pen") })) }
@@ -408,12 +411,12 @@ struct Rail: View {
     func use(_ k: String) { if t.tool != k { ed.prevTool = t.tool; set.t.tool = k } }
     func tapPreset(_ kind: String, _ i: Int, _ on: Bool) {
         if on { ed.fly = nil; editing = "\(kind):\(i)"; return }          // tapping the preset in use edits it
-        if kind == "hl" { guard i < set.t.presets.hl.count else { return }; set.t.hl = set.t.presets.hl[i] }
+        if kind != "pen" { let l = set.t[keyPath: ToolState.hlList(kind)]; guard i < l.count else { return }; set.t[keyPath: ToolState.hlCur(kind)] = l[i] }
         else { guard i < set.t.presets.pen.count else { return }; set.t.pen = set.t.presets.pen[i] }
         use(kind)
     }
     func save(_ kind: String) {
-        if kind == "hl" { var p = t.hl; p.name = nil; set.t.presets.hl.append(p); if set.t.presets.hl.count > BrushMatch.maxPresets { set.t.presets.hl.removeFirst() } }
+        if kind != "pen" { Presets.saveCurrent(kind) }
         else { var p = t.pen; p.name = nil; set.t.presets.pen.append(p); if set.t.presets.pen.count > BrushMatch.maxPresets { set.t.presets.pen.removeFirst() } }
     }
     @ViewBuilder func presetMenu(_ kind: String, _ i: Int, name: String, count: Int) -> some View {
@@ -444,7 +447,7 @@ struct Rail: View {
 
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
         switch k {
-        case "pen", "hl", "eraser", "lasso", "text", "image":
+        case "pen", "hl", "marker", "eraser", "lasso", "text", "image":
             RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldAt = Date(); if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
@@ -505,7 +508,7 @@ struct Rail: View {
         // after — a flag that waited for the release swallowed the next real tap when the release didn't come.
         if let h = heldAt { heldAt = nil; if Date().timeIntervalSince(h) < 1.5 { return } }
         // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
-        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ["pen", "hl"].contains(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
+        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ToolState.isInk(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -516,12 +519,13 @@ struct Rail: View {
     @ViewBuilder var optionsGlyph: some View {
         if t.tool == "lasso" || t.tool == "eraser" || t.tool == "text" { Ic(name: "sliders", size: 21) }
         else {
-            let hl = t.tool == "hl"
-            let w = hl ? t.hl.w : t.pen.w
-            let col = hl ? t.hl.color : t.pen.color
-            let d = CGFloat(Geo.clamp((w * (hl ? 0.55 : 1.6)).rounded(), 8, 26))
-            RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).fill(Color(hex: col)).frame(width: d, height: d)
-                .overlay(RoundedRectangle(cornerRadius: hl && t.hl.cap == "flat" ? 2 : d / 2).stroke(Color.white.opacity(0.5), lineWidth: 1.5).padding(-0.75))
+            let hl = t.tool == "hl" || t.tool == "marker"
+            let hc = t[keyPath: ToolState.hlCur(t.tool)]
+            let w = hl ? hc.w : t.pen.w
+            let col = hl ? hc.color : t.pen.color
+            let d = CGFloat(Geo.clamp((w * (t.tool == "hl" ? 0.55 : t.tool == "marker" ? 1.2 : 1.6)).rounded(), 8, 26))
+            RoundedRectangle(cornerRadius: hl && hc.cap == "flat" ? 2 : d / 2).fill(Color(hex: col)).frame(width: d, height: d)
+                .overlay(RoundedRectangle(cornerRadius: hl && hc.cap == "flat" ? 2 : d / 2).stroke(Color.white.opacity(0.5), lineWidth: 1.5).padding(-0.75))
         }
     }
 
@@ -581,22 +585,23 @@ struct Rail: View {
 extension Presets {
     @MainActor static func update(_ kind: String, _ i: Int) {
         let s = Settings.shared
-        if kind == "hl" { guard i < s.t.presets.hl.count else { return }; var p = s.t.hl; p.name = s.t.presets.hl[i].name; s.t.presets.hl[i] = p }
+        if kind != "pen" { let L = ToolState.hlList(kind); guard i < s.t[keyPath: L].count else { return }; var p = s.t[keyPath: ToolState.hlCur(kind)]; p.name = s.t[keyPath: L][i].name; s.t[keyPath: L][i] = p }
         else { guard i < s.t.presets.pen.count else { return }; var p = s.t.pen; p.name = s.t.presets.pen[i].name; s.t.presets.pen[i] = p }
     }
     @MainActor static func delete(_ kind: String, _ i: Int) {
         let s = Settings.shared
-        if kind == "hl" { if i < s.t.presets.hl.count { s.t.presets.hl.remove(at: i) } }
+        if kind != "pen" { let L = ToolState.hlList(kind); if i < s.t[keyPath: L].count { s.t[keyPath: L].remove(at: i) } }
         else { if i < s.t.presets.pen.count { s.t.presets.pen.remove(at: i) } }
     }
     /// Drag one preset onto another: it takes that one's place.
     /// Saves the brush you're using as a new preset (at the end of the row).
     @MainActor static func saveCurrent(_ kind: String) {
         let s = Settings.shared
-        if kind == "hl" {
-            guard !s.t.presets.hl.contains(where: { BrushMatch.hl($0, s.t.hl) }) else { return }
-            var p = s.t.hl; p.name = nil; s.t.presets.hl.append(p)
-            if s.t.presets.hl.count > BrushMatch.maxPresets { s.t.presets.hl.removeFirst() }
+        if kind != "pen" {
+            let L = ToolState.hlList(kind), cur = s.t[keyPath: ToolState.hlCur(kind)]
+            guard !s.t[keyPath: L].contains(where: { BrushMatch.hl($0, cur) }) else { return }
+            var p = cur; p.name = nil; s.t[keyPath: L].append(p)
+            if s.t[keyPath: L].count > BrushMatch.maxPresets { s.t[keyPath: L].removeFirst() }
         } else {
             guard !s.t.presets.pen.contains(where: { BrushMatch.pen($0, s.t.pen) }) else { return }
             var p = s.t.pen; p.name = nil; s.t.presets.pen.append(p)
@@ -607,11 +612,11 @@ extension Presets {
     @MainActor static func move(_ kind: String, from i: Int, to j: Int) {
         let s = Settings.shared
         func go<T>(_ l: inout [T]) { guard i != j, i < l.count, j < l.count else { return }; let x = l.remove(at: i); l.insert(x, at: j) }
-        withAnimation(.snappy(duration: 0.2)) { if kind == "hl" { go(&s.t.presets.hl) } else { go(&s.t.presets.pen) } }
+        withAnimation(.snappy(duration: 0.2)) { if kind == "hl" { go(&s.t.presets.hl) } else if kind == "marker" { go(&s.t.presets.mk) } else { go(&s.t.presets.pen) } }
     }
     @MainActor static func move(_ kind: String, _ i: Int, by d: Int) {
         let s = Settings.shared, j = i + d
-        if kind == "hl" { guard i < s.t.presets.hl.count, j >= 0, j < s.t.presets.hl.count else { return }; s.t.presets.hl.swapAt(i, j) }
+        if kind != "pen" { let L = ToolState.hlList(kind); guard i < s.t[keyPath: L].count, j >= 0, j < s.t[keyPath: L].count else { return }; s.t[keyPath: L].swapAt(i, j) }
         else { guard i < s.t.presets.pen.count, j >= 0, j < s.t.presets.pen.count else { return }; s.t.presets.pen.swapAt(i, j) }
     }
 }
@@ -649,22 +654,26 @@ struct PresetEditor: View {
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
     var body: some View {
-        let hl = kind == "hl"
-        let ok = hl ? index < set.t.presets.hl.count : index < set.t.presets.pen.count
+        let hl = kind != "pen", L = ToolState.hlList(kind), mk = kind == "marker"
+        let ok = hl ? index < set.t[keyPath: L].count : index < set.t.presets.pen.count
         VStack(alignment: .leading, spacing: 12) {
             if ok {
-                TextField(hl ? "Highlighter preset \(index + 1)" : "Pen preset \(index + 1)", text: Binding(get: { (hl ? set.t.presets.hl[safe: index]?.name : set.t.presets.pen[safe: index]?.name) ?? "" },
+                TextField(mk ? "Marker preset \(index + 1)" : hl ? "Highlighter preset \(index + 1)" : "Pen preset \(index + 1)", text: Binding(get: { (hl ? set.t[keyPath: L][safe: index]?.name : set.t.presets.pen[safe: index]?.name) ?? "" },
                                                                                                    set: { v in let n = v.isEmpty ? nil : v; if hl { edit(hl: { $0.name = n }) } else { edit(pen: { $0.name = n }) } }))
                     .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12).frame(height: 38).fieldBG(capsule: true)
-                let cur = hl ? set.t.presets.hl[index].color : set.t.presets.pen[index].color
+                let cur = hl ? set.t[keyPath: L][index].color : set.t.presets.pen[index].color
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
-                    ForEach(hl ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
+                    ForEach(kind == "hl" ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
                         Button { if hl { edit(hl: { $0.color = c }) } else { edit(pen: { $0.color = c }) } } label: {
                             Swatch(hex: c, on: c.lowercased() == cur.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30)
                         }.buttonStyle(.plain)
                     }
                 }
-                if hl {
+                if mk {
+                    let p = set.t[keyPath: L][index]
+                    ToolSlider(label: "Size", value: Binding(get: { set.t[keyPath: L][safe: index]?.w ?? 8 }, set: { v in edit(hl: { $0.w = v }) }), lo: 3, hi: 30, step: 0.5, curve: 1.6, sample: .marker(p.color, chisel: p.cap == "flat"))
+                    Seg(options: [("round", "Round tip"), ("flat", "Chisel tip")], value: Binding(get: { set.t[keyPath: L][safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
+                } else if hl {
                     let p = set.t.presets.hl[index]
                     ToolSlider(label: "Size", value: Binding(get: { set.t.presets.hl[safe: index]?.w ?? 22 }, set: { v in edit(hl: { $0.w = v }) }), lo: 6, hi: 48, step: 1, curve: 1.6, sample: .hl(p.color, flat: p.cap == "flat"))
                     Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: Binding(get: { set.t.presets.hl[safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
@@ -690,10 +699,11 @@ struct PresetEditor: View {
         if set.t.tool == "pen", BrushMatch.pen(set.t.pen, old) { set.t.pen = n }
     }
     func edit(hl f: (inout HLCfg) -> Void) {
-        guard index < set.t.presets.hl.count else { return }
-        let old = set.t.presets.hl[index]; var n = old; f(&n)
-        set.t.presets.hl[index] = n
-        if set.t.tool == "hl", BrushMatch.hl(set.t.hl, old) { set.t.hl = n }
+        let L = ToolState.hlList(kind), C = ToolState.hlCur(kind)
+        guard index < set.t[keyPath: L].count else { return }
+        let old = set.t[keyPath: L][index]; var n = old; f(&n)
+        set.t[keyPath: L][index] = n
+        if set.t.tool == kind, BrushMatch.hl(set.t[keyPath: C], old) { set.t[keyPath: C] = n }
     }
 }
 
@@ -862,13 +872,13 @@ struct FlyPanel: View {
             if add {
                 ColorPicker("", selection: Binding(get: { Color(hex: sel) }, set: { c in
                     // the wheel reports every colour it passes through: keep one custom swatch per pick, not dozens
-                    let hex = UIColor(c).hexString, hl = set.t.tool == "hl"
+                    let hex = UIColor(c).hexString, hl = set.t.tool == "hl", mk = set.t.tool == "marker"
                     var list = hl ? set.t.chl : set.t.cpen
                     if let last = CustomColor.last, last.hl == hl, Date().timeIntervalSince(last.t) < 2, let k = list.firstIndex(of: last.hex) { list[k] = hex }
                     else if !list.contains(hex) { list.append(hex) }
                     if list.count > 24 { list.removeFirst(list.count - 24) }
                     CustomColor.last = (hex, hl, Date())
-                    if hl { set.t.chl = list; set.t.hl.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
+                    if hl { set.t.chl = list; set.t.hl.color = hex } else if mk { set.t.cpen = list; set.t.mk.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
                 }), supportsOpacity: false).labelsHidden().frame(maxWidth: .infinity).frame(height: 30)
             }
         }
@@ -917,6 +927,25 @@ struct FlyPanel: View {
                 }
                 .frame(width: 252)
             }
+        case "marker":
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Colour", first: true)
+                    colorGrid(Ink.penColors + t.cpen, t.mk.color, add: true) { c in set.t.mk.color = c }
+                    slider("Size", $set.t.mk.w, 3...30, 0.5, curve: 1.6, sample: .marker(t.mk.color, chisel: t.mk.cap == "flat"))
+                    Seg(options: [("round", "Round tip"), ("flat", "Chisel tip")], value: $set.t.mk.cap)
+                }
+                .frame(width: 252)
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Marker", first: true)
+                    // where it goes, so nobody is surprised when an export comes out without it
+                    Label(t.exportMarker ? "In exports (only what's on the page)" : "Not in exports", systemImage: "info.circle")
+                        .font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 8)
+                    Toggle("Include in exports", isOn: $set.t.exportMarker).padding(.bottom, 12)
+                    presetsEditor
+                }
+                .frame(width: 252)
+            }
         case "text":
             h4("Font", first: true)
             Picker("Font", selection: $set.t.text.font) { ForEach(TextStyle.fonts, id: \.0) { k, l in Text(l).tag(k) } }
@@ -939,9 +968,13 @@ struct FlyPanel: View {
     }
 
     /// The presets of this tool: tap to use, × to delete; save the brush as a new one, or update the one in use.
+    /// The highlighter's or the marker's presets and current brush, whichever is in use.
+    var hlL: WritableKeyPath<ToolState, [HLCfg]> { ToolState.hlList(set.t.tool) }
+    var hlC: WritableKeyPath<ToolState, HLCfg> { ToolState.hlCur(set.t.tool) }
+
     @ViewBuilder var presetsEditor: some View {
-        let hl = set.t.tool == "hl"
-        let count = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        let hl = set.t.tool == "hl" || set.t.tool == "marker"
+        let count = hl ? set.t[keyPath: hlL].count : set.t.presets.pen.count
         presetsHeader(count)
         if editingPresets && count > 0 { presetList(hl, count) }
         else if count > 0 { presetSwatches(hl) }
@@ -983,8 +1016,9 @@ struct FlyPanel: View {
     }
 
     @ViewBuilder func presetSwatch(_ hl: Bool, _ i: Int, on: Bool, _ tap: @escaping () -> Void) -> some View {
-        if hl, let p = set.t.presets.hl[safe: i] {
-            InkPreset(color: p.color, w: p.w, hl: true, dash: "solid", flat: p.cap == "flat", cm: p.cm == true, on: on, badge: HLRole.badge(p, ed), action: tap)
+        if hl, let p = set.t[keyPath: hlL][safe: i] {
+            let isHL = set.t.tool == "hl"
+            InkPreset(color: p.color, w: isHL ? p.w : p.w * 0.6, hl: isHL, dash: "solid", flat: p.cap == "flat", cm: isHL && p.cm == true, on: on, badge: isHL ? HLRole.badge(p, ed) : nil, action: tap)
         } else if !hl, let p = set.t.presets.pen[safe: i] {
             InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on, action: tap)
         }
@@ -992,24 +1026,24 @@ struct FlyPanel: View {
 
     func presetName(_ hl: Bool, _ i: Int) -> Binding<String> {
         Binding(
-            get: { (hl ? self.set.t.presets.hl[safe: i]?.name : self.set.t.presets.pen[safe: i]?.name) ?? "" },
+            get: { (hl ? self.set.t[keyPath: self.hlL][safe: i]?.name : self.set.t.presets.pen[safe: i]?.name) ?? "" },
             set: { v in
                 let n: String? = v.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v
-                if hl { if i < self.set.t.presets.hl.count { self.set.t.presets.hl[i].name = n } }
+                if hl { if i < self.set.t[keyPath: self.hlL].count { self.set.t[keyPath: self.hlL][i].name = n } }
                 else if i < self.set.t.presets.pen.count { self.set.t.presets.pen[i].name = n }
             })
     }
     func presetMove(_ hl: Bool, _ from: IndexSet, _ to: Int) {
-        if hl { set.t.presets.hl.move(fromOffsets: from, toOffset: to) } else { set.t.presets.pen.move(fromOffsets: from, toOffset: to) }
+        if hl { set.t[keyPath: hlL].move(fromOffsets: from, toOffset: to) } else { set.t.presets.pen.move(fromOffsets: from, toOffset: to) }
     }
     func presetDelete(_ hl: Bool, _ at: IndexSet) {
-        if hl { set.t.presets.hl.remove(atOffsets: at) } else { set.t.presets.pen.remove(atOffsets: at) }
-        let left = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        if hl { set.t[keyPath: hlL].remove(atOffsets: at) } else { set.t.presets.pen.remove(atOffsets: at) }
+        let left = hl ? set.t[keyPath: hlL].count : set.t.presets.pen.count
         if left == 0 { editingPresets = false }
     }
 
     func presetSwatches(_ hl: Bool) -> some View {
-        let n = hl ? set.t.presets.hl.count : set.t.presets.pen.count
+        let n = hl ? set.t[keyPath: hlL].count : set.t.presets.pen.count
         return FlowRow {
             ForEach(0..<n, id: \.self) { i in
                 presetSwatch(hl, i, on: presetOn(hl, i)) { presetUse(hl, i) }
@@ -1018,19 +1052,19 @@ struct FlyPanel: View {
         .padding(.bottom, 10)
     }
     func presetOn(_ hl: Bool, _ i: Int) -> Bool {
-        if hl { guard let p = set.t.presets.hl[safe: i] else { return false }; return BrushMatch.hl(p, set.t.hl) }
+        if hl { guard let p = set.t[keyPath: hlL][safe: i] else { return false }; return BrushMatch.hl(p, set.t[keyPath: hlC]) }
         guard let p = set.t.presets.pen[safe: i] else { return false }; return BrushMatch.pen(p, set.t.pen)
     }
     func presetUse(_ hl: Bool, _ i: Int) {
-        if hl { if let p = set.t.presets.hl[safe: i] { set.t.hl = p } }
+        if hl { if let p = set.t[keyPath: hlL][safe: i] { set.t[keyPath: hlC] = p } }
         else if let p = set.t.presets.pen[safe: i] { set.t.pen = p }
     }
 
     @ViewBuilder func presetSave(_ hl: Bool) -> some View {
-        let kind = hl ? "hl" : "pen"
-        let exists = hl ? set.t.presets.hl.contains { BrushMatch.hl($0, self.set.t.hl) } : set.t.presets.pen.contains { BrushMatch.pen($0, self.set.t.pen) }
+        let kind = hl ? set.t.tool : "pen"
+        let exists = hl ? set.t[keyPath: hlL].contains { BrushMatch.hl($0, self.set.t[keyPath: self.hlC]) } : set.t.presets.pen.contains { BrushMatch.pen($0, self.set.t.pen) }
         // the brush started from a preset and was changed since: offer to update that preset
-        let from: Int? = hl ? set.t.presets.hl.firstIndex { $0.name != nil && $0.name == self.set.t.hl.name } : set.t.presets.pen.firstIndex { $0.name != nil && $0.name == self.set.t.pen.name }
+        let from: Int? = hl ? set.t[keyPath: hlL].firstIndex { $0.name != nil && $0.name == self.set.t[keyPath: self.hlC].name } : set.t.presets.pen.firstIndex { $0.name != nil && $0.name == self.set.t.pen.name }
         HStack(spacing: 8) {
             Button { Presets.saveCurrent(kind) } label: {
                 Label(exists ? "Saved" : "Save this brush", systemImage: exists ? "checkmark" : "plus").frame(maxWidth: .infinity)
@@ -1544,7 +1578,7 @@ enum CustomColor { static var last: (hex: String, hl: Bool, t: Date)? }
 /// A tool-size slider: the thumb and number move smoothly; the setting is written once on release.
 /// A sample of the brush at the size being set: a short wave for inks, a circle for the eraser.
 struct BrushSample: View {
-    enum Kind: Equatable { case pen(String, dash: String, op: Double, sens: Double = 1, taper: Bool = false), hl(String, flat: Bool), pencil(String = "HB", tip: String = "sharp"), eraser }
+    enum Kind: Equatable { case pen(String, dash: String, op: Double, sens: Double = 1, taper: Bool = false), hl(String, flat: Bool), marker(String, chisel: Bool), pencil(String = "HB", tip: String = "sharp"), eraser }
     let kind: Kind
     let width: Double
     @Environment(\.displayScale) var scale
@@ -1583,6 +1617,9 @@ struct BrushSample: View {
                 s.pts = Geo.finishPen(pts, smooth: 0, taper: taper)
             case .hl(let c, let flat):
                 s.tool = "hl"; s.color = c; s.w = width; s.cap = flat ? "flat" : "round"; s.pts = pts
+            case .marker(let c, let chisel):
+                // a fixed id: the texture comes from it, so the sample doesn't change pattern while you drag
+                s.tool = "marker"; s.id = "brush-sample"; s.color = c; s.w = width; s.cap = chisel ? "flat" : "round"; s.pts = pts
             case .pencil(let g, let tip):
                 s.tool = "pencil"; s.grade = g; s.tip = tip; s.w = width; s.seed = 7; s.color = ink; s.pts = pts
             case .eraser: break
@@ -1632,7 +1669,7 @@ struct FlyPopover: ViewModifier {
             set: { if !$0, let f = ed.fly, kinds.contains(f) { ed.fly = nil } }
         ), arrowEdge: edge) {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
-                .frame(width: ed.fly == "tool" ? (["pen", "hl"].contains(set.t.tool) ? 548 : 290) : 330)
+                .frame(width: ed.fly == "tool" ? (ToolState.isInk(set.t.tool) ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
                 .presentationCompactAdaptation(.popover)
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
@@ -1739,12 +1776,13 @@ struct QuickMenu: View {
     func valid(_ k: String) -> Bool {
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)) { return n < set.t.presets.pen.count }
         if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)) { return n < set.t.presets.hl.count }
+        if k.hasPrefix("mp"), let n = Int(k.dropFirst(2)) { return n < set.t.presets.mk.count }
         if k.hasPrefix("addon:") { let b = k.split(separator: ":"); return b.count == 3 && Addons.shared.list.contains { $0.id == String(b[1]) && $0.on } }
         return true
     }
     func on(_ k: String) -> Bool {
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count { let p = set.t.presets.pen[n]; return set.t.tool == "pen" && p.color == set.t.pen.color && abs(p.w - set.t.pen.w) < 0.05 }
-        return ["pen", "pencil", "hl", "eraser", "lasso", "text"].contains(k) && set.t.tool == k
+        return ["pen", "pencil", "hl", "marker", "eraser", "lasso", "text"].contains(k) && set.t.tool == k
     }
     func face(_ k: String) -> some View { QuickFace(k: k) }
     func run(_ k: String) {
@@ -1752,6 +1790,7 @@ struct QuickMenu: View {
         func tool(_ x: String) { if set.t.tool != x { ed.prevTool = set.t.tool; set.t.tool = x } }
         if k.hasPrefix("pp"), let n = Int(k.dropFirst(2)), n < set.t.presets.pen.count { set.t.pen = set.t.presets.pen[n]; tool("pen"); return }
         if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < set.t.presets.hl.count { set.t.hl = set.t.presets.hl[n]; tool("hl"); return }
+        if k.hasPrefix("mp"), let n = Int(k.dropFirst(2)), n < set.t.presets.mk.count { set.t.mk = set.t.presets.mk[n]; tool("marker"); return }
         if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             if b.count == 3, let a = Addons.shared.list.first(where: { $0.id == b[1] }) { Addons.shared.press(a, b[2]) }
@@ -1787,6 +1826,11 @@ struct QuickFace: View {
             }
         } else if k.hasPrefix("hp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.hl.count {
             RoundedRectangle(cornerRadius: 3).fill(Color(hex: Settings.shared.t.presets.hl[n].color).opacity(0.6)).frame(width: 22, height: 11)
+        } else if k.hasPrefix("mp"), let n = Int(k.dropFirst(2)), n < Settings.shared.t.presets.mk.count {
+            let p = Settings.shared.t.presets.mk[n]
+            // solid, a chisel shows as a slanted bar
+            RoundedRectangle(cornerRadius: p.cap == "flat" ? 1.5 : 5).fill(Color(hex: p.color)).frame(width: 22, height: max(6, min(12, p.w * 0.8)))
+                .rotationEffect(.degrees(p.cap == "flat" ? -40 : 0))
         } else if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             let a = Addons.shared.list.first { $0.id == b[1] }
