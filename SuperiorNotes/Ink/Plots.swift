@@ -179,6 +179,72 @@ enum Plots {
         return n
     }
 
+    /// A shaded area of a graph: the region enclosed around its seed point (graph units, in geo x0/y0) by the
+    /// graph's curves, its x axis and its edges, worked out again whenever the graph or a curve changes.
+    /// Column by column from the seed, left and right: each column's stretch lies between the same two boundaries
+    /// as the last one (or the part of it nearest the last one, when another curve comes between them), and the
+    /// area ends where those two boundaries meet or a bounding curve ends.
+    static func placeFill(_ s: Stroke, on A0: ShapeGeo, curves: [Stroke]) -> Stroke {
+        guard let g = s.geo, let sx = g.x0, let sy = g.y0 else { return s }
+        var A = A0; Shapes.normAxes(&A)
+        guard A.polar != true, A.xmax! > A.xmin!, A.ymax! > A.ymin! else { return s }
+        let m = Shapes.AxMap(g: A), lo = A.ymin!, hi = A.ymax!, x0 = A.xmin!, x1 = A.xmax!, N = 300, eps = (hi - lo) * 1e-3
+        let ya = Shapes.at0(A).ya
+        let fs: [(F, Double, Double)] = curves.compactMap { c in
+            guard let cg = c.geo, cg.polar != true else { return nil }
+            return (fn(cg), min(cg.x0 ?? x0, cg.x1 ?? x1), max(cg.x0 ?? x0, cg.x1 ?? x1))
+        }
+        // boundaries at one x: the edges (-1 bottom, -2 top), the x axis (-3) and each curve there (its index)
+        func bounds(_ X: Double) -> [(id: Int, y: Double)] {
+            var v: [(id: Int, y: Double)] = [(-1, lo), (-2, hi)]
+            if ya > lo && ya < hi { v.append((-3, ya)) }
+            for (k, c) in fs.enumerated() where X >= c.1 - 1e-9 && X <= c.2 + 1e-9 {
+                let y = c.0(X); if y.isFinite { v.append((k, min(hi, max(lo, y)))) }
+            }
+            return v.sorted { $0.y < $1.y }
+        }
+        func pick(_ v: [(id: Int, y: Double)], near y: Double) -> (Int, Int, Double, Double)? {
+            var best: (Int, Int, Double, Double)?, bd = Double.infinity
+            for k in 0..<max(0, v.count - 1) where v[k + 1].y - v[k].y > eps {
+                let a = v[k].y, b = v[k + 1].y, d = y < a ? a - y : y > b ? y - b : 0
+                if d < bd { bd = d; best = (v[k].id, v[k + 1].id, a, b) }
+            }
+            return best
+        }
+        func step(_ X: Double, _ p: (Int, Int, Double, Double)) -> (Int, Int, Double, Double)? {
+            let v = bounds(X)
+            guard let yb = v.first(where: { $0.id == p.0 })?.y, let yt = v.first(where: { $0.id == p.1 })?.y, yt - yb > eps else { return nil }
+            let inside = v.filter { $0.y >= yb && $0.y <= yt && $0.id != p.0 && $0.id != p.1 }
+            if inside.isEmpty { return (p.0, p.1, yb, yt) }
+            return pick([(p.0, yb)] + inside + [(p.1, yt)], near: (p.2 + p.3) / 2)
+        }
+        let dx = (x1 - x0) / Double(N)
+        let k0 = min(N, max(0, Int(((sx - x0) / dx).rounded())))
+        guard let start = pick(bounds(x0 + Double(k0) * dx), near: sy) else { return s }
+        var cols: [(Double, Double, Double)] = [(x0 + Double(k0) * dx, start.2, start.3)]
+        var p = start, k = k0 - 1
+        while k >= 0, let q = step(x0 + Double(k) * dx, p) { cols.insert((x0 + Double(k) * dx, q.2, q.3), at: 0); p = q; k -= 1 }
+        p = start; k = k0 + 1
+        while k <= N, let q = step(x0 + Double(k) * dx, p) { cols.append((x0 + Double(k) * dx, q.2, q.3)); p = q; k += 1 }
+        var pts: [Double] = []
+        for c in cols { pts += [m.X(c.0), m.Y(c.2), 0.5] }
+        for c in cols.reversed() { pts += [m.X(c.0), m.Y(c.1), 0.5] }
+        var n = s; n.pts = pts
+        return n
+    }
+    /// Every shaded area of one graph, worked out again from its axes and curves.
+    static func refill(_ ss: [Stroke], gid: String) -> [Stroke] {
+        guard ss.contains(where: { $0.kind == "fill" && $0.geo?.gid == gid }) else { return ss }
+        guard let A = ss.first(where: { $0.kind == "axes" && $0.geo?.gid == gid })?.geo else { return ss.filter { !($0.kind == "fill" && $0.geo?.gid == gid) } }
+        let curves = ss.filter { $0.kind == "plot" && $0.geo?.gid == gid }
+        return ss.map { $0.kind == "fill" && $0.geo?.gid == gid ? placeFill($0, on: A, curves: curves) : $0 }
+    }
+    static func refillAll(_ ss: [Stroke]) -> [Stroke] {
+        var out = ss
+        for gid in Set(ss.filter { $0.kind == "fill" }.compactMap { $0.geo?.gid }) { out = refill(out, gid: gid) }
+        return out
+    }
+
     /// Where the curve crosses the x axis, meets the y axis, and turns (maxima and minima), inside the graph.
     static func keyPoints(_ g: ShapeGeo, _ A: ShapeGeo) -> [(Double, Double)] {
         let f = fn(g), lo = A.ymin!, hi = A.ymax!, R = hi - lo, N = 400

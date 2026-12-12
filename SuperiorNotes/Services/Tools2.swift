@@ -27,6 +27,7 @@ import UIKit
         for k in p.strokes.indices where p.strokes[k].kind == "plot" {
             if let gid = p.strokes[k].geo?.gid, let A = axes[gid] { p.strokes[k] = Plots.place(p.strokes[k], on: A) }
         }
+        p.strokes = Plots.refillAll(p.strokes)
     }
     /// New page order for a closed notebook: bookmarks, index entries and comments follow their pages (those on
     /// a page that's gone go too).
@@ -527,7 +528,7 @@ enum SettingsDocs {
         "holdTime": "how long to hold to snap a shape: fast | normal | slow",
         "hand": "writing hand (panels open on the other side): right | left",
         "lastSize": "page size for new notebooks",
-        "graph": "graph defaults: labels (numbers), arrows, ticks, grid, names (axis names), fs (number size), pix (x in π), deg (trig in degrees), eqLabel (equation on curves), keyPts (mark intercepts and turning points), live (curves update while typing), fit (drawn curves become equations), xstep, ystep, tstep",
+        "graph": "graph defaults: labels (numbers), arrows, ticks, grid, names (axis names), fs (number size), pix (x in π), deg (trig in degrees), eqLabel (equation on curves), keyPts (mark intercepts and turning points), live (curves update while typing), fit (drawn curves become equations), scribbleFill (a scribble in a graph shades the enclosed area), xstep, ystep, tstep",
         "graphs": "an L drawn and held becomes a graph",
         "starOnly": "the library shows only starred items",
         "energy": "battery monitor in the corner of notebooks",

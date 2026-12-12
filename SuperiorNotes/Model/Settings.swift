@@ -216,6 +216,7 @@ struct GraphPrefs: Codable, Equatable {
     var ticks: Bool? = nil, grid: Bool? = nil, names: Bool? = nil, fs: Double? = nil      // new graphs: tick marks, grid lines, axis names, number size
     var deg: Bool? = nil, eqLabel: Bool? = nil, keyPts: Bool? = nil                      // new curves: degrees, equation shown, key points marked
     var live: Bool? = nil, fit: Bool? = nil                                              // curves change while typing; drawn curves become equations
+    var scribbleFill: Bool? = nil                                                        // a scribble inside a graph shades the area it's in (nil = on)
     /// New curves start with these.
     func applyCurve(_ g: inout ShapeGeo) {
         if g.tpl == "custom" || g.tpl == nil { g.deg = deg == true ? true : nil }

@@ -452,6 +452,32 @@ final class EditorController: ObservableObject {
         if st.tool == "hl", st.cm != nil { cmNew(i, Geo.bb(st), st.color, sid: st.id) }
     }
 
+    /// A scribble inside a graph shades the area it's in (enclosed by the curves, the x axis and the graph's
+    /// edges). False when it isn't inside a graph, so it can erase instead.
+    func scribbleFill(_ s: Stroke, page i: Int) -> Bool {
+        guard t.graph.scribbleFill != false, i < nb.pages.count, s.pts.count >= 9 else { return false }
+        let b = Geo.ptsBox(s.pts), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2
+        guard let ax = axesAt(i, cx, cy), var A = ax.geo, A.polar != true, let ai = nb.pages[i].strokes.firstIndex(where: { $0.id == ax.id }) else { return false }
+        Shapes.normAxes(&A)
+        // mostly inside the graph
+        let box = Shapes.box("axes", A)
+        var n = 0, inside = 0, k = 0
+        while k < s.pts.count { n += 1; if s.pts[k] >= box[0] && s.pts[k] <= box[2] && s.pts[k + 1] >= box[1] && s.pts[k + 1] <= box[3] { inside += 1 }; k += 3 }
+        guard Double(inside) >= Double(n) * 0.8 else { return false }
+        let m = Shapes.AxMap(g: A)
+        guard m.sx != 0, m.sy != 0 else { return false }
+        var g = ShapeGeo(); g.tpl = "fill"; g.gid = A.gid
+        g.x0 = A.xmin! + (cx - A.ox!) / m.sx; g.y0 = A.ymin! + (cy - A.oy!) / m.sy
+        var f = Stroke(); f.tool = "pen"; f.color = s.color; f.w = 1; f.kind = "fill"; f.shape = true; f.closed = true; f.geo = g
+        f = Plots.placeFill(f, on: A, curves: nb.pages[i].strokes.filter { $0.kind == "plot" && $0.geo?.gid == A.gid })
+        guard f.pts.count >= 12 else { return false }
+        let before = snap(i)
+        nb.pages[i].strokes.insert(f, at: ai + 1)      // just above the axes: under the curves
+        push(i, before, "Shaded")
+        canvas?.refresh(i)
+        return true
+    }
+
     func scribbleErase(_ P: [Double], page i: Int) -> Bool {
         let cut = Geo.scribbleCut(nb.pages[i].strokes, P)
         guard !cut.remove.isEmpty else { return false }
@@ -929,11 +955,12 @@ final class EditorController: ObservableObject {
     }
     /// Re-plots every curve on a page from its axes (after moves, pastes, axis edits).
     func syncPlots(_ i: Int) {
-        guard i < nb.pages.count, nb.pages[i].strokes.contains(where: { $0.kind == "plot" }) else { return }
+        guard i < nb.pages.count, nb.pages[i].strokes.contains(where: { $0.kind == "plot" || $0.kind == "fill" }) else { return }
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in
             guard s.kind == "plot", let g = s.geo, let A = axesByID(i, g.gid)?.geo else { return s }
             _ = g; return Plots.place(s, on: A)
         }
+        nb.pages[i].strokes = Plots.refillAll(nb.pages[i].strokes)
     }
     /// Turns cartesian axes into polar axes (same as the Polar chip).
     func makePolar(_ s: Stroke, page i: Int) -> Stroke {
@@ -1076,6 +1103,11 @@ final class EditorController: ObservableObject {
             if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, s.geo != nil, let A = nw.geo { let p = Plots.place(s, on: A); touched.append(p); return p }
             return s
         }
+        // shaded areas follow their graph and its curves
+        if let gid = nw.geo?.gid, nw.kind == "axes" || nw.kind == "plot", nb.pages[i].strokes.contains(where: { $0.kind == "fill" && $0.geo?.gid == gid }) {
+            nb.pages[i].strokes = Plots.refill(nb.pages[i].strokes, gid: gid)
+            touched += nb.pages[i].strokes.filter { $0.kind == "fill" && $0.geo?.gid == gid }
+        }
         if commit { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, touched) }
         if commit, let b = shapeBefore { push(i, b, label); shapeBefore = nil }
         canvas?.refreshShape()
@@ -1087,6 +1119,7 @@ final class EditorController: ObservableObject {
         case "del":
             let before = snap(sh.page)
             nb.pages[sh.page].strokes.removeAll { $0.id == s.id }
+            if let gid = s.geo?.gid, s.kind == "axes" || s.kind == "plot" { nb.pages[sh.page].strokes = Plots.refill(nb.pages[sh.page].strokes, gid: gid) }
             push(sh.page, before, "Deleted shape"); closeShape(); canvas?.refresh(sh.page)
         case "lockg":
             var g = s.geo ?? ShapeGeo(); g.free = !(g.free == true)

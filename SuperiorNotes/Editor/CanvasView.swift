@@ -1859,6 +1859,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     }
                 }
             }
+            if Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleFill(s, page: i) {
+                if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                loopCand = nil; pv.live.setNeedsDisplay(); return
+            }
             if c.t.scribble, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
                 Counters.add("scribble")
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }

@@ -27,7 +27,7 @@ struct ShapeBar: View {
                     if kind == "axes" || kind == "plot" {
                         Button { ed.eqOpen.toggle() } label: { icon("function", on: ed.eqOpen) }.buttonStyle(.plain).accessibilityLabel("Graph settings")
                     }
-                    if kind != nil && kind != "plot" {
+                    if kind != nil && kind != "plot" && kind != "fill" {
                         Button { ed.shapeAction("lockg") } label: { icon(g?.free == true ? "grid.circle" : "grid.circle.fill", on: g?.free != true) }
                             .buttonStyle(.plain).accessibilityLabel(g?.free == true ? "Snap to grid: off" : "Snap to grid: on")
                         if kind == "ellipse" || kind == "rect" {

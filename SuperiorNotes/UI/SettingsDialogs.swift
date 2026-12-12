@@ -185,6 +185,7 @@ struct SettingsDialog: View {
                 Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
                 Sw("Open the graph panel", "Show the panel when a new graph is made", $set.t.eqAuto)
                 Sw("Drawn curves become equations", "A curve drawn in a graph turns into y = …", gp(\.fit, true))
+                Sw("Scribble to shade", "Scribble inside a graph to shade the area it's in", gp(\.scribbleFill, true))
                 Sw("Update while typing", "Curves change as you type an equation", gp(\.live, true))
                 Sw("Trig in degrees", "sin, cos and tan take degrees in new typed equations", gp(\.deg, false))
             } header: { Text("Graphs") }

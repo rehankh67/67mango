@@ -151,6 +151,15 @@ enum StrokeDraw {
         guard n > 0 else { return }
         if s.tool == "pencil" { Graphite.draw(s, ctx: ctx); return }
         if s.tool == "marker" { MarkerDraw.draw(s, ctx: ctx); return }
+        if s.kind == "fill" {
+            // a shaded area of a graph: see-through, so the grid and curves show through it
+            guard n >= 3 else { return }
+            let p = CGMutablePath(); p.move(to: CGPoint(x: P[0], y: P[1]))
+            var i = 3; while i < P.count { p.addLine(to: CGPoint(x: P[i], y: P[i + 1])); i += 3 }
+            p.closeSubpath()
+            ctx.saveGState(); ctx.setFillColor(UIColor(hex: s.color).withAlphaComponent(0.28).cgColor); ctx.addPath(p); ctx.fillPath(); ctx.restoreGState()
+            return
+        }
         let col = UIColor(hex: s.color).cgColor
         ctx.saveGState()
         // see-through pen: one layer for the whole stroke so its own overlaps don't darken

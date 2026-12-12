@@ -144,6 +144,26 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(Settings.shared.t.tool, "marker", "on: back to the tool you had after the erase")
     }
 
+    func testScribbleShadesEnclosedArea() {
+        // y = 4 - x² over the x axis: a scribble under the arch shades just the arch, from x = -2 to 2
+        let A = axes()
+        var g = ShapeGeo(); g.tpl = "custom"; g.expr = "4 - x^2"; g.gid = "g"
+        var c = Stroke(); c.kind = "plot"; c.geo = g; c.pts = [0, 0, 0.5]
+        c = Plots.place(c, on: A)
+        var fg = ShapeGeo(); fg.tpl = "fill"; fg.gid = "g"; fg.x0 = 0; fg.y0 = 1
+        var f = Stroke(); f.kind = "fill"; f.geo = fg
+        f = Plots.placeFill(f, on: A, curves: [c])
+        let b = Geo.ptsBox(f.pts), m = Shapes.AxMap(g: A)
+        XCTAssertEqual(b[0], m.X(-2), accuracy: 3, "starts where the arch meets the axis")
+        XCTAssertEqual(b[2], m.X(2), accuracy: 3, "ends where it meets it again")
+        XCTAssertEqual(b[1], m.Y(4), accuracy: 2, "up to the top of the arch")
+        XCTAssertEqual(b[3], m.Y(0), accuracy: 0.5, "down to the x axis")
+        // seeded above the arch: the area between the arch and the top edge, across the whole graph
+        fg.y0 = 4.5; f.geo = fg
+        let up = Geo.ptsBox(Plots.placeFill(f, on: A, curves: [c]).pts)
+        XCTAssertEqual(up[0], m.X(-5), accuracy: 0.5); XCTAssertEqual(up[2], m.X(5), accuracy: 0.5); XCTAssertEqual(up[1], m.Y(5), accuracy: 0.5)
+    }
+
     // MARK: connector
     func testClosedPageMovesKeepCommentsAndBookmarks() {
         var n = Notebook(); n.pages = [Page(), Page(), Page()]
