@@ -201,6 +201,7 @@ struct RootView: View {
         .foregroundStyle(Color.primary)
         .statusBarHidden(set.t.fullScreen)
         // an import running in the background shows its progress wherever you are
+        .overlay(alignment: .top) { BenchmarkBar() }
         .overlay(alignment: .bottom) { ImportBar().padding(.bottom, 28) }
         .persistentSystemOverlays(set.t.fullScreen ? .hidden : .automatic)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }

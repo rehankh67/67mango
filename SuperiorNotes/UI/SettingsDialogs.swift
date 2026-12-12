@@ -220,6 +220,7 @@ struct SettingsDialog: View {
             Section {
                 Sw("Battery monitor", "Battery drain in the corner of notebooks; tap it for details", $set.t.energy)
             } header: { Text("Battery") }
+            BenchmarkSettings()
         case "stats":
             StatsView()
         default:

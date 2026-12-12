@@ -154,6 +154,30 @@ enum MemProfile {
                      NSCoder.string(for: pv.live.frame), NSCoder.string(for: pv.convert(CGPoint.zero, to: win))))
     }
 
+    /// The marker as drawn: a round stroke running off the left edge of the page, a chisel stroke over writing,
+    /// and one entirely beside the page. Saved as pictures for a person to look at.
+    static func markerPictures(_ cv: CanvasView, _ ed: EditorController) async {
+        cv.setZoomScale(1, animated: false); cv.scrollViewDidEndZooming(cv, with: cv.content, atScale: 1)
+        cv.jump(page: 0, y: nil, animated: false)
+        await wait(1)
+        guard let win = cv.window, !cv.pages.isEmpty else { return }
+        let pv = cv.pages[0]
+        func line(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, wave: Double) -> [Double] {
+            (0...40).flatMap { i -> [Double] in let f = Double(i) / 40; return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f + sin(f * 6) * wave, 0.5] }
+        }
+        var a = Stroke(); a.tool = "marker"; a.color = "#1d1d1f"; a.w = 9; a.pts = line(-60, 140, 260, 150, wave: 4)
+        var b = Stroke(); b.tool = "marker"; b.color = "#e5322d"; b.w = 12; b.cap = "flat"; b.pts = line(80, 210, 420, 230, wave: 10)
+        var c = Stroke(); c.tool = "marker"; c.color = "#2f7ff0"; c.w = 8; c.pts = line(-140, 300, -40, 360, wave: 6)
+        for st in [a, b, c] { ed.commit(st, page: 0) }
+        await wait(1.5)
+        let k = pv.bounds.width / Ink.PW
+        let at = pv.convert(CGPoint(x: 60 * k, y: 230 * k), to: win)
+        _ = crop(cv, around: at, name: "marker-page-edge")
+        let at2 = pv.convert(CGPoint(x: 250 * k, y: 220 * k), to: win)
+        _ = crop(cv, around: at2, name: "marker-chisel")
+        write("        marker: pictures ink-marker-*.png · beside-the-page tiles \(pv.reachLocal.width > pv.bounds.width ? "on" : "off")")
+    }
+
     /// Pinches to `z` and times how long until every tile on screen has drawn at the new size; and how sharp
     /// the screen looks along the way, as a share of how sharp it ends up.
     static func zoomTimed(_ cv: CanvasView, _ z: CGFloat) async -> Double {
@@ -266,6 +290,7 @@ enum MemProfile {
         _ = await zoomTimed(cv, 1)
         let back = await settle(); log("back to 1×"); write("        " + inventory(cv))
 
+        await markerPictures(cv, ed)
         write("  ink while drawing (pictures in the CI files: ink-*.png):")
         for z in [1.0, 1.6, 2.4] as [CGFloat] { await inkWhileDrawing(cv, ed, zoom: z) }
         // and with smoothing and the thin start and end on

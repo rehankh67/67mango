@@ -1583,7 +1583,7 @@ struct BrushSample: View {
     let width: Double
     @Environment(\.displayScale) var scale
     var ink: String {
-        switch kind { case .pen(let c, _, _, _, _), .hl(let c, _): return c; case .pencil(let g, _): return Graphite.grades[g]?.c ?? "#55575c"; case .eraser: return "#8e8e93" }
+        switch kind { case .pen(let c, _, _, _, _), .hl(let c, _), .marker(let c, _): return c; case .pencil(let g, _): return Graphite.grades[g]?.c ?? "#55575c"; case .eraser: return "#8e8e93" }
     }
     /// White or very light ink is drawn on a dark card so you can see it.
     var light: Bool {
