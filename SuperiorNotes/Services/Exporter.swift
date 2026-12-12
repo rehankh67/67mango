@@ -101,7 +101,7 @@ enum Exporter {
     /// A whiteboard's frames, each as a PDF page of its paper size.
     static func boardPDF(_ nb: Notebook, pkg: URL) -> Data {
         let frames = nb.frames ?? []
-        let first = frames.first?.paper ?? (612, 792)
+        let first: (w: Double, h: Double) = frames.first?.paper ?? (w: 612, h: 792)
         return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: first.w, height: first.h)).pdfData { ctx in
             guard let p = nb.pages.first else { return }
             for f in frames {
