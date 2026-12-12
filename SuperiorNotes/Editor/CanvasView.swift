@@ -843,7 +843,27 @@ final class PageView: UIView {
         if resized { tiles.resized(); live.setNeedsDisplay() }
         num.sizeToFit(); num.frame.origin = CGPoint(x: 8, y: bounds.height - 8 - num.bounds.height)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 3).cgPath
-        layoutCard(); layoutMagBox()
+        layoutCard(); layoutMagBox(); layoutFrames()
+    }
+
+    // MARK: whiteboard frames
+    var frameViews: [String: FrameView] = [:]
+    func showFrames(_ fs: [BoardFrame], selected: String?, select: @escaping (String) -> Void, change: @escaping (BoardFrame, Bool) -> Void) {
+        let ids = Set(fs.map(\.id))
+        for (id, v) in frameViews where !ids.contains(id) { v.removeFromSuperview(); frameViews[id] = nil }
+        for (n, f) in fs.enumerated() {
+            let v = frameViews[f.id] ?? { let v = FrameView(); addSubview(v); frameViews[f.id] = v; return v }()
+            v.frameData = f; v.number = n + 1; v.selected = f.id == selected
+            v.onSelect = select; v.onChange = change
+            bringSubviewToFront(v)
+        }
+        layoutFrames()
+    }
+    func moveFrame(_ f: BoardFrame) { frameViews[f.id]?.frameData = f; layoutFrames() }
+    private func layoutFrames() {
+        guard bounds.width > 0 else { return }
+        let k = bounds.width / Ink.PW
+        for v in frameViews.values { let f = v.frameData; v.frame = CGRect(x: f.x * k, y: f.y * k, width: f.w * k, height: f.h * k) }
     }
 
     // MARK: magnifier box
@@ -878,6 +898,56 @@ final class PageView: UIView {
         guard let c = card, bounds.width > 0 else { return }
         let top = min(bounds.height, CGFloat(c.y) * bounds.width / Ink.PW)
         c.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    }
+}
+
+/// One page of a whiteboard's export, placed on the board: drag it to move it, drag its corner to size it (it
+/// keeps its paper's shape), tap it to pick it.
+final class FrameView: UIView {
+    var frameData = BoardFrame(x: 0, y: 0, w: 100)
+    var number = 1 { didSet { label.text = "Page \(number)" } }
+    var selected = false { didSet { line.strokeColor = (selected ? UIColor.systemBlue : UIColor.systemGray).cgColor; line.lineWidth = selected ? 2 : 1.2; grip.isHidden = !selected } }
+    var onSelect: ((String) -> Void)?, onChange: ((BoardFrame, Bool) -> Void)?
+    private let line = CAShapeLayer(), label = UILabel(), grip = UIView()
+    private var start: (CGPoint, BoardFrame, Bool)?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.systemBlue.withAlphaComponent(0.04)
+        line.fillColor = nil; line.lineDashPattern = [6, 4]; layer.addSublayer(line)
+        label.font = .systemFont(ofSize: 12, weight: .semibold); label.textColor = .systemBlue
+        grip.backgroundColor = .systemBlue; grip.layer.cornerRadius = 7; grip.isHidden = true
+        addSubview(label); addSubview(grip)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped)); tap.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(dragged)); pan.allowedTouchTypes = [UITouch.TouchType.direct.rawValue as NSNumber]
+        addGestureRecognizer(tap); addGestureRecognizer(pan)
+        selected = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        line.frame = bounds; line.path = UIBezierPath(rect: bounds).cgPath
+        label.sizeToFit(); label.frame.origin = CGPoint(x: 6, y: -label.bounds.height - 3)
+        grip.frame = CGRect(x: bounds.width - 7, y: bounds.height - 7, width: 14, height: 14)
+    }
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -14, dy: -14).contains(p) }
+    @objc private func tapped() { onSelect?(frameData.id) }
+    @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        guard let pv = superview, pv.bounds.width > 0 else { return }
+        let k = Double(Ink.PW / pv.bounds.width), p = g.location(in: pv)
+        switch g.state {
+        case .began:
+            let local = g.location(in: self)
+            start = (p, frameData, selected && local.x > bounds.width - 30 && local.y > bounds.height - 30)
+            if !selected { onSelect?(frameData.id) }
+        case .changed, .ended:
+            guard let (p0, f0, corner) = start else { return }
+            var f = f0
+            let dx = Double(p.x - p0.x) * k, dy = Double(p.y - p0.y) * k
+            if corner { f.w = max(40, f0.w + max(dx, dy * f0.paper.w / f0.paper.h)) } else { f.x = f0.x + dx; f.y = f0.y + dy }
+            onChange?(f, g.state == .ended)
+            if g.state == .ended { start = nil }
+        default: start = nil
+        }
     }
 }
 
@@ -1327,8 +1397,48 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         super.layoutSubviews()
         if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false }
         centerContent()
+        // a whiteboard opens zoomed in to its scale, and zooms out far enough to see all of it
+        if let c = ctrl, c.nb.isBoard, bounds.width > 0, !pages.isEmpty {
+            minimumZoomScale = 0.3; maximumZoomScale = boardMaxZoom()
+            if !isMirror && !boardSet {
+                boardSet = true
+                setZoomScale(min(maximumZoomScale, CGFloat(c.unit(0))), animated: false)
+                centre(page: 0, x: 400, y: min(c.nb.pages[0].height / 2, 260))
+            }
+        }
         // the magnifier's panel opens on its box
         if isMirror, !magPlaced, bounds.width > 0, let m = ctrl?.mag, ctrl?.magOn == true { magPlaced = true; showMag(m, animated: false) }
+    }
+
+    // MARK: whiteboard
+    private var boardSet = false
+    func boardMaxZoom() -> CGFloat { CGFloat(max(2, min(10, Settings.shared.t.maxZoom))) * CGFloat(ctrl?.unit(0) ?? 1) }
+    /// Puts a point of a page (page units) in the middle of the screen.
+    func centre(page i: Int, x: Double, y: Double) {
+        guard i < pages.count else { return }
+        let pv = pages[i], k = pv.bounds.width / Ink.PW
+        let at = content.convert(CGPoint(x: pv.frame.minX + CGFloat(x) * k, y: pv.frame.minY + CGFloat(y) * k), to: self)
+        setContentOffset(CGPoint(x: at.x - bounds.width / 2, y: at.y - bounds.height / 2), animated: false)
+    }
+    /// The board made room: lay it out again and keep what you were looking at where it was, the same size.
+    func boardGrew(page i: Int, f: Double, dx: Double, up: Double) {
+        let c0 = visibleCenter(page: i), z = zoomScale
+        rebuild()
+        layoutIfNeeded()
+        maximumZoomScale = boardMaxZoom()
+        if f != 1 { setZoomScale(min(maximumZoomScale, z / CGFloat(f)), animated: false) }
+        centre(page: i, x: c0.x * f + dx, y: c0.y * f + up)
+        showFrames()
+    }
+    /// A whiteboard's export frames, while you're placing them.
+    func showFrames() {
+        guard !isMirror, let c = ctrl, !pages.isEmpty else { return }
+        pages[0].showFrames(c.framing ? (c.nb.frames ?? []) : [], selected: c.frameSel,
+                            select: { [weak c] id in c?.frameSel = id; c?.canvas?.showFrames() },
+                            change: { [weak c] f, done in
+                                guard let c, let k = c.nb.frames?.firstIndex(where: { $0.id == f.id }) else { return }
+                                if done { c.updateFrame(f) } else { c.nb.frames?[k] = f; c.canvas?.pages.first?.moveFrame(f) }
+                            })
     }
 
     // MARK: magnifier
@@ -1610,7 +1720,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard let c = ctrl else { return }
-        if c.pull > 80 && Date().timeIntervalSince(c.lastAdd) > 1.5 { c.pull = 0; stylePull(); c.addPage() }
+        if c.pull > 80 && !c.nb.isBoard && Date().timeIntervalSince(c.lastAdd) > 1.5 { c.pull = 0; stylePull(); c.addPage() }
         c.pull = 0; stylePull()
     }
 
@@ -1804,7 +1914,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case "lasso": cur = .lasso(page: i, poly: [Double(p.x), Double(p.y)])
         case "eraser":
             c.eraseBegin(); cur = .erase(page: i)
-            pages[i].live.eraserR = CGFloat(c.t.er.r)
+            pages[i].live.eraserR = CGFloat(c.t.er.r / c.unit(i))
             c.eraseAt(i, Double(p.x), Double(p.y)); pages[i].live.eraser = p; pages[i].live.dirty(pages[i].live.eraserRect)
         case "image": cur = nil; c.askPicture = true     // the picture tool asks what to add instead of doing nothing
         default:
@@ -1827,6 +1937,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 s.tool = "pen"; s.color = c.t.pen.color; s.w = c.t.pen.w; if c.t.pen.dash != "solid" { s.dash = c.t.pen.dash }
                 s.ps = c.t.pen.sens; if let o = c.t.pen.op, o < 0.99 { s.op = o }
             }
+            // on a whiteboard everything is sized for its scale (it's always zoomed in that far)
+            let u = c.unit(i); if u > 1 { s.w /= u }
             cur = .ink(page: i, stroke: s)
             anchor = p
             pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
@@ -1927,7 +2039,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 let (pi, p) = hit
                 if pi != i { let old = pages[i].live.eraserRect; pages[i].live.eraser = nil; pages[i].live.dirty(old); cur = .erase(page: pi) }
                 c.eraseAt(pi, Double(p.x), Double(p.y))
-                pages[pi].live.eraserR = CGFloat(c.t.er.r)
+                pages[pi].live.eraserR = CGFloat(c.t.er.r / c.unit(pi))
                 let was = pages[pi].live.eraserRect
                 pages[pi].live.eraser = p
                 pages[pi].live.dirty(was.union(pages[pi].live.eraserRect))
@@ -2271,9 +2383,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let tool = c.t.tool
         let r: CGFloat, col: String
         switch tool {
-        case "eraser": r = CGFloat(c.t.er.r); col = "#3c3c43"
-        case "hl": r = CGFloat(c.t.hl.w / 2); col = c.t.hl.color
-        case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6)); col = c.t.pen.color
+        case "eraser": r = CGFloat(c.t.er.r / c.unit(i)); col = "#3c3c43"
+        case "hl": r = CGFloat(c.t.hl.w / 2 / c.unit(i)); col = c.t.hl.color
+        case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6) / c.unit(i)); col = c.t.pen.color
         case "laser": r = 4; col = "#ff3b30"
         default: clearHover(); return
         }

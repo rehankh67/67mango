@@ -106,6 +106,75 @@ final class EditorController: ObservableObject {
     var redoS: [UndoOp] = []
     weak var canvas: CanvasView?
     var prevTool = "pen"
+    // MARK: whiteboard
+    /// A whiteboard page's scale (1 for notebook pages): pens, text and the eraser are sized for it.
+    func unit(_ i: Int) -> Double { i < nb.pages.count ? max(1, nb.pages[i].bs ?? 1) : 1 }
+    /// Writing near an edge of a whiteboard makes room: down and up by adding to the page, sideways by fitting
+    /// everything into less of its width (so the screen still shows things the same size). One Undo step.
+    func growBoard(_ s: Stroke, page i: Int) {
+        guard nb.isBoard, i < nb.pages.count, s.ai == nil, s.pts.count >= 3, s.tool != "laser" else { return }
+        let b = Geo.ptsBox(s.pts), W = Double(Ink.PW), H = nb.pages[i].height
+        let mx = W * 0.05, my = W * 0.05
+        let side = b[2] > W - mx ? 1 : b[0] < mx ? -1 : 0
+        let up = b[1] < my ? W * 0.25 : 0, down = b[3] > H - my ? W * 0.25 : 0
+        guard side != 0 || up > 0 || down > 0 else { return }
+        let before = snap(i)
+        var p = nb.pages[i]
+        var f = 1.0, dx = 0.0
+        if side != 0 {
+            f = 0.8; dx = side < 0 ? W * (1 - f) : 0
+            let m: (Double, Double) -> (Double, Double) = { (x, y) in (x * f + dx, y * f) }
+            p.strokes = p.strokes.map { Geo.xf($0, m, sc: f, scaleWidth: true) }
+            p.images = p.images.map { Geo.xf($0, m, sc: f) }
+            p.h = H * f; p.bs = (p.bs ?? 4) / f
+            nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y *= f }; return c }
+            nb.index = nb.index.map { var e = $0; if e.page == i { e.y *= f }; return e }
+        }
+        if up > 0 {
+            let m: (Double, Double) -> (Double, Double) = { (x, y) in (x, y + up) }
+            p.strokes = p.strokes.map { Geo.xf($0, m, sc: 1, scaleWidth: false) }
+            p.images = p.images.map { Geo.xf($0, m, sc: 1) }
+            nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y += up }; return c }
+            nb.index = nb.index.map { var e = $0; if e.page == i { e.y += up }; return e }
+            nb.frames = nb.frames?.map { var fr = $0; fr.y += up; return fr }
+        }
+        if side != 0 { nb.frames = nb.frames?.map { var fr = $0; fr.x = fr.x * f + dx; fr.y *= f; fr.w *= f; return fr } }
+        p.h = (p.h ?? H) + up + down
+        nb.pages[i] = p
+        push(i, before, "Board grew")
+        changed()       // comments, bookmarks and frames moved too (the full save, not just the page journal)
+        canvas?.boardGrew(page: i, f: f, dx: dx, up: up)
+    }
+
+    // MARK: whiteboard export frames
+    @Published var framing = false
+    @Published var frameSel: String?
+    /// A new frame in the middle of what's on screen, the size of the paper last used.
+    func addFrame() {
+        guard nb.isBoard else { return }
+        let v: (x: Double, y: Double) = canvas?.visibleCenter(page: 0) ?? (400, 300)
+        var f = BoardFrame(x: 0, y: 0, w: Double(Ink.PW) / 4)
+        if let last = nb.frames?.last { f.size = last.size; f.land = last.land; f.w = last.w }
+        f.x = v.x - f.w / 2; f.y = v.y - f.h / 2
+        nb.frames = (nb.frames ?? []) + [f]
+        frameSel = f.id
+        changed(); canvas?.showFrames()
+    }
+    func updateFrame(_ f: BoardFrame) {
+        guard let k = nb.frames?.firstIndex(where: { $0.id == f.id }) else { return }
+        nb.frames?[k] = f; changed(); canvas?.showFrames()
+    }
+    func deleteFrame(_ id: String) { nb.frames?.removeAll { $0.id == id }; if frameSel == id { frameSel = nil }; changed(); canvas?.showFrames() }
+    func exportFrames() {
+        guard let fr = nb.frames, !fr.isEmpty else { UIState.shared.say("Add a page frame first"); return }
+        flush()
+        let d = Exporter.boardPDF(nb, pkg: pkg)
+        let name = Exporter.fsafe(Library.shared.items[itemID]?.name ?? "Whiteboard")
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".pdf")
+        guard (try? d.write(to: u, options: .atomic)) != nil else { UIState.shared.say("Couldn't make the PDF"); return }
+        Share.present([u])
+    }
+
     // MARK: magnifier
     /// The magnifier's box: the part of a page shown big in the writing panel (page units).
     struct Mag: Equatable { var page: Int; var x, y, w, h: Double }
@@ -580,7 +649,7 @@ final class EditorController: ObservableObject {
     }
     func commit(_ s: Stroke, page i: Int) {
         guard i < nb.pages.count else { return }
-        defer { if magOn { magFollow(s, page: i) } }
+        defer { if magOn { magFollow(s, page: i) }; if nb.isBoard { growBoard(s, page: i) } }
         let before = snap(i)
         var st = s
         // highlighting a PDF snaps to the words underneath
@@ -655,7 +724,7 @@ final class EditorController: ObservableObject {
     /// and redraws everything that changed (a whole-stroke erase can remove ink far from the tip).
     func eraseAt(_ i: Int, _ x: Double, _ y: Double) {
         guard i < nb.pages.count, x.isFinite, y.isFinite else { return }
-        let r = max(t.er.r, 1), prec = t.er.mode == "precision"
+        let r = max(t.er.r / unit(i), 0.3), prec = t.er.mode == "precision"
         var samples: [(Double, Double)] = [(x, y)]
         if let (li, lx, ly) = eraseLast, li == i {
             let d = hypot(x - lx, y - ly), n = min(60, Int(d / max(r * 0.5, 1)))
@@ -965,7 +1034,7 @@ final class EditorController: ObservableObject {
         if UIPasteboard.general.hasImages, let img = UIPasteboard.general.image { addImage(img.normalizedUp(), page: i, at: CGPoint(x: x, y: y)); return }
         if let s = UIPasteboard.general.string, !s.isEmpty {
             let before = snap(i)
-            let size = t.text.size
+            let size = t.text.size / unit(i)
             nb.pages[i].images.append(PageObject(kind: "text", x: x, y: y, w: max(120, Double(Ink.PW) - 40 - x), h: size * 1.35 * Double(s.split(separator: "\n").count + 1), text: s, size: size, color: t.text.color))
             push(i, before, "Paste"); changed(); canvas?.refresh(i)
         }
@@ -1399,7 +1468,7 @@ final class EditorController: ObservableObject {
         canvas?.endTextEditing()
         guard i < nb.pages.count else { return }
         if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
-        let size = t.text.size
+        let size = t.text.size / unit(i)
         var px = x, py = y - size * 0.6
         if t.text.grid, let g = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper)) {
             px = g.ox + ((px - g.ox) / g.gx).rounded() * g.gx; py = g.oy + ((py - g.oy) / g.gy).rounded() * g.gy

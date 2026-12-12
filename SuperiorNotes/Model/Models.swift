@@ -138,6 +138,7 @@ struct Page: Codable, Equatable {
     var paper: String? = nil
     var pdf: Int? = nil                 // page index in source.pdf, for PDFs
     var h: Double? = nil                // page height in page units (PDF pages vary)
+    var bs: Double? = nil               // whiteboard: how many screens wide the page is (pens and paper are sized for it)
 
     var height: Double { h ?? Double(Ink.PH) }
     init() {}
@@ -151,7 +152,24 @@ struct Page: Codable, Equatable {
         paper = try? c.decode(String.self, forKey: .paper)
         pdf = try? c.decode(Int.self, forKey: .pdf)
         h = try? c.decode(Double.self, forKey: .h)
+        bs = try? c.decode(Double.self, forKey: .bs)
     }
+}
+
+/// A page of a whiteboard's PDF export: a frame placed on the board (page units) and the paper it prints on.
+struct BoardFrame: Codable, Equatable, Identifiable {
+    var id = UID.make()
+    var x: Double, y: Double, w: Double
+    var size = "letter"                 // letter | a4 | slide
+    var land = false
+    static let sizes: [String: (Double, Double)] = ["letter": (612, 792), "a4": (595, 842), "slide": (720, 405)]
+    /// The paper in points, turned for landscape.
+    var paper: (w: Double, h: Double) {
+        let s = Self.sizes[size] ?? (612, 792)
+        let (a, b) = size == "slide" ? (s.0, s.1) : (min(s.0, s.1), max(s.0, s.1))
+        return land != (size == "slide") ? (b, a) : (a, b)
+    }
+    var h: Double { w * paper.h / paper.w }
 }
 
 struct IndexEntry: Codable, Equatable, Identifiable {
@@ -239,6 +257,8 @@ struct Notebook: Codable {
     var smart: [SmartRule]? = nil       // notebook override of highlighter index rules
     var named: Bool = false             // user or Claude gave it a real name
     var pageH: Double? = nil            // height of new pages (paper size); width is always Ink.PW
+    var board: Bool? = nil              // a whiteboard: one page that grows as you write near its edges
+    var frames: [BoardFrame]? = nil     // a whiteboard's pages for PDF export
 
     init() {}
     init(from d: Decoder) throws {
@@ -255,7 +275,10 @@ struct Notebook: Codable {
         isPDF = (try? c.decode(Bool.self, forKey: .isPDF)) ?? false
         smart = try? c.decode([SmartRule].self, forKey: .smart)
         named = (try? c.decode(Bool.self, forKey: .named)) ?? false
+        board = try? c.decode(Bool.self, forKey: .board)
+        frames = try? c.decode([BoardFrame].self, forKey: .frames)
     }
+    var isBoard: Bool { board == true }
 }
 
 struct SmartRule: Codable, Equatable, Hashable {

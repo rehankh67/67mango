@@ -201,6 +201,7 @@ struct LibraryView: View {
             .accessibilityLabel("New notebook now")
             Menu {
                 Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: folder) }
+                Button("New whiteboard", systemImage: "rectangle.on.rectangle.angled") { if let id = lib.newBoard("Untitled whiteboard", in: folder) { lib.openDoc(id) } }
                 Button("Scan document", systemImage: "doc.viewfinder") { scanning = true }
                 Button("Take photo", systemImage: "camera") { shooting = true }
                 Divider()

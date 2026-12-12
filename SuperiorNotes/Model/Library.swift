@@ -179,6 +179,16 @@ final class Library: ObservableObject {
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }
 
+    /// A whiteboard: one dotted page about four screens wide and four tall, that grows as you write near its edges.
+    func newBoard(_ name: String, in pid: String?) -> String? {
+        let u = unique(name, ext: "snote", in: dir(for: pid))
+        var nb = Notebook()
+        nb.board = true; nb.paper = "dots"; nb.named = name != "Untitled whiteboard"
+        var p = Page(); p.h = 600; p.bs = 4
+        nb.pages = [p]
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
+    }
+
     @discardableResult
     func importPDF(_ src: URL, in pid: String?) -> String? {
         let access = src.startAccessingSecurityScopedResource()

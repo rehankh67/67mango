@@ -83,7 +83,7 @@ enum Exporter {
                     cg.setFillColor(UIColor.white.cgColor); cg.fill(CGRect(x: 0, y: 0, width: Ink.PW, height: H))
                     if o.orig { PDFDraw.draw(pp, in: CGRect(x: 0, y: 0, width: Ink.PW, height: H), ctx: cg) }
                 } else if o.paper {
-                    Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2)
+                    Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2, unit: CGFloat(p.bs ?? 1))
                 }
                 if o.media { ObjectDraw.draw(p.images.filter { $0.ai == nil }, pkg: pkg, ctx: cg) }
                 // Claude's marks you haven't kept aren't part of the page; the marker only if you asked for it (and then
@@ -94,6 +94,30 @@ enum Exporter {
                 // the recognized handwriting as invisible text, so Files, Spotlight and any PDF app can search it
                 if let lines = ocr[p.id]?.lines, !lines.isEmpty { textLayer(lines, cg) }
                 cg.restoreGState()
+            }
+        }
+    }
+
+    /// A whiteboard's frames, each as a PDF page of its paper size.
+    static func boardPDF(_ nb: Notebook, pkg: URL) -> Data {
+        let frames = nb.frames ?? []
+        let first = frames.first?.paper ?? (612, 792)
+        return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: first.w, height: first.h)).pdfData { ctx in
+            guard let p = nb.pages.first else { return }
+            for f in frames {
+                autoreleasepool {
+                    let pw = CGFloat(f.paper.w), ph = CGFloat(f.paper.h), s = pw / CGFloat(f.w)
+                    ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: pw, height: ph), pageInfo: [:])
+                    let cg = ctx.cgContext
+                    cg.saveGState()
+                    cg.clip(to: CGRect(x: 0, y: 0, width: pw, height: ph))
+                    cg.scaleBy(x: s, y: s); cg.translateBy(x: -CGFloat(f.x), y: -CGFloat(f.y))
+                    Paper.draw(p.paper ?? nb.paper, ctx: cg, H: CGFloat(p.height), k: s * 2, unit: CGFloat(p.bs ?? 1))
+                    ObjectDraw.draw(p.images.filter { $0.ai == nil }, pkg: pkg, ctx: cg)
+                    let mk = MarkerExport.on
+                    StrokeDraw.drawInk(p.strokes.filter { $0.ai == nil && $0.tool != "tape" && ($0.tool != "marker" || mk) }, ctx: cg, k: s * 2)
+                    cg.restoreGState()
+                }
             }
         }
     }

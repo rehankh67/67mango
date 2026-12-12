@@ -52,6 +52,7 @@ struct DocHost: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
+                if ed.framing { FrameBar(ed: ed).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
                 if ed.magOn { MagPanel(ed: ed, height: max(230, geo.size.height * 0.36)).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
@@ -555,6 +556,7 @@ struct Rail: View {
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
             Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.startReveal() }
+            if ed.nb.isBoard { Button("Export pages", systemImage: "rectangle.portrait.on.rectangle.portrait") { ed.framing = true; if (ed.nb.frames ?? []).isEmpty { ed.addFrame() } else { ed.canvas?.showFrames() } } }
             Button(ed.magOn ? "Close magnifier" : "Magnifier", systemImage: "plus.magnifyingglass") { withAnimation(.snappy) { ed.toggleMag() } }
             if !Locks.isLocked(ed.itemID) { Button("Lock with Face ID", systemImage: "lock") { Task { await Locks.shared.lock(ed.itemID) } } }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
@@ -1974,5 +1976,33 @@ struct MagPanel: View {
         .frame(height: height)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 10).padding(.bottom, 10)
+    }
+}
+
+
+/// Placing a whiteboard's export pages: add, size and turn them, then export them as one PDF.
+struct FrameBar: View {
+    @ObservedObject var ed: EditorController
+    var sel: BoardFrame? { ed.nb.frames?.first { $0.id == ed.frameSel } }
+    var body: some View {
+        HStack(spacing: 10) {
+            Button("Page", systemImage: "plus") { ed.addFrame() }.buttonStyle(.bordered)
+            if var f = sel {
+                Picker("Paper", selection: Binding(get: { f.size }, set: { f.size = $0; ed.updateFrame(f) })) {
+                    Text("Letter").tag("letter"); Text("A4").tag("a4"); Text("Slide").tag("slide")
+                }
+                .pickerStyle(.menu)
+                Button { f.land.toggle(); ed.updateFrame(f) } label: { Image(systemName: f.land ? "rectangle" : "rectangle.portrait") }
+                    .buttonStyle(.bordered).accessibilityLabel("Turn")
+                Button(role: .destructive) { ed.deleteFrame(f.id) } label: { Image(systemName: "trash") }.buttonStyle(.bordered).accessibilityLabel("Remove page")
+            }
+            Spacer(minLength: 12)
+            Text("\(ed.nb.frames?.count ?? 0) page\((ed.nb.frames?.count ?? 0) == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+            Button("Export PDF", systemImage: "square.and.arrow.up") { ed.exportFrames() }.buttonStyle(.borderedProminent)
+            Button("Done") { ed.framing = false; ed.frameSel = nil; ed.canvas?.showFrames() }.buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 16).frame(height: 60)
+        .glassEffect(.regular, in: Capsule())
+        .padding(.horizontal, 16).padding(.bottom, 14)
     }
 }

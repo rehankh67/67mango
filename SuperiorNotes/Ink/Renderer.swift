@@ -19,7 +19,8 @@ enum Paper {
         return nil
     }
 
-    static func draw(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, template: UIImage? = nil) {
+    /// `unit`: a whiteboard's scale (its squares and dots stay the same size on screen at its zoom).
+    static func draw(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, template: UIImage? = nil, unit: CGFloat = 1) {
         let W = Ink.PW
         ctx.saveGState()
         ctx.setFillColor(UIColor.white.cgColor)
@@ -35,7 +36,7 @@ enum Paper {
             img.draw(in: CGRect(x: (W - w) / 2, y: (H - h) / 2, width: w, height: h))
             ctx.restoreGState(); return
         }
-        let G: CGFloat = 32
+        let G: CGFloat = 32 / max(1, unit)
         func stroke(_ color: UIColor, _ lw: CGFloat, _ build: () -> Void) {
             ctx.beginPath(); build(); ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(lw); ctx.strokePath()
         }
@@ -659,7 +660,7 @@ enum PageRenderer {
             ctx.setFillColor(UIColor.white.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: Ink.PW, height: H))
             PDFDraw.draw(p, in: CGRect(x: 0, y: 0, width: Ink.PW, height: H), ctx: ctx)
         } else {
-            Paper.draw(page.paper ?? nb.paper, ctx: ctx, H: H, k: k)
+            Paper.draw(page.paper ?? nb.paper, ctx: ctx, H: H, k: k, unit: CGFloat(page.bs ?? 1))
         }
     }
 
