@@ -108,11 +108,18 @@ final class EditorController: ObservableObject {
     var prevTool = "pen"
     /// Double-tapped a tool: the tool to go back to once the stroke is done.
     var oneShot: String?
-    /// The stroke after a double-tap is done: back to the tool from before.
+    /// A stroke is done: a double-tapped tool goes back to the tool from before, and so does the eraser when its
+    /// "Back to my tool after erasing" switch is on (however it was picked: toolbar, Pencil double-tap, gesture).
     func endOneShot() {
-        guard let back = oneShot else { return }
-        oneShot = nil
-        if t.tool != back { prevTool = t.tool; set.t.tool = back }
+        if let back = oneShot {
+            oneShot = nil
+            if t.tool != back { prevTool = t.tool; set.t.tool = back }
+            return
+        }
+        if t.tool == "eraser", t.er.back == true {
+            let back = prevTool != "eraser" && (ToolState.isInk(prevTool) || ["pencil", "lasso", "text"].contains(prevTool)) ? prevTool : "pen"
+            prevTool = "eraser"; set.t.tool = back
+        }
     }
     var lastAdd = Date.distantPast
     private var saveTask: Task<Void, Never>?

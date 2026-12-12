@@ -10,7 +10,10 @@ struct PenCfg: Codable, Equatable, Hashable {
     var name: String? = nil      // a preset's name (shown when you hold it and in the Pencil ring)
 }
 struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil; var name: String? = nil }
-struct EraserCfg: Codable, Equatable { var mode = "stroke"; var r = 14.0 }
+struct EraserCfg: Codable, Equatable {
+    var mode = "stroke"; var r = 14.0
+    var back: Bool? = nil        // after each erase, back to the tool you had (nil = off)
+}
 struct TextCfg: Codable, Equatable {
     var size = 18.0; var color = "#1d1d1f"; var font = "system"; var grid = false
     init() {}

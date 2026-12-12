@@ -130,6 +130,20 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(p.strokes[1].geo?.kp?.count, 4, "y = x has one key point, (0, 0)")
     }
 
+    func testEraserBackToMyTool() {
+        let before = Settings.shared.t
+        defer { Settings.shared.t = before }
+        let ed = editor(pages: 1)
+        Settings.shared.t.tool = "marker"
+        ed.runGest("eraser")                       // e.g. the Pencil's double-tap
+        XCTAssertEqual(Settings.shared.t.tool, "eraser")
+        ed.endOneShot()
+        XCTAssertEqual(Settings.shared.t.tool, "eraser", "off by default: the eraser stays")
+        Settings.shared.t.er.back = true
+        ed.endOneShot()
+        XCTAssertEqual(Settings.shared.t.tool, "marker", "on: back to the tool you had after the erase")
+    }
+
     // MARK: connector
     func testClosedPageMovesKeepCommentsAndBookmarks() {
         var n = Notebook(); n.pages = [Page(), Page(), Page()]

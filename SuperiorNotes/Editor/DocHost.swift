@@ -971,6 +971,7 @@ struct FlyPanel: View {
             h4("Eraser", first: true)
             Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.er.mode).padding(.bottom, 12)
             slider("Size", $set.t.er.r, 3...60, 1, sample: .eraser)
+            Toggle("Back to my tool after erasing", isOn: Binding(get: { set.t.er.back == true }, set: { set.t.er.back = $0 ? true : nil })).padding(.top, 8)
         case "lasso":
             h4("Select", first: true)
             Seg(options: [("stroke", "Stroke"), ("precision", "Precision")], value: $set.t.sel).padding(.bottom, 12)
