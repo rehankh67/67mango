@@ -131,7 +131,9 @@ final class PageTiles: UIView {
     /// A tile reaches 1 px into the next one: the page sits at a fraction of a pixel on screen at most zooms, and
     /// two tiles meeting exactly there each half-cover the pixels along the seam, so what's behind showed through
     /// as thin lines (the "grid lines" while zooming). Overlapping, the seam pixels are fully covered, same ink.
-    private func frameOf(_ k: Key) -> CGRect { let T = Self.T / scale, o = 1 / scale; return CGRect(x: CGFloat(k.c) * T, y: CGFloat(k.r) * T, width: T + o, height: T + o) }
+    /// (1 px wasn't enough: each tile's own outermost pixel is blended at those positions too, so two half-covered
+    /// pixels could still meet. At 3 px every tile edge lies over solid page from its neighbour.)
+    private func frameOf(_ k: Key) -> CGRect { let T = Self.T / scale, o = 3 / scale; return CGRect(x: CGFloat(k.c) * T, y: CGFloat(k.r) * T, width: T + o, height: T + o) }
 
     /// Lets go of every bitmap (the page is off screen, or iOS is short of memory).
     func purge() {
@@ -391,22 +393,72 @@ final class LiveLayer: UIView {
     private var parked = true
     override func setNeedsDisplay() {
         if isEmpty {
-            if !parked { parked = true; isHidden = true; layer.contents = nil; frame = .zero }
+            if !parked { parked = true; isHidden = true; layer.contents = nil; frame = .zero; bitmap = nil }
             return
         }
         if parked { parked = false; isHidden = false }
         // fit what's drawn now (it can shrink here: a whole redraw is happening anyway)
         let f = need().map(snapped) ?? limit
         if frame != f { frame = f }
-        super.setNeedsDisplay()
+        invalidate(nil)
     }
     /// `r` in the layer's own coordinates. Ink that reaches past the layer grows it (and redraws it whole).
     override func setNeedsDisplay(_ r: CGRect) {
         if isEmpty || parked { setNeedsDisplay(); return }   // coming back from parked: draw it all
         let rv = r.offsetBy(dx: frame.minX, dy: frame.minY).intersection(limit)
-        if rv.isNull || frame.contains(rv) { super.setNeedsDisplay(r); return }
+        if rv.isNull || frame.contains(rv) { invalidate(r); return }
         frame = snapped(frame.union(rv))
-        super.setNeedsDisplay()
+        invalidate(nil)
+    }
+
+    // MARK: drawing into its own bitmap
+    // Not UIKit's draw(_:): on a real iPad the in-progress ink drawn that way came out soft, while the page tiles —
+    // drawn into a bitmap at exactly the screen's pixels and handed to the layer — were sharp. This draws the same
+    // way as the tiles: a bitmap of exactly frame × scale pixels, repainted only where it changed.
+    private var bitmap: CGContext?
+    private var bitmapKey = (w: 0, h: 0, s: CGFloat(0), x: CGFloat(0), y: CGFloat(0))
+    private var pending = CGRect.null          // layer points still to repaint (.infinite = all)
+    private func invalidate(_ r: CGRect?) {
+        pending = r.map { pending.union($0) } ?? .infinite
+        setNeedsLayout()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        render()
+    }
+    private func render() {
+        guard !pending.isNull else { return }
+        defer { pending = .null }
+        guard !parked, bounds.width >= 1, bounds.height >= 1, pageW > 0 else { return }
+        let sc = contentScaleFactor
+        let pw = Int((bounds.width * sc).rounded(.up)), ph = Int((bounds.height * sc).rounded(.up))
+        guard pw > 0, ph > 0, pw <= 8192, ph <= 8192 else { return }
+        var full = pending.isInfinite
+        if bitmap == nil || bitmapKey.w != pw || bitmapKey.h != ph || bitmapKey.s != sc || bitmapKey.x != frame.minX || bitmapKey.y != frame.minY {
+            bitmap = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            bitmapKey = (pw, ph, sc, frame.minX, frame.minY)
+            full = true
+        }
+        guard let ctx = bitmap else { return }
+        let r = full ? bounds : pending.intersection(bounds)
+        guard !r.isNull, !r.isEmpty else { return }
+        ctx.saveGState()
+        // UIKit-style coordinates in points, origin top-left, like draw(_:) had
+        ctx.translateBy(x: 0, y: CGFloat(ph)); ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: sc, y: sc)
+        let px = 1 / sc
+        let clip = CGRect(x: floor(r.minX / px) * px, y: floor(r.minY / px) * px, width: ceil(r.width / px + 2) * px, height: ceil(r.height / px + 2) * px)
+        ctx.clip(to: clip)
+        ctx.clear(clip)
+        UIGraphicsPushContext(ctx)
+        paint(clip)
+        UIGraphicsPopContext()
+        ctx.restoreGState()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.contentsGravity = .resize
+        layer.contents = ctx.makeImage()
+        CATransaction.commit()
     }
     /// The stroke in progress grew: repaint every part of it that can still change. That's not just the newest
     /// segment: smoothing and the thin end (when on) reshape the last points as you keep going, the thin start
@@ -443,7 +495,7 @@ final class LiveLayer: UIView {
         return CGRect(x: x0 - 6, y: y0 - 6, width: x1 - x0 + 12, height: y1 - y0 + 12)
     }
 
-    override func draw(_ rect: CGRect) {
+    private func paint(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0, pageW > 0 else { return }
         let et = Energy.begin(); defer { Energy.end("Live ink", et) }
         let k = pageW / Ink.PW

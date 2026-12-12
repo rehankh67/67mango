@@ -683,6 +683,9 @@ struct PresetEditor: View {
                                sample: .pen(p.color, dash: p.dash, op: p.op ?? 1, sens: p.sens ?? 1, taper: p.taper == true))
                     Seg(options: [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted")], value: Binding(get: { set.t.presets.pen[safe: index]?.dash ?? "solid" }, set: { v in edit(pen: { $0.dash = v }) }))
                     ToolSlider(label: "Opacity", value: Binding(get: { set.t.presets.pen[safe: index]?.op ?? 1 }, set: { v in edit(pen: { $0.op = v > 0.99 ? nil : v }) }), lo: 0.1, hi: 1, step: 0.05)
+                    ToolSlider(label: "Pressure", value: Binding(get: { set.t.presets.pen[safe: index]?.sens ?? 1 }, set: { v in edit(pen: { $0.sens = abs(v - 1) < 0.01 ? nil : v }) }), lo: 0, hi: 1, step: 0.05)
+                    ToolSlider(label: "Smoothing", value: Binding(get: { set.t.presets.pen[safe: index]?.smooth ?? 0 }, set: { v in edit(pen: { $0.smooth = v < 0.01 ? nil : v }) }), lo: 0, hi: 1, step: 0.05)
+                    Toggle("Tapered ends", isOn: Binding(get: { set.t.presets.pen[safe: index]?.taper == true }, set: { v in edit(pen: { $0.taper = v ? true : nil }) }))
                 }
                 // tap outside to close: no Done button
                 Button("Delete preset", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
