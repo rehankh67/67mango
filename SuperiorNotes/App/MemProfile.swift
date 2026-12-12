@@ -165,13 +165,13 @@ enum MemProfile {
         func line(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, wave: Double) -> [Double] {
             (0...40).flatMap { i -> [Double] in let f = Double(i) / 40; return [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f + sin(f * 6) * wave, 0.5] }
         }
-        var a = Stroke(); a.tool = "marker"; a.color = "#1d1d1f"; a.w = 9; a.pts = line(-60, 140, 260, 150, wave: 4)
+        var a = Stroke(); a.tool = "marker"; a.color = "#1d1d1f"; a.w = 9; a.pts = line(-70, 196, 260, 206, wave: 4)
         var b = Stroke(); b.tool = "marker"; b.color = "#e5322d"; b.w = 12; b.cap = "flat"; b.pts = line(80, 210, 420, 230, wave: 10)
-        var c = Stroke(); c.tool = "marker"; c.color = "#2f7ff0"; c.w = 8; c.pts = line(-140, 300, -40, 360, wave: 6)
+        var c = Stroke(); c.tool = "marker"; c.color = "#2f7ff0"; c.w = 8; c.pts = line(-150, 222, -30, 248, wave: 6)
         for st in [a, b, c] { ed.commit(st, page: 0) }
         await wait(1.5)
         let k = pv.bounds.width / Ink.PW
-        let at = pv.convert(CGPoint(x: 60 * k, y: 230 * k), to: win)
+        let at = pv.convert(CGPoint(x: 10 * k, y: 220 * k), to: win)
         _ = crop(cv, around: at, name: "marker-page-edge")
         let at2 = pv.convert(CGPoint(x: 250 * k, y: 220 * k), to: win)
         _ = crop(cv, around: at2, name: "marker-chisel")

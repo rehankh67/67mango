@@ -316,22 +316,37 @@ enum MarkerDraw {
             for i in 1..<max(n, 1) { c.addLine(to: CGPoint(x: P[i * 3], y: P[i * 3 + 1])) }
             return c.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 4)
         }
-        // chisel: the nib (w long, a quarter as thick) swept along the line; each step a quad, all wound alike
+        // chisel: the nib (w long, a quarter as thick) swept along the line. Each step is the outline (convex hull)
+        // of the nib at both ends, so the edges stay smooth; all wound the same way so overlaps add up.
         let v = CGPoint(x: cos(nib) * w / 2, y: -sin(nib) * w / 2)
         let thick = max(0.8, w * 0.24)
+        let l = hypot(v.x, v.y), nx = -v.y / max(l, 0.001) * thick / 2, ny = v.x / max(l, 0.001) * thick / 2
+        func corners(_ c: CGPoint) -> [CGPoint] {
+            [CGPoint(x: c.x + v.x + nx, y: c.y + v.y + ny), CGPoint(x: c.x - v.x + nx, y: c.y - v.y + ny),
+             CGPoint(x: c.x - v.x - nx, y: c.y - v.y - ny), CGPoint(x: c.x + v.x - nx, y: c.y + v.y - ny)]
+        }
+        func add(_ poly: [CGPoint]) {
+            guard poly.count >= 3 else { return }
+            path.move(to: poly[0]); for q in poly.dropFirst() { path.addLine(to: q) }; path.closeSubpath()
+        }
         var prev = CGPoint(x: P[0], y: P[1])
-        path.addPath(nibRect(prev, v, thick))
+        add(hull(corners(prev)))
         for i in 1..<max(n, 1) {
             let p = CGPoint(x: P[i * 3], y: P[i * 3 + 1])
-            let q = [CGPoint(x: prev.x + v.x, y: prev.y + v.y), CGPoint(x: p.x + v.x, y: p.y + v.y), CGPoint(x: p.x - v.x, y: p.y - v.y), CGPoint(x: prev.x - v.x, y: prev.y - v.y)]
-            var area: CGFloat = 0
-            for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
-            let o = area >= 0 ? q : q.reversed()
-            path.move(to: o[0]); path.addLine(to: o[1]); path.addLine(to: o[2]); path.addLine(to: o[3]); path.closeSubpath()
-            path.addPath(nibRect(p, v, thick))
+            add(hull(corners(prev) + corners(p)))
             prev = p
         }
         return path
+    }
+    /// Convex hull, counter-clockwise (monotone chain): every piece wound the same way.
+    static func hull(_ pts: [CGPoint]) -> [CGPoint] {
+        let p = pts.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        guard p.count > 2 else { return p }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+        var lo: [CGPoint] = [], up: [CGPoint] = []
+        for q in p { while lo.count >= 2 && cross(lo[lo.count - 2], lo[lo.count - 1], q) <= 0 { lo.removeLast() }; lo.append(q) }
+        for q in p.reversed() { while up.count >= 2 && cross(up[up.count - 2], up[up.count - 1], q) <= 0 { up.removeLast() }; up.append(q) }
+        return Array(lo.dropLast() + up.dropLast())
     }
     private static func nibRect(_ c: CGPoint, _ v: CGPoint, _ t: CGFloat) -> CGPath {
         let l = hypot(v.x, v.y), nx = -v.y / max(l, 0.001) * t / 2, ny = v.x / max(l, 0.001) * t / 2
