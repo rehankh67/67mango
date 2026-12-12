@@ -1967,7 +1967,7 @@ struct MagPanel: View {
             Button { withAnimation(.snappy) { ed.toggleMag() } } label: {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle).padding(8)
+            .buttonStyle(.bordered).buttonBorderShape(.circle).padding(8)
             .accessibilityLabel("Close magnifier")
         }
         .padding(8)
