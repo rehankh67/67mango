@@ -82,6 +82,9 @@ struct ShapeGeo: Codable, Equatable {
     var ratio: Bool?, free: Bool?
     var tpl: String?, a: Double?, b: Double?, d: Double?, expr: String?   // plotted curve y = f(x)
     var polar: Bool?, t0: Double?, t1: Double?, tstep: Double?, angles: Bool?, pia: Bool?   // polar axes / r(θ) curves
+    var ticks: Bool?, grid: Bool?, xname: String?, yname: String?, fs: Double?   // axes: tick marks (nil = on), grid lines, axis names, number size
+    var deg: Bool?, eqLabel: Bool?, keyPts: Bool?                 // curve: trig in degrees, equation shown on it, key points marked
+    var kp: [Double]?, la: [Double]?                              // curve, worked out when plotted: key points (page x, y, then x, y values) and where its equation goes
 }
 
 /// Typed text, pictures and pasted images placed on a page.

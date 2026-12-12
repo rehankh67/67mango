@@ -547,6 +547,7 @@ struct Rail: View {
             // one way in to add-ons: the panel has all their buttons
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
+            Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
             Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }

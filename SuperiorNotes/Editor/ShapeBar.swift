@@ -166,10 +166,15 @@ struct MathStep: View {
 struct MathPanel<C: View>: View {
     let title: String
     let close: () -> Void
+    var back: (() -> Void)? = nil
     @ViewBuilder let content: C
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                if let back {
+                    Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
+                        .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Graph")
+                }
                 Text(title).font(.title3.weight(.semibold))
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
@@ -230,12 +235,89 @@ struct AxisPanel: View {
                 } else {
                     MathRow(label: "Arrows") { Toggle("", isOn: Binding(get: { g.arrows == true }, set: { v in edit(true) { $0.arrows = v } })).labelsHidden() }
                     MathRow(label: "Numbers") { Toggle("", isOn: Binding(get: { g.labels == true }, set: { v in edit(true) { $0.labels = v } })).labelsHidden() }
+                    MathRow(label: "Ticks") { Toggle("", isOn: Binding(get: { g.ticks != false }, set: { v in edit(true) { $0.ticks = v } })).labelsHidden() }
+                    MathRow(label: "Grid lines") { Toggle("", isOn: Binding(get: { g.grid == true }, set: { v in edit(true) { $0.grid = v } })).labelsHidden() }
                     MathRow(label: "x in π", divider: false) {
                         Toggle("", isOn: Binding(get: { g.pix == true }, set: { v in edit(true) { $0.pix = v; if v { $0.setX(2 * .pi); $0.xstep = 0.5 } else { $0.xstep = 1 } } })).labelsHidden()
                     }
                 }
             }
+            MathGroup {
+                if !polar {
+                    MathRow(label: "Axis names") {
+                        Toggle("", isOn: Binding(get: { !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty },
+                                                 set: { v in xn = v ? (xn.isEmpty ? "x" : xn) : ""; yn = v ? (yn.isEmpty ? "y" : yn) : ""; edit(true) { $0.xname = v ? xn : nil; $0.yname = v ? yn : nil } })).labelsHidden()
+                    }
+                    if !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty {
+                        MathRow(label: "x axis") { nameField("x", $xn) { v in edit(true) { $0.xname = v } } }
+                        MathRow(label: "y axis") { nameField("y", $yn) { v in edit(true) { $0.yname = v } } }
+                    }
+                }
+                if polar { MathRow(label: "Ticks") { Toggle("", isOn: Binding(get: { g.ticks != false }, set: { v in edit(true) { $0.ticks = v } })).labelsHidden() } }
+                MathRow(label: "Number size", divider: false) {
+                    Picker("Number size", selection: Binding(get: { g.fs ?? 11 }, set: { v in edit(true) { $0.fs = v } })) {
+                        Text("Small").tag(9.0); Text("Medium").tag(11.0); Text("Large").tag(14.0)
+                    }
+                    .pickerStyle(.menu).labelsHidden()
+                }
+            }
+            curvesGroup(g)
         }
+        .onAppear { xn = geo?.xname ?? ""; yn = geo?.yname ?? "" }
+        .onChange(of: ed.shp) { xn = geo?.xname ?? ""; yn = geo?.yname ?? "" }
+    }
+    @State private var xn = "", yn = ""
+
+    /// A name typed for an axis (saved when you press return or leave the field).
+    func nameField(_ ph: String, _ b: Binding<String>, _ save: @escaping (String?) -> Void) -> some View {
+        TextField(ph, text: b).multilineTextAlignment(.trailing).frame(width: 120).submitLabel(.done)
+            .onSubmit { save(b.wrappedValue.isEmpty ? nil : b.wrappedValue) }
+            .onDisappear { save(b.wrappedValue.isEmpty ? nil : b.wrappedValue) }
+    }
+
+    /// The curves on this graph (tap one to edit it) and a way to type a new one.
+    @ViewBuilder func curvesGroup(_ g: ShapeGeo) -> some View {
+        let page = ed.shp?.page ?? 0
+        let curves = page < ed.nb.pages.count ? ed.nb.pages[page].strokes.filter { $0.kind == "plot" && $0.geo?.gid == g.gid } : []
+        MathGroup {
+            ForEach(curves, id: \.id) { c in
+                Button { ed.openShape(c.id) } label: {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            Circle().fill(Color(hex: c.color)).frame(width: 10, height: 10)
+                            Text((g.polar == true ? "r = " : "y = ") + Plots.pretty(Plots.text(c.geo ?? ShapeGeo()), polar: g.polar == true))
+                                .font(.system(.body, design: .serif).italic()).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.primary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 46)
+                        Divider().padding(.leading, 14)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button { addEquation(g) } label: {
+                Label("Equation", systemImage: "plus").font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(minHeight: 46).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+        }
+    }
+
+    /// A new typed curve across the whole graph, opened with the keypad up.
+    func addEquation(_ A: ShapeGeo) {
+        guard let s = ed.shpStroke, let sh = ed.shp else { return }
+        var g = ShapeGeo(); g.tpl = "custom"; g.gid = A.gid
+        if A.polar == true { g.polar = true; g.expr = "\(fmt(abs(A.xmax ?? 5) / 2))"; g.t0 = 0; g.t1 = 2 * .pi }
+        else { g.expr = "x"; g.x0 = A.xmin; g.x1 = A.xmax }
+        Settings.shared.t.graph.applyCurve(&g)
+        var c = Stroke(); c.tool = "pen"; c.color = Settings.shared.t.pen.color; c.w = max(1.6, Settings.shared.t.pen.w)
+        c.kind = "plot"; c.shape = true; c.closed = false; c.orig = "plot"; c.geo = g; c.pts = [0, 0, 0.5]
+        let n = Plots.place(c, on: A)
+        guard n.pts.count >= 6 else { return }
+        _ = s
+        ed.addCurve(n, page: sh.page)
     }
 
     /// A stepper through sensible values (0.1, 0.25, 0.5, 1, 2, 5 …).
@@ -327,7 +409,7 @@ struct CurvePanel: View {
         let P: [String: [(String, String, Double, Double)]] = ["pcirc": [("a", "Radius", 0, RR)], "rose": [("a", "Size", 0, RR), ("b", "Petals", 1, 12)],
                                                               "card": [("a", "Size", 0, RR / 2)], "spiral": [("a", "Growth", 0, RR / .pi)]]
         let ps = P[g.tpl ?? ""] ?? []
-        return MathPanel(title: "Curve", close: { ed.eqOpen = false }) {
+        return MathPanel(title: "Curve", close: { ed.eqOpen = false }, back: backToGraph) {
             equation("r =", g)
             MathGroup {
                 MathRow(label: "Shape", divider: false) {
@@ -346,13 +428,15 @@ struct CurvePanel: View {
                     }
                 }
             }
+            marks(g, polar: true)
             Button { var n = g; n.t0 = 0; n.t1 = g.tpl == "spiral" ? 4 * .pi : 2 * .pi; push(n, commit: true) } label: {
                 Text("Full turn").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large)
         }
-        .onAppear { expr = Plots.text(g) }
-        .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
+        .onAppear { expr = Plots.text(g); openTyping() }
+        .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()); openTyping() }
+        .onChange(of: typing) { _, now in if !now { settle() } }
     }
 
     /// The equation, large; editable for Custom.
@@ -362,7 +446,7 @@ struct CurvePanel: View {
             if g.tpl == "custom" {
                 // the app's own math keypad (no system keyboard covering the page)
                 Button { typing = true } label: {
-                    Text(expr.isEmpty ? "x^2 + 1" : expr).font(.system(.title3, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5)
+                    Text(expr.isEmpty ? "x² + 1" : Plots.pretty(expr, polar: g.polar == true)).font(.system(.title3, design: .serif).italic()).lineLimit(1).minimumScaleFactor(0.5)
                         .foregroundStyle(expr.isEmpty ? Color.secondary : Color.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -371,11 +455,11 @@ struct CurvePanel: View {
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $typing, arrowEdge: .leading) {
-                    MathKeypad(expr: $expr, polar: g.polar == true) { applyExpr(); if !bad { typing = false } }
+                    MathKeypad(expr: $expr, polar: g.polar == true, deg: g.deg == true, live: { preview($0) }) { applyExpr(); if !bad { typing = false } }
                         .presentationCompactAdaptation(.popover)
                 }
             } else {
-                Text(Plots.text(g)).font(.system(.title3, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.5)
+                Text(Plots.pretty(Plots.text(g), polar: g.polar == true)).font(.system(.title3, design: .serif).italic()).lineLimit(1).minimumScaleFactor(0.5)
             }
             Spacer(minLength: 0)
         }
@@ -410,7 +494,7 @@ struct CurvePanel: View {
             "sin": [("a", "Amplitude", -R, R), ("b", "Frequency", 0, 40 * .pi / Wd), ("c", "Phase", -.pi, .pi), ("d", "Shift up", y0 - R, y1 + R)],
             "exp": [("a", "Scale", -R, R), ("b", "Rate", -5, 5), ("c", "Shift up", y0 - R, y1 + R)]]
         let ps = params[g.tpl == "cos" ? "sin" : (g.tpl ?? "")] ?? []
-        return MathPanel(title: "Curve", close: { ed.eqOpen = false }) {
+        return MathPanel(title: "Curve", close: { ed.eqOpen = false }, back: backToGraph) {
             equation("y =", g)
             MathGroup {
                 MathRow(label: "Type", divider: false) {
@@ -430,15 +514,23 @@ struct CurvePanel: View {
                     }
                 }
             }
+            marks(g, polar: false)
             Button { var n = g; n.x0 = A.xmin; n.x1 = A.xmax; push(n, commit: true) } label: {
                 Text("Stretch across graph").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered).controlSize(.large)
         }
-        .onAppear { expr = Plots.text(g) }
-        .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()) }
+        .onAppear { expr = Plots.text(g); openTyping() }
+        .onChange(of: ed.shp) { expr = Plots.text(ed.shpStroke?.geo ?? ShapeGeo()); openTyping() }
+        .onChange(of: typing) { _, now in if !now { settle() } }
     }
 
+    /// A curve just added from the graph panel opens with the keypad up.
+    func openTyping() {
+        guard ed.eqTyping else { return }
+        ed.eqTyping = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { typing = true }
+    }
     func value(_ g: ShapeGeo, _ k: String) -> Double { let v = k == "a" ? g.a ?? 0 : k == "b" ? g.b ?? 0 : k == "c" ? g.c ?? 0 : g.d ?? 0; return v.isFinite ? v : 0 }
     func set(_ k: String, _ v: Double, commit: Bool) {
         guard v.isFinite, abs(v) < 1e6, var g = ed.shpStroke?.geo else { return }
@@ -451,8 +543,42 @@ struct CurvePanel: View {
         ed.applyShape(ed.plotStroke(s, g, sh.page), commit: commit, label: "Curve edited")
     }
     func applyExpr() {
-        guard Plots.parse(expr) != nil, var g = ed.shpStroke?.geo else { bad = true; return }
+        guard var g = ed.shpStroke?.geo, Plots.parse(expr, deg: g.deg == true) != nil else { bad = true; return }
         bad = false; g.tpl = "custom"; g.expr = expr; push(g, commit: true)
+    }
+    /// While typing: the curve follows each valid equation (one Undo step when the keypad closes).
+    func preview(_ e: String) {
+        guard Settings.shared.t.graph.live != false, var g = ed.shpStroke?.geo, Plots.parse(e, deg: g.deg == true) != nil else { return }
+        g.tpl = "custom"; g.expr = e; push(g, commit: false)
+    }
+    /// The keypad closed without Done: keep what was typed if it's a valid equation.
+    func settle() {
+        guard let g = ed.shpStroke?.geo, Plots.parse(expr, deg: g.deg == true) != nil, ed.shapeBefore != nil || g.expr != expr || g.tpl != "custom" else { return }
+        if g.tpl == "custom" || ed.shapeBefore != nil { applyExpr() }
+    }
+    func backToGraph() {
+        guard let gid = ed.shpStroke?.geo?.gid, let sh = ed.shp, let ax = ed.axesByID(sh.page, gid) else { return }
+        typing = false
+        ed.openShape(ax.id)
+    }
+    /// Show the equation on the graph, mark key points, degrees.
+    @ViewBuilder func marks(_ g: ShapeGeo, polar: Bool) -> some View {
+        let trig = g.tpl == "custom" && ["sin", "cos", "tan"].contains(where: { (g.expr ?? "").contains($0) })
+        MathGroup {
+            MathRow(label: "Show equation", divider: !polar || trig) {
+                Toggle("", isOn: Binding(get: { g.eqLabel == true }, set: { v in var n = g; n.eqLabel = v ? true : nil; push(n, commit: true); Settings.shared.t.graph.eqLabel = v })).labelsHidden()
+            }
+            if !polar {
+                MathRow(label: "Mark points", divider: trig) {
+                    Toggle("", isOn: Binding(get: { g.keyPts == true }, set: { v in var n = g; n.keyPts = v ? true : nil; push(n, commit: true); Settings.shared.t.graph.keyPts = v })).labelsHidden()
+                }
+            }
+            if trig {
+                MathRow(label: "Degrees", divider: false) {
+                    Toggle("", isOn: Binding(get: { g.deg == true }, set: { v in var n = g; n.deg = v ? true : nil; push(n, commit: true); Settings.shared.t.graph.deg = v })).labelsHidden()
+                }
+            }
+        }
     }
     func template(_ t: String, _ A0: ShapeGeo) {
         guard var g = ed.shpStroke?.geo else { return }
@@ -475,23 +601,63 @@ struct CurvePanel: View {
 }
 
 /// Typing an equation without the system keyboard: numbers, x, operators, powers, roots and the usual functions.
-/// It adds to the end; ⌫ takes off the last thing (a whole "sin(" at once).
+/// The equation is a row of pieces ("sin(" is one piece) with a cursor between them: ‹ › move it, ⌫ takes off
+/// the piece before it, and new pieces go in at the cursor. It reads like paper (x², √, π) while you type.
 struct MathKeypad: View {
     @Binding var expr: String
     var polar = false
+    var deg = false
+    var live: ((String) -> Void)? = nil
     let done: () -> Void
+    @State private var toks: [String] = []
+    @State private var cur = 0
+    static let words = ["arcsin(", "arccos(", "arctan(", "asin(", "acos(", "atan(", "sqrt(", "sin(", "cos(", "tan(", "abs(", "exp(", "log(", "ln(", "^(2)", "^(3)", "pi"]
     let rows: [[(String, String)]] = [
         [("7", "7"), ("8", "8"), ("9", "9"), ("÷", "/"), ("(", "(")],
         [("4", "4"), ("5", "5"), ("6", "6"), ("×", "*"), (")", ")")],
         [("1", "1"), ("2", "2"), ("3", "3"), ("−", "-"), ("xʸ", "^")],
-        [("0", "0"), (".", "."), ("x", "x"), ("+", "+"), ("x²", "^2")],
+        [("0", "0"), (".", "."), ("x", "x"), ("+", "+"), ("x²", "^(2)")],
         [("sin", "sin("), ("cos", "cos("), ("tan", "tan("), ("√", "sqrt("), ("|x|", "abs(")],
-        [("ln", "ln("), ("log", "log("), ("eˣ", "exp("), ("π", "pi"), ("e", "e")],
+        [("sin⁻¹", "asin("), ("cos⁻¹", "acos("), ("tan⁻¹", "atan("), ("ln", "ln("), ("log", "log(")],
+        [("eˣ", "exp("), ("π", "pi"), ("e", "e"), ("‹", "<"), ("›", ">")],
     ]
-    var ok: Bool { Plots.parse(expr) != nil }
+    var ok: Bool { Plots.parse(expr, deg: deg) != nil }
+    /// Splits an equation into pieces, the named functions whole.
+    static func tokens(_ e: String) -> [String] {
+        var out: [String] = [], s = Substring(e.replacingOccurrences(of: " ", with: ""))
+        while !s.isEmpty {
+            if let w = words.first(where: { s.hasPrefix($0) }) { out.append(w); s = s.dropFirst(w.count) }
+            else { out.append(String(s.first!)); s = s.dropFirst() }
+        }
+        return out
+    }
+    func show(_ t: String) -> String {
+        switch t {
+        case "*": return "×"
+        case "/": return "÷"
+        case "-": return "−"
+        case "^(2)": return "²"
+        case "^(3)": return "³"
+        case "sqrt(": return "√("
+        case "pi": return "π"
+        case "asin(", "arcsin(": return "sin⁻¹("
+        case "acos(", "arccos(": return "cos⁻¹("
+        case "atan(", "arctan(": return "tan⁻¹("
+        case "exp(": return "e^("
+        case "x": return polar ? "θ" : "x"
+        default: return t
+        }
+    }
+    var display: AttributedString {
+        var a = AttributedString(toks.prefix(cur).map(show).joined())
+        var c = AttributedString("|"); c.foregroundColor = .accentColor
+        a += c
+        a += AttributedString(toks.dropFirst(cur).map(show).joined())
+        return a
+    }
     var body: some View {
         VStack(spacing: 10) {
-            Text(expr.isEmpty ? " " : expr).font(.system(.title2, design: .monospaced).weight(.medium)).lineLimit(1).minimumScaleFactor(0.4)
+            Text(toks.isEmpty ? AttributedString("|") : display).font(.system(.title2, design: .serif).weight(.medium)).lineLimit(1).minimumScaleFactor(0.4)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 14).frame(height: 52)
                 .fieldBG()
                 .overlay(RoundedRectangle(cornerRadius: UIK.field, style: .continuous).stroke(expr.isEmpty || ok ? .clear : Color.red, lineWidth: 1.5))
@@ -500,7 +666,7 @@ struct MathKeypad: View {
                     GridRow { ForEach(rows[r], id: \.0) { k in key(polar && k.0 == "x" ? "θ" : k.0, k.1) } }
                 }
                 GridRow {
-                    Button { expr = "" } label: { Text("Clear").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
+                    Button { toks = []; cur = 0; changed() } label: { Text("Clear").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
                     Button { back() } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
                     Button { done() } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44) }
                         .buttonStyle(.borderedProminent).gridCellColumns(3).disabled(!ok)
@@ -508,15 +674,26 @@ struct MathKeypad: View {
             }
         }
         .padding(14).frame(width: 330)
+        .onAppear { toks = Self.tokens(expr); cur = toks.count }
     }
     func key(_ label: String, _ ins: String) -> some View {
-        Button { expr += ins } label: {
+        Button {
+            switch ins {
+            case "<": cur = max(0, cur - 1)
+            case ">": cur = min(toks.count, cur + 1)
+            default: toks.insert(ins, at: cur); cur += 1; changed()
+            }
+        } label: {
             Text(label).font(.system(size: label.count > 2 ? 15 : 19, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
     }
     func back() {
-        for f in ["sqrt(", "sin(", "cos(", "tan(", "abs(", "exp(", "log(", "ln(", "pi"] where expr.hasSuffix(f) { expr.removeLast(f.count); return }
-        if !expr.isEmpty { expr.removeLast() }
+        guard cur > 0 else { return }
+        toks.remove(at: cur - 1); cur -= 1; changed()
+    }
+    func changed() {
+        expr = toks.joined()
+        if Plots.parse(expr, deg: deg) != nil { live?(expr) }
     }
 }

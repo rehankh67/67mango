@@ -11,7 +11,26 @@ import PDFKit
 ///  - if a few strokes can't be read, the rest open and the original file is copied aside once, untouched
 ///  - journal.json holds the pages changed since the last save (written every few seconds while you write),
 ///    and is folded back in when the notebook next opens after a crash
+///  - every write goes through one queue, in order, and opening a notebook waits for it: a save still finishing
+///    can't be read stale or written over (Claude writing in a closed notebook used to bypass it)
+///  - versions/ keeps compressed earlier copies (every 15 minutes, thinned out as they age) to go back to
 enum NotebookFile {
+    /// The one queue every notebook write goes through (the editor's saves, Claude's edits, copied pages).
+    static let queue = DispatchQueue(label: "notebook-save", qos: .utility)
+    /// Read, change and save a notebook that isn't open, in order with every other write (waits for them).
+    /// `f` returns false to save nothing. False when it couldn't be read or saved.
+    @discardableResult static func update(_ u: URL, _ f: (inout Notebook) -> Bool) -> Bool {
+        queue.sync {
+            let r = read(u)
+            guard r.state != .broken else { return false }
+            var nb = r.nb
+            guard f(&nb) else { return false }
+            return save(nb, at: u)
+        }
+    }
+    /// Reads a notebook after any write still on its way.
+    static func loadSettled(_ u: URL) -> Notebook { queue.sync {}; return load(u) }
+
     enum State { case ok, recovered, broken }
     static let mainName = "notebook.json", backupName = "notebook.bak.json", journalName = "journal.json"
     private static let lock = NSLock()
@@ -83,6 +102,7 @@ enum NotebookFile {
         guard ok else { return false }
         // everything the journal held is in the file now
         try? fm.removeItem(at: u.appendingPathComponent(journalName))
+        snapshot(u, pages: nb.pages.count)
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
         let meta = DocMeta(pages: nb.pages.count, isPDF: nb.isPDF, created: old?.created ?? Date())
         if let d = try? JSONEncoder.sn.encode(meta) { try? d.write(to: u.appendingPathComponent("meta.json"), options: .atomic) }
@@ -123,6 +143,53 @@ enum NotebookFile {
             try h.synchronize()
         } catch { return false }
         return true
+    }
+
+    // MARK: versions — earlier copies to go back to
+    /// How long versions are kept (set from the settings at launch and when changed).
+    nonisolated(unsafe) static var keepDays = 30
+    static let versionsName = "versions"
+    struct Version: Identifiable, Hashable { let url: URL; let date: Date; let pages: Int; var id: URL { url } }
+    /// Newest first. The file name holds the time and page count, so listing reads nothing.
+    static func versions(_ u: URL) -> [Version] {
+        let dir = u.appendingPathComponent(versionsName)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.compactMap { n -> Version? in
+            guard n.hasSuffix(".lzfse") else { return nil }
+            let parts = n.dropLast(6).split(separator: "-")
+            guard parts.count == 2, let t = Double(parts[0]), let p = Int(parts[1]) else { return nil }
+            return Version(url: dir.appendingPathComponent(n), date: Date(timeIntervalSince1970: t), pages: p)
+        }.sorted { $0.date > $1.date }
+    }
+    /// After a save: a compressed copy of the saved file, at most every 15 minutes (or now, with `force`).
+    static func snapshot(_ u: URL, pages: Int, force: Bool = false) {
+        let vs = versions(u)
+        if !force, let last = vs.first, Date().timeIntervalSince(last.date) < 15 * 60 { return }
+        guard let d = try? Data(contentsOf: u.appendingPathComponent(mainName)),
+              let z = try? (d as NSData).compressed(using: .lzfse) as Data else { return }
+        let dir = u.appendingPathComponent(versionsName)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? z.write(to: dir.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(pages).lzfse"), options: .atomic)
+        prune(versions(u))
+    }
+    /// Keeps every version from the last 2 hours, then the newest of each hour for 2 days, then of each day,
+    /// up to `keepDays`.
+    static func prune(_ vs: [Version]) {
+        let now = Date(), fm = FileManager.default
+        var kept = Set<String>()
+        for v in vs {
+            let age = now.timeIntervalSince(v.date), t = v.date.timeIntervalSince1970
+            if age > Double(max(1, keepDays)) * 86400 { try? fm.removeItem(at: v.url); continue }
+            if age < 2 * 3600 { continue }
+            let bucket = age < 2 * 86400 ? "h\(Int(t / 3600))" : "d\(Int(t / 86400))"
+            if kept.contains(bucket) { try? fm.removeItem(at: v.url) } else { kept.insert(bucket) }
+        }
+    }
+    static func loadVersion(_ v: Version) -> Notebook? {
+        guard let z = try? Data(contentsOf: v.url), let d = try? (z as NSData).decompressed(using: .lzfse) as Data,
+              var nb = decode(d)?.0 else { return nil }
+        nb.pages = nb.pages.map { $0.compact() }
+        return nb
     }
 
     // MARK: journal — the pages changed since the last save

@@ -91,6 +91,8 @@ final class EditorController: ObservableObject {
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
     @Published var eqOpen = false
+    /// A curve was just added from the graph panel: its panel opens with the keypad up.
+    var eqTyping = false
     var flyAnchor: CGRect = .zero          // rail button that opened the current panel (editor coordinates)
     var railFrames: [String: CGRect] = [:]
     func openFly(_ k: String?, from key: String) { flyAnchor = railFrames[key] ?? .zero; fly = k }          // axis settings / equation panel
@@ -124,8 +126,13 @@ final class EditorController: ObservableObject {
         let et = Energy.begin(); defer { Energy.end("Opening editor (main)", et) }
         pkg = item.url
         itemID = item.id
-        // a save of this notebook may still be finishing in the background (you just left it): wait for it,
-        // so this never opens the older copy
+        // one editor per notebook: another one still open on it (the side window, a tab being replaced) saves
+        // now and stops writing, so the two can't save over each other's changes
+        for e in UIState.shared.editors.allObjects where e.itemID == item.id && !e.gone {
+            e.flush(); e.gone = true; e.viewOnly = true
+        }
+        // a save of this notebook may still be finishing in the background (you just left it), or Claude may be
+        // writing to it: wait for those, so this never opens the older copy
         Self.saveQ.sync {}
         let r = NotebookFile.read(item.url)
         nb = r.nb
@@ -234,7 +241,7 @@ final class EditorController: ObservableObject {
     }
     private var readTask: Task<Void, Never>?
     /// Saves go through one background queue: autosaves don't block writing, and a final flush runs after them in order.
-    nonisolated private static let saveQ = DispatchQueue(label: "notebook-save", qos: .utility)
+    nonisolated private static var saveQ: DispatchQueue { NotebookFile.queue }
     /// The `rev` the file on disk has: switching tabs or leaving the app with nothing changed writes nothing.
     private var savedRev = 0
     /// Changes since the PDF copy and thumbnail were last made in this session.
@@ -888,7 +895,8 @@ final class EditorController: ObservableObject {
         let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         let pg = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
         let on = t.gridsnap && !free
-        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: ax, free: free, graphs: t.graphs)
+        // drawn curves inside a graph become equations unless that's switched off
+        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs)
     }
     func axesAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
         nb.pages[i].strokes.last { s in
@@ -907,7 +915,7 @@ final class EditorController: ObservableObject {
     /// Builds a plotted-curve stroke on its axes.
     func plotStroke(_ base: Stroke, _ g: ShapeGeo, _ i: Int) -> Stroke {
         var s = base; s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false
-        if let A = axesByID(i, g.gid)?.geo { s.pts = Plots.gen(g, A, StrokeDraw.avgP(base)) }
+        if let A = axesByID(i, g.gid)?.geo { s = Plots.place(s, on: A) }
         if s.raw == nil { s.raw = base.pts }
         if s.orig == nil { s.orig = "plot" }
         return s
@@ -917,7 +925,7 @@ final class EditorController: ObservableObject {
         guard i < nb.pages.count, nb.pages[i].strokes.contains(where: { $0.kind == "plot" }) else { return }
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in
             guard s.kind == "plot", let g = s.geo, let A = axesByID(i, g.gid)?.geo else { return s }
-            var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); return p
+            _ = g; return Plots.place(s, on: A)
         }
     }
     /// Turns cartesian axes into polar axes (same as the Polar chip).
@@ -937,6 +945,7 @@ final class EditorController: ObservableObject {
         if let f = t.lockFree[k] { g.free = f }
         if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r }
         if k == "axes" { t.graph.apply(&g, polar: g.polar == true) }     // graphs start the way you last set one up
+        if k == "plot" { t.graph.applyCurve(&g) }                         // curves: equation shown, points marked, as set
         return k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g)
     }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
@@ -951,6 +960,24 @@ final class EditorController: ObservableObject {
         return true
     }
     func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
+    /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
+    func openShape(_ id: String) {
+        guard let sh = shp else { return }
+        if let b = shapeBefore { push(sh.page, b, "Shape edited"); shapeBefore = nil }     // a change still open gets its Undo step
+        shp = ShapeSel(page: sh.page, id: id); eqOpen = true
+        canvas?.refreshShape()
+    }
+    /// A typed equation added to a graph (one Undo step), opened with the keypad up.
+    func addCurve(_ s: Stroke, page i: Int) {
+        guard i < nb.pages.count else { return }
+        let before = snap(i)
+        nb.pages[i].strokes.append(s)
+        push(i, before, "Equation added")
+        canvas?.refresh(i)
+        eqTyping = true
+        shp = ShapeSel(page: i, id: s.id); eqOpen = true
+        canvas?.refreshShape()
+    }
     /// Selects what's under a point (finger hold): a shape, graph, picture or text box — and, with `anyInk`,
     /// any stroke. Returns false when there's nothing it may select there.
     func selectAt(_ i: Int, _ x: Double, _ y: Double, anyInk: Bool = false) -> Bool {
@@ -1039,7 +1066,7 @@ final class EditorController: ObservableObject {
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in
             if s.id == nw.id { touched.append(nw); return nw }
             // curves follow their axes when the axes change
-            if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, let g = s.geo, let A = nw.geo { var p = s; p.pts = Plots.gen(g, A, StrokeDraw.avgP(s)); touched.append(p); return p }
+            if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, s.geo != nil, let A = nw.geo { let p = Plots.place(s, on: A); touched.append(p); return p }
             return s
         }
         if commit { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, touched) }

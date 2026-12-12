@@ -68,17 +68,21 @@ export class Hub {
   private async handle(m: any, up = ""): Promise<unknown | null> {
     if (!m || m.id === undefined || m.id === null) return null          // notifications need no answer
     switch (m.method) {
-      case "initialize":
+      case "initialize": {
+        // the app sends its own guide with its tools (it knows what it can do); this is the fallback
+        const guide = (await this.state.storage.get<string>("guide")) ??
+          "Tools for the user's Superior Notes iPad app: read, search, organize and write on handwritten notebooks. " +
+          "Pages are 800 units wide (about 1035 tall); x grows right, y grows down. Start with get_state or list_notebooks, read a page " +
+          "before writing on it, and put new writing in empty space. The app must be open on the iPad."
         return ok(m.id, {
           protocolVersion: m.params?.protocolVersion ?? "2025-06-18",
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "superior-notes", version: "1.0.0" },
-          instructions: "Tools for the user's Superior Notes iPad app: read, search, organize and write on handwritten notebooks. " +
-            "Pages are 800 units wide (about 1035 tall); x grows right, y grows down. Start with list_notebooks or search, read a page " +
-            "before writing on it, and put new writing in empty space. The app must be open on the iPad. " +
+          serverInfo: { name: "superior-notes", version: "2.0.0" },
+          instructions: guide + "\n\n" +
             `To put a PDF or picture you have as a file into the app, don't paste it as base64: POST the raw bytes to ${up}?name=<name>&folder=<folder> ` +
-            "(for example curl --data-binary @file.pdf). It's imported right away. export_notebook returns a download link.",
+            "(for example curl --data-binary @file.pdf). It's imported right away.",
         })
+      }
       case "ping": return ok(m.id, {})
       case "tools/list": {
         const tools = ((await this.state.storage.get<any[]>("tools")) ?? []).map(t => t?.name === "import_file" && up
@@ -95,10 +99,10 @@ export class Hub {
 
   private async call(name: string, args: unknown): Promise<unknown> {
     const ws = this.state.getWebSockets()[0]
-    if (!ws) return { isError: true, content: [{ type: "text", text: "Superior Notes isn't open on the iPad right now. Open the app and keep it on screen, then try again." }] }
+    if (!ws) return { isError: true, content: [{ type: "text", text: "Superior Notes isn't open on the iPad right now (it connects while the app is on screen). Ask the user to open it, then try again. Nothing was changed." }] }
     const id = crypto.randomUUID()
     const answer = new Promise(resolve => {
-      const timer = setTimeout(() => { this.pending.delete(id); resolve({ isError: true, content: [{ type: "text", text: "The iPad didn't answer in time (is the app still on screen?)." }] }) }, 55_000)
+      const timer = setTimeout(() => { this.pending.delete(id); resolve({ isError: true, content: [{ type: "text", text: "The iPad didn't answer in time (is the app still on screen?). The change may or may not have happened: check with get_state or read_page before trying again." }] }) }, 55_000)
       this.pending.set(id, { resolve, timer })
     })
     ws.send(JSON.stringify({ id, name, args }))
@@ -231,7 +235,11 @@ export class Hub {
   async webSocketMessage(_ws: WebSocket, msg: string | ArrayBuffer) {
     let d: any
     try { d = JSON.parse(typeof msg === "string" ? msg : new TextDecoder().decode(msg)) } catch { return }
-    if (d.type === "hello" && Array.isArray(d.tools)) { await this.state.storage.put("tools", d.tools); return }
+    if (d.type === "hello" && Array.isArray(d.tools)) {
+      await this.state.storage.put("tools", d.tools)
+      if (typeof d.guide === "string" && d.guide.length < 60000) await this.state.storage.put("guide", d.guide)
+      return
+    }
     if (d.type === "ping") { _ws.send(JSON.stringify({ type: "pong" })); return }
     const p = d.id && this.pending.get(d.id)
     if (p) { clearTimeout(p.timer); this.pending.delete(d.id); p.resolve(d.result) }

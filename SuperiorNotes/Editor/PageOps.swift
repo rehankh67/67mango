@@ -137,15 +137,23 @@ enum PDFMerge {
         return Result(first: first, heights: hs)
     }
 
-    /// For a notebook that isn't open: adds the PDF's pages at the end, straight in its files.
-    static func appendToFile(_ picked: URL, item: Item) -> Bool {
+    /// For a notebook that isn't open: adds the PDF's pages at the end (off the main thread). The pages go in
+    /// through `PDFMerge.addPages`, so if the notebook was opened meanwhile they land in the open editor.
+    static func appendToFile(_ picked: URL, item: Item) async -> Bool {
         let acc = picked.startAccessingSecurityScopedResource()
         defer { if acc { picked.stopAccessingSecurityScopedResource() } }
-        let r = NotebookFile.read(item.url)
-        guard r.state != .broken, let m = append(picked, to: item.url, range: nil), !m.heights.isEmpty else { return false }
-        var nb = r.nb
-        nb.pages += m.heights.enumerated().map { k, h in var p = Page(); p.pdf = m.first + k; p.h = h; p.paper = "blank"; return p }
-        return NotebookFile.save(nb, at: item.url)
+        guard !NotebookFile.isBroken(item.url), let m = append(picked, to: item.url, range: nil), !m.heights.isEmpty else { return false }
+        let pages = m.heights.enumerated().map { k, h in var p = Page(); p.pdf = m.first + k; p.h = h; p.paper = "blank"; return p }
+        let id = item.id
+        return await MainActor.run { addPages(pages, to: id) }
+    }
+    /// Pages added at the end of a notebook: through its editor when it's open (with undo), otherwise in its
+    /// file, in order with every other write. Decided on the main thread, where notebooks open, so a notebook
+    /// opened a moment ago can't miss them (and then save over them).
+    @MainActor static func addPages(_ pages: [Page], to id: String) -> Bool {
+        guard let it = Library.shared.items[id] else { return false }
+        if let e = Tools.editor(id) { e.receive(pages); return true }
+        return NotebookFile.update(it.url) { $0.pages += pages; return true }
     }
 }
 
@@ -239,10 +247,11 @@ enum PageTransfer {
             }
         } else {
             Task.detached(priority: .userInitiated) {
-                let st = NotebookFile.read(dst)
-                var ok = false
-                if st.state != .broken, let r = prepare(pages, from: src, to: dst) { var nb = st.nb; nb.pages += r; ok = NotebookFile.save(nb, at: dst) }
-                await MainActor.run { UIState.shared.say(ok ? (n == 1 ? "Page copied to \(name)" : "\(n) pages copied to \(name)") : "Those pages couldn't be copied") }
+                let r = NotebookFile.isBroken(dst) ? nil : prepare(pages, from: src, to: dst)
+                await MainActor.run {
+                    let ok = r.map { PDFMerge.addPages($0, to: id) } ?? false
+                    UIState.shared.say(ok ? (n == 1 ? "Page copied to \(name)" : "\(n) pages copied to \(name)") : "Those pages couldn't be copied")
+                }
             }
         }
     }

@@ -49,7 +49,7 @@ struct ToolDef {
     static func editor(_ id: String) -> EditorController? { UIState.shared.editors.allObjects.first { $0.itemID == id && !$0.gone } }
 
     /// Read a notebook (live copy if it's open).
-    static func notebook(_ it: Item) -> Notebook { editor(it.id)?.nb ?? NotebookFile.load(it.url) }
+    static func notebook(_ it: Item) -> Notebook { editor(it.id)?.nb ?? NotebookFile.loadSettled(it.url) }
     /// Change one page, with undo when the notebook is open, saved either way.
     @discardableResult
     static func edit(_ it: Item, page i: Int, _ label: String, _ f: (inout Page) -> Void) -> Bool {
@@ -69,10 +69,12 @@ struct ToolDef {
             ed.changed()
             ed.canvas?.refresh(i)
         } else {
-            var nb = NotebookFile.load(it.url)
-            guard i >= 0, i < nb.pages.count else { return false }
-            g(&nb.pages[i])
-            NotebookFile.save(nb, at: it.url)
+            // in order with every other write to this notebook (a save still finishing can't overwrite it)
+            let ok = NotebookFile.update(it.url) { nb in
+                guard i >= 0, i < nb.pages.count else { return false }
+                g(&nb.pages[i]); return true
+            }
+            guard ok else { return false }
             let u = it.url
             Task.detached(priority: .utility) { await OCR.index(u) }
         }
@@ -153,7 +155,7 @@ struct ToolDef {
                 if let f = str(a, "folder"), !(it.id.lowercased().hasPrefix(f.lowercased() + "/") || it.parent.flatMap { lib.items[$0]?.name.lowercased() } == f.lowercased()) { continue }
                 var s = "- [\(it.type.rawValue)] \(it.id)"
                 if it.isDoc {
-                    let n = NotebookFile.load(it.url).pages.count
+                    let n = editor(it.id)?.nb.pages.count ?? it.pages
                     s += " (\(n) page\(n == 1 ? "" : "s"))"
                     if let ai = AICache.shared.info[it.id] { if !ai.summary.isEmpty { s += " — \(ai.summary)" }; if !ai.tags.isEmpty { s += " #" + ai.tags.joined(separator: " #") } }
                 }
@@ -329,12 +331,13 @@ struct ToolDef {
                 params: ["notebook": ["type": "string"], "after": ["type": "integer"]], required: []) { a in
             guard let it = doc(a) else { return .fail("Notebook not found.") }
             if let ed = editor(it.id) { ed.addPage(after: int(a, "after").map { $0 - 1 }); return ToolResult(text: "Added page \(ed.nb.pages.count > 0 ? (int(a, "after") ?? ed.nb.pages.count - 1) + 1 : 1).") }
-            var nb = NotebookFile.load(it.url)
-            var p = Page(); p.h = nb.pageH
-            let at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
-            nb.pages.insert(p, at: at)
-            NotebookFile.save(nb, at: it.url)
-            return ToolResult(text: "Added page \(at + 1).")
+            var at = 0
+            let ok = NotebookFile.update(it.url) { nb in
+                var p = Page(); p.h = nb.pageH
+                at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
+                nb.pages.insert(p, at: at); return true
+            }
+            return ok ? ToolResult(text: "Added page \(at + 1).") : .fail("Couldn't change that notebook.")
         },
         ToolDef(name: "create_notebook", about: "Make a new notebook (optionally in a folder).",
                 params: ["name": ["type": "string"], "folder": ["type": "string"], "open": ["type": "boolean"]], required: ["name"]) { a in
@@ -435,7 +438,7 @@ struct ToolDef {
             guard let it = doc(a), let text = str(a, "text") else { return .fail("Need a notebook and text.") }
             let c = Comment(page: max(0, (int(a, "page") ?? 1) - 1), y: num(a, "y") ?? 100, text: text)
             if let ed = editor(it.id) { ed.nb.comments.append(c); ed.changed(); ed.canvas?.refreshMarks() }
-            else { var nb = NotebookFile.load(it.url); nb.comments.append(c); NotebookFile.save(nb, at: it.url) }
+            else if !NotebookFile.update(it.url, { $0.comments.append(c); return true }) { return .fail("Couldn't change that notebook.") }
             return ToolResult(text: "Comment added.")
         },
         ToolDef(name: "get_messages", about: "Messages the user typed to you from inside the app (AI panel → Send to: Connected AI). Returns the unread ones (with the notebook and page they were on) and marks them read. Check this when the user says they sent you something.",
@@ -514,7 +517,7 @@ struct ToolDef {
     ]
 
     /// Built-in tools plus the add-ons' tools.
-    static var everything: [ToolDef] { all + Addons.manage + Addons.shared.tools }
+    static var everything: [ToolDef] { all + more + Addons.manage + Addons.shared.tools }
     static func run(_ name: String, _ args: [String: Any]) -> ToolResult {
         guard let t = everything.first(where: { $0.name == name }) else { return .fail("Unknown tool \(name).") }
         return t.run(args)

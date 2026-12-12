@@ -1,11 +1,12 @@
-import Foundation
+import UIKit
 
 /// Curves inside graph axes: fitting a drawn curve to a function, plotting, and the equation parser.
 enum Plots {
     typealias F = (Double) -> Double
 
-    /// A small expression parser: + − × ÷ ^, implicit multiplication, sin cos tan exp ln log sqrt abs, pi, e, x.
-    static func parse(_ src: String) -> F? {
+    /// A small expression parser: + − × ÷ ^, implicit multiplication, sin cos tan (and asin acos atan) exp ln log
+    /// sqrt abs, pi, e, x. With `deg`, trig functions take degrees and the inverse ones give degrees.
+    static func parse(_ src: String, deg: Bool = false) -> F? {
         var s = src.replacingOccurrences(of: " ", with: "").lowercased()
         if s.hasPrefix("y=") { s.removeFirst(2) }
         s = s.replacingOccurrences(of: "·", with: "*").replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "−", with: "-")
@@ -49,7 +50,8 @@ enum Plots {
             while j < c.count, c[j].isNumber || c[j] == "." { j += 1 }
             if j > i, let n = Double(String(c[i..<j])) { i = j; return { _ in n } }
             let rest = String(c[i...])
-            for w in ["sqrt", "sin", "cos", "tan", "exp", "abs", "ln", "log", "pi", "x", "e"] where rest.hasPrefix(w) {
+            let k = deg ? Double.pi / 180 : 1
+            for w in ["asin", "acos", "atan", "arcsin", "arccos", "arctan", "sqrt", "sin", "cos", "tan", "exp", "abs", "ln", "log", "pi", "x", "e"] where rest.hasPrefix(w) {
                 i += w.count
                 switch w {
                 case "x": return { $0 }
@@ -57,7 +59,20 @@ enum Plots {
                 case "e": return { _ in M_E }
                 default:
                     let a = try power()
-                    let f: F = w == "sqrt" ? { sqrt($0) } : w == "sin" ? { sin($0) } : w == "cos" ? { cos($0) } : w == "tan" ? { tan($0) } : w == "exp" ? { exp($0) } : w == "abs" ? { abs($0) } : w == "ln" ? { log($0) } : { log10($0) }
+                    let f: F
+                    switch w {
+                    case "sqrt": f = { sqrt($0) }
+                    case "sin": f = { sin($0 * k) }
+                    case "cos": f = { cos($0 * k) }
+                    case "tan": f = { tan($0 * k) }
+                    case "asin", "arcsin": f = { asin($0) / k }
+                    case "acos", "arccos": f = { acos($0) / k }
+                    case "atan", "arctan": f = { atan($0) / k }
+                    case "exp": f = { exp($0) }
+                    case "abs": f = { abs($0) }
+                    case "ln": f = { log($0) }
+                    default: f = { log10($0) }
+                    }
                     return { f(a($0)) }
                 }
             }
@@ -78,7 +93,7 @@ enum Plots {
         case "rose": return { a * cos(b * $0) }
         case "card": return { a * (1 + cos($0)) }
         case "spiral": return { a * $0 }
-        default: return parse(g.expr ?? "") ?? { _ in .nan }
+        default: return parse(g.expr ?? "", deg: g.deg == true) ?? { _ in .nan }
         }
     }
 
@@ -102,7 +117,7 @@ enum Plots {
     static func gen(_ g: ShapeGeo, _ A0: ShapeGeo, _ p: Double) -> [Double] {
         var A = A0; Shapes.normAxes(&A)
         if g.polar == true {
-            let m = Shapes.AxMap(g: A), f = fn(g), RR = abs(A.xmax!) * 1.1, N = 480
+            let m = Shapes.AxMap(g: A), f = fn(g), RR = abs(A.xmax!) * 1.02, N = 480
             let t0 = g.t0 ?? 0, t1 = g.t1 ?? 2 * .pi
             guard t0.isFinite, t1.isFinite, abs(t1 - t0) < 400 else { return [m.X(0), m.Y(0), p] }
             var o: [Double] = [], pen = false
@@ -115,16 +130,126 @@ enum Plots {
             return o.isEmpty ? [m.X(0), m.Y(0), p] : o
         }
         guard A.xmax! > A.xmin!, A.ymax! > A.ymin! else { return [A.ox ?? 0, A.oy ?? 0, p] }
-        let m = Shapes.AxMap(g: A), f = fn(g), R = A.ymax! - A.ymin!, lo = A.ymin! - R * 0.02, hi = A.ymax! + R * 0.02, N = 260
+        // The curve ends exactly at the graph's edges (each step that crosses one is cut where it crosses, instead
+        // of the curve stopping a step short), and never draws a line through an asymptote (tan, 1/x): a step whose
+        // middle isn't anywhere near its ends jumped across one.
+        let m = Shapes.AxMap(g: A), f = fn(g), lo = A.ymin!, hi = A.ymax!, R = hi - lo, N = 400
         var o: [Double] = [], pen = false
+        func put(_ X: Double, _ Y: Double) { o += [m.X(X), m.Y(Y), pen ? p : -1]; pen = true }
         let x0 = max(min(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmin!), x1 = min(max(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmax!)
-        for k in 0...N {
+        var pX = x0, pY = f(x0)
+        if pY.isFinite && pY >= lo && pY <= hi { put(pX, pY) }
+        for k in 1...N {
             let X = x0 + (x1 - x0) * Double(k) / Double(N), Y = f(X)
-            if !Y.isFinite || Y < lo || Y > hi { pen = false; continue }
-            o += [m.X(X), m.Y(Y), pen ? p : -1]; pen = true
+            defer { pX = X; pY = Y }
+            guard pY.isFinite, Y.isFinite else { pen = false; continue }
+            let mY = f((pX + X) / 2), tol = R * 0.6
+            if !mY.isFinite || mY > max(pY, Y) + tol || mY < min(pY, Y) - tol { pen = false; continue }
+            // the part of this step inside the band lo…hi
+            let dy = Y - pY
+            var t0 = 0.0, t1 = 1.0
+            if dy == 0 { if pY < lo || pY > hi { pen = false; continue } }
+            else {
+                let ta = (lo - pY) / dy, tb = (hi - pY) / dy
+                t0 = max(0, min(ta, tb)); t1 = min(1, max(ta, tb))
+                if t0 > t1 { pen = false; continue }
+            }
+            if t0 > 0 || !pen { pen = false; put(pX + (X - pX) * t0, pY + dy * t0) }
+            put(pX + (X - pX) * t1, pY + dy * t1)
+            if t1 < 1 { pen = false }
         }
         if !o.isEmpty { o[2] = p }
         return o.isEmpty ? [m.X(x0), m.Y(A.ymin!), p] : o
+    }
+
+    /// A curve plotted on its axes: its points, plus where its equation and key points go when those are shown.
+    /// Every place that re-plots a curve goes through here.
+    static func place(_ s: Stroke, on A0: ShapeGeo) -> Stroke {
+        guard var g = s.geo else { return s }
+        var A = A0; Shapes.normAxes(&A)
+        var n = s
+        n.pts = gen(g, A, StrokeDraw.avgP(s))
+        if g.keyPts == true && g.polar != true {
+            let m = Shapes.AxMap(g: A)
+            g.kp = keyPoints(g, A).flatMap { [m.X($0.0), m.Y($0.1), $0.0, $0.1] }
+        } else { g.kp = nil }
+        let c = n.pts.count / 3
+        if g.eqLabel == true, c >= 2 { let k = min(c - 1, c * 85 / 100) * 3; g.la = [n.pts[k], n.pts[k + 1]] } else { g.la = nil }
+        n.geo = g
+        return n
+    }
+
+    /// Where the curve crosses the x axis, meets the y axis, and turns (maxima and minima), inside the graph.
+    static func keyPoints(_ g: ShapeGeo, _ A: ShapeGeo) -> [(Double, Double)] {
+        let f = fn(g), lo = A.ymin!, hi = A.ymax!, R = hi - lo, N = 400
+        let x0 = max(min(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmin!), x1 = min(max(g.x0 ?? A.xmin!, g.x1 ?? A.xmax!), A.xmax!)
+        guard x1 > x0 else { return [] }
+        let xs = (0...N).map { x0 + (x1 - x0) * Double($0) / Double(N) }, ys = xs.map(f)
+        func ok(_ y: Double) -> Bool { y.isFinite && y >= lo - R * 1e-9 && y <= hi + R * 1e-9 }
+        var out: [(Double, Double)] = []
+        if x0 <= 0 && x1 >= 0, ok(f(0)) { out.append((0, f(0))) }
+        for i in 1...N {
+            let a = ys[i - 1], b = ys[i]
+            guard a.isFinite, b.isFinite else { continue }
+            // a zero: the sign changes and the curve really passes through (not an asymptote)
+            if a == 0 || (a < 0) != (b < 0), abs(a) < R, abs(b) < R {
+                var l = xs[i - 1], r = xs[i], fl = a
+                for _ in 0..<40 { let mid = (l + r) / 2, fm = f(mid); if (fm < 0) == (fl < 0) { l = mid; fl = fm } else { r = mid } }
+                let z = (l + r) / 2
+                if abs(f(z)) < R * 1e-3, lo <= 0, hi >= 0 { out.append((z, 0)) }
+            }
+            // a turn: the slope changes sign
+            if i < N, ys[i + 1].isFinite, (b - a) * (ys[i + 1] - b) < 0 {
+                let up = b > a
+                var l = xs[i - 1], r = xs[i + 1]
+                for _ in 0..<40 {
+                    let m1 = l + (r - l) / 3, m2 = r - (r - l) / 3
+                    if (f(m1) < f(m2)) == up { l = m1 } else { r = m2 }
+                }
+                let t = (l + r) / 2, v = f(t)
+                if ok(v) { out.append((t, v)) }
+            }
+        }
+        // one mark per spot
+        var kept: [(Double, Double)] = []
+        let gap = (x1 - x0) * 0.012
+        for p in out where !kept.contains(where: { abs($0.0 - p.0) < gap && abs($0.1 - p.1) < R * 0.012 }) { kept.append(p) }
+        return Array(kept.sorted { $0.0 < $1.0 }.prefix(12))
+    }
+
+    /// The equation beside the curve and its key points with their coordinates (drawn over the curve).
+    static func drawMarks(_ s: Stroke, ctx: CGContext) {
+        guard let g = s.geo, g.kp != nil || g.la != nil else { return }
+        let col = UIColor(hex: s.color)
+        UIGraphicsPushContext(ctx); defer { UIGraphicsPopContext() }
+        ctx.saveGState(); ctx.setLineDash(phase: 0, lengths: [])
+        func num(_ v: Double) -> String { let r = (v * 100).rounded() / 100; return r == r.rounded() && abs(r) < 1e9 ? String(Int(r)) : String(r) }
+        let small: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: col]
+        if let kp = g.kp {
+            ctx.setFillColor(col.cgColor)
+            var i = 0
+            while i + 3 < kp.count {
+                let x = kp[i], y = kp[i + 1]
+                ctx.fillEllipse(in: CGRect(x: x - 2.6, y: y - 2.6, width: 5.2, height: 5.2))
+                ("(\(num(kp[i + 2])), \(num(kp[i + 3])))" as NSString).draw(at: CGPoint(x: x + 4, y: y - 15), withAttributes: small)
+                i += 4
+            }
+        }
+        if let la = g.la, la.count == 2 {
+            let f = UIFont.italicSystemFont(ofSize: 12)
+            let t = ((g.polar == true ? "r = " : "y = ") + pretty(text(g), polar: g.polar == true)) as NSString
+            t.draw(at: CGPoint(x: la[0] + 6, y: la[1] - 18), withAttributes: [.font: f, .foregroundColor: col])
+        }
+        ctx.restoreGState()
+    }
+
+    /// An equation as it reads on paper: x², √, π, ×, −.
+    static func pretty(_ e: String, polar: Bool = false) -> String {
+        var s = e
+        for (a, b) in [("^(2)", "²"), ("^(3)", "³"), ("^2", "²"), ("^3", "³"), ("sqrt(", "√("), ("asin(", "sin⁻¹("), ("acos(", "cos⁻¹("), ("atan(", "tan⁻¹("),
+                       ("exp(", "e^("), ("pi", "π"), ("*", "×"), ("/", "÷"), ("-", "−")] { s = s.replacingOccurrences(of: a, with: b) }
+        if polar { s = s.replacingOccurrences(of: "x", with: "θ") }
+        return s
     }
 
     /// A stroke around polar axes → circle, cardioid, spiral or rose (prototype fitPolar).

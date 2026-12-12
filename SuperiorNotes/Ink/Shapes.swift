@@ -73,7 +73,7 @@ enum Shapes {
         if g.polar == true {
             let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
             M(m.X(-R), cy); Lt(m.X(R), cy); M(cx, m.Y(-R)); Lt(cx, m.Y(R))
-            for v in tickVals(-R, R, g.xstep ?? 1) where abs(v) > 1e-9 { M(m.X(v), cy - 4); Lt(m.X(v), cy + 4) }
+            for v in tickVals(-R, R, g.xstep ?? 1) where g.ticks != false && abs(v) > 1e-9 { M(m.X(v), cy - 4); Lt(m.X(v), cy + 4) }
             return o
         }
         let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
@@ -85,10 +85,10 @@ enum Shapes {
             if g.xmin! < 0 { arrow(m.X(g.xmin!), yA, -sx, 0) }
             if g.ymin! < 0 { arrow(xA, m.Y(g.ymin!), 0, -sy) }
         }
-        for v in tickVals(g.xmin!, g.xmax!, xStep(g)) where abs(v - z.xa) > 1e-9 {
+        for v in tickVals(g.xmin!, g.xmax!, xStep(g)) where g.ticks != false && abs(v - z.xa) > 1e-9 {
             let x = m.X(v); if abs(x - m.X(g.xmax!)) < 10 && g.arrows == true { continue }; M(x, yA - 4); Lt(x, yA + 4)
         }
-        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where abs(v - z.ya) > 1e-9 {
+        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where g.ticks != false && abs(v - z.ya) > 1e-9 {
             let y = m.Y(v); if abs(y - m.Y(g.ymax!)) < 10 && g.arrows == true { continue }; M(xA - 4, y); Lt(xA + 4, y)
         }
         return o
@@ -122,20 +122,20 @@ enum Shapes {
         return String(format: "%.2fπ", q)
     }
     static func axisLabels(_ s: Stroke, ctx: CGContext) {
-        guard var g = s.geo, g.labels == true else { return }
+        guard var g = s.geo, g.labels == true || !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty else { return }
         normAxes(&g)
         let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
         func fmt(_ v: Double) -> String { let r = (v * 1000).rounded() / 1000; guard r.isFinite else { return "" }; return r == r.rounded() && abs(r) < 1e15 ? String(Int(r)) : String(r) }
-        let font = UIFont.systemFont(ofSize: 11), col = UIColor(hex: s.color)
+        let font = UIFont.systemFont(ofSize: CGFloat(g.fs ?? 11)), col = UIColor(hex: s.color)
         let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
         UIGraphicsPushContext(ctx)
         if g.polar == true {
             let cx = m.X(0), cy = m.Y(0), R = g.xmax!, ts = (g.tstep ?? 0) > 0 ? g.tstep! : 30
             let rv = tickVals(0, R, (g.xstep ?? 0) > 0 ? g.xstep! : R / 4), er = max(1, Int(ceil(Double(rv.count) / 8)))
-            for (j, v) in rv.enumerated() where v != 0 && j % er == 0 {
+            for (j, v) in rv.enumerated() where g.labels == true && v != 0 && j % er == 0 {
                 let t = fmt(v) as NSString, sz = t.size(withAttributes: a); t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: cy + 7), withAttributes: a)
             }
-            if g.angles != false {
+            if g.angles != false && g.labels == true {
                 var d = 0.0
                 while d < 360 - 1e-6 {
                     let t = d * .pi / 180, str = (g.pia == true ? fmtPi(t) : fmt(d) + "°") as NSString, sz = str.size(withAttributes: a)
@@ -148,19 +148,39 @@ enum Shapes {
         }
         let xs = tickVals(g.xmin!, g.xmax!, xStep(g)), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
         let ex = max(1, Int(ceil(Double(xs.count) / 12))), ey = max(1, Int(ceil(Double(ys.count) / 12)))
-        for (j, v) in xs.enumerated() where j % ex == 0 && abs(v - z.xa) > 1e-9 {
+        for (j, v) in xs.enumerated() where g.labels == true && j % ex == 0 && abs(v - z.xa) > 1e-9 {
             let t = (g.pix == true ? fmtPi(v) : fmt(v)) as NSString, sz = t.size(withAttributes: a)
             t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: yA + (m.sy < 0 ? 7 : -18)), withAttributes: a)
         }
-        for (j, v) in ys.enumerated() where j % ey == 0 && abs(v - z.ya) > 1e-9 {
+        for (j, v) in ys.enumerated() where g.labels == true && j % ey == 0 && abs(v - z.ya) > 1e-9 {
             let t = fmt(v) as NSString, sz = t.size(withAttributes: a)
             t.draw(at: CGPoint(x: xA - 7 - sz.width, y: m.Y(v) - sz.height / 2), withAttributes: a)
         }
-        if abs(z.xa) < 1e-9 && abs(z.ya) < 1e-9 {
+        if g.labels == true && abs(z.xa) < 1e-9 && abs(z.ya) < 1e-9 {
             let t = "0" as NSString, sz = t.size(withAttributes: a)
             t.draw(at: CGPoint(x: xA - 5 - sz.width, y: yA + 5), withAttributes: a)
         }
+        // axis names past the ends of the axes
+        let na: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: CGFloat(g.fs ?? 11) + 2), .foregroundColor: col]
+        if let n = g.xname, !n.isEmpty {
+            let t = n as NSString, sz = t.size(withAttributes: na), right = m.sx >= 0
+            t.draw(at: CGPoint(x: right ? m.X(g.xmax!) + 6 : m.X(g.xmax!) - 6 - sz.width, y: yA - sz.height / 2), withAttributes: na)
+        }
+        if let n = g.yname, !n.isEmpty {
+            let t = n as NSString, sz = t.size(withAttributes: na), up = m.sy < 0
+            t.draw(at: CGPoint(x: xA - sz.width / 2, y: up ? m.Y(g.ymax!) - 6 - sz.height : m.Y(g.ymax!) + 6), withAttributes: na)
+        }
         UIGraphicsPopContext()
+    }
+    /// Faint grid lines at the ticks, inside cartesian axes.
+    static func cartGrid(_ s: Stroke, ctx: CGContext) {
+        guard var g = s.geo, g.polar != true else { return }
+        normAxes(&g)
+        let m = AxMap(g: g), p = CGMutablePath()
+        for v in tickVals(g.xmin!, g.xmax!, xStep(g)).prefix(200) { p.move(to: CGPoint(x: m.X(v), y: m.Y(g.ymin!))); p.addLine(to: CGPoint(x: m.X(v), y: m.Y(g.ymax!))) }
+        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1).prefix(200) { p.move(to: CGPoint(x: m.X(g.xmin!), y: m.Y(v))); p.addLine(to: CGPoint(x: m.X(g.xmax!), y: m.Y(v))) }
+        ctx.saveGState(); ctx.setAlpha(0.22); ctx.setLineWidth(0.7); ctx.setLineDash(phase: 0, lengths: [])
+        ctx.addPath(p); ctx.strokePath(); ctx.restoreGState()
     }
     static func axisGrid(_ g0: ShapeGeo) -> Grid {
         var g = g0; normAxes(&g)
@@ -510,6 +530,12 @@ enum Shapes {
 
 /// Extra drawing for snapped shapes: graph axis numbers.
 enum ShapeDraw {
-    static func underlay(_ s: Stroke, ctx: CGContext) { if s.kind == "axes", s.geo?.polar == true { Shapes.polarGrid(s, ctx: ctx) } }
-    static func overlay(_ s: Stroke, ctx: CGContext) { if s.kind == "axes" { Shapes.axisLabels(s, ctx: ctx) } }
+    static func underlay(_ s: Stroke, ctx: CGContext) {
+        guard s.kind == "axes" else { return }
+        if s.geo?.polar == true { Shapes.polarGrid(s, ctx: ctx) } else if s.geo?.grid == true { Shapes.cartGrid(s, ctx: ctx) }
+    }
+    static func overlay(_ s: Stroke, ctx: CGContext) {
+        if s.kind == "axes" { Shapes.axisLabels(s, ctx: ctx) }
+        else if s.kind == "plot" { Plots.drawMarks(s, ctx: ctx) }
+    }
 }

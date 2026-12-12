@@ -799,7 +799,7 @@ final class PageView: UIView {
         backgroundColor = .white
         under.contentMode = .scaleToFill; under.isUserInteractionEnabled = false
         layer.cornerRadius = 3
-        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.35; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = Settings.shared.t.pageShadow ? 0.35 : 0; layer.shadowRadius = 20; layer.shadowOffset = CGSize(width: 0, height: 14)
         // (no rounded clip on the tiles: a 3 pt corner is invisible, but clipping forced an extra
         // off-screen drawing pass for every page on every scroll frame)
         num.font = .systemFont(ofSize: 11); num.textColor = UIColor(hex: "#8e9196"); num.text = "\(index + 1)"
@@ -1196,7 +1196,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func layoutPages() {
         guard let c = ctrl, bounds.width > 0 else { return }
-        let pad = railPad, cols = Settings.shared.t.cols == 2 ? 2 : 1, gap: CGFloat = 22
+        let pad = railPad, cols = Settings.shared.t.cols == 2 ? 2 : 1, gap: CGFloat = ["tight": 10, "roomy": 44][Settings.shared.t.pageGap] ?? 22
         let avail = bounds.width - pad.l - pad.r
         let W = floor(min((avail - gap * CGFloat(cols - 1)) / CGFloat(cols), cols == 1 ? 1000 : 760))
         guard W > 80 else { return }
@@ -1923,7 +1923,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func zoomToggle() {
         if zoomScale > 1.05 { setZoomScale(1, animated: true); return }
         let mid = CGPoint(x: (contentOffset.x + bounds.width / 2) / zoomScale, y: (contentOffset.y + bounds.height / 2) / zoomScale)
-        let s = min(2, maximumZoomScale), w = bounds.width / s, h = bounds.height / s
+        let s = min(CGFloat(Settings.shared.t.zoomTo), maximumZoomScale), w = bounds.width / s, h = bounds.height / s
         zoom(to: CGRect(x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h), animated: true)
     }
     @objc func dTap() { let a = Settings.shared.t.g.dtap; if a != "none" { ctrl?.runGest(a) } }

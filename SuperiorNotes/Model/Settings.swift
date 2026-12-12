@@ -140,12 +140,16 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var freePan = true        // pages can be dragged past their edges, half a screen each way
     var eraserAgain = "options" // tapping the eraser while it's in use: options | back (to the last pen)
     var tapTwice = false      // double-tap a tool: it's on for one stroke, then back to the tool you had
+    var keepDays = 30         // how long earlier versions of notebooks are kept
+    var pageGap = "normal"    // space between pages: tight | normal | roomy
+    var pageShadow = true     // pages cast a shadow
+    var zoomTo = 2.0          // how far the zoom-in gesture zooms
     var aiOff = false         // one switch for every AI feature (panel, smart features, AI service, connector)
     var lite = "auto"         // Lighter mode: off | auto (Low Power Mode or a hot iPad) | on
     var maxZoom = 4.0         // how far pages zoom in
@@ -206,7 +210,20 @@ struct ToolState: Codable, Equatable {
 struct GraphPrefs: Codable, Equatable {
     var labels: Bool? = nil, arrows: Bool? = nil, angles: Bool? = nil, pia: Bool? = nil, pix: Bool? = nil, rings: Bool? = nil
     var xstep: Double? = nil, ystep: Double? = nil, tstep: Double? = nil
+    var ticks: Bool? = nil, grid: Bool? = nil, names: Bool? = nil, fs: Double? = nil      // new graphs: tick marks, grid lines, axis names, number size
+    var deg: Bool? = nil, eqLabel: Bool? = nil, keyPts: Bool? = nil                      // new curves: degrees, equation shown, key points marked
+    var live: Bool? = nil, fit: Bool? = nil                                              // curves change while typing; drawn curves become equations
+    /// New curves start with these.
+    func applyCurve(_ g: inout ShapeGeo) {
+        if g.tpl == "custom" || g.tpl == nil { g.deg = deg == true ? true : nil }
+        g.eqLabel = eqLabel == true ? true : nil
+        g.keyPts = keyPts == true ? true : nil
+    }
     func apply(_ g: inout ShapeGeo, polar: Bool) {
+        if let v = ticks { g.ticks = v }
+        if let v = grid, !polar { g.grid = v }
+        if let v = fs { g.fs = v }
+        if names == true, !polar { g.xname = g.xname ?? "x"; g.yname = g.yname ?? "y" }
         if let v = labels { g.labels = v }
         if !polar, let v = arrows { g.arrows = v }
         if let v = angles { g.angles = v }
@@ -217,7 +234,8 @@ struct GraphPrefs: Codable, Equatable {
         if polar, let v = tstep { g.tstep = v }
     }
     mutating func learn(_ g: ShapeGeo) {
-        labels = g.labels; angles = g.angles; pia = g.pia; rings = g.rings
+        labels = g.labels; angles = g.angles; pia = g.pia; rings = g.rings; ticks = g.ticks; fs = g.fs
+        if g.polar != true { grid = g.grid; names = !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty }
         if g.polar == true { tstep = g.tstep } else { arrows = g.arrows; pix = g.pix; xstep = g.xstep; ystep = g.ystep }
     }
 }
@@ -225,7 +243,7 @@ struct GraphPrefs: Codable, Equatable {
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
-    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t); MarkerExport.on = t.exportMarker } } }
+    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t); MarkerExport.on = t.exportMarker; NotebookFile.keepDays = t.keepDays } } }
     private let key = "sn.tools.v1"
 
     init() {

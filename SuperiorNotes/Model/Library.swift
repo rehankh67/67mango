@@ -220,7 +220,7 @@ final class Library: ObservableObject {
             retire(id)
             let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
             if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
-            if ext == "snote" { var nb = NotebookFile.load(dest); nb.named = true; NotebookFile.save(nb, at: dest) }
+            if ext == "snote" { NotebookFile.update(dest) { nb in if nb.named == true { return false }; nb.named = true; return true } }
             let nid = rel(dest)
             remap(id, to: nid)
             scan(); return nid
@@ -263,7 +263,10 @@ final class Library: ObservableObject {
         guard let it = items[id] else { return }
         let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
         let base = (ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent) + " copy"
-        try? fm.copyItem(at: it.url, to: unique(base, ext: ext, in: it.url.deletingLastPathComponent()))
+        let dest = unique(base, ext: ext, in: it.url.deletingLastPathComponent())
+        NotebookFile.queue.sync {}      // a save still on its way goes into the copy
+        try? fm.copyItem(at: it.url, to: dest)
+        try? fm.removeItem(at: dest.appendingPathComponent(NotebookFile.versionsName))     // the copy starts its own history
         scan()
     }
     private func remap(_ old: String, to new: String) {

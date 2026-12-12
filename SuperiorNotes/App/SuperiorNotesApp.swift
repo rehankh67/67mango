@@ -34,6 +34,7 @@ struct SuperiorNotesApp: App {
                     Snapshot.startIfNeeded()
                     Memory.start()
                     MarkerExport.on = Settings.shared.t.exportMarker
+                    NotebookFile.keepDays = Settings.shared.t.keepDays
                     Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); ImageCache.clear(); PDFText.clear() }
                 }
             }
@@ -110,6 +111,7 @@ enum ModalKind: Identifiable {
     case deleteMany([String])
     case trash                              // recently deleted
     case place(String)                      // choose a folder for something just imported, then open it
+    case versions(String)                   // earlier copies of a notebook
     var id: String {
         switch self {
         case .snippet(let e): return "sn\(e ?? "")"
@@ -118,6 +120,7 @@ enum ModalKind: Identifiable {
         case .deleteMany(let l): return "dm" + l.joined()
         case .trash: return "tr"
         case .place(let i): return "pl" + i
+        case .versions(let i): return "v" + i
         case .newNotebook(let p): return "nb\(p ?? "")"
         case .folder(let t, let p, let e): return "f\(t)\(p ?? "")\(e ?? "")"
         case .link(let p): return "l\(p ?? "")"

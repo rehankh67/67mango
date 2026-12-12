@@ -66,6 +66,16 @@ struct RulesEditor: View {
 /// Settings: a native iPad settings sheet — section sidebar, grouped forms, standard controls.
 extension SettingsDialog {
     func dots(_ k: String) -> Binding<Bool> { Binding(get: { set.t.dotsOn(k) }, set: { set.t.dots[k] = $0 }) }
+    /// A graph default (nil means `def`).
+    func gp(_ k: WritableKeyPath<GraphPrefs, Bool?>, _ def: Bool) -> Binding<Bool> { Binding(get: { set.t.graph[keyPath: k] ?? def }, set: { set.t.graph[keyPath: k] = $0 }) }
+    /// Open notebooks lay their pages out again (page spacing or shadow changed), staying on the same page.
+    static func relayout() {
+        for e in UIState.shared.editors.allObjects where !e.gone {
+            let keep = e.curPage
+            e.canvas?.rebuild()
+            DispatchQueue.main.async { e.canvas?.jump(page: keep, y: nil, animated: false) }
+        }
+    }
 }
 
 struct SettingsDialog: View {
@@ -119,19 +129,30 @@ struct SettingsDialog: View {
         switch sec ?? "general" {
         case "general":
             Section {
-                Picker("Appearance", selection: $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
-                Picker("Notebook tabs", selection: $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
-                Picker("I write with my", selection: $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
-            } header: { Text("Look") } footer: { Text("Panels open on the side away from your writing hand, so your hand doesn't cover them.") }
+                Pk("Appearance", "Dark or light screens and panels", $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
+                Pk("Notebook tabs", "Where your open notebooks sit", $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
+                Pk("I write with my", "Panels open on the other side, so your hand doesn't cover them", $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
+            } header: { Text("Look") }
             Section {
-                Picker("Pages on screen", selection: Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
+                Pk("Pages on screen", "One page at a time, or two side by side", Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
+                Pk("Space between pages", "How far apart pages sit as you scroll", $set.t.pageGap) { Text("Tight").tag("tight"); Text("Normal").tag("normal"); Text("Roomy").tag("roomy") }
+                Sw("Page shadow", "A soft shadow under each page", $set.t.pageShadow)
                 Sw("Move pages freely", "Drag a page past its edges at any zoom, to write near an edge in the middle of the screen", $set.t.freePan)
                 Sw("Page numbers", "A small number under each page", $set.t.pageNums)
                 Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
-                Picker("Keep the screen on", selection: $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }
+                Pk("Keep the screen on", "Stops the iPad dimming while you work", $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }
                 Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
                 Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
             } header: { Text("Notebooks") }
+            .onChange(of: set.t.pageGap) { _, _ in Self.relayout() }
+            .onChange(of: set.t.pageShadow) { _, _ in Self.relayout() }
+            Section {
+                Pk("Zoom gesture goes to", "How far the zoom-in gesture zooms", $set.t.zoomTo) { Text("1.5×").tag(1.5); Text("2×").tag(2.0); Text("3×").tag(3.0) }
+                Pk("Zoom in up to", "The most pages can zoom; applies to notebooks you open next", $set.t.maxZoom) { Text("3×").tag(3.0); Text("4×").tag(4.0); Text("6×").tag(6.0); Text("8×").tag(8.0) }
+            } header: { Text("Zoom") }
+            Section {
+                Pk("Keep earlier versions for", "Copies of each notebook to go back to, from its menu → Versions", $set.t.keepDays) { Text("A week").tag(7); Text("A month").tag(30); Text("Three months").tag(90) }
+            } header: { Text("Saving") } footer: { Text("Every change saves on its own within seconds, and a crash costs at most a few seconds of writing. A copy of each notebook is also kept every 15 minutes while it changes, then one an hour for two days, then one a day.") }
         case "writing":
             Section {
                 Sw("Pressure", "Press harder for a thicker line", $set.t.pressure)
@@ -139,29 +160,46 @@ struct SettingsDialog: View {
                 Sw("Circle to select", "Draw a loop around writing and hold to select it", $set.t.loopSel)
                 Sw("Scribble to erase", "Scribble over writing to rub it out", $set.t.scribble)
                 Sw("Double-tap for one stroke", "Double-tap a tool to use it once, then go back", $set.t.tapTwice)
-                Picker("Tapping the eraser again", selection: $set.t.eraserAgain) { Text("Shows eraser size and mode").tag("options"); Text("Goes back to the last pen").tag("back") }
+                Pk("Tapping the eraser again", "Shows its size and mode, or goes back to the last pen", $set.t.eraserAgain) { Text("Shows eraser size and mode").tag("options"); Text("Goes back to the last pen").tag("back") }
             } header: { Text("Apple Pencil") } footer: { Text("With \"Goes back to the last pen\", touch and hold the eraser for its size and mode.") }
             Section {
-                Picker("Lines stay the same width when resized", selection: $set.t.wmode) { Text("Yes").tag("keep"); Text("No, they scale too").tag("scale") }
-                Picker("Select picks up", selection: $set.t.sel) { Text("Whole strokes it touches").tag("stroke"); Text("Cut strokes at the loop's edge").tag("precision") }
+                Pk("Line width when resizing", "Stays the same, or grows and shrinks with what you resize", $set.t.wmode) { Text("Stays the same").tag("keep"); Text("Scales too").tag("scale") }
+                Pk("Select picks up", "Whole strokes the loop touches, or only what's inside it", $set.t.sel) { Text("Whole strokes").tag("stroke"); Text("Cut at the loop").tag("precision") }
             } header: { Text("Selecting") }
             Section {
-                Picker("Paper", selection: $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
-            } header: { Text("New notebooks") } footer: { Text("You can change the paper of any page later from its menu.") }
+                Pk("Paper", "The paper new notebooks start with; any page can change later", $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
+            } header: { Text("New notebooks") }
         case "shapes":
             Section {
                 Sw("Hold to snap", "Hold the Pencil still at the end of a line to turn it into a clean shape", $set.t.holdShape)
-                Picker("How long to hold", selection: $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
+                Pk("How long to hold", "Before a line snaps to a shape", $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
                 Sw("Snap to the grid", "Shapes line up with grid and dot paper", $set.t.gridsnap)
                 Sw("More shapes", "Also recognise stars, arrows, hexagons and more", $set.t.xshapes)
-                Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
             } header: { Text("Shapes") }
             Section {
-                Toggle("Shapes", isOn: dots("shape"))
-                Toggle("Graphs and curves", isOn: dots("graph"))
-                Toggle("Selections and pictures", isOn: dots("select"))
+                Sw("Shapes", "Dots to resize lines, boxes and circles", dots("shape"))
+                Sw("Graphs and curves", "Dots on graph corners and curve ends", dots("graph"))
+                Sw("Selections and pictures", "Dots around what you select", dots("select"))
             } header: { Text("Resize dots") } footer: { Text("With dots off, drag inside an item to move it.") }
-            Section { Sw("Open the graph panel", "Show the equation panel when a new graph is made", $set.t.eqAuto) } header: { Text("Graphs") }
+            Section {
+                Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
+                Sw("Open the graph panel", "Show the panel when a new graph is made", $set.t.eqAuto)
+                Sw("Drawn curves become equations", "A curve drawn in a graph turns into y = …", gp(\.fit, true))
+                Sw("Update while typing", "Curves change as you type an equation", gp(\.live, true))
+                Sw("Trig in degrees", "sin, cos and tan take degrees in new typed equations", gp(\.deg, false))
+            } header: { Text("Graphs") }
+            Section {
+                Sw("Numbers", "Values along the axes", gp(\.labels, true))
+                Sw("Arrows", "Arrowheads at the ends of the axes", gp(\.arrows, true))
+                Sw("Ticks", "Small marks at each step", gp(\.ticks, true))
+                Sw("Grid lines", "Faint lines across the graph at each step", gp(\.grid, false))
+                Sw("Axis names", "x and y at the ends of the axes", gp(\.names, false))
+                Pk("Number size", "How big the values along the axes are", Binding(get: { set.t.graph.fs ?? 11 }, set: { set.t.graph.fs = $0 })) { Text("Small").tag(9.0); Text("Medium").tag(11.0); Text("Large").tag(14.0) }
+            } header: { Text("New graphs") } footer: { Text("Changing a graph also changes how the next one starts.") }
+            Section {
+                Sw("Show the equation", "y = … written beside new curves", gp(\.eqLabel, false))
+                Sw("Mark points", "Intercepts, highs and lows marked with their values", gp(\.keyPts, false))
+            } header: { Text("New curves") }
         case "hl":
             Section { Sw("Snap to PDF text", "Highlights on a PDF follow its lines of text", Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) } header: { Text("Highlighter") }
             Section { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) } header: { Text("Index rules") } footer: { Text("Highlight with one of these colours and the writing under it goes into the notebook's index under that name.") }
@@ -189,7 +227,7 @@ struct SettingsDialog: View {
             } header: { Text("Apple Pencil") } footer: { Text("Squeeze needs Apple Pencil Pro.") }
         case "files":
             Section {
-                Picker("Sort", selection: $set.t.sort) { Text("Most recent first").tag("recent"); Text("By name").tag("name") }
+                Pk("Sort", "How the library is ordered", $set.t.sort) { Text("Most recent first").tag("recent"); Text("By name").tag("name") }
                 Sw("Keep a PDF copy in Files", "Each notebook also saves as a PDF you can open from the Files app", $set.t.keepPDF)
                 Button { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ui.modal = .trash } } label: {
                     HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
@@ -205,19 +243,18 @@ struct SettingsDialog: View {
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
         case "perf":
             Section {
-                Picker("Lighter mode", selection: $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
+                Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
                 HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
             } header: { Text("Lighter mode") } footer: {
                 Text("For older or slower iPads, and to save battery: ink being written draws at normal sharpness instead of extra-sharp, pictures and page previews are kept smaller in memory, handwriting is read when you close a notebook instead of while you write, smart features wait until you're done, Undo keeps up to 40 steps, the hover dot is off and animations are quicker. Automatic turns it on in Low Power Mode or when the iPad gets hot.")
             }
             Section {
-                Picker("Undo remembers", selection: $set.t.undoSteps) { Text("40 steps").tag(40); Text("80 steps").tag(80); Text("150 steps").tag(150); Text("300 steps").tag(300) }
-                Picker("Zoom in up to", selection: $set.t.maxZoom) { Text("3×").tag(3.0); Text("4×").tag(4.0); Text("6×").tag(6.0); Text("8×").tag(8.0) }
+                Pk("Undo remembers", "Fewer steps use less memory on big notebooks", $set.t.undoSteps) { Text("40 steps").tag(40); Text("80 steps").tag(80); Text("150 steps").tag(150); Text("300 steps").tag(300) }
                 Button("Free up memory now", systemImage: "memorychip") {
                     NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
                     ui.say("Memory freed")
                 }
-            } header: { Text("Memory") } footer: { Text("Each Undo step keeps a copy of the pages it changed, so fewer steps use less memory on big notebooks. Zoom applies to notebooks you open next.") }
+            } header: { Text("Memory") } footer: { Text("Each Undo step keeps a copy of the pages it changed.") }
             Section {
                 Sw("Battery monitor", "Battery drain in the corner of notebooks; tap it for details", $set.t.energy)
             } header: { Text("Battery") }
@@ -251,6 +288,22 @@ struct SettingsDialog: View {
     /// A gesture added later (stored as optional): nil reads as Nothing.
     func opt(_ k: WritableKeyPath<Gestures, String?>) -> Binding<String> {
         Binding(get: { set.t.g[keyPath: k] ?? "none" }, set: { set.t.g[keyPath: k] = $0 == "none" ? nil : $0 })
+    }
+}
+
+/// A choice with a short gray line under its name saying what it's for.
+struct Pk<V: Hashable, C: View>: View {
+    let title: String, sub: String
+    @Binding var value: V
+    let options: C
+    init(_ title: String, _ sub: String, _ value: Binding<V>, @ViewBuilder _ options: () -> C) {
+        self.title = title; self.sub = sub; self._value = value; self.options = options()
+    }
+    var body: some View {
+        Picker(selection: $value) { options } label: {
+            VStack(alignment: .leading, spacing: 2) { Text(title); Text(sub).font(.caption).foregroundStyle(.secondary) }
+        }
+        .pickerStyle(.menu)
     }
 }
 

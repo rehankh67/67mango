@@ -73,7 +73,7 @@ struct LibraryView: View {
                 ui.say("Adding PDF…")
                 Task.detached(priority: .userInitiated) {
                     var ok = true
-                    for u in urls { ok = PDFMerge.appendToFile(u, item: it) && ok }
+                    for u in urls { ok = await PDFMerge.appendToFile(u, item: it) && ok }
                     await MainActor.run { ui.say(ok ? "Pages added to \(it.name)" : "That PDF couldn't be added"); lib.scan() }
                 }
                 return
@@ -581,6 +581,7 @@ struct ItemMenu: View {
         }
         Button("Show in Files", systemImage: "folder") { lib.showInFiles(item.id) }
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }
+        if item.type == .notebook || item.type == .pdf { Button("Versions…", systemImage: "clock.badge.checkmark") { ui.modal = .versions(item.id) } }
         Button("Move to…", systemImage: Icon.sf("move")) { ui.modal = .move(item.id) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { lib.trashWithUndo([item.id]) }
