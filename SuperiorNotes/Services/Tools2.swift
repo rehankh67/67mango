@@ -12,17 +12,17 @@ import UIKit
         guard let i = pageIndex(a, nb) else { return nil }
         return (it, nb, i)
     }
-    static func box(_ a: [String: Any], _ k: String) -> [Double]? {
+    nonisolated static func box(_ a: [String: Any], _ k: String) -> [Double]? {
         guard let r = a[k] as? [Any], r.count == 4 else { return nil }
         let q = r.compactMap { ($0 as? NSNumber)?.doubleValue }
         return q.count == 4 ? [min(q[0], q[2]), min(q[1], q[3]), max(q[0], q[2]), max(q[1], q[3])] : nil
     }
-    static func idList(_ a: [String: Any]) -> Set<String> { Set((a["ids"] as? [Any])?.compactMap { $0 as? String } ?? []) }
-    static func inside(_ b: [Double], _ r: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
-    static func fmt(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.2f", v) }
-    static func boxText(_ b: [Double]) -> String { b.map { String(Int($0.rounded())) }.joined(separator: ",") }
+    nonisolated static func idList(_ a: [String: Any]) -> Set<String> { Set((a["ids"] as? [Any])?.compactMap { $0 as? String } ?? []) }
+    nonisolated static func inside(_ b: [Double], _ r: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
+    nonisolated static func fmt(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.2f", v) }
+    nonisolated static func boxText(_ b: [Double]) -> String { b.map { String(Int($0.rounded())) }.joined(separator: ",") }
     /// Curves follow their graph: re-plotted from the axes on the same page.
-    static func replot(_ p: inout Page) {
+    nonisolated static func replot(_ p: inout Page) {
         let axes = Dictionary(p.strokes.filter { $0.kind == "axes" }.compactMap { s in s.geo?.gid.map { ($0, s.geo!) } }, uniquingKeysWith: { a, _ in a })
         for k in p.strokes.indices where p.strokes[k].kind == "plot" {
             if let gid = p.strokes[k].geo?.gid, let A = axes[gid] { p.strokes[k] = Plots.place(p.strokes[k], on: A) }

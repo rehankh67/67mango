@@ -266,7 +266,8 @@ struct AxisPanel: View {
         .onAppear { xn = geo?.xname ?? ""; yn = geo?.yname ?? "" }
         .onChange(of: ed.shp) { xn = geo?.xname ?? ""; yn = geo?.yname ?? "" }
     }
-    @State private var xn = "", yn = ""
+    @State private var xn = ""
+    @State private var yn = ""
 
     /// A name typed for an axis (saved when you press return or leave the field).
     func nameField(_ ph: String, _ b: Binding<String>, _ save: @escaping (String?) -> Void) -> some View {
