@@ -115,7 +115,7 @@ final class EditorController: ObservableObject {
         if magOn { magOn = false; mag = nil; canvas?.showMagBox(nil); return }
         if mirror != nil { UIState.shared.say("Close the split view first"); return }
         let i = cp, w = 240.0, h = 110.0
-        let v = canvas?.visibleCenter(page: i) ?? (400, 300)
+        let v: (x: Double, y: Double) = canvas?.visibleCenter(page: i) ?? (400, 300)
         var m = Mag(page: i, x: v.x - w / 2, y: v.y - h / 2 - 120, w: w, h: h)
         clampMag(&m)
         if let r = rows(i) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
@@ -133,7 +133,7 @@ final class EditorController: ObservableObject {
         case "lined": return (112, 32)
         case "college", "legal": return (112, 24)
         case "grid", "dots": return (0, 32)
-        case "eng": return (ENG.top, ENG.g)
+        case "eng": return (Paper.ENG.top, Paper.ENG.g)
         default: return nil
         }
     }
