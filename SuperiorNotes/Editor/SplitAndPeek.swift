@@ -103,6 +103,7 @@ enum PeekSource: Equatable {
     case doc(String)
     case file(URL)
     case web(URL)
+    case video(URL)
 }
 
 /// Quick view: slides in from the right (tab bar button or swipe from the edge). Shows a notebook,
@@ -116,6 +117,7 @@ struct PeekLayer: View {
     @State private var importing = false
     @State private var address = ""
     @State private var webAsk = false
+    @State private var asVideo = false
 
     // What the side window offers, most useful first: what belongs with the notebook you're in (its group's
     // assignment PDF, links, other notebooks), your other open tabs, then what you used recently. The notebook
@@ -165,6 +167,7 @@ struct PeekLayer: View {
         case .doc(let id): return lib.items[id]?.name ?? "Notebook"
         case .file(let u): return u.deletingPathExtension().lastPathComponent
         case .web(let u): return u.host() ?? "Website"
+        case .video(let u): return u.host() ?? "Video"
         case nil: return "Quick view"
         }
     }
@@ -201,7 +204,8 @@ struct PeekLayer: View {
                                 if !recent.isEmpty { Section("Recent") { ForEach(recent) { pick($0) } } }
                                 Section {
                                     Button("From Files…", systemImage: "folder") { importing = true }
-                                    Button("Website…", systemImage: "safari") { address = lastURL; webAsk = true }
+                                    Button("Website…", systemImage: "safari") { address = lastURL; asVideo = false; webAsk = true }
+                                    Button("Video…", systemImage: "play.rectangle") { address = ""; asVideo = true; webAsk = true }
                                 }
                                 if let id = shownID, id != activeID, lib.items[id]?.type != .link {
                                     Section {
@@ -239,7 +243,8 @@ struct PeekLayer: View {
                                     else { DocHost(item: it, showsRail: false, peek: true).id("P:" + id).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)) }
                                 }
                             case .file(let u): FileRef(url: u).id(u)
-                            case .web(let u): WebRef(url: u).id(u).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            case .web(let u): WebRef(url: u, asVideo: { src = .video($0) }).id(u).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            case .video(let u): VideoRef(url: u).id(u)
                             case nil:
                                 ContentUnavailableView {
                                     Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
@@ -281,22 +286,24 @@ struct PeekLayer: View {
             try? FileManager.default.removeItem(at: dst)
             if (try? FileManager.default.copyItem(at: u, to: dst)) != nil { src = .file(dst) }
         }
-        .alert("Website", isPresented: $webAsk) {
+        .alert(asVideo ? "Video" : "Website", isPresented: $webAsk) {
             TextField("Address", text: $address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Cancel", role: .cancel) {}
             Button("Open") {
                 var a = address.trimmingCharacters(in: .whitespaces)
                 if !a.contains("://") { a = a.contains(".") && !a.contains(" ") ? "https://" + a : "https://www.google.com/search?q=" + (a.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? a) }
-                if let u = URL(string: a) { lastURL = a; src = .web(u) }
+                if let u = URL(string: a) { if asVideo { src = .video(u) } else { lastURL = a; src = .web(u) } }
             }
         }
         .onAppear {
             if lib.split != nil { lib.split = nil }    // split view is retired; the side window does this now
-            if let p = ui.peekOpen { src = .doc(p); ui.peekOpen = nil }
+            if let u = ui.peekVideo { src = .video(u); ui.peekVideo = nil }
+            else if let p = ui.peekOpen { src = .doc(p); ui.peekOpen = nil }
             // nothing chosen yet: the group's assignment (its PDF) if you're in a group, else your last other tab
             else if src == nil, let d = mates.first(where: { $0.type == .pdf }) ?? mates.first ?? otherTabs.first ?? recent.first { show(d) }
         }
         .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
+        .onChange(of: ui.peekVideo) { _, u in if let u { src = .video(u); ui.peekVideo = nil } }
     }
     var activeID: String? { if case .doc(let id) = lib.view { return id }; return nil }
 }
@@ -329,6 +336,7 @@ struct PDFRef: UIViewRepresentable {
 /// A website, with back / forward.
 struct WebRef: View {
     let url: URL
+    var asVideo: ((URL) -> Void)? = nil
     @State private var web = WKWebView()
     var body: some View {
         VStack(spacing: 6) {
@@ -337,6 +345,9 @@ struct WebRef: View {
                 Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
                 Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
                 Spacer()
+                if let v = asVideo {
+                    Button("Video", systemImage: "play.rectangle") { v(web.url ?? url) }.buttonStyle(.glass).font(.subheadline)
+                }
                 Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
             }
         }

@@ -500,6 +500,7 @@ enum SettingsDocs {
         "smartOn": "smart highlighter: highlights in certain colours go into the notebook's index",
         "text": "typed text defaults: size, color, font, grid",
         "showComments": "comment markers show on pages",
+        "videoTranscribe": "side-window videos with no captions get a transcript made on the iPad",
         "loopSel": "draw a loop around writing and hold to select it",
         "scribble": "scribble over writing to erase it",
         "holdShape": "hold the Pencil still at the end of a line to snap it to a shape",

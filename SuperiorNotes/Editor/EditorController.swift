@@ -17,6 +17,7 @@ struct UndoOp {
     var t: Date
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
+    var frames: [BoardFrame]? = nil, hasFrames = false   // a whiteboard's export frames (they move when it grows)
     /// Roughly how much ink this step keeps alive (points of the strokes it holds), worked out once.
     var cost = 0
 
@@ -113,11 +114,11 @@ final class EditorController: ObservableObject {
     /// everything into less of its width (so the screen still shows things the same size). One Undo step.
     func growBoard(_ s: Stroke, page i: Int) {
         guard nb.isBoard, i < nb.pages.count, s.ai == nil, s.pts.count >= 3, s.tool != "laser" else { return }
-        let before = snap(i)
         guard let g = Self.grown(nb, page: i, box: Geo.ptsBox(s.pts)) else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         nb = g.nb
-        push(i, before, "Board grew")
-        changed()       // comments, bookmarks and frames moved too (the full save, not just the page journal)
+        // the whole board changes (height, scale, comments, frames): undone as one step, saved in full
+        pushStructural(before, "Board grew", meta: meta, frames: .some(fr))
         canvas?.boardGrew(page: i, f: g.f, dx: g.dx, up: g.up)
     }
     /// The board after making room for writing in box `b` (page units), or nil when it's not near an edge.
@@ -550,9 +551,11 @@ final class EditorController: ObservableObject {
         changed()
     }
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
-    func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil) {
+    func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil) {
         structural = true
-        undoS.append(UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta))
+        var op = UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta)
+        if let f = frames { op.frames = f; op.hasFrames = true }
+        undoS.append(op)
         trimUndo()
         redoS = []; undoN = undoS.count; redoN = 0
         changed()
@@ -562,6 +565,7 @@ final class EditorController: ObservableObject {
         var inv: UndoOp
         if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
+            if op.hasFrames { inv.frames = nb.frames; inv.hasFrames = true; nb.frames = op.frames }
             nb.pages = st; structural = true
             if let m = op.meta { nb.index = m.0; nb.comments = m.1 }
             shp = nil; cmOpen = nil; canvas?.refreshPins()
@@ -1459,6 +1463,29 @@ final class EditorController: ObservableObject {
         push(i, before, "Added image")
         tempLasso()
         select(i, [], [o.id])
+    }
+    /// A moment of a video on the page: a link that opens the video there, under its frame when one was grabbed.
+    /// One Undo step; both are selected so they can be moved.
+    func addVideoMoment(_ url: URL, label: String, frame img: UIImage?) {
+        let i = min(cp, nb.pages.count - 1), H = nb.pages[i].height, u = unit(i), W = Double(Ink.PW)
+        let v: (x: Double, y: Double) = canvas?.visibleCenter(page: i) ?? (W / 2, H / 2)
+        let before = snap(i)
+        var ids: Set<String> = []
+        var x = Geo.clamp(v.x - W * 0.25 / u, 4, W - 60), y = v.y
+        if let img, img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) {
+            let w = W * 0.5 / u, h = w * Double(img.size.height / img.size.width)
+            let o = PageObject(kind: "image", x: Geo.clamp(v.x - w / 2, 4, W - w - 4), y: Geo.clamp(v.y - h / 2, 4, max(4, H - h - 40 / u)), w: w, h: h, blob: name)
+            nb.pages[i].images.append(o); ids.insert(o.id)
+            x = o.x; y = o.y + h + 6 / u
+        }
+        let size = 15 / u
+        let tw = (label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: CGFloat(size))]).width
+        var t = PageObject(kind: "text", x: x, y: min(y, H - size * 1.4), w: min(Double(tw) + 10 / u, W - x - 4), h: size * 1.3, text: label, size: size, color: "#0a84ff")
+        t.underline = true; t.link = url.absoluteString
+        nb.pages[i].images.append(t); ids.insert(t.id)
+        push(i, before, img == nil ? "Added video link" : "Added video frame")
+        tempLasso()
+        select(i, [], ids)
     }
     func textAt(_ i: Int, _ x: Double, _ y: Double) -> PageObject? {
         nb.pages[i].images.reversed().first { $0.kind == "text" && x >= $0.x - 4 && x <= $0.x + $0.w + 4 && y >= $0.y - 4 && y <= $0.y + $0.h + 4 }

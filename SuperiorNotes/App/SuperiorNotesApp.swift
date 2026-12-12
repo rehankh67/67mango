@@ -60,6 +60,8 @@ final class UIState: ObservableObject {
     @Published var focusTick = 0                        // the rail follows the side in use
     @Published var peek = false                         // quick view open
     @Published var peekOpen: String?                    // a notebook asked to show in the side window
+    @Published var peekVideo: URL?                      // a video asked to show in the side window
+    func openVideo(_ u: URL) { peekVideo = u; withAnimation(Motion.panel) { peek = true } }
     @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
     @Published var tabTop: CGFloat = 0                  // room the floating tab bar takes at the top (or bottom)
     @Published var tabBottom: CGFloat = 0

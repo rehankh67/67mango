@@ -2250,6 +2250,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
+        // a video link opens the video at its moment (with the text tool, it edits like any text)
+        if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y)), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
         // a finger tap never selects ink (that's a hold on a shape now); it only closes an open shape
         if c.shp != nil { c.closeShape() }

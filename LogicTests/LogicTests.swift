@@ -658,4 +658,52 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(e.rows(0)?.1, 32)
         e.nb.pages[0].paper = "blank"; XCTAssertNil(e.rows(0))
     }
+
+    // MARK: round 8 — video side window
+
+    func testVideoLinksCarryTheMoment() {
+        let yt = URL(string: "https://www.youtube.com/watch?v=abc&t=10s")!
+        XCTAssertEqual(VideoLinks.time(yt), 10)
+        let at = VideoLinks.at(yt, 754.6)
+        XCTAssertEqual(VideoLinks.time(at), 754)
+        XCTAssertEqual(URLComponents(url: at, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "t" }.count, 1)
+        XCTAssertEqual(VideoLinks.base(at), "https://www.youtube.com/watch?v=abc")
+        let mo = URL(string: "https://moodle.rose-hulman.edu/mod/page/view.php?id=5")!
+        let m2 = VideoLinks.at(mo, 90)
+        XCTAssertEqual(m2.fragment, "t=90"); XCTAssertEqual(VideoLinks.time(m2), 90)
+        XCTAssertEqual(VideoLinks.base(m2), mo.absoluteString)
+        XCTAssertEqual(VideoLinks.time(URL(string: "https://youtu.be/x?t=1m30s")!), 90)
+        XCTAssertEqual(VideoLinks.time(URL(string: "https://youtu.be/x?t=1h2m3s")!), 3723)
+        XCTAssertNil(VideoLinks.time(mo))
+        XCTAssertEqual(VideoLinks.clock(65), "1:05"); XCTAssertEqual(VideoLinks.clock(3723), "1:02:03")
+    }
+
+    func testTranscriptTidy() {
+        let c = VideoModel.tidy([Cue(s: 3, t: "b"), Cue(s: 1, t: " a  \n x "), Cue(s: 2, t: "a x"), Cue(s: 4, t: "  ")])
+        XCTAssertEqual(c.map(\.t), ["a x", "b"])
+        XCTAssertEqual(c.map(\.s), [1, 3])
+    }
+
+    func testBlankFrameIsCaught() {
+        let black = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 36)).image { ctx in UIColor.black.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 36)) }
+        let real = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 36)).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 36))
+            UIColor.white.setFill(); ctx.fill(CGRect(x: 10, y: 10, width: 30, height: 10))
+        }
+        XCTAssertTrue(VideoModel.blank(black)); XCTAssertFalse(VideoModel.blank(real))
+    }
+
+    func testVideoMomentGoesOnThePage() {
+        let e = editor(pages: 1)
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { ctx in UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 90)) }
+        e.addVideoMoment(URL(string: "https://youtu.be/x?t=5s")!, label: "▶ 0:05", frame: img)
+        let objs = e.nb.pages[0].images
+        XCTAssertEqual(objs.count, 2)
+        let pic = objs.first { $0.kind == "image" }!, link = objs.first { $0.kind == "text" }!
+        XCTAssertEqual(link.link, "https://youtu.be/x?t=5s")
+        XCTAssertGreaterThanOrEqual(link.y, pic.y + pic.h)          // the link sits under its frame
+        XCTAssertEqual(pic.w / pic.h, 160.0 / 90.0, accuracy: 0.01)
+        e.undo()
+        XCTAssertEqual(e.nb.pages[0].images.count, 0)               // one Undo takes both
+    }
 }

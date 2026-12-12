@@ -144,6 +144,9 @@ struct SettingsDialog: View {
                 Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
                 Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
             } header: { Text("Notebooks") }
+            Section {
+                Sw("Transcribe videos without captions", "Makes a transcript on this iPad for side-window videos that have none. Downloads the video once; long ones take a while", $set.t.videoTranscribe)
+            } header: { Text("Video") }
             .onChange(of: set.t.pageGap) { _, _ in Self.relayout() }
             .onChange(of: set.t.pageShadow) { _, _ in Self.relayout() }
             Section {
