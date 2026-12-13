@@ -138,6 +138,14 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - **Video side window** (Editor/Video.swift; side window menu → Video…, or "Video" on a website): a WKWebView with an injected script that finds the biggest `<video>` (any frame), shows only it at its real shape ("Just the video" / "Whole page"), reports time. Transcript: page WebVTT tracks → YouTube caption tracks (json3) → on-device `SpeechTranscriber` (setting "Transcribe videos without captions"; downloads the file with the page's cookies; impossible for blob/MSE streams). Cached in Caches/captions. Frame grab: canvas drawImage, then a WebView snapshot; a one-colour result counts as blocked (DRM) and only the link is added. Moment links are text boxes with `link` (blue, underlined); a tap opens the video at that time (`?t=` for YouTube, `#t=` otherwise).
 - Not verified on a device: frame grabbing on YouTube/Moodle (runtime check tells the user if it's blocked), YouTube caption fetch (YouTube can change it), on-device transcription.
 
+## Round 8b (Dec 12 night, build 215 reports)
+- Grid patches after a fast zoom were old-zoom tiles left on screen (a big bitmap shrunk without smoothing looks like darker grid). `PageTiles.settleSoon()` drops stale tiles 0.8 s after a zoom once nothing is drawing; stale tiles off the wanted rect go at once; a tile whose bitmap failed retries (up to 3).
+- Magnifier: moves 0.45 s after the pen lifts (`magWork`), never mid-stroke; a new stroke cancels a pending move and stops a running scroll. Panel insets around `ui.barFrames`; hide (chevron / drag the handle down) leaves a "Magnifier" tab (`ed.magHidden`, mirror kept alive).
+- Tape is a straight strip from start to end (`TapeDraw.straight`, live and at commit); lifted tape is a faint dashed outline; small shadow when covering. Laser: thin halo only.
+- Hover preview cleared when the Pencil touches (the eraser "dot" left behind).
+- Scribble to erase per brush (`t.scribbleTools`, switch in pen/highlighter/marker menus); marker and highlighter scribbles erase only their own kind.
+- Marker grain and dry streaks toned down. Preset editor uses the brush panel's two-column layout. Quick ring dashed/dotted faces are whole, centred segments. Tab bar ends fade instead of clipping; + at the end makes a notebook (hold: New notebook…, New whiteboard).
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

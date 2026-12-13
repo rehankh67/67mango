@@ -717,15 +717,15 @@ final class LogicTests: XCTestCase {
 
     func testMarkerScribbleOnlyErasesMarker() {
         let e = editor(pages: 1) { nb in
-            nb.pages[0].strokes = [self.line([(100, 300), (400, 300)], w: 3)]
-            var m = self.line([(100, 330), (400, 330)], w: 10, tool: "marker"); m.id = "mk"; nb.pages[0].strokes.append(m)
+            nb.pages[0].strokes = [self.line(self.dense([(300, 400), (310, 430), (320, 400)]))]
+            var m = self.line(self.dense([(300, 410), (330, 412), (360, 410)]), w: 10, tool: "marker"); m.id = "mk"; nb.pages[0].strokes.append(m)
         }
-        var zig: [(Double, Double)] = []
-        for k in 0..<40 { zig.append((100 + Double(k) * 7.5, k % 2 == 0 ? 280 : 350)) }
-        let P = zig.flatMap { [$0.0, $0.1, 0.5] }
+        var sc: [(Double, Double)] = []
+        for k in 0..<13 { sc.append((k % 2 == 0 ? 290 : 372, 398 + Double(k) * 3)) }
+        let P = line(dense(sc)).pts
         XCTAssertTrue(e.scribbleErase(P, page: 0, tool: "marker"))
-        XCTAssertTrue(e.nb.pages[0].strokes.allSatisfy { $0.tool != "marker" || $0.id != "mk" })
-        XCTAssertTrue(e.nb.pages[0].strokes.contains { $0.tool == "pen" })          // the pen line is still there
+        XCTAssertFalse(e.nb.pages[0].strokes.contains { $0.id == "mk" })
+        XCTAssertTrue(e.nb.pages[0].strokes.contains { $0.tool == "pen" })          // the pen writing under it stays
     }
 
     func testScribbleToolsDefaultAndDecode() throws {
