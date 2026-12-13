@@ -41,6 +41,17 @@ struct DocHost: View {
         }
     }
 
+    /// Room beside the magnifier for the toolbars: it never covers them.
+    func magInsets(_ size: CGSize, origin: CGPoint, h: CGFloat) -> EdgeInsets {
+        var l: CGFloat = 10, r: CGFloat = 10, b: CGFloat = 10
+        let local = ui.barFrames.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+        for f in local where f.width > f.height && f.midY > size.height / 2 { b = max(b, size.height - f.minY + 8) }   // a bar along the bottom
+        for f in local where f.width <= f.height && f.maxY > size.height - h - b - 10 {
+            if f.midX < size.width / 2 { l = max(l, f.maxX + 8) } else { r = max(r, size.width - f.minX + 8) }
+        }
+        return EdgeInsets(top: 0, leading: l, bottom: b, trailing: r)
+    }
+
     var selKey: String {
         guard let s = ed.sel else { return "" }
         // cheap on every redraw, even with thousands of strokes selected (Select all on a full page)
@@ -53,7 +64,11 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if ed.framing { FrameBar(ed: ed).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
-                if ed.magOn { MagPanel(ed: ed, height: max(230, geo.size.height * 0.36)).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
+                if ed.magOn {
+                    let h = max(230, geo.size.height * 0.36)
+                    MagPanel(ed: ed, height: h, insets: magInsets(geo.size, origin: geo.frame(in: .global).origin, h: h))
+                        .frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom))
+                }
                 if let q = ed.quick {
                     Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { ed.quick = nil }
                     QuickMenu(ed: ed)
@@ -674,47 +689,76 @@ struct PresetEditor: View {
     var done: () -> Void = {}
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
+    // laid out like the brush's own panel: what the ink looks like | how it behaves
+    func h4(_ s: String, first: Bool = false) -> some View {
+        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10).padding(.top, first ? 0 : 14)
+    }
+    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
+        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve, sample: sample).padding(.bottom, 12)
+    }
     var body: some View {
         let hl = kind != "pen", L = ToolState.hlList(kind), mk = kind == "marker"
         let ok = hl ? index < set.t[keyPath: L].count : index < set.t.presets.pen.count
-        VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .top, spacing: 22) {
             if ok {
-                TextField(mk ? "Marker preset \(index + 1)" : hl ? "Highlighter preset \(index + 1)" : "Pen preset \(index + 1)", text: Binding(get: { (hl ? set.t[keyPath: L][safe: index]?.name : set.t.presets.pen[safe: index]?.name) ?? "" },
-                                                                                                   set: { v in let n = v.isEmpty ? nil : v; if hl { edit(hl: { $0.name = n }) } else { edit(pen: { $0.name = n }) } }))
-                    .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12).frame(height: 38).fieldBG(capsule: true)
-                let cur = hl ? set.t[keyPath: L][index].color : set.t.presets.pen[index].color
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
-                    ForEach(kind == "hl" ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
-                        Button { if hl { edit(hl: { $0.color = c }) } else { edit(pen: { $0.color = c }) } } label: {
-                            Swatch(hex: c, on: c.lowercased() == cur.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30)
-                        }.buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 0) {
+                    h4("Name", first: true)
+                    TextField(mk ? "Marker preset \(index + 1)" : hl ? "Highlighter preset \(index + 1)" : "Pen preset \(index + 1)", text: Binding(get: { (hl ? set.t[keyPath: L][safe: index]?.name : set.t.presets.pen[safe: index]?.name) ?? "" },
+                                                                                                       set: { v in let n = v.isEmpty ? nil : v; if hl { edit(hl: { $0.name = n }) } else { edit(pen: { $0.name = n }) } }))
+                        .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12).frame(height: 38).fieldBG(capsule: true)
+                    h4("Colour")
+                    let cur = hl ? set.t[keyPath: L][index].color : set.t.presets.pen[index].color
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
+                        ForEach(kind == "hl" ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
+                            Button { if hl { edit(hl: { $0.color = c }) } else { edit(pen: { $0.color = c }) } } label: {
+                                Swatch(hex: c, on: c.lowercased() == cur.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.bottom, 10)
+                    if mk {
+                        let p = set.t[keyPath: L][index]
+                        slider("Size", Binding(get: { set.t[keyPath: L][safe: index]?.w ?? 8 }, set: { v in edit(hl: { $0.w = v }) }), 3...30, 0.5, curve: 1.6, sample: .marker(p.color, chisel: p.cap == "flat"))
+                        Seg(options: [("round", "Round tip"), ("flat", "Chisel tip")], value: Binding(get: { set.t[keyPath: L][safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
+                    } else if hl {
+                        let p = set.t.presets.hl[index]
+                        slider("Size", Binding(get: { set.t.presets.hl[safe: index]?.w ?? 22 }, set: { v in edit(hl: { $0.w = v }) }), 6...48, 1, curve: 1.6, sample: .hl(p.color, flat: p.cap == "flat"))
+                        Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: Binding(get: { set.t.presets.hl[safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
+                    } else {
+                        let p = set.t.presets.pen[index]
+                        slider("Size", Binding(get: { set.t.presets.pen[safe: index]?.w ?? 2.2 }, set: { v in edit(pen: { $0.w = v }) }), 0.6...16, 0.1, curve: 2.2,
+                               sample: .pen(p.color, dash: p.dash, op: p.op ?? 1, sens: p.sens ?? 1, taper: p.taper == true))
+                        HStack(spacing: 2) {
+                            ForEach(["solid", "dash", "dot"], id: \.self) { d in
+                                Button { edit(pen: { $0.dash = d }) } label: {
+                                    DashSample(dash: d).frame(width: 46, height: 10).frame(maxWidth: .infinity).frame(height: 36)
+                                        .background(p.dash == d ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        .padding(3).fieldBG(capsule: true)
                     }
                 }
-                if mk {
-                    let p = set.t[keyPath: L][index]
-                    ToolSlider(label: "Size", value: Binding(get: { set.t[keyPath: L][safe: index]?.w ?? 8 }, set: { v in edit(hl: { $0.w = v }) }), lo: 3, hi: 30, step: 0.5, curve: 1.6, sample: .marker(p.color, chisel: p.cap == "flat"))
-                    Seg(options: [("round", "Round tip"), ("flat", "Chisel tip")], value: Binding(get: { set.t[keyPath: L][safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
-                } else if hl {
-                    let p = set.t.presets.hl[index]
-                    ToolSlider(label: "Size", value: Binding(get: { set.t.presets.hl[safe: index]?.w ?? 22 }, set: { v in edit(hl: { $0.w = v }) }), lo: 6, hi: 48, step: 1, curve: 1.6, sample: .hl(p.color, flat: p.cap == "flat"))
-                    Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: Binding(get: { set.t.presets.hl[safe: index]?.cap ?? "round" }, set: { v in edit(hl: { $0.cap = v }) }))
-                } else {
-                    let p = set.t.presets.pen[index]
-                    ToolSlider(label: "Size", value: Binding(get: { set.t.presets.pen[safe: index]?.w ?? 2.2 }, set: { v in edit(pen: { $0.w = v }) }), lo: 0.6, hi: 16, step: 0.1, curve: 2.2,
-                               sample: .pen(p.color, dash: p.dash, op: p.op ?? 1, sens: p.sens ?? 1, taper: p.taper == true))
-                    Seg(options: [("solid", "Solid"), ("dash", "Dashed"), ("dot", "Dotted")], value: Binding(get: { set.t.presets.pen[safe: index]?.dash ?? "solid" }, set: { v in edit(pen: { $0.dash = v }) }))
-                    ToolSlider(label: "Opacity", value: Binding(get: { set.t.presets.pen[safe: index]?.op ?? 1 }, set: { v in edit(pen: { $0.op = v > 0.99 ? nil : v }) }), lo: 0.1, hi: 1, step: 0.05)
-                    ToolSlider(label: "Pressure", value: Binding(get: { set.t.presets.pen[safe: index]?.sens ?? 1 }, set: { v in edit(pen: { $0.sens = abs(v - 1) < 0.01 ? nil : v }) }), lo: 0, hi: 1, step: 0.05)
-                    ToolSlider(label: "Smoothing", value: Binding(get: { set.t.presets.pen[safe: index]?.smooth ?? 0 }, set: { v in edit(pen: { $0.smooth = v < 0.01 ? nil : v }) }), lo: 0, hi: 1, step: 0.05)
-                    Toggle("Tapered ends", isOn: Binding(get: { set.t.presets.pen[safe: index]?.taper == true }, set: { v in edit(pen: { $0.taper = v ? true : nil }) }))
+                .frame(width: 252)
+                VStack(alignment: .leading, spacing: 0) {
+                    if !hl {
+                        h4("Brush", first: true)
+                        slider("Pressure", Binding(get: { set.t.presets.pen[safe: index]?.sens ?? 1 }, set: { v in edit(pen: { $0.sens = abs(v - 1) < 0.01 ? nil : v }) }), 0...1, 0.05)
+                        slider("Smoothing", Binding(get: { set.t.presets.pen[safe: index]?.smooth ?? 0 }, set: { v in edit(pen: { $0.smooth = v < 0.01 ? nil : v }) }), 0...1, 0.05)
+                        slider("Opacity", Binding(get: { set.t.presets.pen[safe: index]?.op ?? 1 }, set: { v in edit(pen: { $0.op = v > 0.99 ? nil : v }) }), 0.1...1, 0.05)
+                        Toggle("Tapered ends", isOn: Binding(get: { set.t.presets.pen[safe: index]?.taper == true }, set: { v in edit(pen: { $0.taper = v ? true : nil }) })).padding(.bottom, 12)
+                    } else {
+                        h4("Preset", first: true)
+                        Label("Changes here also change the brush, if it's the one you're using.", systemImage: "info.circle")
+                            .font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 12)
+                    }
+                    // tap outside to close: no Done button
+                    Button("Delete preset", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
                 }
-                // tap outside to close: no Done button
-                Button("Delete preset", role: .destructive) { done(); Presets.delete(kind, index) }.buttonStyle(.bordered)
-                    .padding(.top, 4)
+                .frame(width: 252)
             }
         }
         .padding(16)
-        .frame(width: 300)
     }
     func edit(pen f: (inout PenCfg) -> Void) {
         guard index < set.t.presets.pen.count else { return }
@@ -910,6 +954,21 @@ struct FlyPanel: View {
         .padding(.bottom, 10)
     }
 
+    /// The same switch in every brush's menu: scribbling over ink with this brush erases it.
+    func scribbleToggle(_ k: String) -> some View {
+        Toggle(isOn: Binding(get: { set.t.scribble && set.t.scribbleTools.contains(k) },
+                             set: { on in
+                                 var ts = set.t.scribbleTools.filter { $0 != k }; if on { ts.append(k); set.t.scribble = true }
+                                 set.t.scribbleTools = ts }) ) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Scribble to erase")
+                Text(k == "pen" ? "Scribble over ink to erase it" : k == "hl" ? "Scribble over a highlight to erase it" : "Scribble over marker to erase it")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
     @ViewBuilder var toolFly: some View {
         let t = set.t
         switch t.tool {
@@ -945,8 +1004,9 @@ struct FlyPanel: View {
                         slider("Pressure", Binding(get: { set.t.pen.sens ?? 1 }, set: { set.t.pen.sens = abs($0 - 1) < 0.01 ? nil : $0 }), 0...1, 0.05)
                         slider("Smoothing", Binding(get: { set.t.pen.smooth ?? 0 }, set: { set.t.pen.smooth = $0 < 0.01 ? nil : $0 }), 0...1, 0.05)
                         slider("Opacity", Binding(get: { set.t.pen.op ?? 1 }, set: { set.t.pen.op = $0 > 0.99 ? nil : $0 }), 0.1...1, 0.05)
-                        Toggle("Tapered ends", isOn: Binding(get: { set.t.pen.taper == true }, set: { set.t.pen.taper = $0 ? true : nil })).padding(.bottom, 12)
+                        Toggle("Tapered ends", isOn: Binding(get: { set.t.pen.taper == true }, set: { set.t.pen.taper = $0 ? true : nil })).padding(.bottom, 4)
                     }
+                    scribbleToggle(hl ? "hl" : "pen")
                     presetsEditor
                 }
                 .frame(width: 252)
@@ -965,7 +1025,8 @@ struct FlyPanel: View {
                     // where it goes, so nobody is surprised when an export comes out without it
                     Label(t.exportMarker ? "In exports (only what's on the page)" : "Not in exports", systemImage: "info.circle")
                         .font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 8)
-                    Toggle("Include in exports", isOn: $set.t.exportMarker).padding(.bottom, 12)
+                    Toggle("Include in exports", isOn: $set.t.exportMarker).padding(.bottom, 4)
+                    scribbleToggle("marker")
                     presetsEditor
                 }
                 .frame(width: 252)
@@ -1868,10 +1929,15 @@ struct QuickFace: View {
             if p.dash == "dash" || p.dash == "dot" {
                 let d = p.dash
                 // dashed and dotted pens show their line, so they're told apart from the solid one
-                let lw = max(2.5, min(6, p.w * 1.4))
-                Path { q in q.move(to: CGPoint(x: 2, y: 11)); q.addLine(to: CGPoint(x: 24, y: 11)) }
-                    .stroke(Color(hex: p.color), style: StrokeStyle(lineWidth: lw, lineCap: .round, dash: d == "dot" ? [0.1, lw * 2.2] : [lw * 2, lw * 1.6]))
-                    .frame(width: 26, height: 22)
+                // whole dashes or dots, spaced evenly and centred (a dash pattern cut off at one end looked lopsided)
+                let lw = max(2.5, min(5, p.w * 1.2)), n = d == "dot" ? 4 : 3, W: CGFloat = 26
+                let seg: CGFloat = d == "dot" ? 0 : (W - lw - CGFloat(n - 1) * lw * 1.4) / CGFloat(n)
+                let step = (W - lw - seg) / CGFloat(n - 1)
+                Path { q in
+                    for j in 0..<n { let x = lw / 2 + CGFloat(j) * step; q.move(to: CGPoint(x: x, y: 11)); q.addLine(to: CGPoint(x: x + max(seg, 0.01), y: 11)) }
+                }
+                .stroke(Color(hex: p.color), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                .frame(width: W, height: 22)
             } else {
                 Circle().fill(Color(hex: p.color)).frame(width: max(10, min(24, p.w * 5)), height: max(10, min(24, p.w * 5)))
             }
@@ -1961,21 +2027,49 @@ struct AddonBar: View {
 struct MagPanel: View {
     @ObservedObject var ed: EditorController
     let height: CGFloat
+    let insets: EdgeInsets
+    @State private var drag: CGFloat = 0
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            MirrorHost(ctrl: ed)
-                .background(DeskBackground())
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Button { withAnimation(.snappy) { ed.toggleMag() } } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
+        ZStack(alignment: .bottom) {
+            // kept alive while tucked away, so it comes back instantly where it was
+            ZStack(alignment: .topTrailing) {
+                MirrorHost(ctrl: ed)
+                    .background(DeskBackground())
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                HStack(spacing: 6) {
+                    Button { withAnimation(.snappy) { ed.hideMag(true) } } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Hide magnifier")
+                    Button { withAnimation(.snappy) { ed.toggleMag() } } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close magnifier")
+                }
+                .padding(8)
             }
-            .buttonStyle(.bordered).buttonBorderShape(.circle).padding(8)
-            .accessibilityLabel("Close magnifier")
+            .overlay(alignment: .top) {
+                // drag down here to tuck it away
+                Capsule().fill(Color.secondary.opacity(0.55)).frame(width: 40, height: 5).padding(.vertical, 8).frame(width: 140)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 4)
+                        .onChanged { g in drag = max(0, g.translation.height) }
+                        .onEnded { g in withAnimation(.snappy) { if g.translation.height > 50 { ed.hideMag(true) }; drag = 0 } })
+                    .accessibilityHidden(true)
+            }
+            .padding(8)
+            .frame(height: height)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .offset(y: ed.magHidden ? height + insets.bottom + 20 : drag)
+            .allowsHitTesting(!ed.magHidden)
+            if ed.magHidden {
+                Button { withAnimation(.snappy) { ed.hideMag(false) } } label: {
+                    Label("Magnifier", systemImage: "chevron.up").font(.subheadline.weight(.semibold)).padding(.horizontal, 6)
+                }
+                .buttonStyle(.glass).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        .padding(8)
-        .frame(height: height)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.horizontal, 10).padding(.bottom, 10)
+        .padding(insets)
     }
 }
 

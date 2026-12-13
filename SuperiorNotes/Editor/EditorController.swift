@@ -181,15 +181,22 @@ final class EditorController: ObservableObject {
     struct Mag: Equatable { var page: Int; var x, y, w, h: Double }
     var mag: Mag?
     @Published var magOn = false
+    /// Tucked away (a tab at the bottom brings it back); the box stays where it was.
+    @Published var magHidden = false
+    func hideMag(_ h: Bool) {
+        magHidden = h; magWork?.cancel()
+        canvas?.showMagBox(h ? nil : mag)
+        if !h, let m = mag { mirror?.showMag(m, animated: false) }
+    }
     func toggleMag() {
-        if magOn { magOn = false; mag = nil; canvas?.showMagBox(nil); return }
+        if magOn { magOn = false; magHidden = false; magWork?.cancel(); mag = nil; canvas?.showMagBox(nil); return }
         if mirror != nil { UIState.shared.say("Close the split view first"); return }
         let i = cp, w = 240.0, h = 110.0
         let v: (x: Double, y: Double) = canvas?.visibleCenter(page: i) ?? (400, 300)
         var m = Mag(page: i, x: v.x - w / 2, y: v.y - h / 2 - 120, w: w, h: h)
         clampMag(&m)
         if let r = rows(i) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
-        mag = m; magOn = true
+        mag = m; magOn = true; magHidden = false
         canvas?.showMagBox(m)
     }
     func clampMag(_ m: inout Mag) {
@@ -221,9 +228,19 @@ final class EditorController: ObservableObject {
     }
     /// After each stroke: the box moves on once the writing gets near its edge (not for small strokes in the
     /// middle), so the panel always has room for the next word, and drops a row when you start a new line.
+    /// The box moves a moment after you lift the pen, never while you're writing (moving mid-stroke stretched the
+    /// stroke across the jump). A new stroke cancels a move that hasn't happened yet.
+    var magWork: DispatchWorkItem?
     func magFollow(_ s: Stroke, page i: Int) {
-        guard magOn, var m = mag, i == m.page, s.ai == nil, s.pts.count >= 3 else { return }
+        guard magOn, !magHidden, let m0 = mag, i == m0.page, s.ai == nil, s.pts.count >= 3 else { return }
         let b = Geo.ptsBox(s.pts)
+        magWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.magMove(b, page: i) }
+        magWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
+    }
+    func magMove(_ b: [Double], page i: Int) {
+        guard magOn, !magHidden, var m = mag, i == m.page, !(mirror?.inking ?? false), !(canvas?.inking ?? false) else { return }
         var nx = m.x, ny = m.y
         if b[2] > m.x + m.w * 0.8 { nx = b[2] - m.w * 0.45 }            // near the right edge: room opens to the right
         else if b[0] < m.x + m.w * 0.05 { nx = b[0] - m.w * 0.5 }      // writing off to the left
@@ -693,8 +710,10 @@ final class EditorController: ObservableObject {
         return true
     }
 
-    func scribbleErase(_ P: [Double], page i: Int) -> Bool {
-        let cut = Geo.scribbleCut(nb.pages[i].strokes, P)
+    /// `tool`: a marker scribble only erases marker, a highlighter scribble only highlights; pen and pencil erase any ink.
+    func scribbleErase(_ P: [Double], page i: Int, tool: String = "pen") -> Bool {
+        let pool = tool == "marker" || tool == "hl" ? nb.pages[i].strokes.filter { $0.tool == tool } : nb.pages[i].strokes
+        let cut = Geo.scribbleCut(pool, P)
         guard !cut.remove.isEmpty else { return false }
         // only when drawn on top of that ink: letters written on empty paper never erase anything
         let under = nb.pages[i].strokes.filter { cut.remove.contains($0.id) }

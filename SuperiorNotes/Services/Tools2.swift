@@ -503,6 +503,7 @@ enum SettingsDocs {
         "videoTranscribe": "side-window videos with no captions get a transcript made on the iPad",
         "loopSel": "draw a loop around writing and hold to select it",
         "scribble": "scribble over writing to erase it",
+        "scribbleTools": "brushes whose scribble erases: any of pen, hl, marker (marker and highlighter erase only their own kind)",
         "holdShape": "hold the Pencil still at the end of a line to snap it to a shape",
         "g": "finger and Pencil gestures (finger: scroll|draw, tap, dtap, hold, tap2, dtap2, hold2, tap3, dtap3, hold3, ptap, psq)",
         "localOcr": "read handwriting on the iPad for search",

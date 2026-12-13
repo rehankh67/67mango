@@ -36,7 +36,7 @@ final class PageTiles: UIView {
     /// Tile edge in pixels. Small enough that edge tiles waste little, big enough to keep the layer count low.
     static let T: CGFloat = 256
     struct Key: Hashable { let c: Int, r: Int }
-    private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false; var ink: [Stroke] = [] }
+    private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false; var ink: [Stroke] = []; var fails = 0 }
     private var tiles: [Key: Tile] = [:]          // at `scale`
     private var stale: [CALayer] = []             // from before a zoom: shown until the new ones are ready
     private(set) var scale: CGFloat = 0           // pixels per page-view point the tiles are drawn at
@@ -103,8 +103,15 @@ final class PageTiles: UIView {
             CATransaction.commit()
             tiles.removeAll()
             scale = newScale
+            settleSoon()
         }
         want = rect
+        // old-zoom tiles that aren't on screen any more go now (they were the patches of grid left after a fast zoom)
+        if !stale.isEmpty {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            stale.removeAll { l in let off = !l.frame.intersects(rect); if off { l.removeFromSuperlayer() }; return off }
+            CATransaction.commit()
+        }
         let s = scale, T = Self.T / s
         let c0 = max(0, Int(floor(rect.minX / T))), c1 = Int(ceil(rect.maxX / T)) - 1
         let r0 = max(0, Int(floor(rect.minY / T))), r1 = Int(ceil(rect.maxY / T)) - 1
@@ -204,7 +211,8 @@ final class PageTiles: UIView {
                     t.busy = false
                     guard let self, self.gen == g, self.tiles[k] === t else { return }
                     CATransaction.begin(); CATransaction.setDisableActions(true)
-                    t.layer.contents = img
+                    if let img { t.layer.contents = img; t.fails = 0 }
+                    else if t.fails < 3 { t.fails += 1; t.dirty = true }    // couldn't make the bitmap: try again
                     CATransaction.commit()
                     t.drawnV = max(t.drawnV, v)
                     if t.dirty || !t.ink.isEmpty { self.pump() }       // changed again while drawing
@@ -227,6 +235,21 @@ final class PageTiles: UIView {
         let w = DispatchWorkItem { DispatchQueue.global(qos: .utility).async { relieveMemory() } }
         relief = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+    }
+    /// A moment after a zoom, old-zoom tiles go once nothing is still being drawn, even if a tile came out empty:
+    /// left behind, they showed as patches of darker grid (a big bitmap shrunk without smoothing).
+    private var settleWork: DispatchWorkItem?
+    private func settleSoon() {
+        settleWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.stale.isEmpty else { return }
+            if self.tiles.values.contains(where: { $0.busy || $0.dirty }) { self.settleSoon(); return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            self.stale.forEach { $0.removeFromSuperlayer() }; self.stale.removeAll()
+            CATransaction.commit()
+        }
+        settleWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: w)
     }
     /// Old-zoom tiles go once every new tile is drawn (all at once, so the page never shows a patchwork).
     private func dropCoveredStale() {
@@ -552,6 +575,7 @@ final class LiveLayer: UIView {
         }
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
+            if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
             if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
             drawOne(s, ctx, dev)
         }
@@ -1876,8 +1900,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         return Geo.clamp(Double(t.force / t.maximumPossibleForce) * 1.35, 0.05, 1)
     }
 
+    /// A stroke is being drawn in this view.
+    var inking: Bool { cur != nil }
     func inkBegan(_ t: UITouch, _ e: UIEvent) {
         guard let c = ctrl else { return }
+        // the magnifier never moves under the pen: a move still waiting is dropped, one under way stops where it is
+        if c.magOn { c.magWork?.cancel(); setContentOffset(contentOffset, animated: false) }
+        // the hover preview (the eraser's ring) goes when the Pencil touches: no hover comes after a quick lift to
+        // say it left, so it used to stay behind as a dot
+        clearHover()
         let pt = t.location(in: content)
         // a part button is waiting: this tap of the pencil says where it goes
         if Addons.shared.pending != nil, let h = pageAt(pt) { placeStart = h; cur = nil; return }
@@ -2031,7 +2062,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             pv.live.stroke = s; pv.live.predicted = pred
             _ = dirty
-            pv.live.strokeGrew()
+            // tape is a straight strip that swings with the pen: the old strip has to go too
+            if s.tool == "tape" { pv.live.setNeedsDisplay() } else { pv.live.strokeGrew() }
         case .erase(let i):
             for ct in all {
                 let pt = ct.location(in: content)
@@ -2162,13 +2194,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
-            if c.t.scribble, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i) {
+            if c.t.scribble, Addons.shared.drawMode == nil, c.t.scribbleTools.contains(s.tool == "pencil" ? "pen" : s.tool), ["pen", "pencil", "hl", "marker"].contains(s.tool),
+               Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i, tool: s.tool) {
                 Counters.add("scribble")
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
             var s = s
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
+            if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
             pv.live.committed.append(s)
             c.commit(s, page: i)
             if Addons.shared.holdHooks { Addons.shared.noteStroke(s.id, page: i, doc: c.itemID) }
@@ -2179,8 +2213,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             loopCand = c.t.loopSel && (s.tool == "pen" || s.tool == "pencil") && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
             pv.handOff([s.id])
             pv.live.setNeedsDisplay()
-        case .erase(let i):
-            pages[i].live.eraser = nil; pages[i].live.setNeedsDisplay()
+        case .erase:
+            for p in pages where p.live.eraser != nil { p.live.eraser = nil; p.live.setNeedsDisplay() }
+            clearHover()
             c.eraseEnd()
         case .lasso(let i, let poly):
             pages[i].live.lasso = []; pages[i].live.setNeedsDisplay()

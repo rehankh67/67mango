@@ -141,6 +141,8 @@ struct TabBar: View {
 
     private var active: String? { if case .doc(let id) = lib.view { return id }; return nil }
     private var isLib: Bool { if case .library = lib.view { return true }; return false }
+    /// Where a notebook made from the tab bar goes: with the one you're in, else the folder you were last in.
+    private var newHome: String? { active.flatMap { lib.items[$0]?.parent } ?? lib.lastFolder }
     @Namespace private var hl     // one highlight that slides from tab to tab
     @State private var sideOver = false
 
@@ -159,14 +161,33 @@ struct TabBar: View {
                                 if let g = c.group { GroupCluster(group: g, members: c.items, active: active, hl: hl) }
                                 else if let it = c.items.first { DocTab(item: it, on: it.id == active || it.id == lib.split, hl: hl) }
                             }
+                            // a new notebook beside the one you're in (hold for a whiteboard or the full options)
+                            Menu {
+                                Button("New notebook…", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: newHome) }
+                                Button("New whiteboard", systemImage: "rectangle.on.rectangle.angled") { if let id = lib.newBoard("Untitled whiteboard", in: newHome) { lib.openDoc(id) } }
+                            } label: {
+                                Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 36, height: 40)
+                            } primaryAction: {
+                                let name = "Notes " + Date().formatted(.dateTime.month(.abbreviated).day())
+                                if let id = lib.newNotebook(name, in: newHome, paper: nil, size: Settings.shared.t.lastSize) { lib.openDoc(id) }
+                            }
+                            .accessibilityLabel("New notebook")
                         }
                         .padding(.vertical, 4)
                         .animation(Motion.panel, value: active)
                     }
                     // tabs scroll inside the capsule's rounded ends instead of poking out of a square box
                     // room past the first and last tab so they never sit flush against the capsule's ends
-                    .contentMargins(.leading, 10, for: .scrollContent)
-                    .contentMargins(.trailing, 18, for: .scrollContent)
+                    .contentMargins(.leading, 16, for: .scrollContent)
+                    .contentMargins(.trailing, 16, for: .scrollContent)
+                    // tabs fade out toward the ends instead of being cut off mid-word by the capsule's edge
+                    .mask {
+                        HStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+                        }
+                    }
                     .scrollClipDisabled(false)
                     .onChange(of: active) { if let a = active { withAnimation(.snappy) { sp.scrollTo(a, anchor: .center) } } }
                     .onAppear { if let a = active { sp.scrollTo(a, anchor: .center) } }

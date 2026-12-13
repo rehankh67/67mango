@@ -294,6 +294,11 @@ enum StrokeDraw {
 /// Tape: an opaque strip with a pattern that hides what's under it; tapped, it shows as a faint outline instead.
 /// And the laser pointer's glowing line.
 enum TapeDraw {
+    /// Tape goes on in a straight strip, start to end, like the real thing.
+    static func straight(_ P: [Double]) -> [Double] {
+        guard P.count >= 6 else { return P }
+        return [P[0], P[1], P[2], P[P.count - 3], P[P.count - 2], P[P.count - 1]]
+    }
     static func band(_ s: Stroke) -> CGPath? {
         let P = s.pts, n = P.count / 3
         guard n > 0 else { return nil }
@@ -311,13 +316,18 @@ enum TapeDraw {
         ctx.saveGState(); defer { ctx.restoreGState() }
         ctx.setLineDash(phase: 0, lengths: [])
         if open {
-            ctx.addPath(b); ctx.setFillColor(col.withAlphaComponent(0.1).cgColor); ctx.fillPath()
-            ctx.addPath(b); ctx.setStrokeColor(col.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(0.8); ctx.setLineDash(phase: 0, lengths: [3, 2.5]); ctx.strokePath()
+            // lifted: just a faint outline where it goes back
+            ctx.addPath(b); ctx.setFillColor(col.withAlphaComponent(0.06).cgColor); ctx.fillPath()
+            ctx.addPath(b); ctx.setStrokeColor(col.withAlphaComponent(0.45).cgColor); ctx.setLineWidth(0.7); ctx.setLineDash(phase: 0, lengths: [4, 3]); ctx.strokePath()
             return
         }
+        // a soft shadow lifts it off the page a little, like real tape
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 0.8), blur: 2, color: UIColor.black.withAlphaComponent(0.18).cgColor)
         ctx.addPath(b); ctx.setFillColor(col.cgColor); ctx.fillPath()
+        ctx.restoreGState()
         ctx.addPath(b); ctx.clip()
-        let ink = UIColor.white.withAlphaComponent(0.3).cgColor
+        let ink = UIColor.white.withAlphaComponent(0.22).cgColor
         switch s.pat ?? "solid" {
         case "stripes":
             ctx.setStrokeColor(ink); ctx.setLineWidth(2.4)
@@ -337,7 +347,7 @@ enum TapeDraw {
         default: break
         }
     }
-    /// The laser: a bright red line with a soft glow, faded by `alpha`.
+    /// The laser: a bright red line, faded by `alpha`.
     static func laser(_ s: Stroke, ctx: CGContext, alpha: CGFloat) {
         let P = s.pts, n = P.count / 3
         guard n > 0, alpha > 0 else { return }
@@ -347,9 +357,9 @@ enum TapeDraw {
         let red = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
         ctx.saveGState(); defer { ctx.restoreGState() }
         ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.setLineDash(phase: 0, lengths: [])
-        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(0.22 * alpha).cgColor); ctx.setLineWidth(10); ctx.strokePath()
-        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(alpha).cgColor); ctx.setLineWidth(3.2); ctx.strokePath()
-        ctx.addPath(p); ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.7 * alpha).cgColor); ctx.setLineWidth(1); ctx.strokePath()
+        // a clean red line with only a thin halo (the wide glow looked smeared)
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(0.12 * alpha).cgColor); ctx.setLineWidth(5); ctx.strokePath()
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(alpha).cgColor); ctx.setLineWidth(2.6); ctx.strokePath()
     }
 }
 
@@ -373,7 +383,7 @@ enum MarkerDraw {
             let a = Graphite.hash(x, y, 41), b = Graphite.hash(x / 3, y / 3, 43)
             // mostly solid; small clustered gaps
             let v = max(0, (a * 0.55 + b * 0.45) - 0.74) / 0.26
-            px[y * N + x] = UInt8(min(255, v * 255 * 0.85))
+            px[y * N + x] = UInt8(min(255, v * 255 * 0.5))
         } }
         // a grey image used as a clip mask: white = where ink goes missing (CoreGraphics wants grey, no alpha)
         guard let c = CGContext(data: &px, width: N, height: N, bitsPerComponent: 8, bytesPerRow: N, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
@@ -474,15 +484,15 @@ enum MarkerDraw {
             let L = max(cum[n - 1], 0.001), w = Double(s.w)
             var r = seed(s.id)
             func rnd() -> Double { r = r &* 1664525 &+ 1013904223; return Double(r >> 8) / Double(1 << 24) }
-            let lines = max(4, min(12, Int(w * 0.9)))
+            let lines = max(3, min(7, Int(w * 0.5)))
             ctx.setLineCap(.round)
             for _ in 0..<lines {
-                let off = (rnd() * 2 - 1) * w * 0.48, lw = w * (0.03 + rnd() * 0.07), start = 0.25 + rnd() * 0.45, strength = 0.35 + rnd() * 0.65
+                let off = (rnd() * 2 - 1) * w * 0.48, lw = w * (0.03 + rnd() * 0.07), start = 0.45 + rnd() * 0.4, strength = 0.12 + rnd() * 0.22
                 ctx.setLineWidth(CGFloat(lw))
                 var i = 1
                 while i < n {
                     let f = cum[i] / L
-                    let a = f < start ? 0.08 * strength : min(1, (f - start) / max(0.01, 1 - start)) * strength
+                    let a = f < start ? 0 : min(1, (f - start) / max(0.01, 1 - start)) * strength
                     if a > 0.03 {
                         // the normal at this point, for the offset
                         let dx = P[i * 3] - P[i * 3 - 3], dy = P[i * 3 + 1] - P[i * 3 - 2], dl = max(hypot(dx, dy), 0.001)
