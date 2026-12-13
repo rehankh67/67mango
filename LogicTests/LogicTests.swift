@@ -706,4 +706,34 @@ final class LogicTests: XCTestCase {
         e.undo()
         XCTAssertEqual(e.nb.pages[0].images.count, 0)               // one Undo takes both
     }
+
+    // MARK: Dec 12 night reports
+
+    func testTapeIsAStraightStrip() {
+        let P: [Double] = [10, 10, 0.5, 40, 60, 0.5, 90, 20, 0.5, 120, 15, 0.5]
+        XCTAssertEqual(TapeDraw.straight(P), [10, 10, 0.5, 120, 15, 0.5])
+        XCTAssertEqual(TapeDraw.straight([1, 2, 0.5]), [1, 2, 0.5])
+    }
+
+    func testMarkerScribbleOnlyErasesMarker() {
+        let e = editor(pages: 1) { nb in
+            nb.pages[0].strokes = [self.line([(100, 300), (400, 300)], w: 3)]
+            var m = self.line([(100, 330), (400, 330)], w: 10, tool: "marker"); m.id = "mk"; nb.pages[0].strokes.append(m)
+        }
+        var zig: [(Double, Double)] = []
+        for k in 0..<40 { zig.append((100 + Double(k) * 7.5, k % 2 == 0 ? 280 : 350)) }
+        let P = zig.flatMap { [$0.0, $0.1, 0.5] }
+        XCTAssertTrue(e.scribbleErase(P, page: 0, tool: "marker"))
+        XCTAssertTrue(e.nb.pages[0].strokes.allSatisfy { $0.tool != "marker" || $0.id != "mk" })
+        XCTAssertTrue(e.nb.pages[0].strokes.contains { $0.tool == "pen" })          // the pen line is still there
+    }
+
+    func testScribbleToolsDefaultAndDecode() throws {
+        XCTAssertEqual(ToolState().scribbleTools, ["pen", "pencil"])
+        let d = try JSONEncoder().encode(ToolState())
+        var j = try JSONSerialization.jsonObject(with: d) as! [String: Any]
+        j.removeValue(forKey: "scribbleTools")              // settings saved by an older build
+        let back = try JSONDecoder().decode(ToolState.self, from: JSONSerialization.data(withJSONObject: j))
+        XCTAssertEqual(back.scribbleTools, ["pen", "pencil"])
+    }
 }
