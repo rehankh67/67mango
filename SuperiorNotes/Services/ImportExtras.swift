@@ -139,7 +139,7 @@ enum OfficeExtras {
         let rels = z.xml("ppt/_rels/presentation.xml.rels")?.all("Relationship") ?? []
         var out: [(String, String)] = []
         for sid in pres.all("sldId") {
-            guard let rid = sid.attr("id"), let t = rels.first(where: { $0.attr("Id") == rid })?.attr("Target") else { continue }
+            guard let rid = sid.attrs["r:id"] ?? sid.attr("id"), let t = rels.first(where: { $0.attr("Id") == rid })?.attr("Target") else { continue }
             let path = t.hasPrefix("/") ? String(t.dropFirst()) : "ppt/" + t
             let slide = z.xml(path)
             var title = ""
