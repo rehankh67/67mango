@@ -49,6 +49,8 @@ struct DocHost: View {
         for f in local where f.width <= f.height && f.maxY > size.height - h - b - 10 {
             if f.midX < size.width / 2 { l = max(l, f.maxX + 8) } else { r = max(r, size.width - f.minX + 8) }
         }
+        // the side window: the magnifier stays beside it, over the notebook only
+        if ui.peek, ui.peekWidth > 0 { r = max(r, ui.peekWidth + 12) }
         return EdgeInsets(top: 0, leading: l, bottom: b, trailing: r)
     }
 
@@ -522,7 +524,7 @@ struct Rail: View {
                 .accessibilityLabel("Add-ons")
                 .modifier(FlyPopover(ed: ed, kinds: ["addons"], active: true, edge: arrow))
         case "magnifier":
-            RailButton(on: ed.magOn) { Image(systemName: "plus.magnifyingglass").font(.system(size: 18)) } action: { withAnimation(.snappy) { ed.toggleMag() } }
+            RailButton(on: ed.magOn) { Image(systemName: "plus.magnifyingglass").font(.system(size: 18)) } action: { withAnimation(.snappy) { if ed.magOn && ed.magHidden { ed.hideMag(false) } else { ed.toggleMag() } } }
                 .accessibilityLabel("Magnifier")
         case "timer":
             RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
@@ -2051,30 +2053,36 @@ struct MagPanel: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // kept alive while tucked away, so it comes back instantly where it was
-            ZStack(alignment: .topTrailing) {
+            VStack(spacing: 6) {
+                // a header like the side window's: what it is, moving the box, and hide / close
+                HStack(spacing: 6) {
+                    Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 36, height: 5)
+                        .frame(width: 50, height: 30).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 4)
+                            .onChanged { g in drag = max(0, g.translation.height) }
+                            .onEnded { g in withAnimation(.snappy) { if g.translation.height > 50 { ed.hideMag(true) }; drag = 0 } })
+                        .accessibilityLabel("Drag down to hide")
+                    Label("Magnifier", systemImage: "plus.magnifyingglass").font(.subheadline.weight(.semibold)).labelStyle(.titleAndIcon)
+                    Spacer(minLength: 8)
+                    Group {
+                        Button { ed.magStep(-1) } label: { Image(systemName: "arrow.left") }.accessibilityLabel("Back along the line")
+                        Button { ed.magStep(1) } label: { Image(systemName: "arrow.right") }.accessibilityLabel("On along the line")
+                        Button { ed.magNewLine() } label: { Image(systemName: "return") }.accessibilityLabel("Next line")
+                        Button { ed.magAuto.toggle() } label: { Image(systemName: ed.magAuto ? "arrow.right.circle.fill" : "arrow.right.circle") }
+                            .accessibilityLabel(ed.magAuto ? "Follows your writing" : "Stays put")
+                            .foregroundStyle(ed.magAuto ? Color.accentColor : Color.primary)
+                    }
+                    .font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 30)
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    Divider().frame(height: 22)
+                    Button { withAnimation(.snappy) { ed.hideMag(true) } } label: { Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
+                        .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Hide magnifier")
+                    Button { withAnimation(.snappy) { ed.toggleMag() } } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
+                        .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close magnifier")
+                }
                 MirrorHost(ctrl: ed)
                     .background(DeskBackground())
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                HStack(spacing: 6) {
-                    Button { withAnimation(.snappy) { ed.hideMag(true) } } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Hide magnifier")
-                    Button { withAnimation(.snappy) { ed.toggleMag() } } label: {
-                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close magnifier")
-                }
-                .padding(8)
-            }
-            .overlay(alignment: .top) {
-                // drag down here to tuck it away
-                Capsule().fill(Color.secondary.opacity(0.55)).frame(width: 40, height: 5).padding(.vertical, 8).frame(width: 140)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 4)
-                        .onChanged { g in drag = max(0, g.translation.height) }
-                        .onEnded { g in withAnimation(.snappy) { if g.translation.height > 50 { ed.hideMag(true) }; drag = 0 } })
-                    .accessibilityHidden(true)
             }
             .padding(8)
             .frame(height: height)
@@ -2090,6 +2098,7 @@ struct MagPanel: View {
         }
         .padding(insets)
     }
+}
 }
 
 

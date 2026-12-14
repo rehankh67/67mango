@@ -184,6 +184,7 @@ final class EditorController: ObservableObject {
     @Published var magOn = false
     /// Tucked away (a tab at the bottom brings it back); the box stays where it was.
     @Published var magHidden = false
+    @Published var magAuto = true            // the box moves on by itself as you write
     func hideMag(_ h: Bool) {
         magHidden = h; magWork?.cancel()
         canvas?.showMagBox(h ? nil : mag)
@@ -232,8 +233,29 @@ final class EditorController: ObservableObject {
     /// The box moves a moment after you lift the pen, never while you're writing (moving mid-stroke stretched the
     /// stroke across the jump). A new stroke cancels a move that hasn't happened yet.
     var magWork: DispatchWorkItem?
+    /// Moves the box along the line (−1 back, +1 on), most of a box at a time.
+    func magStep(_ d: Int) {
+        guard var m = mag else { return }
+        magWork?.cancel()
+        m.x += Double(d) * m.w * 0.8
+        // past the end of the line: the next line's start (or back to the previous line's end)
+        if m.x + m.w > Double(Ink.PW) + m.w * 0.5 { magNewLine(); return }
+        clampMag(&m)
+        mag = m; mirror?.showMag(m, animated: true); canvas?.showMagBox(m)
+    }
+    /// The start of the next line down.
+    func magNewLine() {
+        guard var m = mag else { return }
+        magWork?.cancel()
+        let step = rows(m.page)?.1 ?? 32
+        m.x = 20
+        m.y += max(step, (m.h * 0.5 / step).rounded() * step)
+        if let r = rows(m.page) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
+        clampMag(&m)
+        mag = m; mirror?.showMag(m, animated: true); canvas?.showMagBox(m)
+    }
     func magFollow(_ s: Stroke, page i: Int) {
-        guard magOn, !magHidden, let m0 = mag, i == m0.page, s.ai == nil, s.pts.count >= 3 else { return }
+        guard magOn, magAuto, !magHidden, let m0 = mag, i == m0.page, s.ai == nil, s.pts.count >= 3 else { return }
         let b = Geo.ptsBox(s.pts)
         magWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.magMove(b, page: i) }

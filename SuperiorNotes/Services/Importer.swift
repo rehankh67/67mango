@@ -41,7 +41,29 @@ enum Importer {
                 if let h = resp as? HTTPURLResponse, h.statusCode >= 400 { throw Fail.msg("The link answered \(h.statusCode).") }
                 let base = name ?? resp.suggestedFilename.map { ($0 as NSString).deletingPathExtension } ?? url.deletingPathExtension().lastPathComponent
                 let data = try Data(contentsOf: tmp)
-                let id = try file(data, name: base.isEmpty ? "Imported" : base, mime: mime, ext: url.pathExtension, folder: folder)
+                let nm = base.isEmpty ? "Imported" : base
+                let ext = (resp.suggestedFilename as NSString?)?.pathExtension ?? url.pathExtension
+                let isPDF = data.starts(with: Array("%PDF".utf8)) || mime.contains("pdf")
+                var id: String
+                if mime.contains("html") && !isPDF {
+                    // a web page: saved as it looks (signed in if the side window is)
+                    UIState.shared.say("Saving the page…")
+                    let pdf = try await Web.pdf(url: url)
+                    let f = FileManager.default.temporaryDirectory.appendingPathComponent("web-\(UUID().uuidString).pdf")
+                    try pdf.write(to: f); defer { try? FileManager.default.removeItem(at: f) }
+                    guard let x = Library.shared.importPDF(f, in: folder, name: name ?? (url.host() ?? "Web page")) else { throw Fail.msg("Couldn't save that page.") }
+                    id = x
+                } else if !isPDF, UIImage(data: data) == nil, Convert.kind(URL(fileURLWithPath: "x." + ext)) != .unknown {
+                    // Word, PowerPoint, Excel, text…: converted like a file from Files
+                    let d = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: d) }
+                    let f = d.appendingPathComponent(nm).appendingPathExtension(ext)
+                    try data.write(to: f)
+                    guard let x = await ImportAny.one(f, into: folder) else { throw Fail.msg("That file couldn't be read.") }
+                    id = x
+                } else {
+                    id = try file(data, name: nm, mime: mime, ext: url.pathExtension, folder: folder)
+                }
                 UIState.shared.say("Imported \(Library.shared.items[id]?.name ?? base)")
                 if open { Library.shared.openDoc(id) }
                 done?(id, nil)

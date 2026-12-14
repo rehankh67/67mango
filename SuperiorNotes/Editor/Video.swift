@@ -81,6 +81,10 @@ final class VideoMsg: NSObject, WKScriptMessageHandler {
     @Published var time: Double = 0
     @Published var focus = true
     @Published var cues: [Cue] = []
+    @Published var paused = true
+    @Published var rate: Double = 1
+    @Published var duration: Double = 0
+    @Published var mini = false             // playing in the floating mini player
     @Published var status: String?
     @Published var busy = false
     private var frame: WKFrameInfo?
@@ -124,6 +128,9 @@ final class VideoMsg: NSObject, WKScriptMessageHandler {
         area = max(a, 1)
         time = d["t"] as? Double ?? time
         src = d["src"] as? String ?? src
+        paused = d["p"] as? Bool ?? paused
+        rate = d["r"] as? Double ?? rate
+        if let du = d["d"] as? Double, du > 0 { duration = du }
         if w > 0, h > 0 {
             let r = CGFloat(w / h)
             if aspect == nil || abs((aspect ?? 0) - r) > 0.01 { aspect = r }
@@ -141,6 +148,9 @@ final class VideoMsg: NSObject, WKScriptMessageHandler {
         if let f = frame, !f.isMainFrame { Task { _ = try? await web.callAsyncJavaScript(js, in: f, in: .page) } }
     }
 
+    func cmd(_ c: String, _ x: Double = 0) {
+        Task { _ = try? await web.callAsyncJavaScript("return window.__snvCmd ? window.__snvCmd(c, x) : false", arguments: ["c": c, "x": x], in: frame, in: .page) }
+    }
     func seek(_ t: Double) {
         Task { _ = try? await web.callAsyncJavaScript("const v = window.__snvVideo && window.__snvVideo(); if (v) { v.currentTime = t; if (v.paused) v.play() }",
                                                          arguments: ["t": t], in: frame, in: .page) }
@@ -254,11 +264,11 @@ final class VideoMsg: NSObject, WKScriptMessageHandler {
         const now = Date.now(); if (!force && now - last < 700) return; last = now;
         const r = v.getBoundingClientRect();
         window.webkit.messageHandlers.vid.postMessage({w: v.videoWidth, h: v.videoHeight, t: v.currentTime, d: isFinite(v.duration) ? v.duration : 0,
-          a: Math.max(r.width * r.height, v.videoWidth * v.videoHeight / 100), src: v.currentSrc || ''});
+          a: Math.max(r.width * r.height, v.videoWidth * v.videoHeight / 100), src: v.currentSrc || '', p: v.paused, r: v.playbackRate});
       }
       function hook(v){
         if (v.__snvh) return; v.__snvh = 1;
-        ['loadedmetadata','play','pause','seeked','resize'].forEach(e => v.addEventListener(e, () => report(v, true)));
+        ['loadedmetadata','play','pause','seeked','resize','ratechange','durationchange'].forEach(e => v.addEventListener(e, () => report(v, true)));
         v.addEventListener('timeupdate', () => report(v, false));
         report(v, true);
       }
@@ -271,8 +281,16 @@ final class VideoMsg: NSObject, WKScriptMessageHandler {
         const v = best(); let el = v;
         if (!el && top) { let a = 0; document.querySelectorAll('iframe').forEach(f => { const r = f.getBoundingClientRect(); if (r.width * r.height > a) { a = r.width * r.height; el = f } }) }
         if (!el) { s.textContent = ''; return }
-        el.setAttribute('data-snv', '1'); if (v) v.controls = true;
+        el.setAttribute('data-snv', '1');
         s.textContent = '[data-snv]{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important;object-fit:contain!important;margin:0!important;transform:none!important;border:0!important} html,body{overflow:hidden!important}';
+      };
+      window.__snvCmd = function(c, x){
+        const v = best(); if (!v) return false;
+        if (c === 'toggle') { if (v.paused) v.play(); else v.pause() }
+        else if (c === 'skip') { v.currentTime = Math.max(0, Math.min((v.duration || 1e9), v.currentTime + x)) }
+        else if (c === 'seek') { v.currentTime = x }
+        else if (c === 'rate') { v.playbackRate = x }
+        report(v, true); return true;
       };
       window.__snvGrab = function(){
         const v = best(); if (!v || !v.videoWidth) return {err: 'none'};
@@ -372,35 +390,85 @@ enum OnDevice {
     }
 }
 
-/// The side window's video view: just the video at its own shape, its transcript under it, and buttons to put
-/// the moment (and its frame) on your page.
+/// The side window's video view: just the video at its own shape with its own controls, the transcript under it,
+/// buttons to put the moment (and its frame) on your page, and a mini player that floats over your notes.
 struct VideoRef: View {
     @StateObject private var m: VideoModel
+    @EnvironmentObject var ui: UIState
     @State private var follow = true
     @State private var find = ""
+    @State private var page = false
     init(url: URL) { _m = StateObject(wrappedValue: VideoModel(url: url)) }
     var shown: [Cue] { find.isEmpty ? m.cues : m.cues.filter { $0.t.localizedCaseInsensitiveContains(find) } }
     var now: Double? { m.cues.last { $0.s <= m.time + 0.25 }?.s }
+    var found: Bool { m.aspect != nil }
     var body: some View {
-        VStack(spacing: 6) {
-            VideoWeb(web: m.web)
-                .aspectRatio(m.focusing ? m.aspect : nil, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: m.focusing ? 520 : .infinity)
-                .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            HStack(spacing: 6) {
-                Button { m.web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Back")
-                Button(m.focus ? "Whole page" : "Just the video") { m.setFocus(!m.focus) }
-                    .buttonStyle(.glass).font(.subheadline)
-                Spacer(minLength: 0)
-                Button { m.addMoment(frame: false) } label: { Image(systemName: "link.badge.plus").frame(width: 30, height: 30) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Add a link to this moment").disabled(m.aspect == nil)
-                Button { m.addMoment(frame: true) } label: { Image(systemName: "camera.viewfinder").frame(width: 30, height: 30) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Add this frame").disabled(m.aspect == nil)
+        VStack(spacing: 8) {
+            if m.mini {
+                // the video is floating over the notes
+                HStack {
+                    Label("Playing in the mini player", systemImage: "pip").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Bring back") { withAnimation(.snappy) { ui.mini = nil; m.mini = false } }.buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 6).frame(height: 44)
+            } else {
+                VideoWeb(web: m.web)
+                    .aspectRatio(found && !page ? m.aspect : nil, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: found && !page ? 520 : .infinity)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .top) {
+                        if !found {
+                            Label("No video found yet. Sign in or open the video, then play it.", systemImage: "play.slash")
+                                .font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 6)
+                                .glassEffect(.regular, in: Capsule()).padding(8)
+                        }
+                    }
             }
-            if m.focusing { transcript }
+            if found { controls }
+            else {
+                HStack(spacing: 6) {
+                    Button { m.web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Back")
+                    Spacer()
+                    Button { m.web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }
+                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Reload")
+                }
+            }
+            if found && !page { transcript }
         }
+        .onChange(of: page) { _, p in m.setFocus(!p) }
+        .onDisappear { if m.mini { /* the mini player keeps it */ } }
+    }
+    var controls: some View {
+        VStack(spacing: 4) {
+            Slider(value: Binding(get: { min(m.time, max(m.duration, 1)) }, set: { m.seek($0) }), in: 0...max(m.duration, 1))
+                .controlSize(.small)
+            HStack(spacing: 8) {
+                Text(VideoLinks.clock(m.time) + (m.duration > 0 ? " / " + VideoLinks.clock(m.duration) : ""))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 80, alignment: .leading)
+                Spacer(minLength: 0)
+                Button { m.cmd("skip", -10) } label: { Image(systemName: "gobackward.10") }.accessibilityLabel("Back 10 seconds")
+                Button { m.cmd("toggle") } label: { Image(systemName: m.paused ? "play.fill" : "pause.fill").frame(width: 22) }.accessibilityLabel(m.paused ? "Play" : "Pause")
+                Button { m.cmd("skip", 10) } label: { Image(systemName: "goforward.10") }.accessibilityLabel("Forward 10 seconds")
+                Menu {
+                    ForEach([0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { r in Button((r == 1 ? "Normal" : String(format: "%g×", r)) + (abs(m.rate - r) < 0.01 ? " ✓" : "")) { m.cmd("rate", r) } }
+                } label: { Text(String(format: "%g×", m.rate)).font(.subheadline.monospacedDigit().weight(.semibold)).frame(minWidth: 34) }
+                Spacer(minLength: 0)
+                Button { m.addMoment(frame: false) } label: { Image(systemName: "link.badge.plus") }.accessibilityLabel("Add a link to this moment")
+                Button { m.addMoment(frame: true) } label: { Image(systemName: "camera.viewfinder") }.accessibilityLabel("Add this frame")
+                Menu {
+                    Button(page ? "Just the video" : "Show the whole page", systemImage: page ? "play.rectangle" : "safari") { page.toggle() }
+                    Button("Mini player", systemImage: "pip.enter") { withAnimation(.snappy) { page = false; m.mini = true; ui.mini = m } }
+                    Button("Copy link to this moment", systemImage: "link") { if let l = m.link { UIPasteboard.general.url = l } }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+            .font(.system(size: 17, weight: .semibold))
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
     @ViewBuilder var transcript: some View {
         VStack(spacing: 4) {
@@ -441,6 +509,38 @@ struct VideoRef: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// The video floating over your notes: drag it anywhere, tap for play/pause, close or send it back.
+struct MiniPlayer: View {
+    @ObservedObject var m: VideoModel
+    @EnvironmentObject var ui: UIState
+    @State private var at = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+    var body: some View {
+        let w: CGFloat = 340, h = w / max(m.aspect ?? 16.0 / 9, 0.3)
+        VStack(spacing: 0) {
+            VideoWeb(web: m.web).frame(width: w, height: min(h, 400)).background(Color.black)
+            HStack(spacing: 14) {
+                Button { m.cmd("skip", -10) } label: { Image(systemName: "gobackward.10") }
+                Button { m.cmd("toggle") } label: { Image(systemName: m.paused ? "play.fill" : "pause.fill") }
+                Button { m.cmd("skip", 10) } label: { Image(systemName: "goforward.10") }
+                Text(VideoLinks.clock(m.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                Button { m.addMoment(frame: false) } label: { Image(systemName: "link.badge.plus") }.accessibilityLabel("Add a link to this moment")
+                Button { withAnimation(.snappy) { m.mini = false; ui.mini = nil } } label: { Image(systemName: "pip.exit") }.accessibilityLabel("Back to the side window")
+            }
+            .font(.system(size: 15, weight: .semibold)).buttonStyle(.borderless)
+            .padding(.horizontal, 12).frame(height: 40)
+        }
+        .frame(width: w)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .offset(x: at.width + drag.width, y: at.height + drag.height)
+        .gesture(DragGesture().updating($drag) { v, s, _ in s = v.translation }.onEnded { v in at.width += v.translation.width; at.height += v.translation.height })
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
 }
 

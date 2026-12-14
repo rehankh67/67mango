@@ -63,7 +63,9 @@ final class UIState: ObservableObject {
     @Published var peekVideo: URL?                      // a video asked to show in the side window
     func openVideo(_ u: URL) { peekVideo = u; withAnimation(Motion.panel) { peek = true } }
     @Published var peekWeb: URL?                        // a web page asked to show in the side window
-    @Published var restoreAsk: URL?                     // a backup opened: restore it?
+    @Published var restoreAsk: URL?
+    @Published var peekWidth: CGFloat = 0
+    @Published var mini: VideoModel?                    // a video in the floating mini player (kept alive here)               // how wide the side window is (the magnifier sits beside it)                     // a backup opened: restore it?
     func openWeb(_ u: URL) { peekWeb = u; withAnimation(Motion.panel) { peek = true } }
     @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
     @Published var tabTop: CGFloat = 0                  // room the floating tab bar takes at the top (or bottom)
@@ -267,6 +269,7 @@ struct RootView: View {
                     // the bars sit on one grid over the whole screen (below the floating tab bar), so split view doesn't move them
                     BarGrid(docID: id).padding(.top, ui.tabTop).padding(.bottom, ui.tabBottom)
                     PeekLayer().padding(.top, ui.tabTop).padding(.bottom, ui.tabBottom)
+                    if let mv = ui.mini { MiniPlayer(m: mv).padding(.top, ui.tabTop).padding(.bottom, ui.tabBottom) }
                     DocDropZones(zone: tabZone)
                 }
                 // a tab dragged down onto the page: close it, or (right side) open it in the side window

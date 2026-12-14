@@ -187,6 +187,7 @@ struct PeekLayer: View {
         GeometryReader { geo in
         HStack(spacing: 0) {
             Spacer(minLength: 0)
+                .onChange(of: ui.peek ? width(geo.size.width) : 0, initial: true) { _, w in ui.peekWidth = w }
             if ui.peek {
                 HStack(spacing: 0) {
                     // drag the edge to make it wider or narrower
@@ -350,8 +351,30 @@ struct WebRef: View {
                 if let v = asVideo {
                     Button("Video", systemImage: "play.rectangle") { v(web.url ?? url) }.buttonStyle(.glass).font(.subheadline)
                 }
+                Menu {
+                    Button("Save page as a notebook", systemImage: "square.and.arrow.down") { save(asPages: false) }
+                    Button("Add page to this notebook", systemImage: "doc.badge.plus") { save(asPages: true) }
+                } label: { Image(systemName: "square.and.arrow.down").frame(width: 30, height: 30) }
+                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Save page")
                 Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
             }
+        }
+    }
+}
+extension WebRef {
+    /// The page as it looks now (signed in, scrolled content and all) as PDF pages.
+    func save(asPages: Bool) {
+        let data = Web.pdf(of: web)
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("web-\(UUID().uuidString).pdf")
+        guard (try? data.write(to: f)) != nil else { UIState.shared.say("Couldn't save the page"); return }
+        let name = (web.title ?? "").isEmpty ? (web.url?.host() ?? "Web page") : web.title!
+        if asPages, let ed = UIState.shared.editor {
+            ed.insertPDF(f, after: ed.cp)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { try? FileManager.default.removeItem(at: f) }
+        } else {
+            let lib = Library.shared
+            if let id = lib.importPDF(f, in: lib.currentFolder, name: name) { UIState.shared.say("Saved \(lib.items[id]?.name ?? name)") }
+            try? FileManager.default.removeItem(at: f)
         }
     }
 }

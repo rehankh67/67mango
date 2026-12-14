@@ -154,9 +154,9 @@ enum Convert {
     private var done: CheckedContinuation<Void, Error>?
     private var holder: UIView?
 
-    private init(width: CGFloat) {
+    private init(width: CGFloat, persistent: Bool = false) {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .nonPersistent()
+        cfg.websiteDataStore = persistent ? .default() : .nonPersistent()
         web = WKWebView(frame: CGRect(x: 0, y: 0, width: width, height: 1000), configuration: cfg)
         super.init()
         web.navigationDelegate = self
@@ -197,6 +197,14 @@ enum Convert {
         defer { w.finish() }
         try await w.wait { w.web.loadHTMLString(html, baseURL: base) }
         return Convert.paginate(w.web.viewPrintFormatter(), landscape: landscape)
+    }
+    /// A web page from the internet as PDF pages (with the side window's sign-ins).
+    static func pdf(url: URL) async throws -> Data {
+        let w = Web(width: 900, persistent: true)
+        defer { w.finish() }
+        try await w.wait { w.web.load(URLRequest(url: url)) }
+        try await Task.sleep(for: .milliseconds(800))       // pages that fill themselves in after loading
+        return Convert.paginate(w.web.viewPrintFormatter())
     }
     /// A web page (already signed in, in its own web view) as PDF pages.
     static func pdf(of web: WKWebView) -> Data { Convert.paginate(web.viewPrintFormatter()) }
