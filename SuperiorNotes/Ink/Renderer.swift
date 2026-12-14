@@ -611,6 +611,8 @@ enum ObjectDraw {
         UIGraphicsPushContext(ctx)
         for m in objs {
             let r = CGRect(x: m.x, y: m.y, width: m.w, height: m.h)
+            if m.kind == "link" { continue }
+            if m.kind == "sheet", let s = m.sheet { s.draw(in: r, ctx: ctx); continue }
             if m.kind == "text" {
                 TextStyle.attributed(m).draw(with: CGRect(x: m.x, y: m.y, width: max(1, m.w), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
             } else if let b = m.blob, let img = ImageCache.get(pkg, b) {

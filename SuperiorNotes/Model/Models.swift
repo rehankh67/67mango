@@ -106,7 +106,13 @@ struct PageObject: Codable, Equatable {
     var autoW: Bool? = nil              // box widens as you type until the margin
     var crop: [Double]? = nil           // picture: shown part of the image, as fractions [x0, y0, x1, y1]
     var ai: String? = nil               // added by Claude and not kept yet (floats above the page)
-    var link: String? = nil             // text: a moment of a video; tapping it opens the video there in the side window
+    var link: String? = nil             // text: a moment of a video; tapping it opens the video there in the side window.
+                                        // kind "link": an invisible tappable area from a PDF (a web address, or "page:N")
+    var sheet: SheetData? = nil         // kind "sheet": a live table
+    var src: String? = nil              // live picture / table: bookmark to the file it comes from (base64)
+    var srcPage: Int? = nil             // …and which page of it
+    var srcAt: Double? = nil            // …and when that file had last changed when this was made
+    var srcName: String? = nil
 }
 
 /// Bold / italic / underline / colour on part of a text box (UTF-16 offsets).

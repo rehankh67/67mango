@@ -59,7 +59,23 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - snote
+          - UTTypeIdentifier: com.rehankh67.superiornotes.backup
+            UTTypeDescription: Superior Notes backup
+            UTTypeConformsTo:
+              - public.data
+              - public.archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - snbackup
         UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.gingerlabs.notability.note
+            UTTypeDescription: Notability note
+            UTTypeConformsTo:
+              - public.data
+              - public.composite-content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - note
           - UTTypeIdentifier: com.goodnotesapp.goodnotes.v5
             UTTypeDescription: GoodNotes document
             UTTypeConformsTo:
@@ -90,6 +106,35 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - com.goodnotesapp.goodnotes.v5
+          - CFBundleTypeName: Notability note
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.gingerlabs.notability.note
+          - CFBundleTypeName: Superior Notes backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.rehankh67.superiornotes.backup
+          - CFBundleTypeName: Document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.openxmlformats.wordprocessingml.document
+              - org.openxmlformats.presentationml.presentation
+              - org.openxmlformats.spreadsheetml.sheet
+              - com.microsoft.word.doc
+              - com.microsoft.powerpoint.ppt
+              - com.microsoft.excel.xls
+              - com.apple.iwork.pages.sffpages
+              - com.apple.iwork.keynote.sffkey
+              - com.apple.iwork.numbers.sffnumbers
+              - public.rtf
+              - public.plain-text
+              - net.daringfireball.markdown
+              - public.comma-separated-values-text
+              - public.html
+              - public.zip-archive
   SuperiorNotesUITests:
     type: bundle.ui-testing
     platform: iOS

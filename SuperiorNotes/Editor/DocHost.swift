@@ -64,6 +64,7 @@ struct DocHost: View {
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if ed.framing { FrameBar(ed: ed).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
+                if let ce = ed.cellEdit { CellBar(ed: ed, e: ce).padding(.top, 70).frame(maxHeight: .infinity, alignment: .top).transition(.move(edge: .top).combined(with: .opacity)) }
                 if ed.magOn {
                     let h = max(230, geo.size.height * 0.36)
                     MagPanel(ed: ed, height: h, insets: magInsets(geo.size, origin: geo.frame(in: .global).origin, h: h))
@@ -121,6 +122,8 @@ struct DocHost: View {
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
             // otherwise pick up on the page you left off on
             else { let p = LastPage.get(item.url); if p > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if ed.curPage == 0 { ed.canvas?.jump(page: p, y: nil) } } } }
+            // live pictures and tables catch up with their files
+            if !ed.inPeek { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { ed.refreshLive() } }
         }
         .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; Awake.shared.closed() }
         .onAppear { Awake.shared.opened(); opened = Date(); _ = Counters.since }
@@ -164,10 +167,12 @@ struct DocHost: View {
             .presentationSizing(.form)
         }
         // …from Files: its pages go after that page
-        .fileImporter(isPresented: Binding(get: { ed.pdfAt != nil }, set: { if !$0 { if let a = ed.pdfAt { ed.pdfLast = a }; ed.pdfAt = nil } }), allowedContentTypes: [.pdf]) { r in
+        .fileImporter(isPresented: Binding(get: { ed.pdfAt != nil }, set: { if !$0 { if let a = ed.pdfAt { ed.pdfLast = a }; ed.pdfAt = nil } }), allowedContentTypes: Convert.types) { r in
             let at = ed.pdfAt ?? ed.pdfLast ?? ed.curPage
             ed.pdfAt = nil
-            if case .success(let u) = r { ed.insertPDF(u, after: at) }
+            if case .success(let u) = r {
+                if Convert.kind(u) == .pdf { ed.insertPDF(u, after: at) } else { Task { await ImportAny.pages(u, into: ed, after: at) } }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.saveNow() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded() }
@@ -326,6 +331,8 @@ struct Rail: View {
     private func oneShotOK(_ k: String) -> Bool { ToolState.isInk(k) || k == "eraser" || k == "tape" }
     @State private var heldAt: Date?          // when a hold opened the eraser's options (its release isn't a tap)
     @State private var adding = false
+    @State private var filePick = false
+    @State private var filePlace: URL?
     @State private var scanning = false
     @State private var shooting = false
     @State private var photo: PhotosPickerItem?
@@ -350,6 +357,15 @@ struct Rail: View {
             Button("Photo library") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { picking = true } }
             Button("Take photo") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { shooting = true } }
             Button("Scan document") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { scanning = true } }
+            Button("From a file…") { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { filePick = true } }
+        }
+        .background {
+            // its own view: two file pickers on one view fight each other
+            Color.clear
+                .fileImporter(isPresented: $filePick, allowedContentTypes: Convert.types) { r in
+                    if case .success(let u) = r { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { filePlace = u } }
+                }
+                .sheet(item: Binding(get: { filePlace.map(IdURL.init) }, set: { filePlace = $0?.url })) { x in FilePlaceSheet(url: x.url, ed: ed) }
         }
         .fullScreenCover(isPresented: $scanning) {
             ScannerView { imgs in
@@ -1290,6 +1306,9 @@ struct SelBar: View {
                 if !set.t.aiOff { Button("Ask AI", systemImage: "sparkle") { ed.askAboutSelection() } }
                 Divider()
                 Button("Share image", systemImage: "square.and.arrow.up") { if let s = ed.sel, let im = ed.selImage(ink: true, page: s.page) { ui.share = ShareItems(items: [im]) } }
+                if let s = ed.sel, ed.nb.pages[safe: s.page]?.images.contains(where: { s.objects.contains($0.id) && $0.src != nil }) == true {
+                    Button("Update from file", systemImage: "arrow.clockwise") { ed.refreshLive(force: true, only: s.objects) }
+                }
                 Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
                 Button("Copy everything here as a picture", systemImage: "camera.viewfinder") { ed.copyArea() }
 

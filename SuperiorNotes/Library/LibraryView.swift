@@ -9,6 +9,7 @@ struct LibraryView: View {
     @Environment(\.pal) var pal
     @State private var importing = false
     @State private var importGN = false      // the same picker, choosing GoodNotes files instead of PDFs
+    @State private var mergeImport = false   // Import as one notebook
     @State private var pdfTarget: String?    // …or adding a PDF's pages to this notebook
     @State private var scanning = false
     @State private var shooting = false
@@ -63,26 +64,26 @@ struct LibraryView: View {
         // renaming something that isn't on screen here (e.g. from Starred): use the dialog
         .onChange(of: ui.renaming) { _, r in if let r, !list.contains(where: { $0.id == r }) { ui.renaming = nil; ui.renameText = lib.items[r].flatMap { Brain.suggestion($0) ?? $0.name } ?? ""; ui.renameAsk = r } }
         // one picker for both (two fileImporters on one view fight each other)
-        .fileImporter(isPresented: $importing, allowedContentTypes: importGN ? GoodNotesImport.types : [.pdf], allowsMultipleSelection: true) { r in
+        .fileImporter(isPresented: $importing, allowedContentTypes: importGN ? GoodNotesImport.types : Convert.types, allowsMultipleSelection: true) { r in
             // into the folder that's on screen when the picker closes
             if importGN { importGN = false; if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: lib.currentFolder) }; return }
             if let id = pdfTarget {
                 pdfTarget = nil
                 guard case .success(let urls) = r, let it = lib.items[id] else { return }
-                if let e = Tools.editor(id) { for u in urls { e.insertPDF(u, after: e.nb.pages.count - 1) }; return }
-                ui.say("Adding PDF…")
-                Task.detached(priority: .userInitiated) {
+                if let e = Tools.editor(id) { Task { for u in urls { await ImportAny.pages(u, into: e, after: e.nb.pages.count - 1) } }; return }
+                ui.say("Adding pages…")
+                Task { @MainActor in
                     var ok = true
-                    for u in urls { ok = await PDFMerge.appendToFile(u, item: it) && ok }
-                    await MainActor.run { ui.say(ok ? "Pages added to \(it.name)" : "That PDF couldn't be added"); lib.scan() }
+                    for u in urls {
+                        guard let pdf = try? await Convert.pdf(u) else { ok = false; continue }
+                        ok = await PDFMerge.appendToFile(pdf, item: it) && ok
+                        try? FileManager.default.removeItem(at: pdf)
+                    }
+                    ui.say(ok ? "Pages added to \(it.name)" : "Some files couldn't be added"); lib.scan()
                 }
                 return
             }
-            if case .success(let urls) = r {
-                var last: String?
-                for u in urls { last = lib.importPDF(u, in: lib.currentFolder) ?? last }
-                if urls.count == 1, let last { lib.openDoc(last) }
-            }
+            if case .success(let urls) = r { ImportAny.run(urls, into: lib.currentFolder, merge: mergeImport); mergeImport = false }
         }
         .task(id: lib.query) {
             let q = lib.query.trimmingCharacters(in: .whitespaces)
@@ -208,7 +209,8 @@ struct LibraryView: View {
                 Button("New group", systemImage: Icon.sf("group")) { ui.modal = .folder(type: .group, parent: folder, edit: nil) }
                 Button("New folder", systemImage: Icon.sf("folder")) { ui.modal = .folder(type: .folder, parent: folder, edit: nil) }
                 Divider()
-                Button("Import PDF", systemImage: Icon.sf("pdf")) { importGN = false; pdfTarget = nil; importing = true }
+                Button("Import files", systemImage: "square.and.arrow.down") { importGN = false; pdfTarget = nil; mergeImport = false; importing = true }
+                Button("Import as one notebook", systemImage: "square.stack.3d.down.right") { importGN = false; pdfTarget = nil; mergeImport = true; importing = true }
                 Button("Import from link", systemImage: "arrow.down.doc") {
                     linkText = UIPasteboard.general.url?.absoluteString ?? UIPasteboard.general.string.flatMap { $0.hasPrefix("http") ? $0 : nil } ?? ""
                     linking = true

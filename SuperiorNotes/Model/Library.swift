@@ -190,10 +190,10 @@ final class Library: ObservableObject {
     }
 
     @discardableResult
-    func importPDF(_ src: URL, in pid: String?) -> String? {
+    func importPDF(_ src: URL, in pid: String?, name: String? = nil) -> String? {
         let access = src.startAccessingSecurityScopedResource()
         defer { if access { src.stopAccessingSecurityScopedResource() } }
-        let u = unique(src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
+        let u = unique(name ?? src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
         do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) }
         catch { try? fm.removeItem(at: u); UIState.shared.say("Import failed"); return nil }   // no half-made notebook left behind
     }

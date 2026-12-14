@@ -298,12 +298,14 @@ struct PeekLayer: View {
         .onAppear {
             if lib.split != nil { lib.split = nil }    // split view is retired; the side window does this now
             if let u = ui.peekVideo { src = .video(u); ui.peekVideo = nil }
+            else if let u = ui.peekWeb { src = .web(u); ui.peekWeb = nil }
             else if let p = ui.peekOpen { src = .doc(p); ui.peekOpen = nil }
             // nothing chosen yet: the group's assignment (its PDF) if you're in a group, else your last other tab
             else if src == nil, let d = mates.first(where: { $0.type == .pdf }) ?? mates.first ?? otherTabs.first ?? recent.first { show(d) }
         }
         .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
         .onChange(of: ui.peekVideo) { _, u in if let u { src = .video(u); ui.peekVideo = nil } }
+        .onChange(of: ui.peekWeb) { _, u in if let u { src = .web(u); ui.peekWeb = nil } }
     }
     var activeID: String? { if case .doc(let id) = lib.view { return id }; return nil }
 }

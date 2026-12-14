@@ -62,6 +62,8 @@ final class UIState: ObservableObject {
     @Published var peekOpen: String?                    // a notebook asked to show in the side window
     @Published var peekVideo: URL?                      // a video asked to show in the side window
     func openVideo(_ u: URL) { peekVideo = u; withAnimation(Motion.panel) { peek = true } }
+    @Published var peekWeb: URL?                        // a web page asked to show in the side window
+    func openWeb(_ u: URL) { peekWeb = u; withAnimation(Motion.panel) { peek = true } }
     @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
     @Published var tabTop: CGFloat = 0                  // room the floating tab bar takes at the top (or bottom)
     @Published var tabBottom: CGFloat = 0
@@ -236,6 +238,9 @@ struct RootView: View {
                 }
             }
             else if url.pathExtension.lowercased() == "goodnotes" { GoodNotesImport.run([url], into: lib.currentFolder) }   // shared from GoodNotes
+            else if url.pathExtension.lowercased() == "snbackup" { Backup.askRestore(url) }
+            // Word, PowerPoint, Excel, text, Notability, ZIPs… shared from another app
+            else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }

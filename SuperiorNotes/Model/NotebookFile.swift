@@ -240,6 +240,8 @@ enum NotebookFile {
             return pg
         }
         if nb.pages.isEmpty { nb.pages = [Page()] }
+        // other apps' ink, highlights and notes, the PDF's contents and its links come along, editable
+        if let pk = PDFDocument(url: dest) { PDFExtras.apply(&nb, doc: pk) }
         save(nb, at: u)
         if let pk = PDFDocument(url: dest) {
             // one page at a time: a long PDF's pages (and their text) would otherwise all stay in memory

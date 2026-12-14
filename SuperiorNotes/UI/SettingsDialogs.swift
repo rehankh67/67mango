@@ -85,6 +85,7 @@ struct SettingsDialog: View {
     @State private var key = ""
     @State private var sec: String? = "general"
     @State private var gnPick = false
+    @State private var ntPick = false
     @ObservedObject private var importing = ImportProgress.shared
     /// What a finger gesture can do.
     static func gact(ai: Bool) -> [(String, String)] {
@@ -123,6 +124,7 @@ struct SettingsDialog: View {
         .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
             if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
         }
+        // two importers on one view fight: the Notability one lives on the section's own button below
     }
 
     @ViewBuilder var section: some View {
@@ -239,6 +241,10 @@ struct SettingsDialog: View {
             } header: { Text("Library") }
             Section {
                 Button { gnPick = true } label: { Label("Import from GoodNotes…", systemImage: "square.and.arrow.down.on.square") }
+                Button { ntPick = true } label: { Label("Import from Notability…", systemImage: "square.and.arrow.down.on.square") }
+                    .fileImporter(isPresented: $ntPick, allowedContentTypes: Convert.types + [.folder], allowsMultipleSelection: true) { r in
+                        if case .success(let urls) = r, !urls.isEmpty { NotabilityImport.run(urls, into: nil) }
+                    }
                     .disabled(importing.active)
                 ImportBar()
             } header: { Text("Import") } footer: {

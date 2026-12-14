@@ -2285,6 +2285,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
+        // a link from a PDF: the web page in the side window, or the page it points to
+        if let o = c.linkAt(i, Double(p.x), Double(p.y)), let l = o.link {
+            if l.hasPrefix("page:"), let n = Int(l.dropFirst(5)) { jump(page: max(0, min(c.nb.pages.count - 1, n - 1)), y: nil) }
+            else if let u = URL(string: l) { UIState.shared.openWeb(u) }
+            return
+        }
+        // a table: the cell opens for editing (the lasso still picks the table up to move it)
+        if c.t.tool != "lasso", let o = c.sheetAt(i, Double(p.x), Double(p.y)) { c.tapSheet(i, o, Double(p.x), Double(p.y)); return }
         // a video link opens the video at its moment (with the text tool, it edits like any text)
         if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y)), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }

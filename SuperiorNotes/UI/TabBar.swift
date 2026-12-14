@@ -340,8 +340,8 @@ struct GroupCluster: View {
         .padding(2)
         .background(gc.opacity(0.22), in: Capsule())
         .contentShape(.contextMenuPreview, Capsule())
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r { var last: String?; for u in urls { last = lib.importPDF(u, in: group.id) }; if let last { lib.openDoc(last) } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: Convert.types, allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r { ImportAny.run(urls, into: group.id) }
         }
     }
 
@@ -350,7 +350,7 @@ struct GroupCluster: View {
             withAnimation(.snappy) { if lib.collapsed.contains(group.id) { lib.collapsed.remove(group.id) } else { lib.collapsed.insert(group.id) } }
         }
         Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: group.id) }
-        Button("Import PDF", systemImage: Icon.sf("pdf")) { importing = true }
+        Button("Import files", systemImage: "square.and.arrow.down") { importing = true }
         Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: group.id) }
         Divider()
         Button("Customize…", systemImage: Icon.sf("palette")) { ui.modal = .folder(type: .group, parent: group.parent, edit: group.id) }

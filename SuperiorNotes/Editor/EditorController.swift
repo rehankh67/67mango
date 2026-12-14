@@ -65,6 +65,7 @@ final class EditorController: ObservableObject {
     let pulse = DocPulse()
     var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
     @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
+    @Published var cellEdit: CellEdit?      // a table cell being edited (the bar at the top)
     @Published var askPicture = false       // open the Add picture menu (from the ring, a gesture or the picture tool)
     @Published var pdfAt: Int?              // insert a PDF after this page: the file picker is open
     var pdfLast: Int?                       // (kept while the picker closes, for its answer)
