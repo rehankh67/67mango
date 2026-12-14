@@ -46,16 +46,12 @@ enum NotabilityImport {
         }
         return ink.strokes.isEmpty ? (objs.isEmpty ? nil : ink) : ink
     }
-    static func floats(_ d: Data) -> [Float] {
-        var out = [Float](repeating: 0, count: d.count / 4)
-        _ = out.withUnsafeMutableBytes { d.copyBytes(to: $0, count: out.count * 4) }
-        return out.map { Float(bitPattern: $0.bitPattern.littleEndian) }
+    static func le32(_ d: Data) -> [UInt32] {
+        let b = [UInt8](d), n = b.count / 4
+        return (0..<n).map { k in UInt32(b[k * 4]) | UInt32(b[k * 4 + 1]) << 8 | UInt32(b[k * 4 + 2]) << 16 | UInt32(b[k * 4 + 3]) << 24 }
     }
-    static func ints(_ d: Data) -> [Int32] {
-        var out = [Int32](repeating: 0, count: d.count / 4)
-        _ = out.withUnsafeMutableBytes { d.copyBytes(to: $0, count: out.count * 4) }
-        return out.map { Int32(littleEndian: $0) }
-    }
+    static func floats(_ d: Data) -> [Float] { le32(d).map { Float(bitPattern: $0) } }
+    static func ints(_ d: Data) -> [Int32] { le32(d).map { Int32(bitPattern: $0) } }
 
     /// Makes a notebook from one .note in `dir`. Returns the package, or nil if the note couldn't be read.
     static func one(_ data: Data, name: String, in dir: URL) -> URL? {
