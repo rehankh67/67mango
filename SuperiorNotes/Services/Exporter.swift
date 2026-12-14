@@ -4,6 +4,12 @@ import PDFKit
 struct ExportOptions: Codable, Equatable {
     var paper = true, orig = true, hl = true, ink = true, media = true, marks = true
     var q = "hi"
+    var fmt = "pdf"             // pdf | images | text | docx | pptx | cards
+    var annot = false           // PDF: ink as annotations other apps can edit
+    var list = false            // PDF: comments and bookmarks listed at the end
+    var jpeg = false, long = false    // pictures
+    var md = true               // text: Markdown (or plain)
+    var docPics = true          // Word: a picture of each page too
     static func load() -> ExportOptions { (UserDefaults.standard.data(forKey: "sn.exp").flatMap { try? JSONDecoder().decode(ExportOptions.self, from: $0) }) ?? ExportOptions() }
     func save() { if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "sn.exp") } }
 }

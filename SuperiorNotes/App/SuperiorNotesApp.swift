@@ -63,6 +63,7 @@ final class UIState: ObservableObject {
     @Published var peekVideo: URL?                      // a video asked to show in the side window
     func openVideo(_ u: URL) { peekVideo = u; withAnimation(Motion.panel) { peek = true } }
     @Published var peekWeb: URL?                        // a web page asked to show in the side window
+    @Published var restoreAsk: URL?                     // a backup opened: restore it?
     func openWeb(_ u: URL) { peekWeb = u; withAnimation(Motion.panel) { peek = true } }
     @Published var pdfInto: String?                     // add a PDF's pages to this notebook (library menu): picker open
     @Published var tabTop: CGFloat = 0                  // room the floating tab bar takes at the top (or bottom)
@@ -212,6 +213,10 @@ struct RootView: View {
         .overlay(alignment: .bottom) { ImportBar().padding(.bottom, 28) }
         .persistentSystemOverlays(set.t.fullScreen ? .hidden : .automatic)
         .fullScreenCover(item: $ui.crop) { CropView(job: $0).environmentObject(ui) }
+        .alert("Restore this backup?", isPresented: Binding(get: { ui.restoreAsk != nil }, set: { if !$0 { ui.restoreAsk = nil } })) {
+            Button("Restore") { if let u = ui.restoreAsk { Backup.restore(u) }; ui.restoreAsk = nil }
+            Button("Cancel", role: .cancel) { ui.restoreAsk = nil }
+        } message: { Text("Its notebooks go into a new folder. Nothing you have now is replaced.") }
         .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {
             TextField("Name", text: Binding(get: { ui.renameText }, set: { ui.renameText = $0 }))
             Button("Cancel", role: .cancel) { ui.renameAsk = nil }

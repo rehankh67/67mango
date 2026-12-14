@@ -125,7 +125,7 @@ struct DocHost: View {
             // live pictures and tables catch up with their files
             if !ed.inPeek { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { ed.refreshLive() } }
         }
-        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; Awake.shared.closed() }
+        .onDisappear { ed.close(); if ui.editor === ed { ui.editor = nil }; Awake.shared.closed(); let id = item.id; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { AutoExport.one(id) } }
         .onAppear { Awake.shared.opened(); opened = Date(); _ = Counters.since }
         .onDisappear { Counters.add("openSeconds", Date().timeIntervalSince(opened)) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Counters.add("openSeconds", Date().timeIntervalSince(opened)); opened = Date() }
@@ -175,7 +175,7 @@ struct DocHost: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in ed.saveNow() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded(); AutoExport.one(item.id) }
     }
 
     @ViewBuilder var graphPanel: some View {

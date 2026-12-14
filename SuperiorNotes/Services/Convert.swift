@@ -74,7 +74,7 @@ enum Convert {
         case .pdf:
             try FileManager.default.copyItem(at: copy, to: out); return out
         case .image:
-            guard let d = try? Data(contentsOf: copy), let img = Importer.downsampled(d), let u = Capture.pdf([img], name: name) else { throw Fail.unreadable(name) }
+            guard let d = try? Data(contentsOf: copy), let img = UIImage.downsampled(d), let u = Capture.pdf([img], name: name) else { throw Fail.unreadable(name) }
             return u
         case .rtf, .text:
             let s: NSAttributedString

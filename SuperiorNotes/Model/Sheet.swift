@@ -62,12 +62,13 @@ struct SheetData: Codable, Equatable {
             guard let f = x.f else { return Self.number(x.v) ?? 0 }
             if busy.contains(k) { return .nan }      // a loop
             busy.insert(k)
-            let v = Formula(f, cell: val, range: { a, b in
+            var fm = Formula(f, cell: val, range: { a, b in
                 var out: [Double] = []
                 for rr in min(a.r, b.r)...max(a.r, b.r) { for cc in min(a.c, b.c)...max(a.c, b.c) {
                     if let y = snap.cell(rr, cc), y.f != nil || Self.number(y.v) != nil { out.append(val(rr, cc)) } } }
                 return out
-            }).value()
+            })
+            let v = fm.value()
             busy.remove(k); memo[k] = v
             return v
         }

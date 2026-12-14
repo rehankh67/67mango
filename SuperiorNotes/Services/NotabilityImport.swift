@@ -5,10 +5,10 @@ import PDFKit
 /// arrays: points, points per stroke, width and colour per stroke), plus the PDFs and pictures inside the note.
 /// Worked out from people who took the format apart; Notability doesn't document it.
 enum NotabilityImport {
-    struct Ink { var strokes: [(pts: [(Float, Float)], w: Float, rgba: (UInt8, UInt8, UInt8, UInt8))] = []; var maxX: Float = 0; var maxY: Float = 0 }
+    struct NInk { var strokes: [(pts: [(Float, Float)], w: Float, rgba: (UInt8, UInt8, UInt8, UInt8))] = []; var maxX: Float = 0; var maxY: Float = 0 }
 
     /// A note's strokes from its Session.plist.
-    static func ink(_ plist: Data) -> Ink? {
+    static func ink(_ plist: Data) -> NInk? {
         guard let root = try? PropertyListSerialization.propertyList(from: plist, options: [], format: nil) as? [String: Any],
               let objs = root["$objects"] as? [Any] else { return nil }
         func resolve(_ v: Any?) -> Any? {
@@ -20,7 +20,7 @@ enum NotabilityImport {
             return nil
         }
         // the object holding the curves (there may be several in older notes: merge them)
-        var ink = Ink()
+        var ink = NInk()
         for o in objs {
             guard let d = o as? [String: Any], d["curvespoints"] != nil else { continue }
             guard let pts = resolve(d["curvespoints"]) as? Data, let num = resolve(d["curvesnumpoints"]) as? Data else { continue }
@@ -112,7 +112,7 @@ enum NotabilityImport {
         for pth in pics.prefix(60) {
             guard let d = z.read(pth), let img = UIImage(data: d), img.size.width > 0 else { continue }
             let nm = UID.make() + ".jpg"
-            guard let jpg = (Importer.downsampled(d) ?? img).jpegData(compressionQuality: 0.85), (try? jpg.write(to: u.appendingPathComponent("images").appendingPathComponent(nm))) != nil else { continue }
+            guard let jpg = (UIImage.downsampled(d) ?? img).jpegData(compressionQuality: 0.85), (try? jpg.write(to: u.appendingPathComponent("images").appendingPathComponent(nm))) != nil else { continue }
             var p = Page(); p.paper = "blank"
             let ar = Double(img.size.height / img.size.width)
             var w = Double(Ink.PW) - 80, h = w * ar

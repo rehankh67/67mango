@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(MLKitCommon)
 import MLKitCommon
 #endif
@@ -86,6 +87,9 @@ struct SettingsDialog: View {
     @State private var sec: String? = "general"
     @State private var gnPick = false
     @State private var ntPick = false
+    @State private var folderPick = false
+    @State private var restorePick = false
+    @State private var autoName = AutoExport.name
     @ObservedObject private var importing = ImportProgress.shared
     /// What a finger gesture can do.
     static func gact(ai: Bool) -> [(String, String)] {
@@ -235,6 +239,27 @@ struct SettingsDialog: View {
             Section {
                 Pk("Sort", "How the library is ordered", $set.t.sort) { Text("Most recent first").tag("recent"); Text("By name").tag("name") }
                 Sw("Keep a PDF copy in Files", "Each notebook also saves as a PDF you can open from the Files app", $set.t.keepPDF)
+                Button { folderPick = true } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack { Label("Copy PDFs to a folder", systemImage: "folder.badge.gearshape"); Spacer(); Text(autoName ?? "Off").foregroundStyle(.secondary) }
+                        Text("Every notebook kept as a PDF in a folder you pick (iCloud Drive, Google Drive…), in the same folders. Locked notebooks are left out")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .fileImporter(isPresented: $folderPick, allowedContentTypes: [.folder]) { r in
+                    if case .success(let u) = r { AutoExport.set(u); autoName = AutoExport.name; AutoExport.all() }
+                }
+                if autoName != nil { Button("Stop copying PDFs", role: .destructive) { AutoExport.set(nil); autoName = nil } }
+                Button { Backup.make() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Back up everything", systemImage: "externaldrive.badge.timemachine")
+                        Text("One file with every notebook, its versions, pictures and folders. Open it on any iPad to restore").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Button { restorePick = true } label: { Label("Restore from a backup…", systemImage: "arrow.counterclockwise") }
+                    .fileImporter(isPresented: $restorePick, allowedContentTypes: [UTType(filenameExtension: "snbackup") ?? .data, .zip, .data]) { r in
+                        if case .success(let u) = r { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ui.restoreAsk = u } }
+                    }
                 Button { ui.modal = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ui.modal = .trash } } label: {
                     HStack { Label("Recently Deleted", systemImage: "trash"); Spacer(); Text("\(Library.shared.trashed().count)").foregroundStyle(.secondary) }
                 }
@@ -393,23 +418,36 @@ struct ExportDialog: View {
     @State private var name = ""
     @State private var pg = "all"
     @State private var picked: Set<Int> = []
+    @State private var range = ""
+    @State private var password = ""
     @State private var o = ExportOptions.load()
     @State private var nb: Notebook?
     @State private var thumbs: [Int: UIImage] = [:]
 
+    static let formats: [(String, String, String)] = [("pdf", "PDF", "doc.richtext"), ("images", "Pictures", "photo.on.rectangle"), ("text", "Text", "text.alignleft"),
+                                                      ("docx", "Word", "doc.text"), ("pptx", "PowerPoint", "rectangle.on.rectangle"), ("cards", "Flashcards", "rectangle.stack")]
     var body: some View {
         let it = lib.items[id]
         let n = nb?.pages.count ?? it?.pages ?? 1
         NavigationStack {
             Form {
                 Section("Name") { TextField("Name", text: $name) }
+                Section {
+                    Picker("Format", selection: $o.fmt) { ForEach(Self.formats, id: \.0) { f in Label(f.1, systemImage: f.2).tag(f.0) } }
+                        .pickerStyle(.menu)
+                } footer: { Text(formatNote) }
                 Section("Pages") {
                     Picker("Pages", selection: $pg) {
                         Text("All \(n)").tag("all")
                         if page != nil { Text("Page \((page ?? 0) + 1)").tag("cur") }
+                        Text("Range").tag("range")
+                        if !(nb?.index.isEmpty ?? true) { Text("Bookmarked").tag("marked") }
                         Text("Choose").tag("sel")
                     }
                     .pickerStyle(.segmented)
+                    if pg == "range" {
+                        TextField("e.g. 3-7, 10, 12-", text: $range).keyboardType(.numbersAndPunctuation)
+                    }
                     if pg == "sel" {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 10)], spacing: 10) {
                             ForEach(0..<n, id: \.self) { j in
@@ -427,16 +465,38 @@ struct ExportDialog: View {
                         .padding(.vertical, 6)
                     }
                 }
-                Section("Include") {
-                    if nb?.isPDF == true { Toggle("Original PDF", isOn: $o.orig) }
-                    if nb?.pages.contains(where: { $0.pdf == nil }) ?? true { Toggle("Paper background", isOn: $o.paper) }
-                    Toggle("Pen and shapes", isOn: $o.ink)
-                    Toggle("Highlighter", isOn: $o.hl)
-                    Toggle("Pictures and text", isOn: $o.media)
-                    Toggle("Bookmarks", isOn: $o.marks)
+                if ["pdf", "images", "pptx", "docx"].contains(o.fmt) {
+                    Section("Include") {
+                        if nb?.isPDF == true { Toggle("Original PDF", isOn: $o.orig) }
+                        if nb?.pages.contains(where: { $0.pdf == nil }) ?? true { Toggle("Paper background", isOn: $o.paper) }
+                        Toggle("Pen and shapes", isOn: $o.ink)
+                        Toggle("Highlighter", isOn: $o.hl)
+                        Toggle("Pictures and text", isOn: $o.media)
+                        if o.fmt == "pdf" { Toggle("Bookmarks", isOn: $o.marks) }
+                    }
                 }
-                Section {
-                    Picker("Quality", selection: $o.q) { Text("Standard").tag("std"); Text("High").tag("hi") }
+                switch o.fmt {
+                case "pdf":
+                    Section {
+                        Sw("Ink other apps can edit", "Your writing goes in as PDF ink, so other PDF apps can move, recolour or erase it", $o.annot)
+                        Sw("List comments and bookmarks", "Adds pages at the end with each one and its page", $o.list)
+                        SecureField(Locks.isLocked(id) ? "Password (this notebook is locked)" : "Password (optional)", text: $password)
+                        Picker("Quality", selection: $o.q) { Text("Standard").tag("std"); Text("High").tag("hi") }
+                    }
+                case "images":
+                    Section {
+                        Picker("Type", selection: $o.jpeg) { Text("PNG").tag(false); Text("JPEG (smaller)").tag(true) }.pickerStyle(.segmented)
+                        Sw("One long picture", "All the pages one under another", $o.long)
+                        if page != nil { Button("Copy this page", systemImage: "doc.on.doc") { copyPage() } }
+                    }
+                case "text":
+                    Section {
+                        Picker("Type", selection: $o.md) { Text("Markdown").tag(true); Text("Plain text").tag(false) }.pickerStyle(.segmented)
+                        Button("Copy text", systemImage: "doc.on.doc") { copyText() }
+                    }
+                case "docx":
+                    Section { Sw("Pictures of the pages", "Each page as it looks, under its words (handwriting reading isn't perfect)", $o.docPics) }
+                default: EmptyView()
                 }
             }
             .formStyle(.grouped)
@@ -444,7 +504,7 @@ struct ExportDialog: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { ui.modal = nil } }
                 ToolbarItemGroup(placement: .confirmationAction) {
-                    Button { run(print: true) } label: { Image(systemName: "printer") }.accessibilityLabel("Print")
+                    if o.fmt == "pdf" { Button { run(print: true) } label: { Image(systemName: "printer") }.accessibilityLabel("Print") }
                     Button("Export") { run(print: false) }.buttonStyle(.glassProminent)
                 }
             }
@@ -464,22 +524,104 @@ struct ExportDialog: View {
             }
         }
     }
+    var formatNote: String {
+        switch o.fmt {
+        case "images": return "A picture of each page (or one long one), for messages and slides"
+        case "text": return "Your handwriting as read, typed text, bookmarks as headings and comments, in reading order"
+        case "docx": return "A Word document with your words, headings from bookmarks, and tables"
+        case "pptx": return "One slide per page, to present anywhere"
+        case "cards": return "Bookmarks and highlights with the writing under them, for Anki or Quizlet (tab-separated)"
+        default: return "Opens anywhere; your writing stays searchable"
+        }
+    }
+    /// The pages chosen, in order. "3-7, 10, 12-" style ranges are 1-based and forgiving.
+    static func parse(_ s: String, count n: Int) -> [Int] {
+        var out: [Int] = []
+        for part in s.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " }) {
+            let bits = part.split(separator: "-", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            if bits.count == 1, let a = Int(bits[0]) { out.append(a - 1) }
+            else if bits.count == 2 {
+                let a = Int(bits[0]) ?? 1, b = Int(bits[1]) ?? n
+                if a <= b { out += Array((a - 1)...(b - 1)) } else { out += Array((b - 1)...(a - 1)).reversed() }
+            }
+        }
+        var seen = Set<Int>()
+        return out.filter { $0 >= 0 && $0 < n && seen.insert($0).inserted }
+    }
+    func chosen(_ nb: Notebook) -> [Int] {
+        switch pg {
+        case "cur": return [page ?? 0]
+        case "sel": return picked.sorted()
+        case "range": return Self.parse(range, count: nb.pages.count)
+        case "marked": return Array(Set(nb.index.map(\.page))).filter { $0 < nb.pages.count }.sorted()
+        default: return Array(nb.pages.indices)
+        }
+    }
+    func copyPage() {
+        guard let it = lib.items[id], let nb else { return }
+        if let d = ExportKit.images(Exporter.pdf(nb, pkg: it.url, pages: [page ?? 0], o: o), jpeg: false, long: false).first, let img = UIImage(data: d) {
+            UIPasteboard.general.image = img; ui.say("Page copied")
+        }
+    }
+    func copyText() {
+        guard let it = lib.items[id], let nb else { return }
+        UIPasteboard.general.string = ExportKit.text(nb, pkg: it.url, pages: chosen(nb), title: name, markdown: o.md)
+        ui.say("Text copied")
+    }
 
     func run(print: Bool) {
         guard let it = lib.items[id], let nb else { return }
-        let pages: [Int] = pg == "cur" ? [page ?? 0] : pg == "sel" ? picked.sorted() : Array(nb.pages.indices)
+        let pages = chosen(nb)
         guard !pages.isEmpty else { ui.say("Select at least one page"); return }
         o.save()
         ui.modal = nil
         var target = it
         if Exporter.unnamed(it.name), !Exporter.unnamed(name), name != it.name, let nid = lib.rename(id, to: name), let ni = lib.items[nid] { target = ni }
-        let data = Exporter.pdf(nb, pkg: target.url, pages: pages, o: o)
-        if print { Exporter.print(data, name: name) }
-        else {
-            let u = FileManager.default.temporaryDirectory.appendingPathComponent(Exporter.fsafe(name)).appendingPathExtension("pdf")
-            try? data.write(to: u, options: .atomic)
-            // after the dialog has closed, so the share sheet (Save to Files, AirDrop…) actually appears
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Share.present([u]) }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let base = tmp.appendingPathComponent(Exporter.fsafe(name))
+        let opts = o, pw = password, title = name, pkg = target.url
+        if !print { ui.say("Exporting…") }
+        Task.detached(priority: .userInitiated) {
+            var files: [URL] = []
+            switch opts.fmt {
+            case "images":
+                let data = ExportKit.images(Exporter.pdf(nb, pkg: pkg, pages: pages, o: opts), jpeg: opts.jpeg, long: opts.long)
+                for (k, d) in data.enumerated() {
+                    let u = data.count == 1 ? base.appendingPathExtension(opts.jpeg ? "jpg" : "png") : tmp.appendingPathComponent("\(Exporter.fsafe(title)) \(pages[safe: k].map { $0 + 1 } ?? k + 1).\(opts.jpeg ? "jpg" : "png")")
+                    if (try? d.write(to: u)) != nil { files.append(u) }
+                }
+            case "text":
+                let u = base.appendingPathExtension(opts.md ? "md" : "txt")
+                if (try? ExportKit.text(nb, pkg: pkg, pages: pages, title: title, markdown: opts.md).write(to: u, atomically: true, encoding: .utf8)) != nil { files.append(u) }
+            case "docx":
+                let u = base.appendingPathExtension("docx")
+                let pics = opts.docPics ? ExportKit.images(Exporter.pdf(nb, pkg: pkg, pages: pages, o: opts), jpeg: true, long: false, width: 1200) : nil
+                if ExportKit.docx(nb, pkg: pkg, pages: pages, title: title, pictures: pics, to: u) { files.append(u) }
+            case "pptx":
+                let u = base.appendingPathExtension("pptx")
+                let pics = ExportKit.images(Exporter.pdf(nb, pkg: pkg, pages: pages, o: opts), jpeg: true, long: false, width: 1600)
+                let first = nb.pages[pages[0]]
+                if ExportKit.pptx(pictures: pics, aspect: first.height / Double(Ink.PW), to: u) { files.append(u) }
+            case "cards":
+                let u = base.appendingPathExtension("txt")
+                let t = ExportKit.flashcards(nb, pkg: pkg, pages: pages)
+                if t.isEmpty { await MainActor.run { UIState.shared.say("No bookmarks or comment highlights with writing to make cards from") }; return }
+                if (try? t.write(to: u, atomically: true, encoding: .utf8)) != nil { files.append(u) }
+            default:
+                var data = opts.annot ? ExportKit.editablePDF(nb, pkg: pkg, pages: pages, o: opts) : Exporter.pdf(nb, pkg: pkg, pages: pages, o: opts)
+                if opts.list { data = ExportKit.appendList(data, nb: nb, pages: pages) }
+                if !pw.isEmpty { data = ExportKit.protect(data, password: pw) }
+                if print { let d = data; await MainActor.run { Exporter.print(d, name: title) }; return }
+                let u = base.appendingPathExtension("pdf")
+                if (try? data.write(to: u, options: .atomic)) != nil { files.append(u) }
+            }
+            let out = files
+            await MainActor.run {
+                if out.isEmpty { UIState.shared.say("Couldn't export") }
+                // after the dialog has closed, so the share sheet (Save to Files, AirDrop…) actually appears
+                else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Share.present(out) } }
+            }
         }
     }
 }
