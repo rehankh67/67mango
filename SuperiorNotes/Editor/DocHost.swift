@@ -2099,7 +2099,6 @@ struct MagPanel: View {
         .padding(insets)
     }
 }
-}
 
 
 /// Placing a whiteboard's export pages: add, size and turn them, then export them as one PDF.
