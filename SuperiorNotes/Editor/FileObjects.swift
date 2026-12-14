@@ -6,15 +6,15 @@ import UniformTypeIdentifiers
 /// spreadsheet as a live table you can tap, edit and write over.
 extension EditorController {
     /// A bookmark to the file, so a live picture or table can find it again (Files, iCloud Drive…).
-    static func bookmark(_ u: URL) -> String? {
+    nonisolated static func bookmark(_ u: URL) -> String? {
         let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
         return (try? u.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil))?.base64EncodedString()
     }
-    static func modified(_ u: URL) -> Double? {
+    nonisolated static func modified(_ u: URL) -> Double? {
         (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970
     }
     /// The file a bookmark points to (and whether it moved).
-    static func resolve(_ b: String) -> URL? {
+    nonisolated static func resolve(_ b: String) -> URL? {
         guard let d = Data(base64Encoded: b) else { return nil }
         var stale = false
         return try? URL(resolvingBookmarkData: d, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
