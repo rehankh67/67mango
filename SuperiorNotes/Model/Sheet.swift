@@ -259,6 +259,8 @@ struct SheetData: Codable, Equatable {
                 for c in (a - 1)..<min(b, sd.cols) where c >= 0 && c < sd.colW.count { sd.colW[c] = min(260, max(24, w * 6.5)) }
             }
             sd.header = grid.first.map { r in r.contains { $0.b == true } || r.allSatisfy { $0.num != true } } ?? true
+            // formulas saved without their results (some apps don't store them): work them out here
+            if sd.cells.contains(where: { $0.contains { $0.f != nil && $0.v.isEmpty } }) { sd.recalc() }
             out.append(sd)
         }
         return out
