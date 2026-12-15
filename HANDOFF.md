@@ -160,6 +160,12 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Video: own controls (scrubber, ±10 s, play/pause, speed, add link/frame, whole page, mini player); "No video found yet" banner shows the page for signing in; mini player (`ui.mini` keeps the model alive) floats bottom-right and can be dragged.
 - Not possible here: a real Share extension (needs an App Group and a second signed target; the share sheet's "Open in Superior Notes" works instead), Pages/Keynote/Numbers when WebKit can't read them (falls back to the file's preview picture), Notability picture positions and typed text.
 
+## Round 9b (Dec 14): crash + lag on older iPads, eraser, moving pages
+- TestFlight crash (Dec 8, build 149, iPad8,5 A12X, iPadOS 26.7.3): SwiftUI `CoreInteractionRepresentableEffect` asserting the main actor on a render thread = interactive glass. All `.glassEffect(.regular.interactive())` removed. `.github/workflows/feedback.yml` (run by hand) pulls TestFlight crash logs and feedback from App Store Connect (diagnosticSignatures 404 for this account).
+- Lag on that iPad: `Power.slowChip` (iPad model major ≤ 12, pre-A14) turns Lighter mode on under Automatic. In Lighter mode live ink scale is capped at screen × 1.25 and pen smoothing isn't re-run on the live stroke every frame.
+- Precision eraser: `Geo.cutCircle` cuts each segment exactly at the ring (radius r + w/2), keeps the stroke's other points. Eraser moves continue beside the page (`pageNear`), so off-page marker erases. `scribbleTools` default includes marker.
+- Pages panel: "Move pages" mode: drag pages directly (no long press), the others reflow live; picked pages move together.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
