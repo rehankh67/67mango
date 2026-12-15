@@ -52,9 +52,9 @@ enum Power {
     static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps) }
     /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
     /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode or when the iPad is hot.
-    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot || slowChip)) }
-    /// iPads older than the A14/M1 (iPad Pro 2018/2020 with A12X/A12Z, iPad 8th/9th gen, mini 5, Air 3…): Lighter
-    /// mode is on by default for them (Automatic) — writing lagged on an A12X with everything at full detail.
+    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot)) }
+    /// iPads older than the A14/M1 (iPad Pro 2018/2020 with A12X/A12Z, iPad 8th/9th gen, mini 5, Air 3…), shown in
+    /// problem reports. Ink is never drawn at less detail for them: writing is full quality everywhere.
     static let slowChip: Bool = {
         var u = utsname(); uname(&u)
         let m = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }

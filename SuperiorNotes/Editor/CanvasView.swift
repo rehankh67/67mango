@@ -561,14 +561,17 @@ final class LiveLayer: UIView {
             ctx.endTransparencyLayer()
             ctx.restoreGState()
         }
-        for s in extra { drawOne(s, ctx, dev) }
+        // what's being repainted (page units): strokes nowhere near it aren't drawn at all
+        let clip = ctx.boundingBoxOfClipPath
+        func near(_ s: Stroke) -> Bool { s.tool == "marker" || s.bounds.insetBy(dx: -CGFloat(s.w) - 6, dy: -CGFloat(s.w) - 6).intersects(clip) }
+        for s in extra where near(s) { drawOne(s, ctx, dev) }
         if !marks.isEmpty || !notes.isEmpty { MarkDraw.draw(marks: marks, notes: notes, ctx: ctx, k: dev) }
         if let f = flash {
             ctx.setFillColor(UIColor.systemYellow.withAlphaComponent(0.32).cgColor)
             ctx.addPath(UIBezierPath(roundedRect: f.insetBy(dx: -6, dy: -5), cornerRadius: 6).cgPath); ctx.fillPath()
         }
         if let pkg, !objs.isEmpty { ObjectDraw.draw(objs, pkg: pkg, ctx: ctx) }
-        for s in committed { drawOne(s, ctx, dev) }
+        for s in committed where near(s) { drawOne(s, ctx, dev) }
         if !lasers.isEmpty {
             let now = CACurrentMediaTime()
             for l in lasers { let age = now - l.t; TapeDraw.laser(l.s, ctx: ctx, alpha: CGFloat(age < Self.laserHold ? 1 : max(0, 1 - (age - Self.laserHold) / Self.laserFade))) }
@@ -576,9 +579,10 @@ final class LiveLayer: UIView {
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
             if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
-            // smoothing reworks the whole stroke every frame: in Lighter mode it's done once, when the stroke ends
-            if s.tool == "pen", s.kind == nil, !Power.lite { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
-            drawOne(s, ctx, dev)
+            if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
+            // each frame repaints only a small box at the pen tip: draw just the part of the stroke inside it (a long
+            // stroke used to be rebuilt in full every frame, which is what lagged on older iPads). Same pixels.
+            for part in LiveSlice.parts(s, in: clip) { drawOne(part, ctx, dev) }
         }
         if lasso.count >= 4 {
             let p = CGMutablePath(); p.move(to: CGPoint(x: lasso[0], y: lasso[1]))
@@ -1598,9 +1602,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// It only covers the part of each page on screen plus a margin, so its memory stays about one screenful
     /// whatever the zoom. It moves only when the screen leaves that area, not on every scroll frame.
     func updateLiveScale(force: Bool = false) {
-        // Lighter mode (on by default on older iPads): live ink at a little less detail when zoomed in, so each
-        // frame of a stroke is cheaper to draw (it lagged on an A12X)
-        let s = (window?.screen.scale ?? UIScreen.main.scale) * (Power.lite ? min(zoomScale, 1.25) : zoomScale)
+        // live ink always at full detail for the zoom (never softer than the finished ink)
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
         // a small margin: the live layer is a full-resolution bitmap, so every bit of margin is memory
         let margin: CGFloat = Power.lite ? 0.04 : 0.1
         // runs every scroll frame: one conversion up front, then pages far off screen with nothing to let go
@@ -2761,4 +2764,57 @@ struct CanvasHost: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: CanvasView, context: Context) { v.applyTouchMode() }
+}
+
+
+/// The pieces of a live stroke that touch the box being repainted, each started far enough before the box (and
+/// ended far enough after) that what lands inside it is exactly what the whole stroke would draw: the pressure
+/// average settles, the curve and the round ends stay outside. Strokes that need to be drawn whole (highlighter,
+/// marker, tape, see-through ink, shapes, dashes) come back unchanged.
+enum LiveSlice {
+    static func parts(_ s: Stroke, in clip: CGRect) -> [Stroke] {
+        let n = s.pts.count / 3
+        guard n > 48, s.tool == "pen", s.kind == nil, s.shape != true, (s.dash ?? "solid") == "solid", (s.op ?? 1) >= 0.99,
+              clip.width.isFinite, clip.height.isFinite, !clip.isEmpty else { return [s] }
+        let pad = CGFloat(s.w) * 2 + 4
+        let box = clip.insetBy(dx: -pad, dy: -pad)
+        // points near the box, then each run widened: 14 points and at least 3 widths beyond it on both sides
+        var inside = [Bool](repeating: false, count: n)
+        var any = false
+        for i in 0..<n where box.contains(CGPoint(x: s.pts[i * 3], y: s.pts[i * 3 + 1])) { inside[i] = true; any = true }
+        // a fast stroke can cross the box between two points: count segments that cross it too
+        for i in 1..<n where !inside[i] && !inside[i - 1] {
+            let a = CGPoint(x: s.pts[(i - 1) * 3], y: s.pts[(i - 1) * 3 + 1]), b = CGPoint(x: s.pts[i * 3], y: s.pts[i * 3 + 1])
+            if CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).intersects(box) { inside[i] = true; inside[i - 1] = true; any = true }
+        }
+        guard any else { return [] }
+        var runs: [(Int, Int)] = []
+        var i = 0
+        while i < n {
+            guard inside[i] else { i += 1; continue }
+            var j = i
+            while j + 1 < n && inside[j + 1] { j += 1 }
+            runs.append((widen(s, i, back: true, box: box), widen(s, j, back: false, box: box)))
+            i = j + 1
+        }
+        // overlapping runs become one (nothing drawn twice)
+        var merged: [(Int, Int)] = []
+        for r in runs.sorted(by: { $0.0 < $1.0 }) {
+            if let l = merged.last, r.0 <= l.1 { merged[merged.count - 1].1 = max(l.1, r.1) } else { merged.append(r) }
+        }
+        if merged.count == 1 && merged[0].0 == 0 && merged[0].1 == n - 1 { return [s] }
+        return merged.map { r in var x = s; x.pts = Array(s.pts[(r.0 * 3)..<((r.1 + 1) * 3)]); return x }
+    }
+    private static func widen(_ s: Stroke, _ k: Int, back: Bool, box: CGRect) -> Int {
+        let n = s.pts.count / 3
+        let far = CGFloat(s.w) * 3 + 6
+        let out = box.insetBy(dx: -far, dy: -far)
+        var j = k, steps = 0
+        while true {
+            let nj = back ? j - 1 : j + 1
+            guard nj >= 0 && nj < n else { return j }
+            j = nj; steps += 1
+            if steps >= 14 && !out.contains(CGPoint(x: s.pts[j * 3], y: s.pts[j * 3 + 1])) { return j }
+        }
+    }
 }

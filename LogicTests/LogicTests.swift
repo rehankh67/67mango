@@ -767,4 +767,29 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(Power.isSlow("iPad15,5"))
         XCTAssertFalse(Power.isSlow("arm64"))       // simulator
     }
+
+    /// The live stroke is drawn only where the frame repaints: it must give the same pixels as the whole stroke.
+    func testLiveSliceDrawsTheSamePixels() {
+        var st = Stroke(); st.tool = "pen"; st.w = 3; st.color = "#000000"
+        st.pts = (0..<400).flatMap { k -> [Double] in let x = 40 + Double(k) * 1.8; return [x, 300 + 60 * sin(Double(k) / 18), 0.3 + 0.5 * abs(sin(Double(k) / 7))] }
+        let clip = CGRect(x: 600, y: 230, width: 50, height: 140)     // a small box near the end, like the pen tip's
+        func render(_ draw: (CGContext) -> Void) -> [UInt8] {
+            let w = 900, h = 500
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            px.withUnsafeMutableBytes { p in
+                let c = CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                c.clip(to: clip); draw(c)
+            }
+            return px
+        }
+        let whole = render { StrokeDraw.draw(st, ctx: $0, k: 1) }
+        let parts = LiveSlice.parts(st, in: clip)
+        XCTAssertLessThan(parts.reduce(0) { $0 + $1.pts.count }, st.pts.count / 3, "only a small part is drawn")
+        let sliced = render { c in for p in parts { StrokeDraw.draw(p, ctx: c, k: 1) } }
+        var worst = 0
+        for k in stride(from: 3, to: whole.count, by: 4) { worst = max(worst, abs(Int(whole[k]) - Int(sliced[k]))) }
+        XCTAssertLessThanOrEqual(worst, 8, "same ink inside the box")
+        XCTAssertGreaterThan(whole.enumerated().filter { $0.offset % 4 == 3 && $0.element > 0 }.count, 50, "there is ink in the box")
+        XCTAssertTrue(LiveSlice.parts(st, in: CGRect(x: 2000, y: 2000, width: 10, height: 10)).isEmpty)
+    }
 }
