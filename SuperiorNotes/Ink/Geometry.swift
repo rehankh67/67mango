@@ -91,8 +91,9 @@ enum Geo {
             }
         }
         if !run.isEmpty { pieces.append(run) }
-        // nothing cut: the same stroke (same id, so nothing redraws needlessly)
-        if pieces.count == 1 && pieces[0].count == P.count && s.closed != true { return [s] }
+        // nothing cut (no point inside, no segment crossing the ring): the same stroke, same id
+        let cut = (0..<n).contains(where: inside) || pieces.count != 1 || pieces[0].count != P.count
+        if !cut && s.closed != true { return [s] }
         return pieces.compactMap { pts -> Stroke? in
             var len = 0.0, j = 3
             while j + 1 < pts.count { len += hypot(pts[j] - pts[j - 3], pts[j + 1] - pts[j - 2]); j += 3 }
