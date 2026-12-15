@@ -162,7 +162,7 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 
 ## Round 9b (Dec 14): crash + lag on older iPads, eraser, moving pages
 - TestFlight crash (Dec 8, build 149, iPad8,5 A12X, iPadOS 26.7.3): SwiftUI `CoreInteractionRepresentableEffect` asserting the main actor on a render thread = interactive glass. All `.glassEffect(.regular.interactive())` removed. `.github/workflows/feedback.yml` (run by hand) pulls TestFlight crash logs and feedback from App Store Connect (diagnosticSignatures 404 for this account).
-- Lag on that iPad: `Power.slowChip` (iPad model major ≤ 12, pre-A14) turns Lighter mode on under Automatic. In Lighter mode live ink scale is capped at screen × 1.25 and pen smoothing isn't re-run on the live stroke every frame.
+- Lag on that iPad: **ink quality is never reduced** (the user's rule: writing is the product). Instead `LiveLayer.paint` draws only the part of the live stroke inside the repainted box (`LiveSlice.parts`: runs widened 14 points / 3 widths so the pixels match; pixel test) and skips committed/extra strokes whose bounds miss the box. `Power.slowChip` is only reported.
 - Precision eraser: `Geo.cutCircle` cuts each segment exactly at the ring (radius r + w/2), keeps the stroke's other points. Eraser moves continue beside the page (`pageNear`), so off-page marker erases. `scribbleTools` default includes marker.
 - Pages panel: "Move pages" mode: drag pages directly (no long press), the others reflow live; picked pages move together.
 
