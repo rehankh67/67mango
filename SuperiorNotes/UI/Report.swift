@@ -27,7 +27,7 @@ enum Report {
             "memory": String(format: "%.0f MB used", MemTest.footprint()),
             "disk free": free,
             "battery": "\(Int(UIDevice.current.batteryLevel * 100))% \(UIDevice.current.batteryState == .charging ? "charging" : "")",
-            "lighter mode": Power.lite ? "on" : "off",
+            "lighter mode": (Power.lite ? "on" : "off") + (Power.slowChip ? " (older iPad)" : ""),
             "tabs": "\(lib.tabs.count)",
             "arranging": "\(ui.arranging)", "side window": "\(ui.peek)",
             "modal": ui.modal.map { "\($0)" } ?? "none",

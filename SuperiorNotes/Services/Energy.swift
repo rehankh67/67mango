@@ -122,7 +122,7 @@ struct EnergyHUD: View {
             .font(.system(size: 13, weight: .semibold).monospacedDigit())
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 12).frame(height: 32)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .glassEffect(.regular, in: Capsule())
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $open) { StatusSheet().presentationSizing(.form) }

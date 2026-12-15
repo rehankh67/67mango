@@ -50,6 +50,58 @@ enum Geo {
     }
 
     /// Splits a stroke into the runs inside and outside a region (precision eraser and lasso).
+    /// What's left of a stroke after cutting out a circle: the exact edge of the circle on each segment (no
+    /// resampling of the rest, so the stroke keeps its shape and point count), pieces shorter than a dot dropped.
+    static func cutCircle(_ s: Stroke, _ cx: Double, _ cy: Double, _ R: Double) -> [Stroke] {
+        var P = s.pts
+        if s.closed == true { P += P.prefix(3) }
+        let n = P.count / 3
+        let R2 = R * R
+        func inside(_ k: Int) -> Bool { let dx = P[k * 3] - cx, dy = P[k * 3 + 1] - cy; return dx * dx + dy * dy < R2 }
+        guard n >= 2 else { return n == 1 && inside(0) ? [] : [s] }
+        var pieces: [[Double]] = [], run: [Double] = []
+        func lerp(_ a: Int, _ t: Double) -> [Double] {
+            let b = a + 1
+            return [P[a * 3] + (P[b * 3] - P[a * 3]) * t, P[a * 3 + 1] + (P[b * 3 + 1] - P[a * 3 + 1]) * t, P[a * 3 + 2] + (P[b * 3 + 2] - P[a * 3 + 2]) * t]
+        }
+        if !inside(0) { run = Array(P[0..<3]) }
+        for k in 0..<(n - 1) {
+            // where segment k → k+1 crosses the circle: |a + t·d − c|² = R²
+            let ax = P[k * 3] - cx, ay = P[k * 3 + 1] - cy
+            let dx = P[(k + 1) * 3] - P[k * 3], dy = P[(k + 1) * 3 + 1] - P[k * 3 + 1]
+            let A = dx * dx + dy * dy, B = 2 * (ax * dx + ay * dy), C = ax * ax + ay * ay - R2
+            var ts: [Double] = []
+            if A > 1e-12 {
+                let disc = B * B - 4 * A * C
+                if disc > 0 {
+                    let q = disc.squareRoot()
+                    for t in [(-B - q) / (2 * A), (-B + q) / (2 * A)] where t > 0 && t < 1 { ts.append(t) }
+                }
+            }
+            var inNow = inside(k)
+            for t in ts {
+                let p = lerp(k, t)
+                if inNow { run = p } else { run += p; pieces.append(run); run = [] }
+                inNow.toggle()
+            }
+            if !inside(k + 1) {
+                if run.isEmpty { run = lerp(k, 1) } else { run += Array(P[(k + 1) * 3..<(k + 1) * 3 + 3]) }
+            } else if !run.isEmpty && ts.isEmpty {
+                run = []        // numerically on the edge: drop
+            }
+        }
+        if !run.isEmpty { pieces.append(run) }
+        // nothing cut: the same stroke (same id, so nothing redraws needlessly)
+        if pieces.count == 1 && pieces[0].count == P.count && s.closed != true { return [s] }
+        return pieces.compactMap { pts -> Stroke? in
+            var len = 0.0, j = 3
+            while j + 1 < pts.count { len += hypot(pts[j] - pts[j - 3], pts[j + 1] - pts[j - 2]); j += 3 }
+            guard pts.count >= 6, len > max(0.6, s.w * 0.25) else { return nil }
+            var x = s; x.id = UID.make(); x.pts = pts; x.closed = false; x.kind = nil; x.geo = nil; x.tl = nil; x.raw = nil; x.orig = nil; x.cm = nil
+            return x
+        }
+    }
+
     static func splitBy(_ s: Stroke, _ inside: (Double, Double) -> Bool) -> (ins: [Stroke], outs: [Stroke]) {
         var P = s.pts
         if s.closed == true { P += P.prefix(3) }

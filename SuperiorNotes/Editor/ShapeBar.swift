@@ -42,7 +42,7 @@ struct ShapeBar: View {
                 Button(role: .destructive) { ed.shapeAction("del") } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
-                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle()).accessibilityLabel("Delete shape")
+                .buttonStyle(.plain).glassEffect(.regular, in: Circle()).accessibilityLabel("Delete shape")
             }
         }
     }

@@ -1282,7 +1282,7 @@ struct SelBar: View {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
+                .glassEffect(.regular, in: Circle())
                 .accessibilityLabel("Delete")
                 }
             }

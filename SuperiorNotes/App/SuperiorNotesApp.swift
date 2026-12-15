@@ -187,7 +187,7 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
-                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .glassEffect(.regular, in: Capsule())
                     .padding(.bottom, 28)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))

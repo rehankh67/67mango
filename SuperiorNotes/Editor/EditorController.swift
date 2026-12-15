@@ -783,15 +783,18 @@ final class EditorController: ObservableObject {
         for (sx, sy) in samples {
             var out: [Stroke] = []; out.reserveCapacity(strokes.count)
             for st in strokes {
-                let rr = r + (prec ? st.w * 0.3 : st.w / 2)
+                let rr = r + st.w / 2
                 let b: [Double]
                 if let c = eraseBoxes[st.id] { b = c } else { b = Geo.bb(st); eraseBoxes[st.id] = b }
                 if sx < b[0] - rr || sx > b[2] + rr || sy < b[1] - rr || sy > b[3] + rr { out.append(st); continue }
                 if !Geo.hits(st, sx, sy, rr) { out.append(st); continue }
+                if !prec { changed = true; grow(b); continue }
+                // precision: exactly the ink under the ring goes (the circle reaches the ink's edge, not its middle),
+                // the rest of the stroke keeps its points
+                let left = Geo.cutCircle(st, sx, sy, rr)
+                if left.count == 1 && left[0].id == st.id { out.append(st); continue }
                 changed = true; grow(b)
-                if !prec { continue }
-                let r2 = (r + st.w * 0.3) * (r + st.w * 0.3)
-                out += Geo.splitBy(st) { ($0 - sx) * ($0 - sx) + ($1 - sy) * ($1 - sy) < r2 }.outs
+                out += left
             }
             strokes = out
         }

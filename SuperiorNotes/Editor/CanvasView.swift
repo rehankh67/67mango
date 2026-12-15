@@ -576,7 +576,8 @@ final class LiveLayer: UIView {
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
             if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
-            if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
+            // smoothing reworks the whole stroke every frame: in Lighter mode it's done once, when the stroke ends
+            if s.tool == "pen", s.kind == nil, !Power.lite { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
             drawOne(s, ctx, dev)
         }
         if lasso.count >= 4 {
@@ -1597,7 +1598,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// It only covers the part of each page on screen plus a margin, so its memory stays about one screenful
     /// whatever the zoom. It moves only when the screen leaves that area, not on every scroll frame.
     func updateLiveScale(force: Bool = false) {
-        let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
+        // Lighter mode (on by default on older iPads): live ink at a little less detail when zoomed in, so each
+        // frame of a stroke is cheaper to draw (it lagged on an A12X)
+        let s = (window?.screen.scale ?? UIScreen.main.scale) * (Power.lite ? min(zoomScale, 1.25) : zoomScale)
         // a small margin: the live layer is a full-resolution bitmap, so every bit of margin is memory
         let margin: CGFloat = Power.lite ? 0.04 : 0.1
         // runs every scroll frame: one conversion up front, then pages far off screen with nothing to let go
@@ -2067,7 +2070,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case .erase(let i):
             for ct in all {
                 let pt = ct.location(in: content)
-                guard let hit = pageAt(pt) else { continue }
+                // beside the page too: marker ink out there erases like any other
+                guard let hit = pageAt(pt) ?? pageNear(pt) else { continue }
                 let (pi, p) = hit
                 if pi != i { let old = pages[i].live.eraserRect; pages[i].live.eraser = nil; pages[i].live.dirty(old); cur = .erase(page: pi) }
                 c.eraseAt(pi, Double(p.x), Double(p.y))

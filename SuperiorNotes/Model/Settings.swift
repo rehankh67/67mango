@@ -92,7 +92,7 @@ struct ToolState: Codable, Equatable {
     var showComments = true
     var loopSel = true
     var scribble = true
-    var scribbleTools = ["pen", "pencil"]   // brushes whose scribble erases (the marker and highlighter erase only their own kind)
+    var scribbleTools = ["pen", "pencil", "marker"]   // brushes whose scribble erases (the marker and highlighter erase only their own kind)
     var holdShape = true
     var g = Gestures()
     var localOcr = true

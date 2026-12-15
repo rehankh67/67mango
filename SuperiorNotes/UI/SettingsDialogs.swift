@@ -318,7 +318,7 @@ struct SettingsDialog: View {
     var liteNow: String {
         if !Power.lite { return "Off" }
         if set.t.lite == "on" { return "On" }
-        return Power.low ? "On (Low Power Mode)" : "On (iPad is hot)"
+        return Power.low ? "On (Low Power Mode)" : Power.hot ? "On (iPad is hot)" : "On (older iPad)"
     }
     /// A gesture added later (stored as optional): nil reads as Nothing.
     func opt(_ k: WritableKeyPath<Gestures, String?>) -> Binding<String> {

@@ -729,11 +729,11 @@ final class LogicTests: XCTestCase {
     }
 
     func testScribbleToolsDefaultAndDecode() throws {
-        XCTAssertEqual(ToolState().scribbleTools, ["pen", "pencil"])
+        XCTAssertEqual(ToolState().scribbleTools, ["pen", "pencil", "marker"])
         let d = try JSONEncoder().encode(ToolState())
         var j = try JSONSerialization.jsonObject(with: d) as! [String: Any]
         j.removeValue(forKey: "scribbleTools")              // settings saved by an older build
         let back = try JSONDecoder().decode(ToolState.self, from: JSONSerialization.data(withJSONObject: j))
-        XCTAssertEqual(back.scribbleTools, ["pen", "pencil"])
+        XCTAssertEqual(back.scribbleTools, ["pen", "pencil", "marker"])
     }
 }

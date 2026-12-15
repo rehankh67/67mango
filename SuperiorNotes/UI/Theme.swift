@@ -78,7 +78,9 @@ struct GlassBG<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     func body(content: Content) -> some View {
-        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        // interactive glass is left out: on older iPads (A12X, iPadOS 26.7) its touch effect updated off the main
+        // thread and iOS stopped the app (TestFlight crash, Dec 8)
+        content.glassEffect(.regular, in: shape)
     }
 }
 

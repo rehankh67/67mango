@@ -293,7 +293,7 @@ struct LibraryView: View {
                 }
                 .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 48)
                 .buttonStyle(.plain).foregroundStyle(Color.primary)
-                .glassEffect(.regular.interactive(), in: Capsule())
+                .glassEffect(.regular, in: Capsule())
                 HStack(spacing: 0) {
                     Text(ids.isEmpty ? "Pick items" : "\(ids.count) picked").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).foregroundStyle(Color.primary)
                     act(allStarred ? "star.slash" : "star", allStarred ? "Unstar" : "Star") {
@@ -540,7 +540,7 @@ struct HitStyle: ButtonStyle {
 private struct PillFill: ViewModifier {
     let color: Color?
     func body(content: Content) -> some View {
-        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(.regular.interactive(), in: Capsule()) }
+        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(.regular, in: Capsule()) }
     }
 }
 

@@ -16,6 +16,11 @@ struct Navigator: View {
     @State private var scrub: Int?
     @State private var chosen = Set<String>()       // pages picked (tap their circle, or Select in a page's menu)
     @State private var dropOn: String?              // a dragged page will land before this one
+    @State private var arrange = false              // Move pages: drag pages straight away, the rest make room
+    @State private var dragID: String?
+    @State private var dragAt: CGPoint = .zero
+    @State private var dragTarget = 0               // where it lands, among the other pages
+    @State private var frames: [String: CGRect] = [:]
     @AppStorage("nav.cols") private var cols = 1    // thumbnails: one or two across
     @State private var ocr: [String: PageOCR] = [:]
     @State private var ai: AINote?
@@ -73,16 +78,28 @@ struct Navigator: View {
                 Picker("Columns", selection: $cols) { Image(systemName: "rectangle.grid.1x2").tag(1); Image(systemName: "square.grid.2x2").tag(2) }
                     .pickerStyle(.segmented).frame(width: 96)
                 Spacer(minLength: 4)
-                Menu {
+                Button { withAnimation(.snappy) { arrange.toggle(); dragID = nil } } label: {
+                    Label(arrange ? "Done" : "Move pages", systemImage: arrange ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right")
+                }
+                .buttonStyle(.bordered).tint(arrange ? .accentColor : .secondary)
+                .font(.system(size: 14, weight: .semibold))
+                if !arrange { Menu {
                     Button("Blank page", systemImage: "doc.badge.plus") { ed.addPage(after: ed.nb.pages.count - 1) }
                     Button("PDF…", systemImage: "doc.richtext") { ed.pdfAsk = ed.nb.pages.count - 1 }
                 } label: { Label("Add", systemImage: "plus") }
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold)) }
             }
             .padding(.horizontal, 4)
+            if arrange {
+                Text(chosen.isEmpty ? "Drag a page to where it goes. Pick several first to move them together." : "Drag any picked page: all \(chosen.count) move together.")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
             HStack(alignment: .top, spacing: 6) {
                 ScrollViewReader { sp in
                     ScrollView {
+                        if arrange {
+                            arrangeGrid
+                        } else {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(1, cols)), spacing: 6) {
                             ForEach(Array(ed.nb.pages.enumerated()), id: \.element.id) { j, p in
                                 VStack(spacing: 0) {
@@ -90,6 +107,7 @@ struct Navigator: View {
                                     thumb(j, p).id(j)
                                 }
                             }
+                        }
                         }
                         // drop here: to the end
                         Color.clear.frame(height: 40)
@@ -99,6 +117,7 @@ struct Navigator: View {
                     }
                     .contentMargins(.horizontal, 6, for: .scrollContent)
                     .scrollIndicators(.hidden)         // the scrubber beside it is the scroll bar
+                    .scrollDisabled(dragID != nil)
                     .onAppear { sp.scrollTo(ed.curPage, anchor: .center) }
                     .onChange(of: scrub) { _, s in if let s { sp.scrollTo(s, anchor: .center) } }
                 }
@@ -111,6 +130,72 @@ struct Navigator: View {
         .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { n in if (n.object as? URL)?.standardizedFileURL == ed.pkg.standardizedFileURL { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg) } }
         // the picked pages that no longer exist (deleted, undone) drop out
         .onChange(of: ed.rev) { let ids = Set(ed.nb.pages.map(\.id)); if !chosen.isSubset(of: ids) { chosen = chosen.intersection(ids) } }
+    }
+
+    // MARK: Move pages
+    /// The pages being moved (the picked ones when the dragged page is one of them).
+    var moving: Set<String> { guard let d = dragID else { return [] }; return chosen.contains(d) ? chosen : [d] }
+    /// The order shown while dragging: the moving pages lifted out and put back where the finger is.
+    var arrangeOrder: [(Int, Page)] {
+        let all = Array(ed.nb.pages.enumerated())
+        guard dragID != nil else { return all }
+        let mv = all.filter { moving.contains($0.element.id) }.map { ($0.offset, $0.element) }
+        var rest = all.filter { !moving.contains($0.element.id) }.map { ($0.offset, $0.element) }
+        rest.insert(contentsOf: mv, at: min(max(0, dragTarget), rest.count))
+        return rest
+    }
+    var arrangeGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(2, cols + 1)), spacing: 10) {
+            ForEach(arrangeOrder, id: \.1.id) { (j, p) in
+                let lifted = moving.contains(p.id)
+                VStack(spacing: 3) {
+                    PageThumb(pkg: ed.pkg, nb: ed.nb, page: p, rev: ed.rev)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(lifted || chosen.contains(p.id) ? Color.accentColor : Color.black.opacity(0.12), lineWidth: lifted || chosen.contains(p.id) ? 2.5 : 1))
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+                                .padding(5).background(Circle().fill(.white)).padding(4)
+                        }
+                    Text("\(j + 1)").font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary)
+                }
+                .scaleEffect(lifted ? 1.06 : 1).opacity(lifted && moving.count > 1 && p.id != dragID ? 0.6 : 1)
+                .zIndex(lifted ? 1 : 0)
+                .background(GeometryReader { g in Color.clear.preference(key: FramesKey.self, value: [p.id: g.frame(in: .named("arrange"))]) })
+                .contentShape(Rectangle())
+                .onTapGesture { if chosen.contains(p.id) { chosen.remove(p.id) } else { chosen.insert(p.id) } }
+                .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("arrange"))
+                    .onChanged { g in
+                        if dragID == nil {
+                            dragID = p.id
+                            dragTarget = ed.nb.pages.prefix(j).filter { !moving.contains($0.id) }.count
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        dragAt = g.location
+                        let t = target(g.location)
+                        if t != dragTarget { withAnimation(.snappy(duration: 0.18)) { dragTarget = t } }
+                    }
+                    .onEnded { _ in
+                        let ids = moving, t = dragTarget
+                        // before which page (in the real list) the moving pages land
+                        let rest = ed.nb.pages.enumerated().filter { !ids.contains($0.element.id) }
+                        let before = t < rest.count ? rest[t].offset : ed.nb.pages.count
+                        withAnimation(.snappy) { dragID = nil; ed.movePages(ids, before: before) }
+                        if ids.count > 1 { chosen = [] }
+                    })
+            }
+        }
+        .coordinateSpace(name: "arrange")
+        .onPreferenceChange(FramesKey.self) { frames = $0 }
+        .padding(.vertical, 4)
+    }
+    /// How many of the other pages come before the finger (reading order: rows, then left to right).
+    func target(_ pt: CGPoint) -> Int {
+        let others = arrangeOrder.map(\.1).filter { !moving.contains($0.id) }
+        var n = 0
+        for p in others {
+            guard let f = frames[p.id] else { continue }
+            if f.maxY < pt.y || (f.minY <= pt.y && f.midX < pt.x) { n += 1 }
+        }
+        return n
     }
 
     /// Between two pages: + adds a page (or a PDF) right there.
@@ -416,4 +501,9 @@ struct PageDrop: DropDelegate {
         }
         return true
     }
+}
+
+private struct FramesKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
 }
