@@ -736,4 +736,35 @@ final class LogicTests: XCTestCase {
         let back = try JSONDecoder().decode(ToolState.self, from: JSONSerialization.data(withJSONObject: j))
         XCTAssertEqual(back.scribbleTools, ["pen", "pencil", "marker"])
     }
+
+    // MARK: Dec 14 reports
+    func testPrecisionEraserCutsExactlyUnderTheRing() {
+        // a long straight stroke with only two points: the old eraser found no point inside the ring and cut nothing
+        var st = Stroke(); st.w = 2; st.pts = [100, 300, 0.5, 500, 300, 0.5]
+        let left = Geo.cutCircle(st, 300, 300, 20)
+        XCTAssertEqual(left.count, 2)
+        XCTAssertEqual(left[0].pts[0], 100); XCTAssertEqual(left[0].pts[3], 280, accuracy: 0.01)
+        XCTAssertEqual(left[1].pts[0], 320, accuracy: 0.01); XCTAssertEqual(left[1].pts[3], 500)
+        // a stroke the ring doesn't reach stays the same stroke
+        XCTAssertEqual(Geo.cutCircle(st, 300, 400, 20).first?.id, st.id)
+        // the ring over an end: one piece left
+        XCTAssertEqual(Geo.cutCircle(st, 100, 300, 20).count, 1)
+        XCTAssertEqual(Geo.cutCircle(st, 100, 300, 20).first?.pts[0] ?? 0, 120, accuracy: 0.01)
+        // all of it under the ring: nothing left
+        var dot = Stroke(); dot.pts = [10, 10, 0.5, 12, 10, 0.5]
+        XCTAssertTrue(Geo.cutCircle(dot, 11, 10, 15).isEmpty)
+        // through the editor, with the precision setting
+        Settings.shared.t.er.mode = "precision"; Settings.shared.t.er.r = 10
+        let e = editor(pages: 1) { nb in nb.pages[0].strokes = [st] }
+        e.eraseBegin(); e.eraseAt(0, 300, 300); e.eraseEnd()
+        XCTAssertEqual(e.nb.pages[0].strokes.count, 2)
+        Settings.shared.t.er = EraserCfg()
+    }
+    func testOlderIPadsGetLighterMode() {
+        XCTAssertTrue(Power.isSlow("iPad8,5"))      // iPad Pro 12.9 (2018, A12X)
+        XCTAssertTrue(Power.isSlow("iPad12,1"))     // iPad 9th gen
+        XCTAssertFalse(Power.isSlow("iPad13,8"))    // M1
+        XCTAssertFalse(Power.isSlow("iPad15,5"))
+        XCTAssertFalse(Power.isSlow("arm64"))       // simulator
+    }
 }
