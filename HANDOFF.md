@@ -182,6 +182,16 @@ Read this first. It sums up where the project stands and how Rehan wants it work
   last change and jumped while writing); new section: the course folder's notebooks and PDFs. The flicker itself is not pinned down
   (no screenshot came with that report): ask for a new report from that screen.
 
+## Round 10b (Dec 16 evening): toolbar flicker, palm, arrange drag
+- "Toolbar flicker while writing" (not in screenshots: it's the compositor): the glass blinked clear, continuously while writing.
+  Small glass flips between its light and dark look with what's under it. Two causes fixed: (1) a palm landing before the Pencil
+  started a scroll that kept going (pan was only refused once the pen was already down) → palm-size touches (majorRadius > 30)
+  never reach scroll/zoom/taps, and inkBegan stops a running pan or glide; (2) `GlassBG` now has a steady theme-coloured backing
+  (55%) under the glass so what it samples doesn't change. If it still blinks, try a higher backing opacity first.
+- Arrange mode: a picked-up bar scaled 1.02 *after* its offset, i.e. around the screen corner: it jumped ~25 pt off the finger
+  and drifted while dragged. Scale now comes before the offset. Not done: a button can still lift out of a bar if the drag pauses
+  (its `.onDrag`); turn that off while `dragID` is set if he reports it.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

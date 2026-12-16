@@ -77,10 +77,15 @@ struct DeskBackground: View {
 struct GlassBG<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
+    @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
         // interactive glass is left out: on older iPads (A12X, iPadOS 26.7) its touch effect updated off the main
         // thread and iOS stopped the app (TestFlight crash, Dec 8)
+        // A steady backing under the glass, in the theme's colour: small glass switches between its light and dark
+        // look with whatever passes under it, and while writing (fresh ink, the page's edge, the page moving) it
+        // blinked clear and back (Dec 16 report). With this under it, what it sees stays the same.
         content.glassEffect(.regular, in: shape)
+            .background { shape.fill(pal.dark ? Color(white: 0.08).opacity(0.55) : Color.white.opacity(0.55)) }
     }
 }
 

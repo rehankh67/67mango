@@ -197,8 +197,10 @@ struct BarGrid: View {
             .frame(width: w, height: h, alignment: id == "hud" ? .bottomTrailing : id == "status" ? .trailing : .center)
             .offset(y: id == "hud" ? min(m.oy, 10) + 2 : 0)     // the clock sits low in its corner
             .overlay { if ui.arranging && !fixed(id) { arrangeOverlay(id, m) } }
-            .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
+            // the lift is scaled around the bar itself, before it's moved into place: scaled after the offset it grew
+            // around the screen's corner, so a bar on the right jumped ~25 pt off the finger and drifted while dragged
             .scaleEffect(moving ? 1.02 : 1)
+            .offset(x: f.minX + (moving && !resizing ? off.width : 0), y: f.minY + (moving && !resizing ? off.height : 0))
             .zIndex(moving ? 10 : 0)
             // (not on the AI/index box: listening for a hold there swallowed taps on its segmented controls;
             // it's still arranged in arrange mode, which holding any toolbar starts)

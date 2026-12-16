@@ -1882,6 +1882,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // touches inside the text being typed belong to the text view
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
+        // a resting palm (a big contact, ~30 pt+) never scrolls, zooms or taps: it used to slide the page under
+        // the hand while writing (and the toolbar glass flickered as the page moved beneath it)
+        if touch.type == .direct, touch.majorRadius > 30 { return false }
         return touch.type != .pencil
     }
     /// A two-finger tap waits to see whether it's a two-finger double tap, but only when that has an
@@ -1913,6 +1916,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         // the magnifier never moves under the pen: a move still waiting is dropped, one under way stops where it is
         if c.magOn { c.magWork?.cancel(); setContentOffset(contentOffset, animated: false) }
+        // the page holds still under the pen: a scroll a palm or finger started just before (or its glide) stops here
+        if panGestureRecognizer.state == .began || panGestureRecognizer.state == .changed {
+            panGestureRecognizer.isEnabled = false; panGestureRecognizer.isEnabled = true
+        }
+        if isDecelerating || panGestureRecognizer.state == .possible && isDragging { setContentOffset(contentOffset, animated: false) }
         // the hover preview (the eraser's ring) goes when the Pencil touches: no hover comes after a quick lift to
         // say it left, so it used to stay behind as a dot
         clearHover()
