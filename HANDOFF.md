@@ -166,6 +166,22 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Precision eraser: `Geo.cutCircle` cuts each segment exactly at the ring (radius r + w/2), keeps the stroke's other points. Eraser moves continue beside the page (`pageNear`), so off-page marker erases. `scribbleTools` default includes marker.
 - Pages panel: "Move pages" mode: drag pages directly (no long press), the others reflow live; picked pages move together.
 
+## Round 10 (Dec 16): scribble to erase, report button, side window list
+- Reports (build 238): "scribble to erase never works", "side bar flickers", "side window recommended files update like shit".
+- **Scribble to erase** re-tuned on 16 of his notebooks (Tools/scribble-check/README, tune2.py): 71% → 94% of scratch-outs over his
+  real words erase; misfires on his writing ~15 → 2–5. Changes: `Geo.scribbleShape` (legs, loopy, selfCross; floor 10);
+  `scribbleErase`: retrace of one stroke never erases (`Geo.isRetrace`), loopy needs ≥5 crossings and ≥50% on ink, 3–4 legs need
+  ≥3 crossings (an M/W/Σ lying near ink isn't enough), only-trimming-a-line with ≤4 legs needs self-crossing, size rule 1.5× → 0.9×
+  for 5+ legs, and ≥85% on ink with ≥5 steep (30°+) crossings skips the size rule.
+- **Hold-to-snap was eating scribbles**: the hold timer only re-armed when the pen got 7 units from the anchor, so a tight scribble
+  over a small word "held still", got snapped into a shape and skipped scribble erase (also the 4×4 ellipse from a dot-product dot).
+  Now it re-arms after 20 units of travel too (`holdPath`), and 5+ legs never snap to a shape (unless extra shapes are on).
+- Settings saved before the marker was a scribble default get it added once (`scribbleMarkerAdded`).
+- Report button: `.sheet(item:)` with the capture (9 of 21 reports came with no screenshot or state from `.sheet(isPresented:)`).
+- Side window menu: lists taken when it opens / the main notebook or tabs change (`offer`), not on every save (they were sorted by
+  last change and jumped while writing); new section: the course folder's notebooks and PDFs. The flicker itself is not pinned down
+  (no screenshot came with that report): ask for a new report from that screen.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

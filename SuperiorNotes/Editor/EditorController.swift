@@ -734,29 +734,49 @@ final class EditorController: ObservableObject {
     }
 
     /// `tool`: a marker scribble only erases marker, a highlighter scribble only highlights; pen and pencil erase any ink.
+    /// Rules tuned in Tools/scribble-check (tune2.py) on the user's own notebooks: real scratch-outs must erase,
+    /// letters written over a line or next to other letters (Σ, M, W, cursive "ng") must not.
     func scribbleErase(_ P: [Double], page i: Int, tool: String = "pen") -> Bool {
+        guard let shape = Geo.scribbleShape(P) else { return false }
         let pool = tool == "marker" || tool == "hl" ? nb.pages[i].strokes.filter { $0.tool == tool } : nb.pages[i].strokes
         let cut = Geo.scribbleCut(pool, P)
         guard !cut.remove.isEmpty else { return false }
         // only when drawn on top of that ink: letters written on empty paper never erase anything
         let under = nb.pages[i].strokes.filter { cut.remove.contains($0.id) }
         let cov = Geo.coverage(P, over: under), cr = Geo.crossings(P, over: under)
-        // on top of ink: much of it lies on the ink, or it crosses the ink again and again (big loose scribbles)
-        guard cov >= 0.25 || cr >= 3 || (cr >= 2 && cov >= 0.125) else { return false }
-        // bigger than the letters it would erase (a letter written next to another is the same size)
-        let whole = under.filter { Geo.scribbleWhole($0, P) }
-        if !whole.isEmpty {
-            let hs = whole.map { Geo.bb($0)[3] - Geo.bb($0)[1] }.sorted()
-            let b = Geo.ptsBox(P)
-            if max(b[2] - b[0], b[3] - b[1]) < 1.5 * hs[hs.count / 2] { return false }
+        // going over a line again to darken it is writing
+        if Geo.isRetrace(P, over: under) { return false }
+        if shape.loopy {
+            // few legs that loop over themselves: cursive does that too, so only a clear scratch-out counts
+            guard cr >= 5 && cov >= 0.5 else { return false }
+        } else if shape.legs <= 4 {
+            // three or four legs is also an M, W or Σ: it has to cut across the ink, not just lie near it
+            guard cr >= 3 || (cr >= 2 && cov >= 0.5) else { return false }
+        } else {
+            // on top of ink: much of it lies on the ink, or it crosses the ink again and again (big loose scribbles)
+            guard cov >= 0.25 || cr >= 3 || (cr >= 2 && cov >= 0.125) else { return false }
+        }
+        // almost all of it on the ink and cutting across it again and again: a scratch-out whatever its size
+        let sure = cov >= 0.85 && cr >= 5 && Geo.steepCrossings(P, over: under) >= 5
+        if !sure {
+            let whole = under.filter { Geo.scribbleWhole($0, P) }
+            // only trimming a long line (nothing taken whole): a few clean legs across a line are a letter
+            if whole.isEmpty && shape.legs <= 4 && shape.selfCross < 3 { return false }
+            // bigger than the letters it would erase (a letter written next to another is the same size);
+            // five or more legs is a scratch-out, so a short word under it (about as wide as tall) still goes
+            if !whole.isEmpty {
+                let hs = whole.map { Geo.bb($0)[3] - Geo.bb($0)[1] }.sorted()
+                let b = Geo.ptsBox(P), need = shape.legs <= 4 ? 1.5 : 0.9
+                if max(b[2] - b[0], b[3] - b[1]) < need * hs[hs.count / 2] { return false }
+            }
         }
         let before = snap(i)
         // cutting part of a longer stroke needs a clearly on-ink scribble; whole strokes under it go either way
         let partial = Set(cut.add.isEmpty ? [] : nb.pages[i].strokes.filter { cut.remove.contains($0.id) && !Geo.scribbleWhole($0, P) }.map(\.id))
         let cutOK = cov >= 0.25 || cr >= 3
+        guard cutOK || cut.remove.count > partial.count else { return false }
         nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) && (cutOK || !partial.contains($0.id)) }
         if cutOK { nb.pages[i].strokes += cut.add }
-        guard cutOK || cut.remove.count > partial.count else { return false }
         push(i, before, "Scribble erase")
         canvas?.refresh(i)
         return true

@@ -737,6 +737,33 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(back.scribbleTools, ["pen", "pencil", "marker"])
     }
 
+    // MARK: Dec 16 reports (scribble to erase "never works")
+    func testShortUpDownScratchOutOverSmallWordErases() {
+        // a two-letter word ("no", 16 tall, ~22 wide) and a tight up-down zigzag over it: about as wide as the
+        // letters are tall, which the old size rule (1.5× the letter height) always refused
+        let e = editor(pages: 1) { nb in
+            nb.pages[0].strokes = [self.line(self.dense([(300, 416), (300, 400), (309, 416), (309, 400)])),
+                                   self.line(self.dense([(313, 408), (317, 400), (322, 408), (317, 416), (313, 408)]))]
+        }
+        var z: [(Double, Double)] = []
+        for k in 0..<9 { z.append((298 + Double(k) * 3, k % 2 == 0 ? 398 : 418)) }
+        let P = line(dense(z)).pts
+        XCTAssertNotNil(Geo.scribbleShape(P))
+        XCTAssertTrue(e.scribbleErase(P, page: 0))
+        XCTAssertTrue(e.nb.pages[0].strokes.isEmpty, "the word is gone")
+    }
+    func testOldSavedScribbleToolsGetTheMarkerOnce() throws {
+        let d = try JSONEncoder().encode(ToolState())
+        var j = try JSONSerialization.jsonObject(with: d) as! [String: Any]
+        j["scribbleTools"] = ["pencil", "pen"]; j.removeValue(forKey: "scribbleMarkerAdded")   // saved before the marker was a default
+        let back = try JSONDecoder().decode(ToolState.self, from: JSONSerialization.data(withJSONObject: j))
+        XCTAssertTrue(back.scribbleTools.contains("marker"))
+        XCTAssertTrue(back.scribbleMarkerAdded)
+        j["scribbleTools"] = ["pen"]; j["scribbleMarkerAdded"] = true                           // turned off since: stays off
+        let again = try JSONDecoder().decode(ToolState.self, from: JSONSerialization.data(withJSONObject: j))
+        XCTAssertEqual(again.scribbleTools, ["pen"])
+    }
+
     // MARK: Dec 14 reports
     func testPrecisionEraserCutsExactlyUnderTheRing() {
         // a long straight stroke with only two points: the old eraser found no point inside the ring and cut nothing

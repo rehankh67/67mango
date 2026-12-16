@@ -152,19 +152,28 @@ enum Geo {
 
     /// A scratch-out: a back-and-forth in any direction — including a zigzag that travels along a word.
     /// Everything is relative to the stroke's own size (handwriting and scribbles come in every size).
-    /// Tuned on real data (Tools/scribble-check): 83 scribbles, and a page of handwriting that must never count.
+    /// Tuned on real data (Tools/scribble-check): 83 scribbles, a page of handwriting that must never count,
+    /// and ~48,500 strokes from the user's own notebooks (Dec 16).
     static func isScribble(_ P: [Double], duration: Double = 0.5) -> Bool {
+        guard let s = scribbleShape(P) else { return false }
+        return !s.loopy
+    }
+
+    /// The shape half of a scratch-out test. `legs`: back-and-forth reversals; `loopy`: few legs that cross
+    /// themselves a lot (cursive e, l, o loops look like this too), so `scribbleErase` only takes it on clear overlap.
+    struct ScribbleShape { var legs: Int; var loopy: Bool; var selfCross: Int }
+    static func scribbleShape(_ P: [Double]) -> ScribbleShape? {
         let n = P.count / 3
-        if n < 8 { return false }
+        if n < 8 { return nil }
         let b = ptsBox(P), wd = b[2] - b[0], ht = b[3] - b[1], big = max(wd, ht), diag = hypot(wd, ht)
-        if big < 12 { return false }
+        if big < 10 { return nil }
         let step = max(0.5, diag / 80)
         let R = resample(P, step)
         let m = R.count / 3
-        guard m >= 8 else { return false }
+        guard m >= 8 else { return nil }
         var L = 0.0
         for k in 1..<m { L += hypot(R[k * 3] - R[k * 3 - 3], R[k * 3 + 1] - R[k * 3 - 2]) }
-        guard L > 1.4 * big else { return false }
+        guard L > 1.4 * big else { return nil }
         // back-and-forth along the main axis AND across it (a zigzag travelling along a word swings across it)
         var mx = 0.0, my = 0.0
         for k in 0..<m { mx += R[k * 3]; my += R[k * 3 + 1] }
@@ -186,10 +195,11 @@ enum Geo {
             return count
         }
         let rv = max(reversals(cos(th), sin(th)), reversals(-sin(th), cos(th)))
-        guard rv >= 3 || (rv >= 2 && L > 4 * big) else { return false }
-        // loopy (cursive: e, l, o loops crossing themselves) with only a few turns is writing, not a scratch-out
+        guard rv >= 3 || (rv >= 2 && L > 4 * big) else { return nil }
+        // loopy (cursive: e, l, o loops crossing themselves) with only a few turns: maybe writing, maybe a scratch-out
+        var sc = 0
         if rv <= 4 {
-            var sc = 0, i = 0
+            var i = 0
             while i + 2 < m {
                 let ax = R[i * 3], ay = R[i * 3 + 1], bx = R[min(i + 2, m - 1) * 3], by = R[min(i + 2, m - 1) * 3 + 1]
                 var j = i + 4
@@ -199,9 +209,63 @@ enum Geo {
                 }
                 i += 2
             }
-            if Double(sc) >= 1.2 * Double(max(rv, 1)) { return false }
         }
-        return true
+        return ScribbleShape(legs: rv, loopy: rv <= 4 && Double(sc) >= 1.2 * Double(max(rv, 1)), selfCross: sc)
+    }
+
+    /// Crossings of the scratch-out with this ink at a real angle (30°+). Going over your own line again to
+    /// darken it crosses it often but at shallow angles; a scratch-out cuts across.
+    static func steepCrossings(_ P: [Double], over strokes: [Stroke]) -> Int {
+        let n = P.count / 3
+        guard n >= 2 else { return 0 }
+        let sinMin = sin(30 * Double.pi / 180)
+        var count = 0
+        for s in strokes {
+            let q = bb(s), Q = s.pts, m = Q.count / 3
+            guard m >= 2 else { continue }
+            var i = 0
+            while i + 2 < n {
+                let ax = P[i * 3], ay = P[i * 3 + 1], j2 = min(i + 2, n - 1), bx = P[j2 * 3], by = P[j2 * 3 + 1]
+                i += 2
+                if max(ax, bx) < q[0] || min(ax, bx) > q[2] || max(ay, by) < q[1] || min(ay, by) > q[3] { continue }
+                let ux = bx - ax, uy = by - ay, lu = hypot(ux, uy)
+                guard lu > 1e-9 else { continue }
+                for j in 0..<(m - 1) where segCross(ax, ay, bx, by, Q[j * 3], Q[j * 3 + 1], Q[j * 3 + 3], Q[j * 3 + 4]) {
+                    let vx = Q[j * 3 + 3] - Q[j * 3], vy = Q[j * 3 + 4] - Q[j * 3 + 1], lv = hypot(vx, vy)
+                    if lv > 1e-9 && abs(ux * vy - uy * vx) / (lu * lv) >= sinMin { count += 1 }
+                }
+            }
+        }
+        return count
+    }
+
+    static func pathLength(_ P: [Double]) -> Double {
+        var L = 0.0, i = 3
+        while i + 1 < P.count { L += hypot(P[i] - P[i - 3], P[i + 1] - P[i - 2]); i += 3 }
+        return L
+    }
+
+    /// Going over one stroke again (to darken or fix it): a single stroke underneath, about as long,
+    /// that the new line follows nearly all the way. Never a scratch-out.
+    static func isRetrace(_ P: [Double], over strokes: [Stroke]) -> Bool {
+        guard strokes.count == 1, let u = strokes.first else { return false }
+        let lp = pathLength(P), lu = pathLength(u.pts)
+        guard lu >= 0.6 * lp else { return false }
+        let r = max(2.5, 0.12 * scribbleScale(P)), r2 = r * r, n = P.count / 3
+        guard n >= 2 else { return false }
+        var near = 0, tot = 0, k = 0
+        while k + 1 < u.pts.count {
+            let x = u.pts[k], y = u.pts[k + 1]
+            tot += 1
+            for i in 0..<(n - 1) {
+                let ax = P[i * 3], ay = P[i * 3 + 1], vx = P[i * 3 + 3] - ax, vy = P[i * 3 + 4] - ay
+                let L = max(vx * vx + vy * vy, 1e-9), t = clamp(((x - ax) * vx + (y - ay) * vy) / L, 0, 1)
+                let dx = ax + vx * t - x, dy = ay + vy * t - y
+                if dx * dx + dy * dy < r2 { near += 1; break }
+            }
+            k += 3
+        }
+        return tot > 0 && Double(near) >= 0.8 * Double(tot)
     }
     static func segCross(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double, _ cx: Double, _ cy: Double, _ dx: Double, _ dy: Double) -> Bool {
         let d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)

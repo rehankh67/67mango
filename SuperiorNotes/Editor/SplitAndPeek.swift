@@ -138,6 +138,27 @@ struct PeekLayer: View {
         return Array(lib.items.values.filter { ($0.type == .notebook || $0.type == .pdf) && !skip.contains($0.id) }.sorted { $0.modified > $1.modified }.prefix(8))
     }
     var docs: [Item] { mates.filter { $0.type != .link } + otherTabs + recent }
+    /// The course folder the notebook is in (above its group, if it's in one).
+    var folder: Item? {
+        guard var p = activeItem?.parent.flatMap({ lib.items[$0] }) else { return nil }
+        if p.type == .group, let up = p.parent.flatMap({ lib.items[$0] }) { p = up }
+        return p.type == .group ? nil : p
+    }
+    var folderMates: [Item] {
+        guard let f = folder else { return [] }
+        let skip = Set(mates.map(\.id) + otherTabs.map(\.id) + [activeID ?? ""])
+        return Array(lib.kids(f.id).filter { ($0.type == .notebook || $0.type == .pdf) && !skip.contains($0.id) }.sorted { $0.modified > $1.modified }.prefix(8))
+    }
+    /// The menu's lists, taken when the side window opens or the main notebook changes, so they don't reshuffle
+    /// every time something saves (they were sorted by last change, and the open menu jumped around while writing).
+    struct Offer: Equatable { var group = ""; var mates: [String] = []; var tabs: [String] = []; var folder = ""; var inFolder: [String] = []; var recent: [String] = [] }
+    @State private var offer = Offer()
+    func takeOffer() {
+        let f = folderMates, skip = Set(f.map(\.id))
+        offer = Offer(group: group?.name ?? "", mates: mates.map(\.id), tabs: otherTabs.map(\.id), folder: folder?.name ?? "",
+                      inFolder: f.map(\.id), recent: recent.filter { !skip.contains($0.id) }.prefix(6).map(\.id))
+    }
+    func items(_ ids: [String]) -> [Item] { ids.compactMap { lib.items[$0] } }
     var shownID: String? { if case .doc(let id) = src { return id }; return nil }
     func show(_ it: Item) {
         if it.type == .link { if let l = it.link, let u = URL(string: l) { src = .web(u) } }
@@ -200,9 +221,10 @@ struct PeekLayer: View {
                     VStack(spacing: 4) {
                         HStack(spacing: 6) {
                             Menu {
-                                if let g = group, !mates.isEmpty { Section(g.name) { ForEach(mates) { pick($0) } } }
-                                if !otherTabs.isEmpty { Section("Open tabs") { ForEach(otherTabs) { pick($0) } } }
-                                if !recent.isEmpty { Section("Recent") { ForEach(recent) { pick($0) } } }
+                                if !offer.mates.isEmpty { Section(offer.group) { ForEach(items(offer.mates)) { pick($0) } } }
+                                if !offer.tabs.isEmpty { Section("Open tabs") { ForEach(items(offer.tabs)) { pick($0) } } }
+                                if !offer.inFolder.isEmpty { Section(offer.folder) { ForEach(items(offer.inFolder)) { pick($0) } } }
+                                if !offer.recent.isEmpty { Section("Recent") { ForEach(items(offer.recent)) { pick($0) } } }
                                 Section {
                                     Button("From Files…", systemImage: "folder") { importing = true }
                                     Button("Website…", systemImage: "safari") { address = lastURL; asVideo = false; webAsk = true }
@@ -297,6 +319,7 @@ struct PeekLayer: View {
             }
         }
         .onAppear {
+            takeOffer()
             if lib.split != nil { lib.split = nil }    // split view is retired; the side window does this now
             if let u = ui.peekVideo { src = .video(u); ui.peekVideo = nil }
             else if let u = ui.peekWeb { src = .web(u); ui.peekWeb = nil }
@@ -304,6 +327,9 @@ struct PeekLayer: View {
             // nothing chosen yet: the group's assignment (its PDF) if you're in a group, else your last other tab
             else if src == nil, let d = mates.first(where: { $0.type == .pdf }) ?? mates.first ?? otherTabs.first ?? recent.first { show(d) }
         }
+        .onChange(of: activeID) { _, _ in takeOffer() }
+        .onChange(of: lib.tabs) { _, _ in takeOffer() }
+        .onChange(of: ui.peek) { _, on in if on { takeOffer() } }
         .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
         .onChange(of: ui.peekVideo) { _, u in if let u { src = .video(u); ui.peekVideo = nil } }
         .onChange(of: ui.peekWeb) { _, u in if let u { src = .web(u); ui.peekWeb = nil } }

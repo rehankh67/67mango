@@ -1105,6 +1105,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case handle(page: Int, base: Stroke, key: String, ux: Double, uy: Double)
     }
     var anchor = CGPoint.zero
+    var holdPath = 0.0      // how far the pen has travelled since the hold timer was last armed
     var snapped: String?
     var holdT: DispatchWorkItem?
     var forceT: DispatchWorkItem?
@@ -1977,7 +1978,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             // on a whiteboard everything is sized for its scale (it's always zoomed in that far)
             let u = c.unit(i); if u > 1 { s.w /= u }
             cur = .ink(page: i, stroke: s)
-            anchor = p
+            anchor = p; holdPath = 0
             pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
             armHold(); strokeStart = Date()
         }
@@ -2015,6 +2016,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             return true
         }
+        // five or more back-and-forth legs is a scratch-out, not a shape: leave it for scribble-to-erase
+        if c.t.scribble, !c.t.xshapes, let sh = Geo.scribbleShape(s.pts), !sh.loopy, sh.legs >= 5 { return true }
         let ctx = c.shapeCtx(i, s.pts, free: false)
         guard let r = Shapes.recognize(s.pts, force: force, ctx: ctx, xshapes: c.t.xshapes) else { return false }
         let ns = c.shapeFrom(s, r.0, r.1, page: i)
@@ -2053,6 +2056,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 let n = s.pts.count
                 if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < 0.6 { continue }
                 dirty = dirty.union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0)).union(CGRect(x: x, y: y, width: 0, height: 0))
+                holdPath += ((x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2])).squareRoot()
                 s.pts += [x, y, pressure(ct)]
                 if ct.estimatedPropertiesExpectingUpdates.contains(.force), let u = ct.estimationUpdateIndex { pending[u.intValue] = s.pts.count / 3 - 1 }
                 if s.tl != nil { s.tl!.append(ct.type == .pencil ? Double(ct.altitudeAngle) : s.tl!.last ?? 1.2) }
@@ -2063,8 +2067,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 pred = [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
             cur = .ink(page: i, stroke: s)
-            if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 {
-                anchor = last; armHold()
+            // "holding still" means the pen stayed put: a tight scribble over a small word never gets 7 units from where
+            // it started but travels a long way, and must not be snapped into a shape halfway through
+            if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 || holdPath > 20 {
+                anchor = last; holdPath = 0; armHold()
             }
             pv.live.stroke = s; pv.live.predicted = pred
             _ = dirty
@@ -2202,7 +2208,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
             if c.t.scribble, Addons.shared.drawMode == nil, c.t.scribbleTools.contains(s.tool == "pencil" ? "pen" : s.tool), ["pen", "pencil", "hl", "marker"].contains(s.tool),
-               Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleErase(s.pts, page: i, tool: s.tool) {
+               c.scribbleErase(s.pts, page: i, tool: s.tool) {
                 Counters.add("scribble")
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return

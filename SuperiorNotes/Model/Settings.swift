@@ -65,6 +65,7 @@ struct ToolState: Codable, Equatable {
     var locked: [String] = []                   // notebooks and folders that open with Face ID (ids)
     var exportMarker = false                    // marker ink in exports (only the part on the page)
     var markerAdded = false                     // the marker button was put in your toolbar once
+    var scribbleMarkerAdded = false             // the marker was added to scribble-to-erase once (settings saved before it was a default)
     var er = EraserCfg()
     var sel = "stroke"                 // lasso: stroke | precise
     var wmode = "keep"                 // resize: keep line width | scale
@@ -135,7 +136,10 @@ struct ToolState: Codable, Equatable {
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
         smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
-        g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); scribbleTools = v(.scribbleTools, z.scribbleTools); videoTranscribe = v(.videoTranscribe, z.videoTranscribe); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
+        g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); scribbleTools = v(.scribbleTools, z.scribbleTools); scribbleMarkerAdded = v(.scribbleMarkerAdded, z.scribbleMarkerAdded)
+        if !scribbleMarkerAdded, !scribbleTools.contains("marker") { scribbleTools.append("marker") }
+        scribbleMarkerAdded = true
+        videoTranscribe = v(.videoTranscribe, z.videoTranscribe); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
         cloudProvider = v(.cloudProvider, z.cloudProvider); cloudModel = v(.cloudModel, z.cloudModel); cloudBase = v(.cloudBase, z.cloudBase)
         cloudTutor = v(.cloudTutor, z.cloudTutor); cloudRead = v(.cloudRead, z.cloudRead); cloudNotes = v(.cloudNotes, z.cloudNotes)

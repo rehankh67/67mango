@@ -63,19 +63,21 @@ enum Report {
 /// The small report button.
 struct ReportButton: View {
     var size: CGFloat = 40
-    @State private var open = false
-    @State private var shot: UIImage?
-    @State private var state: [String: String] = [:]
+    /// What's sent along, captured the moment the button is tapped. `.sheet(item:)` hands this exact value to the
+    /// sheet: with `.sheet(isPresented:)` the first sheet after the button appeared was built from the empty
+    /// starting values (half the reports arrived with no screenshot and no app state).
+    struct Capture: Identifiable { let id = UUID(); let shot: UIImage?; let state: [String: String] }
+    @State private var cap: Capture?
     var body: some View {
         Button {
-            shot = Report.screenshot(); state = Report.state(); open = true
+            cap = Capture(shot: Report.screenshot(), state: Report.state())
         } label: {
             Image(systemName: "ladybug").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(Color.secondary)
                 .frame(width: size, height: size).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Report a problem")
-        .sheet(isPresented: $open) { ReportSheet(shot: shot, state: state) { open = false } }
+        .sheet(item: $cap) { c in ReportSheet(shot: c.shot, state: c.state) { cap = nil } }
     }
 }
 
