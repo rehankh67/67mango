@@ -105,14 +105,18 @@ enum ExportKit {
             let H = pg.bounds(for: .mediaBox).height
             for st in nb.pages[i].strokes where st.ai == nil && st.tool != "tape" && st.tool != "marker" && st.pts.count >= 6 && ((st.tool == "hl" && o.hl) || (st.tool != "hl" && o.ink)) {
                 var xs: [CGFloat] = [], ys: [CGFloat] = []
+                // highlights without the Pencil's jitter (as drawn in the app): the raw points came out jagged
+                let P = st.tool == "hl" ? Geo.cleanHL(st.pts, w: st.w) : st.pts
                 var j = 0
-                while j + 2 < st.pts.count { xs.append(CGFloat(st.pts[j]) * s); ys.append(H - CGFloat(st.pts[j + 1]) * s); j += 3 }
+                while j + 2 < P.count { xs.append(CGFloat(P[j]) * s); ys.append(H - CGFloat(P[j + 1]) * s); j += 3 }
+                guard xs.count >= 2 else { continue }
                 let pad = CGFloat(st.w) * s + 2
                 let r = CGRect(x: xs.min()! - pad, y: ys.min()! - pad, width: xs.max()! - xs.min()! + 2 * pad, height: ys.max()! - ys.min()! + 2 * pad)
                 let a = PDFAnnotation(bounds: r, forType: .ink, withProperties: nil)
                 let path = UIBezierPath()
                 path.move(to: CGPoint(x: xs[0] - r.minX, y: ys[0] - r.minY))
                 for q in 1..<xs.count { path.addLine(to: CGPoint(x: xs[q] - r.minX, y: ys[q] - r.minY)) }
+                path.lineJoinStyle = .round; path.lineCapStyle = st.tool == "hl" && st.cap == "flat" ? .butt : .round
                 a.add(path)
                 let b = PDFBorder(); b.lineWidth = max(0.5, CGFloat(st.w) * s); a.border = b
                 a.color = UIColor(hex: st.color).withAlphaComponent(st.tool == "hl" ? 0.4 : 1)

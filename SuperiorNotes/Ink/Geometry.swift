@@ -239,6 +239,34 @@ enum Geo {
         return count
     }
 
+    /// The highlighter's centre line without the Pencil's jitter. Holding still or wiggling a little sends tiny
+    /// back-and-forth points: a flat tip squared its end along the last tiny step (the end spun around), sharp
+    /// little corners became spikes and gaps, and a round tip got lumpy. Points closer than a fraction of the
+    /// width to the last one kept are dropped; the end keeps the direction of the last real movement.
+    static func cleanHL(_ P: [Double], w: Double) -> [Double] {
+        let n = P.count / 3
+        guard n >= 3 else { return P }
+        let step = max(1.0, 0.3 * w)
+        var out = [P[0], P[1], P[2]]
+        for i in 1..<n {
+            let lx = out[out.count - 3], ly = out[out.count - 2]
+            if hypot(P[i * 3] - lx, P[i * 3 + 1] - ly) >= step { out += [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]] }
+        }
+        let fx = P[(n - 1) * 3], fy = P[(n - 1) * 3 + 1], m = out.count / 3
+        let lx = out[out.count - 3], ly = out[out.count - 2]
+        if hypot(fx - lx, fy - ly) >= 0.5 * step || m < 2 {
+            if fx != lx || fy != ly { out += [fx, fy, P[(n - 1) * 3 + 2]] }
+        } else {
+            // the last bit was jitter: run on in the direction it was already going, as far as the pen got
+            let px = out[out.count - 6], py = out[out.count - 5], dx = lx - px, dy = ly - py, L = hypot(dx, dy)
+            if L > 1e-9 {
+                let t = max(0, ((fx - lx) * dx + (fy - ly) * dy) / L)
+                out[out.count - 3] = lx + dx / L * t; out[out.count - 2] = ly + dy / L * t
+            }
+        }
+        return out
+    }
+
     static func pathLength(_ P: [Double]) -> Double {
         var L = 0.0, i = 3
         while i + 1 < P.count { L += hypot(P[i] - P[i - 3], P[i + 1] - P[i - 2]); i += 3 }

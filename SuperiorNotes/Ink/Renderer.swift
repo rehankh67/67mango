@@ -171,9 +171,11 @@ enum StrokeDraw {
         ctx.setStrokeColor(col); ctx.setFillColor(col)
         ctx.setLineJoin(.round); ctx.setLineCap(.round)
         if s.tool == "hl" {
-            if s.cap == "flat" { ctx.setLineCap(.butt); ctx.setLineJoin(.miter) }
+            // flat tip: square ends, and corners that never grow into spikes
+            if s.cap == "flat" { ctx.setLineCap(.butt); ctx.setLineJoin(.miter); ctx.setMiterLimit(2) }
             ctx.setLineWidth(CGFloat(s.w))
-            let p = CGMutablePath(); trace(s, p); ctx.addPath(p); ctx.strokePath()
+            var h = s; h.pts = Geo.cleanHL(s.pts, w: s.w)
+            let p = CGMutablePath(); trace(h, p); ctx.addPath(p); ctx.strokePath()
         } else if s.shape == true || (s.dash != nil && s.dash != "solid") {
             let lw = pw(s, avgP(s)); ctx.setLineWidth(lw)
             if s.dash == "dash" { ctx.setLineDash(phase: 0, lengths: [lw * 3, lw * 2.4]) }

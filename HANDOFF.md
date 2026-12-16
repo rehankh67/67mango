@@ -192,6 +192,10 @@ Read this first. It sums up where the project stands and how Rehan wants it work
   and drifted while dragged. Scale now comes before the offset. Not done: a button can still lift out of a bar if the drag pauses
   (its `.onDrag`); turn that off while `dragID` is set if he reports it.
 
+- Highlighter "rotates"/gaps when held still or wiggled (flat and round), and jagged in exports: no Pencil angle is used; the
+  jitter points did it (flat end squared along the last tiny step, miter spikes, lumps). `Geo.cleanHL` drops points closer than
+  0.3×width and keeps the end's direction; miter limit 2 on flat. Editable-PDF-ink export uses the cleaned points with round joins.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
