@@ -1882,9 +1882,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // touches inside the text being typed belong to the text view
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
         if g === ink { return accepts(touch) }
-        // a resting palm (a big contact, ~30 pt+) never scrolls, zooms or taps: it used to slide the page under
-        // the hand while writing (and the toolbar glass flickered as the page moved beneath it)
-        if touch.type == .direct, touch.majorRadius > 30 { return false }
+        // (no contact-size test here: a fingertip can report as big as a palm, and refusing big touches stopped
+        // scrolling altogether in build 242. A palm's scroll is stopped when the Pencil touches, in inkBegan.)
         return touch.type != .pencil
     }
     /// A two-finger tap waits to see whether it's a two-finger double tap, but only when that has an
