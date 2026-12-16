@@ -196,6 +196,10 @@ Read this first. It sums up where the project stands and how Rehan wants it work
   jitter points did it (flat end squared along the last tiny step, miter spikes, lumps). `Geo.cleanHL` drops points closer than
   0.3×width and keeps the end's direction; miter limit 2 on flat. Editable-PDF-ink export uses the cleaned points with round joins.
 
+- App icon (Dec 16): the evergreen became a pencil (scalloped lead cut at the top, stump as an eraser): Tools/icon-pencil.svg.
+  Christmas icon with ornaments (Tools/icon-christmas.svg) is an alternate (`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`),
+  switched by `SeasonIcon.apply()` on becoming active: Dec 1–25 Christmas, else the main icon. Tools/icon/README.
+
 ## Open / to watch
 - Tab switching may still stutter because the notebook loads at the same moment; check if he reports it again.
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).

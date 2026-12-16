@@ -764,6 +764,17 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(again.scribbleTools, ["pen"])
     }
 
+    func testChristmasIconRunsDecemberFirstThroughChristmasDay() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Indiana/Indianapolis")!
+        func day(_ m: Int, _ d: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: 12))! }
+        XCTAssertNil(SeasonIcon.wanted(day(11, 30), calendar: cal))
+        XCTAssertEqual(SeasonIcon.wanted(day(12, 1), calendar: cal), "AppIconChristmas")
+        XCTAssertEqual(SeasonIcon.wanted(day(12, 16), calendar: cal), "AppIconChristmas")
+        XCTAssertEqual(SeasonIcon.wanted(day(12, 25), calendar: cal), "AppIconChristmas")
+        XCTAssertNil(SeasonIcon.wanted(day(12, 26), calendar: cal))
+        XCTAssertNil(SeasonIcon.wanted(day(1, 5), calendar: cal))
+    }
+
     // MARK: Dec 14 reports
     func testPrecisionEraserCutsExactlyUnderTheRing() {
         // a long straight stroke with only two points: the old eraser found no point inside the ring and cut nothing

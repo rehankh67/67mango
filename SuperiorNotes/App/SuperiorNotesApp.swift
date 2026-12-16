@@ -202,7 +202,7 @@ struct RootView: View {
             AICache.shared.reloadAll()
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Remote.shared.start() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Remote.shared.start(); SeasonIcon.apply() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Remote.shared.stop(); Locks.shared.relock() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
