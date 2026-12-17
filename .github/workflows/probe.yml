@@ -24,7 +24,7 @@ jobs:
         run: |
           for t in test1_appLinkInSceneWindow test2_appLinkNoSpin test3_eachPreferenceAlone test4_continuousBeforeEnable; do
             echo "===== $t"
-            TEST_RUNNER_LINK_PROBE=1 timeout 240 xcodebuild test-without-building -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug \
+            TEST_RUNNER_LINK_PROBE=1 perl -e 'alarm 240; exec @ARGV' xcodebuild test-without-building -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug \
               -destination "id=$UDID" -derivedDataPath dd -only-testing:SuperiorNotesLogicTests/LinkProbe/$t \
               -test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 60 2>&1 \
               | grep -E "PROBE|Test Case|error|crash|Restarting|timed out|exceeded|TEST|signal" | head -40
