@@ -860,4 +860,17 @@ final class LogicTests: XCTestCase {
         XCTAssertNil(shape?.path)
     }
 
+
+    /// The low-latency Pencil link exactly as the app sets it up, in a real scene window: it must set up and run
+    /// without UIKit stopping the app (build 260 trapped: requiresContinuousUpdates set before the link was on).
+    func testLowLatencyLinkRunsInASceneWindow() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let w = UIWindow(windowScene: scene); w.frame = CGRect(x: 0, y: 0, width: 400, height: 300); w.isHidden = false
+        let v = UIView(frame: w.bounds); w.addSubview(v)
+        let l = CanvasView.makeLowLink(v)
+        XCTAssertTrue(l.isEnabled); XCTAssertTrue(l.wantsLowLatencyEventDispatch); XCTAssertTrue(l.wantsImmediatePresentation)
+        XCTAssertFalse(l.requiresContinuousUpdates)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        l.isEnabled = false; w.isHidden = true
+    }
 }
