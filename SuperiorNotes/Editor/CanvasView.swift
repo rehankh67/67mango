@@ -367,6 +367,15 @@ final class LiveLayer: UIView {
     static func vector(_ s: Stroke) -> Bool {
         s.kind == nil && s.shape != true && (s.tool == "hl" || (s.tool == "pen" && (s.dash ?? "solid") == "solid"))
     }
+    /// The shape layer only covers the stroke itself: every frame the iPad redraws the layer's whole area, so a layer
+    /// the size of the page meant redrawing the whole screen (and the glass bars over it) 120 times a second.
+    private func place(_ path: CGPath, pad: CGFloat) {
+        let bb = path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad).integral
+        guard !bb.isNull, !bb.isInfinite else { penShape.path = nil; return }
+        penShape.frame = bb
+        var m = CGAffineTransform(translationX: -bb.minX, y: -bb.minY)
+        penShape.path = path.copy(using: &m)
+    }
     /// Puts the current pen stroke (with its predicted tip) into the vector shape, or clears it.
     func syncPen() {
         guard let pv = superview else { return }
@@ -386,7 +395,6 @@ final class LiveLayer: UIView {
             s.pts = Geo.cleanHL(s.pts, w: s.w)
             let line = CGMutablePath(); StrokeDraw.trace(s, line)
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            penShape.frame = pv.bounds
             penShape.contentsScale = contentScaleFactor
             penShape.fillColor = nil
             penShape.strokeColor = UIColor(hex: s.color).cgColor
@@ -395,7 +403,7 @@ final class LiveLayer: UIView {
             penShape.lineJoin = flat ? .miter : .round
             penShape.miterLimit = flat ? 2 : 10
             penShape.opacity = Float(StrokeDraw.HLA)
-            penShape.path = line.copy(using: [t])
+            place(line.copy(using: [t])!, pad: penShape.lineWidth / 2 + 2)
             CATransaction.commit()
             return
         }
@@ -416,12 +424,11 @@ final class LiveLayer: UIView {
             }
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        penShape.frame = pv.bounds
         penShape.contentsScale = contentScaleFactor
         penShape.fillColor = UIColor(hex: s.color).cgColor
         penShape.strokeColor = nil
         penShape.opacity = Float(max(0.05, min(1, s.op ?? 1)))     // see-through pen: the whole stroke at once, no darker overlaps
-        penShape.path = path
+        place(path, pad: 2)
         CATransaction.commit()
     }
     var lastPred: CGRect = .null          // where the previous predicted bit was drawn (page units)
@@ -2937,6 +2944,7 @@ final class InkStats {
     private var strokes = 0, slowFrames = 0, worstFrame = 0.0
     private var link: CADisplayLink?, lastFrame = 0.0
     private var frames = 0, frameTime = 0.0, predN = 0, predSum = 0.0, samples = 0, events = 0
+    private var obs: CFRunLoopObserver?, woke = 0.0, busySum = 0.0, busyN = 0, busyWorst = 0.0
     func add(_ k: K, _ d: Double, px: CGFloat = 0) {
         sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
         if k == .paint { pxSum += Double(px) }
@@ -2945,12 +2953,23 @@ final class InkStats {
     func touch(late: Double) { guard late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
     func predicted(_ ahead: Double) { predN += 1; predSum += ahead }
     func samples(_ c: Int) { samples += c; events += 1 }
-    func strokeEnded() { strokes += 1; link?.invalidate(); link = nil }
+    func strokeEnded() {
+        strokes += 1; link?.invalidate(); link = nil
+        if let o = obs { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes); obs = nil }
+    }
     /// Frames longer than 25 ms while a stroke is being drawn (the display runs at 60–120 Hz).
     private func startFrames() {
         let l = CADisplayLink(target: self, selector: #selector(frame(_:)))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common); link = l; lastFrame = 0
+        // everything the main thread does per turn while writing (touches, layout, drawing, sending layers to the screen)
+        let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max) { [weak self] _, a in
+            guard let self else { return }
+            let now = CACurrentMediaTime()
+            if a == .afterWaiting { self.woke = now }
+            else if self.woke > 0 { let d = now - self.woke; self.busySum += d; self.busyN += 1; self.busyWorst = max(self.busyWorst, d); self.woke = 0 }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes); obs = o
     }
     @objc private func frame(_ l: CADisplayLink) {
         if lastFrame > 0 { let d = l.timestamp - lastFrame; if d > 0.025 { slowFrames += 1; worstFrame = max(worstFrame, d) } }
@@ -2961,6 +2980,6 @@ final class InkStats {
         func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
         func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
         let px = n[2] == 0 ? 0 : pxSum / Double(n[2])
-        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead"
+        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead · main thread busy \(busyN == 0 ? "–" : ms(busySum / Double(busyN)) + " (worst " + ms(busyWorst) + ")") ms per turn"
     }
 }
