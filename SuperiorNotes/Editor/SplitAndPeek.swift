@@ -91,7 +91,7 @@ struct SplitPane: View {
             Button { withAnimation(.snappy) { lib.split = nil } } label: {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 34)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .appButton(circle: true)
             .accessibilityLabel("Close right side")
             .padding(.top, 14).padding(.leading, 14)
         }
@@ -240,7 +240,7 @@ struct PeekLayer: View {
                                 Label(title, systemImage: "chevron.down").labelStyle(TrailingIcon()).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     .padding(.horizontal, 10).frame(height: 30)
                             }
-                            .buttonStyle(.glass)
+                            .appButton()
                             Spacer(minLength: 0)
                             if let id = peekDoc {
                                 Button {
@@ -249,13 +249,13 @@ struct PeekLayer: View {
                                 } label: {
                                     Image(systemName: writes ? "pencil" : "pencil.slash").font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
                                 }
-                                .buttonStyle(.glass).buttonBorderShape(.circle)
+                                .appButton(circle: true)
                                 .accessibilityLabel(writes ? "Writing on — tap to only read" : "Reading only — tap to write")
                             }
                             Button { withAnimation(Motion.panel) { ui.peek = false } } label: {
                                 Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                             }
-                            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Close quick view")
+                            .appButton(circle: true).accessibilityLabel("Close quick view")
                         }
                         Group {
                             switch src {
@@ -272,7 +272,7 @@ struct PeekLayer: View {
                                 ContentUnavailableView {
                                     Label("Nothing open", systemImage: "rectangle.righthalf.inset.filled")
                                 } actions: {
-                                    if let d = mates.first ?? otherTabs.first ?? recent.first { Button("Open \(d.name)") { show(d) }.buttonStyle(.glass) }
+                                    if let d = mates.first ?? otherTabs.first ?? recent.first { Button("Open \(d.name)") { show(d) }.appButton() }
                                 }
                             }
                         }
@@ -371,18 +371,18 @@ struct WebRef: View {
         VStack(spacing: 6) {
             WebBox(web: web, url: url)
             HStack(spacing: 6) {
-                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
-                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                Button { web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }.appButton(circle: true)
+                Button { web.goForward() } label: { Image(systemName: "chevron.forward").frame(width: 30, height: 30) }.appButton(circle: true)
                 Spacer()
                 if let v = asVideo {
-                    Button("Video", systemImage: "play.rectangle") { v(web.url ?? url) }.buttonStyle(.glass).font(.subheadline)
+                    Button("Video", systemImage: "play.rectangle") { v(web.url ?? url) }.appButton().font(.subheadline)
                 }
                 Menu {
                     Button("Save page as a notebook", systemImage: "square.and.arrow.down") { save(asPages: false) }
                     Button("Add page to this notebook", systemImage: "doc.badge.plus") { save(asPages: true) }
                 } label: { Image(systemName: "square.and.arrow.down").frame(width: 30, height: 30) }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Save page")
-                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.buttonStyle(.glass).buttonBorderShape(.circle)
+                .appButton(circle: true).accessibilityLabel("Save page")
+                Button { web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }.appButton(circle: true)
             }
         }
     }

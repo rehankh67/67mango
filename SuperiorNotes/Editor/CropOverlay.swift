@@ -45,9 +45,9 @@ struct CropOverlay: View {
                         Button { ed.cropping = nil } label: { Text("Cancel").padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle()) }
                     }
                     .buttonStyle(.plain).font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                    .glassEffect(.regular, in: Capsule())
+                    .surface(in: Capsule())
                     Button { commit(W, H, o) } label: { Text("Done").fontWeight(.semibold).padding(.horizontal, 6).frame(height: 30) }
-                        .buttonStyle(.glassProminent)
+                        .appButton(prominent: true)
                 }
             }
             .fixedSize()

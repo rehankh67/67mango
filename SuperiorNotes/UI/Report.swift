@@ -29,6 +29,7 @@ enum Report {
             "battery": "\(Int(UIDevice.current.batteryLevel * 100))% \(UIDevice.current.batteryState == .charging ? "charging" : "")",
             "lighter mode": (Power.lite ? "on" : "off") + (Power.slowChip ? " (older iPad)" : "") + (Power.low ? ", Low Power Mode" : "") + (Power.hot ? ", hot" : "") + " · setting \(Power.liteSetting)",
             "ink timing": InkStats.shared.summary,
+            "look": Power.simpleUI ? "simple (no glass)" : "glass",
             "tabs": "\(lib.tabs.count)",
             "arranging": "\(ui.arranging)", "side window": "\(ui.peek)",
             "modal": ui.modal.map { "\($0)" } ?? "none",

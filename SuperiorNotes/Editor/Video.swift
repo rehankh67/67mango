@@ -422,7 +422,7 @@ struct VideoRef: View {
                         if !found {
                             Label("No video found yet. Sign in or open the video, then play it.", systemImage: "play.slash")
                                 .font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 6)
-                                .glassEffect(.regular, in: Capsule()).padding(8)
+                                .surface(in: Capsule()).padding(8)
                         }
                     }
             }
@@ -430,10 +430,10 @@ struct VideoRef: View {
             else {
                 HStack(spacing: 6) {
                     Button { m.web.goBack() } label: { Image(systemName: "chevron.backward").frame(width: 30, height: 30) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Back")
+                        .appButton(circle: true).accessibilityLabel("Back")
                     Spacer()
                     Button { m.web.reload() } label: { Image(systemName: "arrow.clockwise").frame(width: 30, height: 30) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Reload")
+                        .appButton(circle: true).accessibilityLabel("Reload")
                 }
             }
             if found && !page { transcript }
@@ -535,7 +535,7 @@ struct MiniPlayer: View {
             .padding(.horizontal, 12).frame(height: 40)
         }
         .frame(width: w)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .surface(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .offset(x: at.width + drag.width, y: at.height + drag.height)
         .gesture(DragGesture().updating($drag) { v, s, _ in s = v.translation }.onEnded { v in at.width += v.translation.width; at.height += v.translation.height })

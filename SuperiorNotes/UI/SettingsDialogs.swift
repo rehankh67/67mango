@@ -59,7 +59,7 @@ struct RulesEditor: View {
                     }
                 }
             }
-            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.buttonStyle(.glass).controlSize(.small)
+            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.appButton().controlSize(.small)
         }
     }
 }
@@ -281,7 +281,17 @@ struct SettingsDialog: View {
                 Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
                 HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
             } header: { Text("Lighter mode") } footer: {
-                Text("For older or slower iPads, and to save battery: ink being written draws at normal sharpness instead of extra-sharp, pictures and page previews are kept smaller in memory, handwriting is read when you close a notebook instead of while you write, smart features wait until you're done, Undo keeps up to 40 steps, the hover dot is off and animations are quicker. Automatic turns it on in Low Power Mode or when the iPad gets hot.")
+                Text("For older or slower iPads, and to save battery: ink always stays full sharpness; pictures and page previews are kept smaller in memory, handwriting is read when you close a notebook instead of while you write, smart features wait until you're done, Undo keeps up to 40 steps, the hover dot is off and animations are quicker. Automatic turns it on in Low Power Mode or when the iPad gets hot.")
+            }
+            Section {
+                Sw("Simple look", "Solid bars and panels instead of glass", $set.t.simpleUI)
+            } header: { Text("Look") } footer: {
+                Text("Glass is redrawn whenever what's behind it changes, including while you write. Simple look uses plain bars in your theme's colour: less work for the iPad, and they never change colour over the page.")
+            }
+            Section {
+                Sw("Diagnostics", "Timing numbers in problem reports and usage counts", $set.t.diagnostics)
+            } header: { Text("Logging") } footer: {
+                Text("Off: nothing is timed, counted or recorded in the background while you work. Problem reports still send what's on screen and your settings.")
             }
             Section {
                 Pk("Undo remembers", "Fewer steps use less memory on big notebooks", $set.t.undoSteps) { Text("40 steps").tag(40); Text("80 steps").tag(80); Text("150 steps").tag(150); Text("300 steps").tag(300) }
@@ -376,18 +386,18 @@ struct NotebookSettingsDialog: View {
                 Field(label: "Paper") { PaperPicker(paper: $paper) }
                 Check(label: "Only change page \(i + 1)", on: $only)
                 HStack(spacing: 10) {
-                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.buttonStyle(.glass).controlSize(.small)
-                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.buttonStyle(.glass).controlSize(.small)
+                    Button { ed?.addPage(after: i); ui.modal = nil } label: { Label("Add page after \(i + 1)", systemImage: Icon.sf("paper")) }.appButton().controlSize(.small)
+                    Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.appButton().controlSize(.small)
                 }
                 .padding(.top, 14)
                 H3(s: "Index rules")
                 Check(label: "Custom rules", on: $ov)
                 if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
                 HStack(spacing: 10) {
-                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.buttonStyle(.glass).controlSize(.small)
+                    Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.appButton().controlSize(.small)
                     Spacer()
-                    Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
-                    Button("Done") { save(ed, i) }.buttonStyle(.glassProminent)
+                    Button("Cancel") { ui.modal = nil }.appButton()
+                    Button("Done") { save(ed, i) }.appButton(prominent: true)
                 }
                 .padding(.top, 20)
             }
@@ -505,7 +515,7 @@ struct ExportDialog: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { ui.modal = nil } }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     if o.fmt == "pdf" { Button { run(print: true) } label: { Image(systemName: "printer") }.accessibilityLabel("Print") }
-                    Button("Export") { run(print: false) }.buttonStyle(.glassProminent)
+                    Button("Export") { run(print: false) }.appButton(prominent: true)
                 }
             }
         }

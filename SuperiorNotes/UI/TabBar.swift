@@ -55,6 +55,20 @@ enum TabActions {
         if let i = tabs.lastIndex(where: { lib.items[$0]?.parent == g.id }) { tabs.insert(id, at: i + 1) } else { tabs.append(id) }
         lib.tabs = tabs
     }
+    /// Closes every tab in the group at once (Undo puts them back where they were).
+    static func closeGroup(_ g: Item, active: String?, lib: Library) {
+        let before = lib.tabs
+        let mine = Set(lib.kids(g.id).map(\.id))
+        guard before.contains(where: mine.contains) else { return }
+        let wasActive = active.flatMap { mine.contains($0) ? $0 : nil }
+        lib.tabs.removeAll { mine.contains($0) }
+        if let sp = lib.split, mine.contains(sp) { lib.split = nil }
+        if wasActive != nil { if let next = lib.tabs.last { lib.go(.doc(next)) } else { lib.go(.library(lib.lastFolder)) } }
+        UIState.shared.say("Closed \(g.name)", action: ("Undo", {
+            lib.tabs = before.filter { lib.items[$0] != nil }
+            if let a = wasActive { lib.go(.doc(a)) }
+        }))
+    }
     static func side(_ id: String, lib: Library) {
         // the notebook on the main screen can't also be written on in the side window: show another tab here
         if case .doc(let cur) = lib.view, cur == id, let other = lib.tabs.first(where: { $0 != id }) { lib.go(.doc(other)) }
@@ -152,7 +166,7 @@ struct TabBar: View {
                 Button { lib.go(.library(lib.lastFolder)) } label: {
                     Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Library")
+                .appButton(circle: true).accessibilityLabel("Library")
 
                 ScrollViewReader { sp in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -195,14 +209,14 @@ struct TabBar: View {
                 .frame(height: 48)
                 .clipShape(Capsule())
                 .contentShape(Capsule())
-                .glassEffect(.regular, in: Capsule())
+                .surface(in: Capsule())
 
                 ReportButton(size: 44).glass(Circle())
                 Button { withAnimation(Motion.panel) { ui.peek.toggle() } } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                         .foregroundStyle(ui.peek || sideOver ? Color.accentColor : .primary)
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Side window")
+                .appButton(circle: true).accessibilityLabel("Side window")
                 .scaleEffect(sideOver ? 1.15 : 1).animation(.snappy, value: sideOver)
                 .onDrop(of: [.plainText], delegate: TabDrop(over: $sideOver) { id in TabActions.side(id, lib: lib) })
             }
@@ -297,6 +311,7 @@ struct GroupCluster: View {
     @State private var importing = false
     @State private var adding = false
     @State private var over = false
+    @State private var overAll = false      // a tab dragged anywhere over the group (not just its name)
     @State private var panel = false
 
     var body: some View {
@@ -336,9 +351,19 @@ struct GroupCluster: View {
                 .buttonStyle(.plain)
                 .confirmationDialog(group.name, isPresented: $adding) { groupMenu }
             }
+            // close the whole group in one tap (Undo brings its tabs back)
+            Button { withAnimation(.snappy) { TabActions.closeGroup(group, active: active, lib: lib) } } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(gc.mix(with: pal.dark ? .white : .black, by: 0.3))
+                    .frame(width: 22, height: 22).background(gc.opacity(0.3), in: Circle()).frame(width: 30, height: 34).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Close group \(group.name)")
         }
         .padding(2)
-        .background(gc.opacity(0.22), in: Capsule())
+        .background(gc.opacity(overAll ? 0.42 : 0.22), in: Capsule())
+        .overlay { if overAll { Capsule().strokeBorder(gc, lineWidth: 2) } }
+        // drop a tab anywhere on the group to put it in (on one of its tabs: just before that tab)
+        .onDrop(of: [.plainText], delegate: TabDrop(over: $overAll, act: { id in withAnimation(.snappy) { TabActions.drop(id, into: group, lib: lib) } }))
+        .animation(.snappy(duration: 0.15), value: overAll)
         .contentShape(.contextMenuPreview, Capsule())
         .fileImporter(isPresented: $importing, allowedContentTypes: Convert.types, allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { ImportAny.run(urls, into: group.id) }
@@ -354,10 +379,7 @@ struct GroupCluster: View {
         Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: group.id) }
         Divider()
         Button("Customize…", systemImage: Icon.sf("palette")) { ui.modal = .folder(type: .group, parent: group.parent, edit: group.id) }
-        Button("Close group tabs", systemImage: "xmark") {
-            for m in lib.kids(group.id) { if let i = lib.tabs.firstIndex(of: m.id) { lib.tabs.remove(at: i) } }
-            if let a = active, lib.items[a]?.parent == group.id { lib.go(.library(lib.lastFolder)) }
-        }
+        Button("Close group", systemImage: "xmark") { withAnimation(.snappy) { TabActions.closeGroup(group, active: active, lib: lib) } }
     }
 }
 
@@ -420,6 +442,9 @@ struct GroupPanel: View {
                 .buttonStyle(.bordered)
                 Spacer(minLength: 4)
                 Button("Open all") { lib.openGroup(group.id) }.buttonStyle(.bordered)
+                if lib.kids(group.id).contains(where: { lib.tabs.contains($0.id) }) {
+                    Button("Close all") { TabActions.closeGroup(group, active: active, lib: lib) }.buttonStyle(.bordered)
+                }
                 Button { lib.go(.library(group.parent)) } label: { Image(systemName: "folder") }.buttonStyle(.bordered).accessibilityLabel("Show in library")
             }
             .font(.system(size: 14, weight: .semibold))

@@ -77,7 +77,7 @@ struct RingEditor: View {
                         Button("Reset toolbars", systemImage: "rectangle.3.group", role: .destructive) { set.t.toolbars = nil; set.t.railItems = nil; set.t.bars = [:] }
                     } label: { Image(systemName: "ellipsis") }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.appButton(prominent: true) }
             }
         }
     }

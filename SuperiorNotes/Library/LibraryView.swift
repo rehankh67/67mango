@@ -104,7 +104,7 @@ struct LibraryView: View {
                             Button { lib.go(.doc(id)) } label: {
                                 Label(it.name, systemImage: it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
                             }
-                            .buttonStyle(.glass)
+                            .appButton()
                             .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(id) } }
                         }
                     }
@@ -133,7 +133,7 @@ struct LibraryView: View {
                 Image(systemName: "list.triangle").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                     .foregroundStyle(tree ? Color.accentColor : Color.primary)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
+            .appButton(circle: true).accessibilityLabel(tree ? "Hide folder explorer" : "Show folder explorer")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     crumb("Library", id: nil, last: folder == nil)
@@ -198,7 +198,7 @@ struct LibraryView: View {
                 }
                 .font(.system(size: 16, weight: .semibold))
             }
-            .buttonStyle(.glassProminent)
+            .appButton(prominent: true)
             .accessibilityLabel("New notebook now")
             Menu {
                 Button("New notebook", systemImage: Icon.sf("notebook")) { ui.modal = .newNotebook(parent: folder) }
@@ -220,7 +220,7 @@ struct LibraryView: View {
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .appButton(circle: true)
         }
         .padding(.bottom, 26)
         .alert("Import from link", isPresented: $linking) {
@@ -293,7 +293,7 @@ struct LibraryView: View {
                 }
                 .font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 48)
                 .buttonStyle(.plain).foregroundStyle(Color.primary)
-                .glassEffect(.regular, in: Capsule())
+                .surface(in: Capsule())
                 HStack(spacing: 0) {
                     Text(ids.isEmpty ? "Pick items" : "\(ids.count) picked").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 14).foregroundStyle(Color.primary)
                     act(allStarred ? "star.slash" : "star", allStarred ? "Unstar" : "Star") {
@@ -308,7 +308,7 @@ struct LibraryView: View {
                     act("trash", "Delete", red: true) { lib.trashWithUndo(ids); ui.picked = []; ui.picking = false }
                 }
                 .padding(.horizontal, 6)
-                .glassEffect(.regular, in: Capsule())
+                .surface(in: Capsule())
                 .disabled(ids.isEmpty)
             }
         }
@@ -366,8 +366,8 @@ struct LibraryView: View {
                 VStack(spacing: 6) {
                     Text(folder == nil ? "No notes" : "Empty folder").font(.system(size: 22, weight: .bold)).foregroundStyle(Color.primary)
                     HStack(spacing: 10) {
-                        Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.buttonStyle(.glassProminent)
-                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.buttonStyle(.glass)
+                        Button("New notebook") { ui.modal = .newNotebook(parent: folder) }.appButton(prominent: true)
+                        Button("New group") { ui.modal = .folder(type: .group, parent: folder, edit: nil) }.appButton()
                     }
                     .padding(.top, 14)
                 }
@@ -540,7 +540,7 @@ struct HitStyle: ButtonStyle {
 private struct PillFill: ViewModifier {
     let color: Color?
     func body(content: Content) -> some View {
-        if let color { content.background(color, in: Capsule()) } else { content.glassEffect(.regular, in: Capsule()) }
+        if let color { content.background(color, in: Capsule()) } else { content.surface(in: Capsule()) }
     }
 }
 

@@ -214,7 +214,7 @@ struct CellBar: View {
             Button("Done") { commit(down: false); ed.cellEdit = nil }.buttonStyle(.borderedProminent)
         }
         .padding(.horizontal, 14).frame(height: 56)
-        .glassEffect(.regular, in: Capsule())
+        .surface(in: Capsule())
         .frame(maxWidth: 680)
         .onAppear { text = ed.cellText(e); focus = true }
         .onChange(of: e) { _, n in text = ed.cellText(n); focus = true }
@@ -284,7 +284,7 @@ struct FilePlaceSheet: View {
             .navigationTitle(url.deletingPathExtension().lastPathComponent).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Add") { add() }.buttonStyle(.glassProminent).disabled(mode == "table" ? sheets.isEmpty : pdf == nil) }
+                ToolbarItem(placement: .confirmationAction) { Button("Add") { add() }.appButton(prominent: true).disabled(mode == "table" ? sheets.isEmpty : pdf == nil) }
             }
         }
         .task {

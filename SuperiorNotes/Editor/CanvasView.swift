@@ -371,8 +371,12 @@ final class LiveLayer: UIView {
     /// The shape layer only covers the stroke itself: every frame the iPad redraws the layer's whole area, so a layer
     /// the size of the page meant redrawing the whole screen (and the glass bars over it) 120 times a second.
     private func place(_ path: CGPath, pad: CGFloat) {
-        let bb = path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad).integral
-        guard !bb.isNull, !bb.isInfinite else { penShape.path = nil; return }
+        let b0 = path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad)
+        guard !b0.isNull, !b0.isInfinite else { penShape.path = nil; return }
+        // on whole pixels, so the shape's picture lines up with the screen's pixels (see pixelSnap)
+        let sc = max(contentScaleFactor, 1)
+        let bb = CGRect(x: floor(b0.minX * sc) / sc, y: floor(b0.minY * sc) / sc,
+                        width: (ceil(b0.maxX * sc) - floor(b0.minX * sc)) / sc, height: (ceil(b0.maxY * sc) - floor(b0.minY * sc)) / sc)
         penShape.frame = bb
         var m = CGAffineTransform(translationX: -bb.minX, y: -bb.minY)
         penShape.path = path.copy(using: &m)
@@ -506,11 +510,22 @@ final class LiveLayer: UIView {
         let k = pageW / Ink.PW
         return CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).insetBy(dx: -24, dy: -24)
     }
-    private func snapped(_ r: CGRect) -> CGRect {
-        let g = Self.step
-        let x0 = floor(r.minX / g) * g, y0 = floor(r.minY / g) * g, x1 = ceil(r.maxX / g) * g, y1 = ceil(r.maxY / g) * g
-        let o = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).intersection(limit)
-        return o.isNull ? .zero : o.integral
+    private func snapped(_ r: CGRect) -> CGRect { Self.pixelSnap(r, step: Self.step, scale: contentScaleFactor, limit: limit) }
+    /// Snaps to a grid of whole *pixels* at the layer's resolution, like the tiles. Snapping to whole points left the
+    /// layer's picture between screen pixels whenever the zoom wasn't a round number (2.77 pixels a point), so iOS
+    /// blended it across two pixels: the stroke looked soft until the tiles, which sit exactly on pixels, took over.
+    static func pixelSnap(_ r: CGRect, step: CGFloat, scale sc: CGFloat, limit: CGRect) -> CGRect {
+        guard sc > 0, !r.isNull, !r.isEmpty else { return .zero }
+        let g = max(1, (step * sc).rounded())                       // the grid, in pixels
+        func lo(_ v: CGFloat, _ q: CGFloat) -> CGFloat { floor(v * sc / q) * q / sc }
+        func hi(_ v: CGFloat, _ q: CGFloat) -> CGFloat { ceil(v * sc / q) * q / sc }
+        var o = CGRect(x: lo(r.minX, g), y: lo(r.minY, g), width: 0, height: 0)
+        o.size = CGSize(width: hi(r.maxX, g) - o.minX, height: hi(r.maxY, g) - o.minY)
+        o = o.intersection(limit)
+        guard !o.isNull, !o.isEmpty else { return .zero }
+        // the page's edge may fall between pixels: pull back onto whole pixels inside it
+        let x0 = hi(o.minX, 1), y0 = hi(o.minY, 1), x1 = lo(o.maxX, 1), y1 = lo(o.maxY, 1)
+        return x1 > x0 && y1 > y0 ? CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0) : .zero
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -784,7 +799,7 @@ final class FloatChip: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        bg.frame = bounds; bg.layer.cornerRadius = bounds.height / 2; bg.clipsToBounds = true
+        bg.frame = bounds; bg.layer.cornerRadius = bounds.height / 2; bg.clipsToBounds = true; UIGlass.style(bg)
         let l = label.intrinsicContentSize.width, k = keep.intrinsicContentSize.width, r = remove.intrinsicContentSize.width
         label.frame = CGRect(x: 12, y: 0, width: l, height: bounds.height)
         keep.frame = CGRect(x: 12 + l + 4, y: 0, width: k, height: bounds.height)
@@ -1668,8 +1683,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pullButton.configuration?.baseForegroundColor = ready ? acc : UIColor(Settings.shared.pal.mut)
         if pullReady != ready {      // only when it flips (this runs on every frame of the pull)
             pullReady = ready
-            let g = UIGlass.make(); if ready { g.tintColor = acc.withAlphaComponent(0.3) }
-            pullBG.effect = g
+            UIGlass.style(pullBG, tint: ready ? acc.withAlphaComponent(0.3) : nil)
         }
     }
 
@@ -2980,20 +2994,22 @@ final class InkStats {
     private var subs: [ObjectIdentifier: AnyCancellable] = [:]
     /// Counts SwiftUI updates (anything watching this object rebuilds) while the pen is writing.
     func watch<O: ObservableObject>(_ o: O) {
+        guard !Diag.off else { return }
         let id = ObjectIdentifier(o); guard subs[id] == nil else { return }
         subs[id] = o.objectWillChange.sink { [weak self] _ in if let self, self.link != nil { self.uiN += 1 } }
     }
     func add(_ k: K, _ d: Double, px: CGFloat = 0) {
+        guard !Diag.off else { return }
         sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
         if k == .paint { pxSum += Double(px) }
         if link == nil && k == .moved { startFrames() }
     }
-    func touch(late: Double) { guard late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
-    func predicted(_ ahead: Double) { predN += 1; predSum += ahead }
-    func samples(_ c: Int) { samples += c; events += 1 }
+    func touch(late: Double) { guard !Diag.off, late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
+    func predicted(_ ahead: Double) { guard !Diag.off else { return }; predN += 1; predSum += ahead }
+    func samples(_ c: Int) { guard !Diag.off else { return }; samples += c; events += 1 }
     var writing: Bool { link != nil }
     private var llN = 0, llOK = 0, llNow = 0
-    func lowLatency(confirmed: Bool, immediate: Bool) { llN += 1; if confirmed { llOK += 1 }; if immediate { llNow += 1 } }
+    func lowLatency(confirmed: Bool, immediate: Bool) { guard !Diag.off else { return }; llN += 1; if confirmed { llOK += 1 }; if immediate { llNow += 1 } }
     func strokeEnded() {
         strokes += 1; link?.invalidate(); link = nil
         if let o = obs { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes); obs = nil }
@@ -3028,6 +3044,7 @@ final class InkStats {
         lastFrame = l.timestamp
     }
     var summary: String {
+        if Diag.off { return "off (Settings → Diagnostics)" }
         func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
         func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
         let px = n[2] == 0 ? 0 : pxSum / Double(n[2])

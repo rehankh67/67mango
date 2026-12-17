@@ -153,7 +153,7 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); simpleUI = v(.simpleUI, z.simpleUI); diagnostics = v(.diagnostics, z.diagnostics); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var freePan = true        // pages can be dragged past their edges, half a screen each way
@@ -165,6 +165,8 @@ struct ToolState: Codable, Equatable {
     var zoomTo = 2.0          // how far the zoom-in gesture zooms
     var aiOff = false         // one switch for every AI feature (panel, smart features, AI service, connector)
     var lite = "auto"         // Lighter mode: off | auto (Low Power Mode or a hot iPad) | on
+    var simpleUI = false      // Simple look: solid bars and panels instead of glass (less work for the iPad)
+    var diagnostics = true    // timing numbers for problem reports, usage counts; off = none of it is recorded
     var maxZoom = 4.0         // how far pages zoom in
     var undoSteps = 150       // how many steps Undo remembers (each one keeps a copy of the pages it changed)
     var pressure = true       // Pencil pressure changes line width

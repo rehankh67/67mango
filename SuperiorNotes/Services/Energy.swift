@@ -17,7 +17,7 @@ final class Energy: ObservableObject {
         return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
     }
     /// Start timing a section: `let t = Energy.begin(); defer { Energy.end("Saving", t) }`
-    @inline(__always) static func begin() -> Double { on ? threadCPU() : -1 }
+    @inline(__always) static func begin() -> Double { on && !Diag.off ? threadCPU() : -1 }
     @inline(__always) static func end(_ k: String, _ t0: Double) {
         guard t0 >= 0 else { return }
         let d = threadCPU() - t0
@@ -122,7 +122,7 @@ struct EnergyHUD: View {
             .font(.system(size: 13, weight: .semibold).monospacedDigit())
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 12).frame(height: 32)
-            .glassEffect(.regular, in: Capsule())
+            .surface(in: Capsule())
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $open) { StatusSheet().presentationSizing(.form) }

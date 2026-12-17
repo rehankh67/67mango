@@ -100,8 +100,8 @@ struct DialogActions: View {
     var body: some View {
         HStack(spacing: 10) {
             Spacer()
-            Button("Cancel") { ui.modal = nil }.buttonStyle(.glass)
-            Button(ok, role: danger ? .destructive : nil) { action() }.buttonStyle(.glassProminent).tint(danger ? .red : nil).disabled(disabled)
+            Button("Cancel") { ui.modal = nil }.appButton()
+            Button(ok, role: danger ? .destructive : nil) { action() }.appButton(prominent: true).tint(danger ? .red : nil).disabled(disabled)
         }
         .padding(.top, 20)
     }
@@ -247,7 +247,7 @@ struct CreateSheet<Preview: View, Content: View>: View {
             .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { typing = true } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
-                ToolbarItem(placement: .confirmationAction) { Button(action, action: done).buttonStyle(.glassProminent).disabled(disabled) }
+                ToolbarItem(placement: .confirmationAction) { Button(action, action: done).appButton(prominent: true).disabled(disabled) }
             }
         }
     }
@@ -443,7 +443,7 @@ struct FormSheet<Content: View>: View {
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
-                    ToolbarItem(placement: .confirmationAction) { Button(action, action: done).buttonStyle(.glassProminent).disabled(disabled) }
+                    ToolbarItem(placement: .confirmationAction) { Button(action, action: done).appButton(prominent: true).disabled(disabled) }
                 }
         }
     }
@@ -533,7 +533,7 @@ struct MoveDialog: View {
                     Button(placing ? "Keep Here" : "Cancel") { ui.modal = nil; if placing, let i = ids.first { lib.openDoc(i) } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(placing ? "Move and Open" : "Move") { go() }.buttonStyle(.glassProminent).disabled(!chosen)
+                    Button(placing ? "Move and Open" : "Move") { go() }.appButton(prominent: true).disabled(!chosen)
                 }
             }
         }
@@ -589,7 +589,7 @@ struct TrashSheet: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Restore") { lib.restore(t); tick += 1 }.buttonStyle(.glass)
+                        Button("Restore") { lib.restore(t); tick += 1 }.appButton()
                     }
                     .swipeActions(edge: .trailing) {
                         Button("Delete", role: .destructive) { lib.purge(t); tick += 1 }
@@ -603,7 +603,7 @@ struct TrashSheet: View {
             .navigationTitle("Recently Deleted").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Delete All", role: .destructive) { confirmAll = true }.disabled(l.isEmpty) }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.appButton(prominent: true) }
             }
             .confirmationDialog("Delete everything here for good?", isPresented: $confirmAll, titleVisibility: .visible) {
                 Button("Delete All", role: .destructive) { lib.emptyTrash(); tick += 1 }
@@ -765,7 +765,7 @@ struct ToolbarCustomizer: View {
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Pencil ring").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.appButton(prominent: true) } }
         }
     }
 }

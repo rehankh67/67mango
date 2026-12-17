@@ -1,8 +1,11 @@
 import SwiftUI
 
 /// Little running counts the app keeps as you use it (kept on this iPad).
+/// Settings → Diagnostics off: no timing numbers, no usage counts, nothing recorded in the background.
+enum Diag { nonisolated(unsafe) static var off = false }
+
 enum Counters {
-    static func add(_ k: String, _ n: Double = 1) { let d = UserDefaults.standard; d.set(d.double(forKey: "sn.c." + k) + n, forKey: "sn.c." + k) }
+    static func add(_ k: String, _ n: Double = 1) { guard !Diag.off else { return }; let d = UserDefaults.standard; d.set(d.double(forKey: "sn.c." + k) + n, forKey: "sn.c." + k) }
     static func get(_ k: String) -> Double { UserDefaults.standard.double(forKey: "sn.c." + k) }
     static var since: Date {
         if let d = UserDefaults.standard.object(forKey: "sn.c.since") as? Date { return d }

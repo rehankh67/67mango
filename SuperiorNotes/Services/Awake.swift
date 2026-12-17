@@ -49,7 +49,9 @@ enum Power {
     nonisolated(unsafe) static var liteSetting = "auto"
     nonisolated(unsafe) static var aiOff = false
     nonisolated(unsafe) static var undoSteps = 150
-    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps) }
+    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps); simpleUI = t.simpleUI; Diag.off = !t.diagnostics }
+    /// Settings → Simple look: solid bars and panels, no glass (read by the few UIKit pieces; SwiftUI gets it from the environment)
+    nonisolated(unsafe) static var simpleUI = false
     /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
     /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode or when the iPad is hot.
     static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot)) }

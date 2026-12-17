@@ -73,7 +73,7 @@ struct VersionsSheet: View {
                 }
             }
             .navigationTitle("Versions").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.buttonStyle(.glassProminent) } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { ui.modal = nil }.appButton(prominent: true) } }
             .confirmationDialog(pick.map { "Version from \($0.date.formatted(date: .abbreviated, time: .shortened))" } ?? "",
                                 isPresented: Binding(get: { pick != nil }, set: { if !$0 { pick = nil } }), titleVisibility: .visible, presenting: pick) { v in
                 Button("Restore this version") { restore(v) }

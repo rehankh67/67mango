@@ -72,21 +72,64 @@ struct DeskBackground: View {
     }
 }
 
-/// Liquid Glass surface used for every floating bar and panel: Apple's standard glass, nothing added
-/// (no tint, no blur, no shadow), so the system decides how it looks over whatever is behind it.
+/// Every floating bar, panel and chip goes through here: Liquid Glass, or (Settings → Simple look) a solid fill.
 struct GlassBG<S: Shape>: ViewModifier {
     let shape: S
     var interactive = false
     @Environment(\.pal) private var pal
+    @Environment(\.simpleUI) private var simple
     func body(content: Content) -> some View {
-        // interactive glass is left out: on older iPads (A12X, iPadOS 26.7) its touch effect updated off the main
-        // thread and iOS stopped the app (TestFlight crash, Dec 8)
-        // A steady backing under the glass, in the theme's colour: small glass switches between its light and dark
-        // look with whatever passes under it, and while writing (fresh ink, the page's edge, the page moving) it
-        // blinked clear and back (Dec 16 report). With this under it, what it sees stays the same.
-        content.glassEffect(.regular, in: shape)
-            .background { shape.fill(pal.dark ? Color(white: 0.08).opacity(0.55) : Color.white.opacity(0.55)) }
+        if simple {
+            // no glass at all: an opaque fill in the theme's colour and a hairline edge. Nothing behind it is
+            // sampled or blurred, so it costs the iPad nothing while you write, and it never changes colour.
+            content
+                .background { shape.fill(pal.dark ? Color(white: 0.13) : Color(white: 0.97)) }
+                .overlay { shape.strokeBorderIfPossible(pal.dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08)) }
+        } else {
+            // interactive glass is left out: on older iPads (A12X, iPadOS 26.7) its touch effect updated off the main
+            // thread and iOS stopped the app (TestFlight crash, Dec 8).
+            // Glass takes its light or dark look from what's behind it: over a white page it went light even in dark
+            // mode (iPadOS 26), and a bar half over the page and half over the dark margin looked half black. A
+            // nearly solid backing in the theme's colour means it only ever sees that colour: dark stays dark.
+            content.glassEffect(.regular, in: shape)
+                .background { shape.fill(pal.dark ? Color(white: 0.1).opacity(0.88) : Color.white.opacity(0.88)) }
+                .environment(\.colorScheme, pal.dark ? .dark : .light)
+        }
     }
+}
+
+extension Shape {
+    /// A hairline just inside the edge (a plain stroke would straddle it and be half cut off by clipping).
+    func strokeBorderIfPossible(_ c: Color) -> some View { self.stroke(c, lineWidth: 1).padding(0.5) }
+}
+
+private struct SimpleUIKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var simpleUI: Bool { get { self[SimpleUIKey.self] } set { self[SimpleUIKey.self] = newValue } }
+}
+
+/// The glass buttons, or plain bordered ones with Simple look.
+struct AppButton: ViewModifier {
+    var prominent = false
+    var circle = false
+    @Environment(\.simpleUI) private var simple
+    @Environment(\.pal) private var pal
+    func body(content: Content) -> some View {
+        if simple {
+            if prominent { content.buttonStyle(.borderedProminent).round(circle) } else { content.buttonStyle(.bordered).round(circle) }
+        } else if prominent {
+            content.buttonStyle(.glassProminent).round(circle)
+        } else {
+            // round glass buttons float over the page (tab bar, library): the same steady backing as the bars, so
+            // they don't turn light over a white page
+            content.buttonStyle(.glass).round(circle)
+                .background { if circle { Circle().fill(pal.dark ? Color(white: 0.1).opacity(0.88) : Color.white.opacity(0.88)) } }
+                .environment(\.colorScheme, pal.dark ? .dark : .light)
+        }
+    }
+}
+private extension View {
+    @ViewBuilder func round(_ on: Bool) -> some View { if on { self.buttonBorderShape(.circle) } else { self } }
 }
 
 /// One set of measurements for every floating element, so bars, panels and fields match everywhere.
@@ -110,11 +153,27 @@ extension View {
 
 /// The same standard glass for the few UIKit pieces on the page (AI keep/remove chips, New page).
 enum UIGlass {
-    @MainActor static func make() -> UIGlassEffect { UIGlassEffect() }
+    @MainActor static func make() -> UIVisualEffect? { Power.simpleUI ? nil : UIGlassEffect() }
+    /// Glass (optionally tinted), or with Simple look a solid fill in the theme's colour. Safe to call every layout.
+    @MainActor static func style(_ v: UIVisualEffectView, tint: UIColor? = nil) {
+        if Power.simpleUI {
+            if v.effect != nil { v.effect = nil }
+            let dark = Settings.shared.dark
+            v.contentView.backgroundColor = tint ?? (dark ? UIColor(white: 0.13, alpha: 1) : UIColor(white: 0.97, alpha: 1))
+        } else {
+            let wantTint = tint
+            if let g = v.effect as? UIGlassEffect, g.tintColor == wantTint { return }
+            let g = UIGlassEffect(); g.tintColor = wantTint
+            v.effect = g; v.contentView.backgroundColor = nil
+        }
+    }
 }
 
 extension View {
     func glass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View { modifier(GlassBG(shape: shape, interactive: interactive)) }
+    /// Glass in any shape (the old direct `.glassEffect(.regular, in:)`), following Simple look.
+    func surface<S: Shape>(in shape: S) -> some View { modifier(GlassBG(shape: shape)) }
+    func appButton(prominent: Bool = false, circle: Bool = false) -> some View { modifier(AppButton(prominent: prominent, circle: circle)) }
     func glassRect(_ r: CGFloat, interactive: Bool = false) -> some View { modifier(GlassBG(shape: RoundedRectangle(cornerRadius: r, style: .continuous), interactive: interactive)) }
 }
 

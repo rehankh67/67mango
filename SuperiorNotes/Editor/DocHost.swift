@@ -1064,11 +1064,11 @@ struct FlyPanel: View {
                     h4("Studying")
                     Toggle("Cover answer highlights", isOn: $set.t.tpHide).padding(.bottom, 10)
                     HStack(spacing: 8) {
-                        Button("Show all") { ed.showAllTape(true) }.buttonStyle(.glass)
-                        Button("Cover all") { ed.showAllTape(false) }.buttonStyle(.glass)
+                        Button("Show all") { ed.showAllTape(true) }.appButton()
+                        Button("Cover all") { ed.showAllTape(false) }.appButton()
                     }
                     .padding(.bottom, 8)
-                    Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.fly = nil; ed.startReveal() }.buttonStyle(.glass).padding(.bottom, 10)
+                    Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.fly = nil; ed.startReveal() }.appButton().padding(.bottom, 10)
                     Label("Tap tape to see under it. Not in exports.", systemImage: "info.circle")
                         .font(.system(size: 13)).foregroundStyle(Color.secondary)
                 }
@@ -1275,14 +1275,14 @@ struct SelBar: View {
                     if ed.sel?.area != true || hasText { more }
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(.regular, in: Capsule())
+                .surface(in: Capsule())
 
                 if ed.sel?.area != true {
                 Button(role: .destructive) { ed.delSel() } label: {
                     Image(systemName: "trash").font(.system(size: 16, weight: .semibold)).foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular, in: Circle())
+                .surface(in: Circle())
                 .accessibilityLabel("Delete")
                 }
             }
@@ -1699,7 +1699,7 @@ struct LinkView: View {
             Text(item.name).font(.system(size: 22, weight: .bold))
             if let n = item.note { Text(n).foregroundStyle(Color.secondary).multilineTextAlignment(.center).frame(maxWidth: 480) }
             if let s = item.link, let u = URL(string: s) {
-                Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.buttonStyle(.glassProminent)
+                Link(destination: u) { Label(u.host() ?? s, systemImage: "safari").font(.system(size: 16, weight: .semibold)) }.appButton(prominent: true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2086,14 +2086,14 @@ struct MagPanel: View {
             }
             .padding(8)
             .frame(height: height)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .surface(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .offset(y: ed.magHidden ? height + insets.bottom + 20 : drag)
             .allowsHitTesting(!ed.magHidden)
             if ed.magHidden {
                 Button { withAnimation(.snappy) { ed.hideMag(false) } } label: {
                     Label("Magnifier", systemImage: "chevron.up").font(.subheadline.weight(.semibold)).padding(.horizontal, 6)
                 }
-                .buttonStyle(.glass).transition(.move(edge: .bottom).combined(with: .opacity))
+                .appButton().transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(insets)
@@ -2123,7 +2123,7 @@ struct FrameBar: View {
             Button("Done") { ed.framing = false; ed.frameSel = nil; ed.canvas?.showFrames() }.buttonStyle(.bordered)
         }
         .padding(.horizontal, 16).frame(height: 60)
-        .glassEffect(.regular, in: Capsule())
+        .surface(in: Capsule())
         .padding(.horizontal, 16).padding(.bottom, 14)
     }
 }

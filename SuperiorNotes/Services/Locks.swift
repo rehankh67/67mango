@@ -122,7 +122,7 @@ struct LockedView: View {
             Image(systemName: "lock.fill").font(.system(size: compact ? 30 : 44, weight: .semibold)).foregroundStyle(.secondary)
             Text(Library.shared.items[id]?.name ?? "Locked").font(compact ? .headline : .title3.weight(.semibold))
             Button("Unlock", systemImage: "faceid") { Task { _ = await locks.unlock(id) } }
-                .buttonStyle(.glassProminent).controlSize(.large)
+                .appButton(prominent: true).controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { if !asked { asked = true; try? await Task.sleep(for: .milliseconds(350)); _ = await locks.unlock(id) } }

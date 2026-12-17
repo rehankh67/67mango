@@ -874,4 +874,38 @@ final class LogicTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         l.isEnabled = false; w.isHidden = true
     }
+
+    /// The live ink layer sits on whole screen pixels at any zoom (it was on whole points, so at 2.77 px/pt its
+    /// picture was blended across pixels: soft ink until the tiles took over).
+    func testLiveLayerSitsOnWholePixels() {
+        let limit = CGRect(x: 0, y: 0, width: 2213.6, height: 2864.1)
+        for sc in [2.0, 2.7671603534881597, 3.587755469647794, 4.39, 1.5] as [CGFloat] {
+            for r in [CGRect(x: 133.7, y: 411.2, width: 57.3, height: 12.9), CGRect(x: 0.4, y: 2800, width: 2213, height: 64), CGRect(x: 1999.99, y: 7.01, width: 3, height: 3)] {
+                let f = LiveLayer.pixelSnap(r, step: 96, scale: sc, limit: limit)
+                XCTAssertFalse(f.isEmpty)
+                for v in [f.minX, f.minY, f.maxX, f.maxY] { XCTAssertEqual((v * sc).rounded(), v * sc, accuracy: 1e-6, "scale \(sc) \(f)") }
+                XCTAssertTrue(f.insetBy(dx: -1 / sc, dy: -1 / sc).contains(r.intersection(limit)), "covers what's drawn")
+                XCTAssertTrue(limit.contains(f))
+            }
+        }
+    }
+
+    /// New settings: Simple look off and diagnostics on by default (old saved settings too); switching diagnostics
+    /// off stops the ink timing and usage counts.
+    @MainActor func testSimpleLookAndDiagnosticsSettings() throws {
+        let old = try JSONDecoder().decode(ToolState.self, from: Data("{}".utf8))
+        XCTAssertFalse(old.simpleUI); XCTAssertTrue(old.diagnostics)
+        var t = old; t.simpleUI = true; t.diagnostics = false
+        let back = try JSONDecoder().decode(ToolState.self, from: JSONEncoder().encode(t))
+        XCTAssertTrue(back.simpleUI); XCTAssertFalse(back.diagnostics)
+        Power.sync(back)
+        XCTAssertTrue(Power.simpleUI); XCTAssertTrue(Diag.off)
+        XCTAssertTrue(InkStats.shared.summary.hasPrefix("off"))
+        let k = "test.diag.\(UUID().uuidString)"
+        Counters.add(k); XCTAssertEqual(Counters.get(k), 0, "nothing counted with diagnostics off")
+        Power.sync(old)
+        XCTAssertFalse(Power.simpleUI); XCTAssertFalse(Diag.off)
+        Counters.add(k); XCTAssertEqual(Counters.get(k), 1)
+        UserDefaults.standard.removeObject(forKey: "sn.c." + k)
+    }
 }

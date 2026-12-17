@@ -28,6 +28,7 @@ struct SuperiorNotesApp: App {
                 .environmentObject(set)
                 .environmentObject(ui)
                 .environment(\.pal, set.pal)
+                .environment(\.simpleUI, set.t.simpleUI)
                 .preferredColorScheme(set.dark ? .dark : .light)
                 .tint(set.pal.acc)
                 .onAppear {
@@ -187,7 +188,7 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 12)
-                    .glassEffect(.regular, in: Capsule())
+                    .surface(in: Capsule())
                     .padding(.bottom, 28)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
