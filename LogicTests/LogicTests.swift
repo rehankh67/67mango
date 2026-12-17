@@ -830,4 +830,25 @@ final class LogicTests: XCTestCase {
         XCTAssertGreaterThan(whole.enumerated().filter { $0.offset % 4 == 3 && $0.element > 0 }.count, 50, "there is ink in the box")
         XCTAssertTrue(LiveSlice.parts(st, in: CGRect(x: 2000, y: 2000, width: 10, height: 10)).isEmpty)
     }
+
+    /// The pen being written is a vector shape on the page (not repainted into the bitmap every frame): it must
+    /// cover the same pixels as the bitmap drawing did.
+    func testLivePenVectorMatchesBitmap() {
+        let pv = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 1035))
+        let live = LiveLayer(frame: pv.bounds); pv.addSubview(live); live.pageW = 800
+        var st = Stroke(); st.tool = "pen"; st.w = 3; st.color = "#000000"
+        st.pts = (0..<60).flatMap { k -> [Double] in [100 + Double(k) * 4, 300 + 30 * sin(Double(k) / 6), 0.6] }
+        live.stroke = st
+        let shape = pv.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first
+        XCTAssertNotNil(shape?.path, "the stroke is on the vector layer")
+        // its outline covers where the bitmap drawing puts ink
+        let p = shape!.path!
+        XCTAssertTrue(p.contains(CGPoint(x: 100 + 30 * 4, y: 300 + 30 * sin(5))))
+        XCTAssertFalse(p.contains(CGPoint(x: 220, y: 380)))
+        // a highlighter isn't vector; lifting the pen clears it
+        live.stroke = nil
+        XCTAssertNil(shape?.path)
+        var hl = st; hl.tool = "hl"; hl.id = "h"; live.stroke = hl
+        XCTAssertNil(shape?.path)
+    }
 }

@@ -346,8 +346,62 @@ final class PageTiles: UIView {
 
 /// In-progress ink, the lasso, the eraser ring and the selection box, drawn above a page.
 final class LiveLayer: UIView {
-    var stroke: Stroke?
+    var stroke: Stroke? {
+        didSet {
+            if stroke?.id != oldValue?.id { predicted = [] }
+            syncPen()
+        }
+    }
     var predicted: [Double] = []
+    /// The pen stroke being written, as a vector shape the graphics chip draws itself. Re-sending this layer's
+    /// bitmap every frame (a full copy and upload of it each time) is what made writing lag on an A12X iPad (its
+    /// touches reached the app 14 ms late on average, up to 86) while the drawing code itself took 0.1 ms. Same path,
+    /// same width, same pixels, at full resolution for any zoom. Highlighter, marker, pencil and shapes still draw
+    /// into the bitmap.
+    private lazy var penShape: CAShapeLayer = {
+        let l = CAShapeLayer()
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "contentsScale": NSNull()]
+        l.fillRule = .nonZero
+        return l
+    }()
+    static func vector(_ s: Stroke) -> Bool { s.tool == "pen" && s.kind == nil && s.shape != true && (s.dash ?? "solid") == "solid" }
+    /// Puts the current pen stroke (with its predicted tip) into the vector shape, or clears it.
+    func syncPen() {
+        guard let pv = superview else { return }
+        if penShape.superlayer !== pv.layer { pv.layer.insertSublayer(penShape, above: layer) }
+        guard var s = stroke, Self.vector(s), pageW > 0, !s.pts.isEmpty else {
+            if penShape.path != nil { CATransaction.begin(); CATransaction.setDisableActions(true); penShape.path = nil; CATransaction.commit() }
+            return
+        }
+        // the predicted tip only when it continues from where the pen is (never a leftover from the last stroke)
+        let n = s.pts.count
+        if predicted.count >= 3, hypot(predicted[0] - s.pts[n - 3], predicted[1] - s.pts[n - 2]) < 40 { s.pts += predicted }
+        let p = Settings.shared.t.pen
+        s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true)
+        let k = pageW / Ink.PW
+        let t = CGAffineTransform(scaleX: k, y: k)
+        let path = CGMutablePath()
+        let m = s.pts.count / 3
+        if m >= 3 {
+            let o = StrokeDraw.outline(s)
+            path.addPath(o.body, transform: t); path.addPath(o.ends, transform: t)
+        } else {
+            let r = StrokeDraw.pw(s, s.pts[2]) / 2
+            path.addEllipse(in: CGRect(x: s.pts[0] - r, y: s.pts[1] - r, width: r * 2, height: r * 2), transform: t)
+            if m == 2 {
+                let line = CGMutablePath()
+                line.move(to: CGPoint(x: s.pts[0], y: s.pts[1])); line.addLine(to: CGPoint(x: s.pts[3], y: s.pts[4]))
+                path.addPath(line.copy(strokingWithWidth: StrokeDraw.pw(s, s.pts[5]), lineCap: .round, lineJoin: .round, miterLimit: 10), transform: t)
+            }
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        penShape.frame = pv.bounds
+        penShape.contentsScale = contentScaleFactor
+        penShape.fillColor = UIColor(hex: s.color).cgColor
+        penShape.opacity = Float(max(0.05, min(1, s.op ?? 1)))     // see-through pen: the whole stroke at once, no darker overlaps
+        penShape.path = path
+        CATransaction.commit()
+    }
     var lastPred: CGRect = .null          // where the previous predicted bit was drawn (page units)
     var committed: [Stroke] = []
     var objs: [PageObject] = []           // pictures / text being moved (drawn here until the tiles catch up)
@@ -515,6 +569,8 @@ final class LiveLayer: UIView {
     /// Repainting only around the newest points left older copies of those parts next to the new ones — doubled,
     /// soft edges until the pen lifted and the stroke was drawn fresh (the "blurry while drawing").
     func strokeGrew() {
+        // the pen is a vector shape: nothing to repaint in the bitmap
+        if let s = stroke, Self.vector(s), !parked { syncPen(); return }
         guard let s = stroke, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
         let n = s.pts.count / 3
         guard n > 0 else { return }
@@ -580,10 +636,13 @@ final class LiveLayer: UIView {
         if var s = stroke {
             if !predicted.isEmpty { s.pts += predicted }
             if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
-            if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
-            // each frame repaints only a small box at the pen tip: draw just the part of the stroke inside it (a long
-            // stroke used to be rebuilt in full every frame, which is what lagged on older iPads). Same pixels.
-            for part in LiveSlice.parts(s, in: clip) { drawOne(part, ctx, dev) }
+            if Self.vector(s) {
+                // the vector shape shows it (kept in step here too, e.g. after a zoom)
+                syncPen()
+            } else {
+                if s.tool == "pen", s.kind == nil { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
+                for part in LiveSlice.parts(s, in: clip) { drawOne(part, ctx, dev) }
+            }
         }
         if lasso.count >= 4 {
             let p = CGMutablePath(); p.move(to: CGPoint(x: lasso[0], y: lasso[1]))
