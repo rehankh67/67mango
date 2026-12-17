@@ -1195,8 +1195,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let l = UIUpdateLink(view: self)
             l.wantsLowLatencyEventDispatch = true
             l.wantsImmediatePresentation = true
-            l.requiresContinuousUpdates = true
-            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            // not requiresContinuousUpdates: UIKit traps when it's set on a low-latency link (build 260 crashed on pen-down)
             l.addAction(to: .beforeCATransactionCommit) { _, info in
                 InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
             }
