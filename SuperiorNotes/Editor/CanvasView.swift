@@ -1185,6 +1185,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// while the Pencil is down, its events arrive at the very end of each frame and what they change goes to the
     /// screen right away, instead of waiting for the next frame. Off when the Pencil lifts (it keeps the screen at 120 Hz).
     private var lowLink: UIUpdateLink?
+    static let lowLatencyOn = false
     /// Set up once when the canvas goes on screen, never in the middle of handling a touch. Only Pencil events take
     /// the low-latency path, so leaving it on costs nothing when you aren't writing. Not requiresContinuousUpdates:
     /// UIKit traps on that (build 260 crashed on every pen-down).
@@ -1742,7 +1743,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     override func didMoveToWindow() {
         super.didMoveToWindow(); updateLiveScale(); updateTiles()
-        if window != nil, lowLink == nil { lowLink = Self.makeLowLink(self) }
+        // the low-latency Pencil link is off until it's proven safe: build 260 crashed setting it up, and a test that
+        // runs it hung the test run. Everything else in this round stays.
+        if Self.lowLatencyOn, window != nil, lowLink == nil { lowLink = Self.makeLowLink(self) }
     }
 
     /// Gives each page the part of it that's on screen (plus a margin for scrolling) to keep drawn, at the

@@ -860,14 +860,4 @@ final class LogicTests: XCTestCase {
         XCTAssertNil(shape?.path)
     }
 
-    /// Build 260 crashed on pen-down setting up the low-latency Pencil link. The link as the app makes it now must
-    /// set up and run without UIKit stopping the app.
-    func testLowLatencyLinkSetsUpWithoutTrapping() {
-        let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-        let v = UIView(frame: w.bounds); w.addSubview(v); w.isHidden = false
-        let l = CanvasView.makeLowLink(v)
-        XCTAssertTrue(l.isEnabled); XCTAssertTrue(l.wantsLowLatencyEventDispatch); XCTAssertTrue(l.wantsImmediatePresentation)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        l.isEnabled = false
-    }
 }
