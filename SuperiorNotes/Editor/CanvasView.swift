@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import Combine
 
 /// Committed page content (paper, PDF, objects, ink), drawn in tiles at exactly the zoom on screen.
 ///
@@ -2033,7 +2034,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let besidePage = ["marker", "eraser", "lasso"].contains(c.t.tool)
         guard let hit = pageAt(pt) ?? (besidePage ? pageNear(pt) : nil) else { return }
         let (i, p) = hit
-        UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
+        // this pane is now the one in use. Only set what changed: setting a @Published value, even to the same thing,
+        // rebuilds every view that watches the editor (all the bars) — this ran on every pen-down
+        UIState.shared.editor = c; if c.fly != nil { c.fly = nil }
+        InkStats.shared.watch(c); InkStats.shared.watch(c.pulse); InkStats.shared.watch(UIState.shared); InkStats.shared.watch(Settings.shared)
         // circle, then a finger tap inside → select what was circled
         if let lc = loopCand, c.t.loopSel, Date().timeIntervalSince(lc.t) < 3, let h = pageAt(pt), h.0 == lc.page,
            Geo.pip(lc.poly, Double(h.1.x), Double(h.1.y)) {
@@ -2392,7 +2396,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let pt = g.location(in: content)
         if Addons.shared.pending != nil, let h = pageAt(pt) { Addons.shared.place(at: h.1, page: h.0, editor: c); return }
-        UIState.shared.editor = c; c.fly = nil   // this pane is now the one in use
+        // this pane is now the one in use. Only set what changed: setting a @Published value, even to the same thing,
+        // rebuilds every view that watches the editor (all the bars) — this ran on every pen-down
+        UIState.shared.editor = c; if c.fly != nil { c.fly = nil }
+        InkStats.shared.watch(c); InkStats.shared.watch(c.pulse); InkStats.shared.watch(UIState.shared); InkStats.shared.watch(Settings.shared)
         // a tap on tape shows what's under it (and a second tap covers it again)
         if c.sel == nil, let h = pageAt(pt), let tp = c.tapeAt(h.0, Double(h.1.x), Double(h.1.y)) { c.toggleTape(tp, page: h.0); return }
         if let s = c.sel {
@@ -2944,7 +2951,14 @@ final class InkStats {
     private var strokes = 0, slowFrames = 0, worstFrame = 0.0
     private var link: CADisplayLink?, lastFrame = 0.0
     private var frames = 0, frameTime = 0.0, predN = 0, predSum = 0.0, samples = 0, events = 0
-    private var obs: CFRunLoopObserver?, woke = 0.0, busySum = 0.0, busyN = 0, busyWorst = 0.0
+    private var obs: CFRunLoopObserver?, pre: CFRunLoopObserver?, woke = 0.0, busySum = 0.0, busyN = 0, busyWorst = 0.0
+    private var preAt = 0.0, commitSum = 0.0, commitWorst = 0.0, hangs = 0, uiN = 0
+    private var subs: [ObjectIdentifier: AnyCancellable] = [:]
+    /// Counts SwiftUI updates (anything watching this object rebuilds) while the pen is writing.
+    func watch<O: ObservableObject>(_ o: O) {
+        let id = ObjectIdentifier(o); guard subs[id] == nil else { return }
+        subs[id] = o.objectWillChange.sink { [weak self] _ in if let self, self.link != nil { self.uiN += 1 } }
+    }
     func add(_ k: K, _ d: Double, px: CGFloat = 0) {
         sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
         if k == .paint { pxSum += Double(px) }
@@ -2956,6 +2970,7 @@ final class InkStats {
     func strokeEnded() {
         strokes += 1; link?.invalidate(); link = nil
         if let o = obs { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes); obs = nil }
+        if let o = pre { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes); pre = nil }
     }
     /// Frames longer than 25 ms while a stroke is being drawn (the display runs at 60–120 Hz).
     private func startFrames() {
@@ -2967,9 +2982,18 @@ final class InkStats {
             guard let self else { return }
             let now = CACurrentMediaTime()
             if a == .afterWaiting { self.woke = now }
-            else if self.woke > 0 { let d = now - self.woke; self.busySum += d; self.busyN += 1; self.busyWorst = max(self.busyWorst, d); self.woke = 0 }
+            else if self.woke > 0 {
+                let d = now - self.woke; self.woke = 0
+                if d > 1 { self.hangs += 1; return }      // not writing time (a stroke left open); counted apart
+                self.busySum += d; self.busyN += 1; self.busyWorst = max(self.busyWorst, d)
+                if self.preAt > 0 { let c = now - self.preAt; self.commitSum += c; self.commitWorst = max(self.commitWorst, c) }
+                self.preAt = 0
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes); obs = o
+        // just before Core Animation sends the frame (its observer runs at order 2000000): the rest is layout + send
+        let q = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_000) { [weak self] _, _ in self?.preAt = CACurrentMediaTime() }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), q, .commonModes); pre = q
     }
     @objc private func frame(_ l: CADisplayLink) {
         if lastFrame > 0 { let d = l.timestamp - lastFrame; if d > 0.025 { slowFrames += 1; worstFrame = max(worstFrame, d) } }
@@ -2980,6 +3004,6 @@ final class InkStats {
         func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
         func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
         let px = n[2] == 0 ? 0 : pxSum / Double(n[2])
-        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead · main thread busy \(busyN == 0 ? "–" : ms(busySum / Double(busyN)) + " (worst " + ms(busyWorst) + ")") ms per turn"
+        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead · main thread busy \(busyN == 0 ? "–" : ms(busySum / Double(busyN)) + " (worst " + ms(busyWorst) + ")") ms per turn, of which layout + sending to screen \(busyN == 0 ? "–" : ms(commitSum / Double(busyN)) + " (worst " + ms(commitWorst) + ")") ms · UI rebuilds while writing \(uiN) · hangs over 1 s \(hangs)"
     }
 }
