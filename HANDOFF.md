@@ -211,3 +211,4 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Fix: the pen stroke being written (solid, non-shape) and the highlighter are drawn by a `CAShapeLayer` (`LiveLayer.penShape`, `syncPen()`), using the exact same outline / stroked line, at full resolution. The bitmap is no longer repainted for them. Marker (grain texture), dashed pens and shapes still use the bitmap + LiveSlice.
 - Test: `testLivePenVectorMatchesBitmap`.
 - Next: friend updates and sends a report; "touch arrives late" should drop. If marker lags, do a GPU grain version.
+- Build 250 report: still ~14 ms touch-late, our work ≤0.4 ms. Build 253: live stroke now uses ALL predicted touches (was `.first`), stroke syncs to the shape once per move; report adds screen fps, pencil samples per event, prediction distance. Waiting on the friend's 253 report plus a baseline report from Rehan's own iPad.
