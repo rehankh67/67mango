@@ -843,7 +843,7 @@ final class LogicTests: XCTestCase {
         XCTAssertNotNil(shape?.path, "the stroke is on the vector layer")
         // its outline covers where the bitmap drawing puts ink
         let p = shape!.path!
-        XCTAssertTrue(p.contains(CGPoint(x: 100 + 30 * 4, y: 300 + 30 * sin(5))))
+        XCTAssertTrue(p.contains(CGPoint(x: 220.0, y: 300.0 + 30.0 * Foundation.sin(5.0))))
         XCTAssertFalse(p.contains(CGPoint(x: 220, y: 380)))
         // a highlighter isn't vector; lifting the pen clears it
         live.stroke = nil
