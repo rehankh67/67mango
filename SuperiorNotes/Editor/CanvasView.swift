@@ -547,6 +547,7 @@ final class LiveLayer: UIView {
     private func paint(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 0, pageW > 0 else { return }
         let et = Energy.begin(); defer { Energy.end("Live ink", et) }
+        let pt0 = CACurrentMediaTime(); defer { InkStats.shared.add(.paint, CACurrentMediaTime() - pt0, px: rect.width * rect.height * contentScaleFactor * contentScaleFactor) }
         let k = pageW / Ink.PW
         ctx.translateBy(x: -frame.minX, y: -frame.minY)     // the layer starts where the visible part of the page starts
         ctx.scaleBy(x: k, y: k)
@@ -2042,6 +2043,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
     func inkMoved(_ t: UITouch, _ e: UIEvent) {
+        let t0 = CACurrentMediaTime()
+        InkStats.shared.touch(late: t0 - t.timestamp)
+        defer { InkStats.shared.add(.moved, CACurrentMediaTime() - t0) }
         guard let c = ctrl, let cu = cur, pageOK(cu) else { return }
         let all = e.coalescedTouches(for: t) ?? [t]
         switch cu {
@@ -2153,6 +2157,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func inkEnded(_ t: UITouch, _ e: UIEvent, cancelled: Bool) {
+        let t0 = CACurrentMediaTime()
+        defer { InkStats.shared.add(.ended, CACurrentMediaTime() - t0); InkStats.shared.strokeEnded() }
         holdT?.cancel(); forceT?.cancel()
         // placing a part: a tap puts it level; a drag lays it along the drag (snapped to 0°, 45°, 90°…), centred between
         if let s = placeStart, let c = ctrl {
@@ -2829,5 +2835,41 @@ enum LiveSlice {
             j = nj; steps += 1
             if steps >= 14 && !out.contains(CGPoint(x: s.pts[j * 3], y: s.pts[j * 3 + 1])) { return j }
         }
+    }
+}
+
+
+/// How writing feels, measured on the iPad itself (sent with problem reports): how late touches reach the app
+/// (the main thread was busy), how long handling each move and each stroke's end takes, how long drawing the live
+/// ink takes, and frames that took too long while writing. Costs a few additions per event.
+final class InkStats {
+    static let shared = InkStats()
+    enum K: Int { case moved, ended, paint }
+    private var sum = [Double](repeating: 0, count: 3), worst = [Double](repeating: 0, count: 3), n = [Int](repeating: 0, count: 3)
+    private var lateSum = 0.0, lateWorst = 0.0, lateN = 0, pxSum = 0.0
+    private var strokes = 0, slowFrames = 0, worstFrame = 0.0
+    private var link: CADisplayLink?, lastFrame = 0.0
+    func add(_ k: K, _ d: Double, px: CGFloat = 0) {
+        sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
+        if k == .paint { pxSum += Double(px) }
+        if link == nil && k == .moved { startFrames() }
+    }
+    func touch(late: Double) { guard late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
+    func strokeEnded() { strokes += 1; link?.invalidate(); link = nil }
+    /// Frames longer than 25 ms while a stroke is being drawn (the display runs at 60–120 Hz).
+    private func startFrames() {
+        let l = CADisplayLink(target: self, selector: #selector(frame(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common); link = l; lastFrame = 0
+    }
+    @objc private func frame(_ l: CADisplayLink) {
+        if lastFrame > 0 { let d = l.timestamp - lastFrame; if d > 0.025 { slowFrames += 1; worstFrame = max(worstFrame, d) } }
+        lastFrame = l.timestamp
+    }
+    var summary: String {
+        func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
+        func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
+        let px = n[2] == 0 ? 0 : pxSum / Double(n[2])
+        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms)"
     }
 }
