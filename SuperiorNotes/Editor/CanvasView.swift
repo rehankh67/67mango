@@ -1186,19 +1186,24 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// Apple's low-latency Pencil path for apps that draw their own ink (PencilKit, Notes and GoodNotes get the same):
     /// while the Pencil is down, its events arrive at the very end of each frame and what they change goes to the
     /// screen right away, instead of waiting for the next frame. Off when the Pencil lifts (it keeps the screen at 120 Hz).
-    private lazy var lowLink: UIUpdateLink = {
-        let l = UIUpdateLink(view: self)
-        l.wantsLowLatencyEventDispatch = true
-        l.wantsImmediatePresentation = true
-        l.requiresContinuousUpdates = true
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        l.addAction(to: .beforeCATransactionCommit) { _, info in
-            InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
+    private var lowLink: UIUpdateLink?
+    /// Made the first time the Pencil touches (never just to switch it off), only while this view is on screen.
+    func lowLatency(_ on: Bool) {
+        if !on { if lowLink?.isEnabled == true { lowLink?.isEnabled = false }; return }
+        guard window != nil else { return }
+        if lowLink == nil {
+            let l = UIUpdateLink(view: self)
+            l.wantsLowLatencyEventDispatch = true
+            l.wantsImmediatePresentation = true
+            l.requiresContinuousUpdates = true
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.addAction(to: .beforeCATransactionCommit) { _, info in
+                InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
+            }
+            lowLink = l
         }
-        l.isEnabled = false
-        return l
-    }()
-    func lowLatency(_ on: Bool) { if lowLink.isEnabled != on { lowLink.isEnabled = on } }
+        if lowLink?.isEnabled != true { lowLink?.isEnabled = true }
+    }
     var pages: [PageView] = []
     let pullButton = UIButton(type: .system)
     private let pullBG = UIVisualEffectView(effect: UIGlass.make())     // the app's glass behind "New page"
