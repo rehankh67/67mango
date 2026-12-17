@@ -359,83 +359,200 @@ final class LiveLayer: UIView {
     /// touches reached the app 14 ms late on average, up to 86) while the drawing code itself took 0.1 ms. Same path,
     /// same width, same pixels, at full resolution for any zoom. Highlighter, marker, pencil and shapes still draw
     /// into the bitmap.
-    private lazy var penShape: CAShapeLayer = {
+    /// The pen (and highlighter) being written never goes through the bitmap: it's vector shapes the render server
+    /// draws, at full resolution for any zoom. A long stroke is split: the part that can't change any more is frozen
+    /// into finished shapes, and only the newest stretch is rebuilt each frame, so the work per frame stays the
+    /// same however long you write. All parts sit in one group with the stroke's opacity, so a see-through pen or
+    /// a highlighter is see-through as a whole (no darker seams where parts overlap).
+    private static func makeShape() -> CAShapeLayer {
         let l = CAShapeLayer()
-        l.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "contentsScale": NSNull()]
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "opacity": NSNull(), "frame": NSNull(), "bounds": NSNull(),
+                     "position": NSNull(), "hidden": NSNull(), "contentsScale": NSNull(), "lineWidth": NSNull()]
         l.fillRule = .nonZero
         return l
-    }()
+    }
+    private static func makeGroup() -> CALayer {
+        let g = CALayer()
+        g.actions = ["sublayers": NSNull(), "opacity": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        g.allowsGroupOpacity = true
+        return g
+    }
+    private var penGroup = LiveLayer.makeGroup()       // the stroke being written: frozen parts + the live tail
+    private var penShape = LiveLayer.makeShape()       // the live tail
+    private var frozen: [CAShapeLayer] = []
+    private var frozenTo = 0                           // points (in the finished stroke) already in frozen parts
+    private var frozenID = ""
+    /// Finished strokes, held as shapes until the page's tiles have drawn them (then dropped). Before, a finished
+    /// stroke went into the bitmap: a full repaint and upload at every pen-up, and again when the tiles took over.
+    private var held: [String: CALayer] = [:]
+    private var heldStrokes: [String: Stroke] = [:]
+    /// A zoom changes how many pixels a point is: shapes made for the old zoom would be scaled (soft), so remake them.
+    override var contentScaleFactor: CGFloat {
+        didSet {
+            guard abs(contentScaleFactor - oldValue) > 0.001 else { return }
+            if !frozen.isEmpty || penShape.path != nil { clearPen(); syncPen() }
+            let hs = heldStrokes; for (_, st) in hs { hold(st) }
+        }
+    }
+
     static func vector(_ s: Stroke) -> Bool {
         s.kind == nil && s.shape != true && (s.tool == "hl" || (s.tool == "pen" && (s.dash ?? "solid") == "solid"))
     }
-    /// The shape layer only covers the stroke itself: every frame the iPad redraws the layer's whole area, so a layer
-    /// the size of the page meant redrawing the whole screen (and the glass bars over it) 120 times a second.
-    private func place(_ path: CGPath, pad: CGFloat) {
+    /// Frozen parts reach back this many points over the live tail (smoothing and late Pencil pressure readings
+    /// only reshape the last few points), and a new part freezes once the tail is this long.
+    static let freezeLag = 48, freezeChunk = 64, freezeOverlap = 4
+
+    /// On whole pixels, covering just the path: the layer's picture lines up with the screen's pixels (see pixelSnap)
+    /// and a frame only as big as the stroke keeps what the iPad redraws each frame small.
+    private func place(_ l: CAShapeLayer, _ path: CGPath, pad: CGFloat) {
         let b0 = path.boundingBoxOfPath.insetBy(dx: -pad, dy: -pad)
-        guard !b0.isNull, !b0.isInfinite else { penShape.path = nil; return }
-        // on whole pixels, so the shape's picture lines up with the screen's pixels (see pixelSnap)
+        guard !b0.isNull, !b0.isInfinite, !b0.isEmpty else { l.path = nil; return }
         let sc = max(contentScaleFactor, 1)
         let bb = CGRect(x: floor(b0.minX * sc) / sc, y: floor(b0.minY * sc) / sc,
                         width: (ceil(b0.maxX * sc) - floor(b0.minX * sc)) / sc, height: (ceil(b0.maxY * sc) - floor(b0.minY * sc)) / sc)
-        penShape.frame = bb
+        l.contentsScale = contentScaleFactor
+        l.frame = bb
         var m = CGAffineTransform(translationX: -bb.minX, y: -bb.minY)
-        penShape.path = path.copy(using: &m)
+        l.path = path.copy(using: &m)
     }
-    /// Puts the current pen stroke (with its predicted tip) into the vector shape, or clears it.
-    func syncPen() {
-        guard let pv = superview else { return }
-        if penShape.superlayer !== pv.layer { pv.layer.insertSublayer(penShape, above: layer) }
-        guard var s = stroke, Self.vector(s), pageW > 0, !s.pts.isEmpty else {
-            if penShape.path != nil { CATransaction.begin(); CATransaction.setDisableActions(true); penShape.path = nil; CATransaction.commit() }
-            return
-        }
-        // the predicted tip only when it continues from where the pen is (never a leftover from the last stroke)
-        let n = s.pts.count
-        if predicted.count >= 3, hypot(predicted[0] - s.pts[n - 3], predicted[1] - s.pts[n - 2]) < 40 { s.pts += predicted }
-        let k = pageW / Ink.PW
-        let t = CGAffineTransform(scaleX: k, y: k)
+    /// The stroke's points as they're drawn (smoothing and thin ends for the pen, cleaned joints for the highlighter).
+    private func shaped(_ s0: Stroke, finish: Bool) -> Stroke {
+        var s = s0
+        if s.tool == "hl" { s.pts = Geo.cleanHL(s.pts, w: s.w) }
+        else if finish { let p = Settings.shared.t.pen; s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true) }
+        return s
+    }
+    /// The shape of points [a, b) of an already-shaped stroke, in this page view's points: exactly that stretch of the
+    /// outline (or centre line) the tiles draw for the whole stroke, worked out with the whole stroke around it.
+    private func path(_ s: Stroke, from a: Int, to b: Int) -> CGPath? {
+        let k = pageW / Ink.PW, t = CGAffineTransform(scaleX: k, y: k)
+        let n = s.pts.count / 3, a = max(0, a), b = min(n, b)
+        guard b > a else { return nil }
+        let whole = a == 0 && b == n
         if s.tool == "hl" {
-            // highlighter: the same stroked line the page draws, see-through as one layer (its own overlaps don't darken)
-            let flat = s.cap == "flat"
-            s.pts = Geo.cleanHL(s.pts, w: s.w)
-            let line = CGMutablePath(); StrokeDraw.trace(s, line)
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            penShape.contentsScale = contentScaleFactor
-            penShape.fillColor = nil
-            penShape.strokeColor = UIColor(hex: s.color).cgColor
-            penShape.lineWidth = CGFloat(s.w) * k
-            penShape.lineCap = flat ? .butt : .round
-            penShape.lineJoin = flat ? .miter : .round
-            penShape.miterLimit = flat ? 2 : 10
-            penShape.opacity = Float(StrokeDraw.HLA)
-            place(line.copy(using: [t])!, pad: penShape.lineWidth / 2 + 2)
-            CATransaction.commit()
-            return
+            let line = CGMutablePath()
+            if whole { StrokeDraw.trace(s, line) } else { StrokeDraw.trace(s, line, range: a..<b) }
+            return line.copy(using: [t])
         }
-        let p = Settings.shared.t.pen
-        s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true)
-        let path = CGMutablePath()
-        let m = s.pts.count / 3
-        if m >= 3 {
-            let o = StrokeDraw.outline(s)
-            path.addPath(o.body, transform: t); path.addPath(o.ends, transform: t)
+        let out = CGMutablePath()
+        if n >= 3 {
+            let o = whole ? StrokeDraw.outline(s) : StrokeDraw.outline(s, range: a..<b)
+            out.addPath(o.body, transform: t); out.addPath(o.ends, transform: t)
         } else {
             let r = StrokeDraw.pw(s, s.pts[2]) / 2
-            path.addEllipse(in: CGRect(x: s.pts[0] - r, y: s.pts[1] - r, width: r * 2, height: r * 2), transform: t)
-            if m == 2 {
+            out.addEllipse(in: CGRect(x: s.pts[0] - r, y: s.pts[1] - r, width: r * 2, height: r * 2), transform: t)
+            if n == 2 {
                 let line = CGMutablePath()
                 line.move(to: CGPoint(x: s.pts[0], y: s.pts[1])); line.addLine(to: CGPoint(x: s.pts[3], y: s.pts[4]))
-                path.addPath(line.copy(strokingWithWidth: StrokeDraw.pw(s, s.pts[5]), lineCap: .round, lineJoin: .round, miterLimit: 10), transform: t)
+                out.addPath(line.copy(strokingWithWidth: StrokeDraw.pw(s, s.pts[5]), lineCap: .round, lineJoin: .round, miterLimit: 10), transform: t)
             }
         }
+        return out
+    }
+    /// Colour, width and opacity of a stroke's shapes.
+    private func style(_ l: CAShapeLayer, _ s: Stroke) {
+        let k = pageW / Ink.PW
+        if s.tool == "hl" {
+            let flat = s.cap == "flat"
+            l.fillColor = nil
+            l.strokeColor = UIColor(hex: s.color).cgColor
+            l.lineWidth = CGFloat(s.w) * k
+            l.lineCap = flat ? .butt : .round
+            l.lineJoin = flat ? .miter : .round
+            l.miterLimit = flat ? 2 : 10
+        } else {
+            l.fillColor = UIColor(hex: s.color).cgColor
+            l.strokeColor = nil
+        }
+    }
+    private func pad(_ s: Stroke) -> CGFloat { s.tool == "hl" ? CGFloat(s.w) * pageW / Ink.PW / 2 + 2 : 2 }
+    private func opacity(_ s: Stroke) -> Float { s.tool == "hl" ? Float(StrokeDraw.HLA) : Float(max(0.05, min(1, s.op ?? 1))) }
+    /// A group only as big as its shapes (a see-through stroke is drawn off to the side once per frame at the
+    /// group's size: the page's size would be a lot of work). Its bounds start where it sits, so the shapes inside
+    /// keep using the page view's coordinates.
+    private func fit(_ g: CALayer) {
+        var u = CGRect.null
+        for l in g.sublayers ?? [] where (l as? CAShapeLayer)?.path != nil { u = u.union(l.frame) }
+        if u.isNull { u = .zero }
+        g.bounds = u
+        g.position = CGPoint(x: u.midX, y: u.midY)
+    }
+    private func attach(_ l: CALayer) {
+        guard let pv = superview else { return }
+        if l.superlayer !== pv.layer { pv.layer.insertSublayer(l, above: layer) }
+    }
+    private func clearPen() {
+        guard penShape.path != nil || !frozen.isEmpty else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        penShape.contentsScale = contentScaleFactor
-        penShape.fillColor = UIColor(hex: s.color).cgColor
-        penShape.strokeColor = nil
-        penShape.opacity = Float(max(0.05, min(1, s.op ?? 1)))     // see-through pen: the whole stroke at once, no darker overlaps
-        place(path, pad: 2)
+        penShape.path = nil
+        frozen.forEach { $0.removeFromSuperlayer() }; frozen = []
+        CATransaction.commit()
+        frozenTo = 0; frozenID = ""
+    }
+
+    /// Puts the current pen stroke (with its predicted tip) into the vector shapes, or clears them.
+    func syncPen() {
+        guard superview != nil else { return }
+        attach(penGroup)
+        if penShape.superlayer !== penGroup { penGroup.addSublayer(penShape) }
+        guard let s0 = stroke, Self.vector(s0), pageW > 0, !s0.pts.isEmpty else { clearPen(); return }
+        if s0.id != frozenID { clearPen(); frozenTo = 0; frozenID = s0.id }
+        var s1 = s0
+        // the predicted tip only when it continues from where the pen is (never a leftover from the last stroke)
+        let n0 = s0.pts.count
+        if predicted.count >= 3, hypot(predicted[0] - s0.pts[n0 - 3], predicted[1] - s0.pts[n0 - 2]) < 40 { s1.pts += predicted }
+        let s = shaped(s1, finish: true)
+        let n = s.pts.count / 3, real = n0 / 3
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        penGroup.opacity = opacity(s)
+        // freeze the settled stretch: points well behind the pen (and never the predicted ones) can't change any more
+        // (pen only: the highlighter's cleaned points don't line up one-to-one with what the Pencil sent)
+        while s.tool == "pen", real - Self.freezeLag - frozenTo >= Self.freezeChunk {
+            let a = frozenTo, b = frozenTo + Self.freezeChunk
+            if let p = path(s, from: max(0, a - Self.freezeOverlap), to: b + Self.freezeOverlap) {
+                let l = Self.makeShape(); style(l, s); place(l, p, pad: pad(s))
+                penGroup.insertSublayer(l, below: penShape); frozen.append(l)
+            }
+            frozenTo = b
+        }
+        style(penShape, s)
+        if let p = path(s, from: max(0, frozenTo - Self.freezeOverlap), to: n) { place(penShape, p, pad: pad(s)) } else { penShape.path = nil }
+        fit(penGroup)
         CATransaction.commit()
     }
+
+    /// A finished pen or highlighter stroke (points already final) stays on screen as shapes until `letGo`.
+    func hold(_ s0: Stroke) {
+        guard superview != nil, Self.vector(s0), pageW > 0, !s0.pts.isEmpty else { return }
+        let s = shaped(s0, finish: false)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let g = Self.makeGroup()
+        g.opacity = opacity(s)
+        let n = s.pts.count / 3
+        var a = 0
+        // in the same stretches as while writing, so holding it costs the render server no more than writing did
+        repeat {
+            let b = min(n, a + 256)
+            if let p = path(s, from: max(0, a - Self.freezeOverlap), to: min(n, b + Self.freezeOverlap)) {
+                let l = Self.makeShape(); style(l, s); place(l, p, pad: pad(s)); g.addSublayer(l)
+            }
+            a = b
+        } while a < n
+        fit(g)
+        attach(g)
+        held[s.id]?.removeFromSuperlayer()
+        held[s.id] = g; heldStrokes[s.id] = s0
+        CATransaction.commit()
+    }
+    /// The tiles have these strokes now: stop holding them.
+    func letGo(_ ids: Set<String>) {
+        guard !held.isEmpty else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for id in ids { held.removeValue(forKey: id)?.removeFromSuperlayer(); heldStrokes[id] = nil }
+        CATransaction.commit()
+    }
+    var heldCount: Int { held.count }
+    var frozenCount: Int { frozen.count }
     var lastPred: CGRect = .null          // where the previous predicted bit was drawn (page units)
     var committed: [Stroke] = []
     var objs: [PageObject] = []           // pictures / text being moved (drawn here until the tiles catch up)
@@ -534,7 +651,7 @@ final class LiveLayer: UIView {
     // you're actually writing on holds one; before, every page kept a full bitmap and redrew it on
     // every zoom, and iOS dropping those images showed as black flashes.
     var isEmpty: Bool {
-        stroke == nil && committed.isEmpty && objs.isEmpty && lasso.isEmpty && eraser == nil && selBox == nil && hover == nil
+        (stroke == nil || Self.vector(stroke!)) && committed.isEmpty && objs.isEmpty && lasso.isEmpty && eraser == nil && selBox == nil && hover == nil
             && marks.isEmpty && notes.isEmpty && handles.isEmpty && moveHandle == nil && flash == nil
             && floating.isEmpty && floatObjs.isEmpty && extra.isEmpty && lasers.isEmpty
     }
@@ -615,7 +732,7 @@ final class LiveLayer: UIView {
     /// soft edges until the pen lifted and the stroke was drawn fresh (the "blurry while drawing").
     func strokeGrew() {
         // the pen is a vector shape: nothing to repaint in the bitmap
-        if let s = stroke, Self.vector(s), !parked { return }      // setting `stroke` already updated it
+        if let s = stroke, Self.vector(s) { return }      // setting `stroke` already updated its shapes
         guard let s = stroke, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
         let n = s.pts.count / 3
         guard n > 0 else { return }
@@ -861,7 +978,7 @@ final class PageView: UIView {
         waiting.removeAll { $0.v <= v }
         let ids = done.reduce(into: Set<String>()) { $0.formUnion($1.ids) }.subtracting(dragIDs)
         let os = done.reduce(into: Set<String>()) { $0.formUnion($1.objs) }.subtracting(dragObjIDs)
-        live.committed.removeAll { ids.contains($0.id) }; live.objs.removeAll { os.contains($0.id) }
+        live.committed.removeAll { ids.contains($0.id) }; live.objs.removeAll { os.contains($0.id) }; live.letGo(ids)
         live.setNeedsDisplay()
     }
     /// The part of this page the live layer covers (page-view points): what's on screen plus a margin.
@@ -1166,7 +1283,7 @@ final class InkGesture: UIGestureRecognizer {
             return
         }
         touch = t
-        if t.type == .pencil { Awake.shared.pencil() }
+        if t.type == .pencil { Awake.shared.pencil(); c.writing(true) }
         canvas?.clearHover()
         state = .began
         c.inkBegan(t, event)
@@ -1179,17 +1296,25 @@ final class InkGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t) else { return }
         canvas?.inkEnded(t, event, cancelled: false)
+        canvas?.writing(false)
         touch = nil
         state = .ended
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t) else { return }
         canvas?.inkEnded(t, event, cancelled: true)
+        canvas?.writing(false)
         touch = nil
         state = .cancelled
     }
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) { canvas?.estimatedUpdate(touches) }
-    override func reset() { touch = nil }
+    override func reset() { touch = nil; canvas?.writing(false) }
+}
+
+/// The 120 Hz request's target (does nothing: asking is the point).
+final class RateTick: NSObject {
+    static let shared = RateTick()
+    @objc func tick() {}
 }
 
 /// The scrolling, zooming page stack with all ink input.
@@ -1200,7 +1325,21 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// while the Pencil is down, its events arrive at the very end of each frame and what they change goes to the
     /// screen right away, instead of waiting for the next frame. Off when the Pencil lifts (it keeps the screen at 120 Hz).
     private var lowLink: UIUpdateLink?
-    static let lowLatencyOn = true
+    /// While the Pencil is down the app asks for 120 Hz frames: iPadOS delivers Pencil touches at the rate the app
+    /// is drawing, and with nothing animating it may otherwise settle lower.
+    private var rateLink: CADisplayLink?
+    func writing(_ on: Bool) {
+        if on {
+            guard rateLink == nil else { return }
+            let l = CADisplayLink(target: RateTick.shared, selector: #selector(RateTick.tick))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common)
+            rateLink = l
+        } else { rateLink?.invalidate(); rateLink = nil }
+    }
+    /// Off: iPadOS never granted it on the iPads tested (0% of frames), and with it on the 2018 iPad Pro got touches
+    /// later and fewer frames (build 273 vs 256). Kept so it can be tried again with a test.
+    static let lowLatencyOn = false
     /// Set up once when the canvas goes on screen, never in the middle of handling a touch. Only Pencil events take
     /// the low-latency path, so leaving it on costs nothing when you aren't writing. Not requiresContinuousUpdates:
     /// UIKit traps on that (build 260 crashed on every pen-down).
@@ -2285,6 +2424,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         cur = .ink(page: i, stroke: s)
         let pv = pages[i], k = pv.bounds.width / Ink.PW
         pv.live.stroke = s
+        // pen and highlighter are vector shapes: setting the stroke already reshaped them. Repainting the bitmap here
+        // (as before) redrew and re-sent the whole live picture on almost every Pencil update — most of the main
+        // thread's time while writing on an older iPad.
+        if LiveLayer.vector(s) { return }
         // a corrected pressure changes the width from that point on, and smoothing reaches a few points back
         var r = CGRect.null, j = max(0, lo - 6)
         while j * 3 + 1 < s.pts.count { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
@@ -2365,11 +2508,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             var s = s
             if s.tool == "pen", s.kind == nil { s.pts = Geo.finishPen(s.pts, smooth: c.t.pen.smooth ?? 0, taper: c.t.pen.taper == true) }
             if s.tool == "tape" { s.pts = TapeDraw.straight(s.pts) }
-            pv.live.committed.append(s)
+            if LiveLayer.vector(s) { pv.live.hold(s) } else { pv.live.committed.append(s) }
             c.commit(s, page: i)
             if Addons.shared.holdHooks { Addons.shared.noteStroke(s.id, page: i, doc: c.itemID) }
             if s.tool == "pen" || s.tool == "pencil", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
-                pv.live.committed.removeAll { $0.id == s.id }
+                pv.live.committed.removeAll { $0.id == s.id }; pv.live.letGo([s.id])
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
             loopCand = c.t.loopSel && (s.tool == "pen" || s.tool == "pencil") && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil

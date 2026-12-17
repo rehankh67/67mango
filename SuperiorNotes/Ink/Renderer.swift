@@ -132,6 +132,20 @@ enum StrokeDraw {
         return n > 0 ? a / n : 0.5
     }
 
+    /// Just the part of the centre line between points `range` (in the whole stroke's terms): exactly that stretch
+    /// of the full curve, so stretches drawn side by side (overlapping by a segment) make the whole line.
+    static func trace(_ s: Stroke, _ path: CGMutablePath, range: Range<Int>) {
+        let P = s.pts, n = P.count / 3
+        guard n > 2, s.shape != true, range.lowerBound > 0 || range.upperBound < n else { trace(s, path); return }
+        func pt(_ i: Int) -> CGPoint { CGPoint(x: P[i * 3], y: P[i * 3 + 1]) }
+        func mid(_ i: Int) -> CGPoint { CGPoint(x: (P[i * 3] + P[i * 3 + 3]) / 2, y: (P[i * 3 + 1] + P[i * 3 + 4]) / 2) }
+        // segment i (1...n-2) runs from the end of segment i-1 (P[0] for the first) to mid(i, i+1), bent towards P[i]
+        let a = max(1, range.lowerBound), b = min(n - 1, range.upperBound)
+        path.move(to: a <= 1 ? pt(0) : mid(a - 1))
+        if a < b { for i in a..<b { path.addQuadCurve(to: mid(i), control: pt(i)) } }
+        if range.upperBound >= n { path.addLine(to: pt(n - 1)) }
+    }
+
     static func trace(_ s: Stroke, _ path: CGMutablePath) {
         let P = s.pts, n = P.count / 3
         guard n > 0 else { return }
@@ -200,7 +214,11 @@ enum StrokeDraw {
 
     /// The pen stroke as a filled shape: the smoothed centre line (same curve as before), offset by half the width
     /// on each side, with round ends and round joins at sharp turns. Width changes are eased so there are no steps.
-    static func outline(_ s: Stroke) -> (body: CGPath, ends: CGPath) {
+    static func outline(_ s: Stroke) -> (body: CGPath, ends: CGPath) { outline(s, range: nil) }
+    /// With `range` (points of the whole stroke): only the pieces of the outline for that stretch, worked out with the
+    /// whole stroke around them (same pressure easing, widths and edges), so stretches drawn together are exactly the
+    /// whole stroke. Round ends only at the stroke's real ends.
+    static func outline(_ s: Stroke, range: Range<Int>?) -> (body: CGPath, ends: CGPath) {
         let P = s.pts, n = P.count / 3
         var c: [CGPoint] = [], w: [CGFloat] = []
         c.reserveCapacity(n * 3); w.reserveCapacity(n * 3)
@@ -215,8 +233,9 @@ enum StrokeDraw {
         func pw(_ s: Stroke, _ p: Double) -> CGFloat { StrokeDraw.pw(s, p) }
         let w0 = pw(s, ps[0])
         add(CGPoint(x: P[0], y: P[1]), w0)
+        var mark = [Int](repeating: 0, count: max(n, 1))       // last sample of each segment
         var prev = CGPoint(x: P[0], y: P[1]), prevW = w0
-        for i in 1..<(n - 1) {
+        for i in 1..<max(1, n - 1) {
             let ctl = CGPoint(x: P[i * 3], y: P[i * 3 + 1])
             let m = CGPoint(x: (P[i * 3] + P[i * 3 + 3]) / 2, y: (P[i * 3 + 1] + P[i * 3 + 4]) / 2)
             let mw = (pw(s, ps[i]) + pw(s, ps[i + 1])) / 2
@@ -227,9 +246,18 @@ enum StrokeDraw {
                 add(CGPoint(x: u * u * prev.x + 2 * u * t * ctl.x + t * t * m.x, y: u * u * prev.y + 2 * u * t * ctl.y + t * t * m.y), prevW + (mw - prevW) * t)
             }
             prev = m; prevW = mw
+            mark[i] = c.count - 1
         }
         add(CGPoint(x: P[(n - 1) * 3], y: P[(n - 1) * 3 + 1]), pw(s, ps[n - 1]))
         let m = c.count
+        if n > 1 { mark[n - 1] = m - 1 }
+        // the samples this stretch covers (a segment's worth either side, so stretches overlap and leave no gap)
+        var lo = 0, hi = max(0, m - 1)
+        if let r = range, n > 2 {
+            lo = r.lowerBound <= 1 ? 0 : mark[min(n - 1, r.lowerBound - 1)]
+            lo = max(0, lo - 1)
+            hi = r.upperBound >= n ? m - 1 : min(m - 1, mark[max(0, min(n - 1, r.upperBound))] + 1)
+        }
         let path = CGMutablePath(), ends = CGMutablePath()
         guard m >= 2 else {
             let r = w0 / 2; ends.addEllipse(in: CGRect(x: P[0] - r, y: P[1] - r, width: r * 2, height: r * 2)); return (path, ends)
@@ -253,7 +281,7 @@ enum StrokeDraw {
             R.append(CGPoint(x: c[i].x - lastN.x * h, y: c[i].y - lastN.y * h))
         }
         // one quad per step, all wound the same way so overlaps add up (never cancel into holes)
-        for i in 0..<(m - 1) {
+        for i in lo..<max(lo, hi) {
             let q = [L[i], L[i + 1], R[i + 1], R[i]]
             var area: CGFloat = 0
             for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
@@ -262,9 +290,10 @@ enum StrokeDraw {
         }
         // round ends, and round joins where the line turns sharply
         func dot(_ i: Int) { let r = max(0.05, w[i] / 2); ends.addEllipse(in: CGRect(x: c[i].x - r, y: c[i].y - r, width: r * 2, height: r * 2)) }
-        dot(0); dot(m - 1)
+        if lo == 0 { dot(0) }
+        if hi == m - 1 { dot(m - 1) }
         if m > 2 {
-            for i in 1..<(m - 1) {
+            for i in max(1, lo)..<max(max(1, lo), min(m - 1, hi + 1)) {
                 let ax = c[i].x - c[i - 1].x, ay = c[i].y - c[i - 1].y, bx = c[i + 1].x - c[i].x, by = c[i + 1].y - c[i].y
                 let la = hypot(ax, ay), lb = hypot(bx, by)
                 if la > 1e-6, lb > 1e-6, (ax * bx + ay * by) / (la * lb) < 0.5 { dot(i) }

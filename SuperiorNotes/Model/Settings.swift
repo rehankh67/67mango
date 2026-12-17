@@ -50,6 +50,13 @@ struct Gestures: Codable, Equatable {
 
 /// Everything adjustable, mirroring the prototype's `T` object. Saved as one JSON blob.
 struct ToolState: Codable, Equatable {
+    /// iPads older than the A14/M1: glass over the page while you write is a lot of extra work for them, so they start
+    /// with Simple look on (it changes only the bars and panels, never the ink). Anyone can switch it either way.
+    static let olderIPad: Bool = {
+        var u = utsname(); uname(&u)
+        let m = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return Power.isSlow(m)
+    }()
     /// Toolbar pieces: 0 = writing tools, 1 = the rest. Each sits at one end of one edge.
     func side(_ part: Int) -> String { part == 0 ? railPos : railPos2 }
     func slot(_ part: Int) -> String { part == 0 ? railSlot : railSlot2 }
@@ -153,7 +160,7 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); simpleUI = v(.simpleUI, z.simpleUI); diagnostics = v(.diagnostics, z.diagnostics); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); simpleUI = v(.simpleUI, z.simpleUI); simpleUIChecked = v(.simpleUIChecked, false); if !simpleUIChecked { if ToolState.olderIPad { simpleUI = true }; simpleUIChecked = true }; diagnostics = v(.diagnostics, z.diagnostics); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var freePan = true        // pages can be dragged past their edges, half a screen each way
@@ -165,7 +172,8 @@ struct ToolState: Codable, Equatable {
     var zoomTo = 2.0          // how far the zoom-in gesture zooms
     var aiOff = false         // one switch for every AI feature (panel, smart features, AI service, connector)
     var lite = "auto"         // Lighter mode: off | auto (Low Power Mode or a hot iPad) | on
-    var simpleUI = false      // Simple look: solid bars and panels instead of glass (less work for the iPad)
+    var simpleUI = ToolState.olderIPad   // Simple look: solid bars and panels instead of glass (on by default on pre-A14 iPads)
+    var simpleUIChecked = true           // older iPads were switched to Simple look once (build 277 saved it off)
     var diagnostics = true    // timing numbers for problem reports, usage counts; off = none of it is recorded
     var maxZoom = 4.0         // how far pages zoom in
     var undoSteps = 150       // how many steps Undo remembers (each one keeps a copy of the pages it changed)

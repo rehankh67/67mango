@@ -831,35 +831,93 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(LiveSlice.parts(st, in: CGRect(x: 2000, y: 2000, width: 10, height: 10)).isEmpty)
     }
 
-    /// The pen being written is a vector shape on the page (not repainted into the bitmap every frame): it must
-    /// cover the same pixels as the bitmap drawing did.
-    func testLivePenVectorMatchesBitmap() {
+    /// All the vector shapes under a view's layer (the stroke being written and held finished strokes).
+    private func shapes(_ l: CALayer) -> [CAShapeLayer] {
+        (l.sublayers ?? []).flatMap { s -> [CAShapeLayer] in ((s as? CAShapeLayer).map { [$0] } ?? []) + shapes(s) }
+    }
+    /// Alpha of every pixel: what's drawn on the page view (shapes) vs the tiles' own drawing of the same stroke.
+    private func alphaMap(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> [UInt8] {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 2, y: -2)       // 2 px a point, top-left origin
+        draw(ctx)
+        let p = ctx.data!.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        return (0..<(w * h)).map { p[$0 * 4 + 3] }
+    }
+    private func longStroke(_ n: Int) -> Stroke {
+        var st = Stroke(); st.tool = "pen"; st.w = 3; st.color = "#000000"; st.id = "long"
+        st.pts = (0..<n).flatMap { k -> [Double] in
+            let t = Double(k)
+            return [60 + t * 2.1, 300 + 40 * sin(t / 9) + 12 * sin(t / 2.3), 0.35 + 0.4 * (0.5 + 0.5 * sin(t / 5))]
+        }
+        return st
+    }
+
+    /// The pen being written is vector shapes (never the bitmap), and a long stroke is frozen in parts as it grows:
+    /// together they must cover exactly the pixels the tiles draw for the same stroke — no gaps, no seams, no blur.
+    func testLivePenShapesMatchTheTiles() {
+        let pv = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 1035))
+        let live = LiveLayer(frame: pv.bounds); pv.addSubview(live); live.pageW = 800
+        let full = longStroke(400)
+        // written point by point, the way the Pencil sends it
+        var st = full; st.pts = []
+        for k in 0..<400 { st.pts += Array(full.pts[(k * 3)..<(k * 3 + 3)]); live.stroke = st }
+        XCTAssertGreaterThanOrEqual(live.frozenCount, 4, "the settled part of a long stroke is frozen")
+        XCTAssertTrue(live.isEmpty, "a pen stroke alone never needs the bitmap")
+        let ss = shapes(pv.layer).filter { $0.path != nil }
+        XCTAssertGreaterThan(ss.count, 4)
+        // each part only covers its own stretch, not the page
+        for s in ss { XCTAssertLessThan(s.frame.width * s.frame.height, 800 * 1035 / 3) }
+        let W = 1600, H = 2070
+        let k = 800 / Ink.PW
+        var fin = full; fin.pts = Geo.finishPen(full.pts, smooth: Settings.shared.t.pen.smooth ?? 0, taper: Settings.shared.t.pen.taper == true)
+        let ref = alphaMap(W, H) { c in c.scaleBy(x: k, y: k); StrokeDraw.draw(fin, ctx: c, k: 2 * k) }
+        func compare(_ what: String) {
+            let got = alphaMap(W, H) { c in pv.layer.render(in: c) }
+            var ink = 0, off = 0
+            for i in 0..<(W * H) {
+                if ref[i] > 0 || got[i] > 0 { ink += 1 }
+                if abs(Int(ref[i]) - Int(got[i])) > 64 { off += 1 }
+            }
+            XCTAssertGreaterThan(ink, 2000, what)
+            XCTAssertLessThan(Double(off) / Double(max(ink, 1)), 0.003, "\(what): \(off) of \(ink) pixels differ from the tiles")
+        }
+        compare("while writing")
+        // lifted: the stroke is held as shapes (same pixels) until the tiles have it, then let go
+        live.stroke = nil
+        XCTAssertTrue(shapes(pv.layer).allSatisfy { $0.path == nil || $0.superlayer == nil }, "lifting clears the live shapes")
+        live.hold(fin)
+        XCTAssertEqual(live.heldCount, 1)
+        compare("held after lifting")
+        live.letGo([fin.id])
+        XCTAssertEqual(live.heldCount, 0)
+        XCTAssertTrue(shapes(pv.layer).allSatisfy { $0.path == nil }, "let go: nothing left on screen")
+    }
+
+    /// Short strokes, the highlighter, and what still uses the bitmap.
+    func testLivePenVectorKinds() {
         let pv = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 1035))
         let live = LiveLayer(frame: pv.bounds); pv.addSubview(live); live.pageW = 800
         var st = Stroke(); st.tool = "pen"; st.w = 3; st.color = "#000000"
         st.pts = (0..<60).flatMap { k -> [Double] in [100 + Double(k) * 4, 300 + 30 * sin(Double(k) / 6), 0.6] }
         live.stroke = st
-        let shape = pv.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first
-        XCTAssertNotNil(shape?.path, "the stroke is on the vector layer")
-        // its outline covers where the bitmap drawing puts ink
-        let p = shape!.path!
-        // the layer covers just the stroke (not the page), and its path is in the layer's own space
-        let o = shape!.frame.origin
-        XCTAssertLessThan(shape!.frame.width, 300); XCTAssertLessThan(shape!.frame.height, 80)
+        guard let shape = shapes(pv.layer).first(where: { $0.path != nil }), let p = shape.path else { return XCTFail("no vector shape") }
+        let o = shape.frame.origin
+        XCTAssertLessThan(shape.frame.width, 300); XCTAssertLessThan(shape.frame.height, 80)
         XCTAssertTrue(p.contains(CGPoint(x: 220.0 - o.x, y: 300.0 + 30.0 * Foundation.sin(5.0) - o.y)))
         XCTAssertFalse(p.contains(CGPoint(x: 220 - o.x, y: 380 - o.y)))
-        // a highlighter isn't vector; lifting the pen clears it
+        XCTAssertEqual(live.frozenCount, 0, "a short stroke is one shape")
         live.stroke = nil
-        XCTAssertNil(shape?.path)
-        // the highlighter is a vector line too, see-through as one layer
+        XCTAssertNil(shape.path)
+        // the highlighter is a vector line, see-through as a whole (its group carries the opacity)
         var hl = st; hl.tool = "hl"; hl.id = "h"; hl.w = 16; live.stroke = hl
-        XCTAssertNotNil(shape?.path); XCTAssertNil(shape?.fillColor)
-        XCTAssertEqual(CGFloat(shape!.opacity), StrokeDraw.HLA, accuracy: 0.001)
-        // a dashed pen still draws the old way
+        XCTAssertNotNil(shape.path); XCTAssertNil(shape.fillColor)
+        XCTAssertEqual(CGFloat(shape.superlayer?.opacity ?? 0), StrokeDraw.HLA, accuracy: 0.001)
+        XCTAssertTrue(live.isEmpty)
+        // a dashed pen still draws into the bitmap
         var d = st; d.id = "d"; d.dash = "dash"; live.stroke = d
-        XCTAssertNil(shape?.path)
+        XCTAssertNil(shape.path); XCTAssertFalse(live.isEmpty)
     }
-
 
     /// The low-latency Pencil link exactly as the app sets it up, in a real scene window: it must set up and run
     /// without UIKit stopping the app (build 260 trapped: requiresContinuousUpdates set before the link was on).

@@ -988,7 +988,9 @@ final class EditorController: ObservableObject {
         clearSel(); commit(st, page: s.page); canvas?.refresh(s.page)
     }
     func clearSel() {
-        cropping = nil
+        // only what changes: a @Published set (even to nil again) rebuilds every view watching the editor, and this
+        // runs on every pen-down — on an older iPad that rebuild held up the start of every stroke
+        if cropping != nil { cropping = nil }
         if let s = sel { sel = nil; canvas?.refresh(s.page) }
         // a selection that switched you to Select hands you back the tool you had once it's done
         if let r = selReturn { selReturn = nil; if t.tool == "lasso" { set.t.tool = r } }

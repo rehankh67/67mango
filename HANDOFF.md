@@ -223,3 +223,15 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - New setting **Diagnostics** (`t.diagnostics`, `Diag.off`): InkStats, Counters and Energy record nothing when off; report says "ink timing: off".
 - Tab groups: an × on every group closes all its tabs (`TabActions.closeGroup`, with Undo toast; also clears the side window); a tab dropped anywhere on a group goes in (whole cluster is a drop target, outlined while over); group panel has "Close all".
 - Report data (273, M2 60 Hz): low-latency Pencil 0% confirmed — iPadOS didn't grant it on that iPad; unknown on the friend's 120 Hz iPad. UI rebuilds while writing ≈1.8/stroke are DocPulse (rev + undoN), cheap views only.
+
+## Round 13 (Dec 17): writing lag on the 2018 iPad Pro — 4-agent audit, fix
+Friend's build-273 report: touches 21 ms late, 4.4 samples/event (~55/s), 96/120 fps, main thread 6.8 ms/turn, our handler 0.2 ms, low-latency 0%.
+Causes found (agents: per-frame audit, SwiftUI audit, 256→273 diff, how fast-ink apps do it):
+1. **Pencil pressure corrections repainted the live bitmap for vector strokes** (`estimatedUpdate` → `setNeedsDisplay(rect)` → full `render()` + `makeImage` upload, ~once per event, untimed). Now vector strokes only reshape their shapes.
+2. **Bitmap unparked at every pen-down and fully repainted at pen-up and at tile hand-off** for pen strokes. `LiveLayer.isEmpty` ignores a vector stroke; finished pen/highlighter strokes are **held as shapes** (`hold`/`letGo`, released with `committed`) instead of drawn into the bitmap.
+3. **Long strokes rebuilt a huge path every frame** (render server re-rasterised thousands of quads). The settled part is frozen into parts (`freezeLag` 48, `freezeChunk` 64, `freezeOverlap` 4); only the tail is rebuilt. `StrokeDraw.outline(_:range:)` / `trace(_:_:range:)` give exactly a stretch of the whole stroke's outline (computed with the whole stroke around it), so parts together = the tiles' pixels. Pen only (highlighter's cleaned points don't map 1:1). Groups are fitted to their shapes (`fit`) so see-through strokes' group opacity stays small. A zoom remakes frozen/held shapes (`contentScaleFactor` didSet).
+4. **`clearSel()` set `cropping = nil` unconditionally** → EditorController objectWillChange on every pen-down → whole chrome + `updateUIView`. Guarded.
+5. **UIUpdateLink off** (`lowLatencyOn = false`): never granted; 273 was worse than 256 on the same iPad with it on.
+6. 120 Hz request while the Pencil is down (`CanvasView.writing`, `RateTick`), independent of Diagnostics.
+7. Simple look on by default on pre-A14 iPads (`ToolState.olderIPad`, one-time `simpleUIChecked` migration since 277 may have saved it off): glass over changing ink costs offscreen passes every frame.
+Tests: `testLivePenShapesMatchTheTiles` (400-pt stroke written point by point; ≥4 frozen parts; pixels vs `StrokeDraw.draw` < 0.3% differ, while writing and held), `testLivePenVectorKinds`.
