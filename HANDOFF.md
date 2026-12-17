@@ -205,3 +205,9 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Not added: the increased-memory-limit entitlement (risk to TestFlight signing).
 - Blur while drawing and tile seams: fixed twice already; confirm on device with build 186+.
 - Build 149's eraser changes and everything in the Dec 8 build haven't been confirmed on device yet.
+
+## Round 11 (Dec 16) — writing lag on older iPads
+- Friend's iPad8,5 report (build 246 ink timing): move handling 0.1 ms, live draw 0.1 ms, but touches arrive ~14 ms late (worst 86). Our code is fast; the cost was LiveLayer re-sending its whole bitmap (`makeImage` → `layer.contents`) every frame.
+- Fix: the pen stroke being written (solid, non-shape) and the highlighter are drawn by a `CAShapeLayer` (`LiveLayer.penShape`, `syncPen()`), using the exact same outline / stroked line, at full resolution. The bitmap is no longer repainted for them. Marker (grain texture), dashed pens and shapes still use the bitmap + LiveSlice.
+- Test: `testLivePenVectorMatchesBitmap`.
+- Next: friend updates and sends a report; "touch arrives late" should drop. If marker lags, do a GPU grain version.
