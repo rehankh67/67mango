@@ -212,3 +212,4 @@ Read this first. It sums up where the project stands and how Rehan wants it work
 - Test: `testLivePenVectorMatchesBitmap`.
 - Next: friend updates and sends a report; "touch arrives late" should drop. If marker lags, do a GPU grain version.
 - Build 250 report: still ~14 ms touch-late, our work ≤0.4 ms. Build 253: live stroke now uses ALL predicted touches (was `.first`), stroke syncs to the shape once per move; report adds screen fps, pencil samples per event, prediction distance. Waiting on the friend's 253 report plus a baseline report from Rehan's own iPad.
+- Rehan's iPad15,5 (60 Hz) baseline: touch late 7.2 ms, 4.2 samples/event (normal). Friend's iPad8,5 (120 Hz): 16.9 ms, 3.5 samples/event = ~2 frames queued; Apple Notes instant there. Cause: `penShape` frame was the whole page, so every path change redrew the full screen + glass at 120 Hz. Fix: `place(_:pad:)` sizes the layer to the stroke's bounds. Report adds "main thread busy per turn".
