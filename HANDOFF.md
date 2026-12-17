@@ -235,3 +235,4 @@ Causes found (agents: per-frame audit, SwiftUI audit, 256→273 diff, how fast-i
 6. 120 Hz request while the Pencil is down (`CanvasView.writing`, `RateTick`), independent of Diagnostics.
 7. Simple look on by default on pre-A14 iPads (`ToolState.olderIPad`, one-time `simpleUIChecked` migration since 277 may have saved it off): glass over changing ink costs offscreen passes every frame.
 Tests: `testLivePenShapesMatchTheTiles` (400-pt stroke written point by point; ≥4 frozen parts; pixels vs `StrokeDraw.draw` < 0.3% differ, while writing and held), `testLivePenVectorKinds`.
+- Build 279 shipped with round 13. testCommitIsCheap measured 4.7 ms once on CI (limit 3; commit path untouched) — re-run to confirm it's runner noise.
