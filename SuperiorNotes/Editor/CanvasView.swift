@@ -1151,7 +1151,7 @@ final class InkGesture: UIGestureRecognizer {
             return
         }
         touch = t
-        if t.type == .pencil { Awake.shared.pencil(); c.lowLatency(true) }
+        if t.type == .pencil { Awake.shared.pencil() }
         canvas?.clearHover()
         state = .began
         c.inkBegan(t, event)
@@ -1164,19 +1164,17 @@ final class InkGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t) else { return }
         canvas?.inkEnded(t, event, cancelled: false)
-        canvas?.lowLatency(false)
         touch = nil
         state = .ended
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t) else { return }
         canvas?.inkEnded(t, event, cancelled: true)
-        canvas?.lowLatency(false)
         touch = nil
         state = .cancelled
     }
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) { canvas?.estimatedUpdate(touches) }
-    override func reset() { touch = nil; canvas?.lowLatency(false) }
+    override func reset() { touch = nil }
 }
 
 /// The scrolling, zooming page stack with all ink input.
@@ -1187,21 +1185,19 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// while the Pencil is down, its events arrive at the very end of each frame and what they change goes to the
     /// screen right away, instead of waiting for the next frame. Off when the Pencil lifts (it keeps the screen at 120 Hz).
     private var lowLink: UIUpdateLink?
-    /// Made the first time the Pencil touches (never just to switch it off), only while this view is on screen.
-    func lowLatency(_ on: Bool) {
-        if !on { if lowLink?.isEnabled == true { lowLink?.isEnabled = false }; return }
-        guard window != nil else { return }
-        if lowLink == nil {
-            let l = UIUpdateLink(view: self)
-            l.wantsLowLatencyEventDispatch = true
-            l.wantsImmediatePresentation = true
-            // not requiresContinuousUpdates: UIKit traps when it's set on a low-latency link (build 260 crashed on pen-down)
-            l.addAction(to: .beforeCATransactionCommit) { _, info in
-                InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
-            }
-            lowLink = l
+    /// Set up once when the canvas goes on screen, never in the middle of handling a touch. Only Pencil events take
+    /// the low-latency path, so leaving it on costs nothing when you aren't writing. Not requiresContinuousUpdates:
+    /// UIKit traps on that (build 260 crashed on every pen-down).
+    static func makeLowLink(_ v: UIView) -> UIUpdateLink {
+        let l = UIUpdateLink(view: v)
+        l.wantsLowLatencyEventDispatch = true
+        l.wantsImmediatePresentation = true
+        l.addAction(to: .beforeCATransactionCommit) { _, info in
+            guard InkStats.shared.writing else { return }
+            InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
         }
-        if lowLink?.isEnabled != true { lowLink?.isEnabled = true }
+        l.isEnabled = true
+        return l
     }
     var pages: [PageView] = []
     let pullButton = UIButton(type: .system)
@@ -1744,7 +1740,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             p.live.setNeedsDisplay()
         }
     }
-    override func didMoveToWindow() { super.didMoveToWindow(); updateLiveScale(); updateTiles() }
+    override func didMoveToWindow() {
+        super.didMoveToWindow(); updateLiveScale(); updateTiles()
+        if window != nil, lowLink == nil { lowLink = Self.makeLowLink(self) }
+    }
 
     /// Gives each page the part of it that's on screen (plus a margin for scrolling) to keep drawn, at the
     /// screen's exact resolution for this zoom; pages off screen let go of everything. Mid-pinch nothing is
@@ -2989,6 +2988,7 @@ final class InkStats {
     func touch(late: Double) { guard late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
     func predicted(_ ahead: Double) { predN += 1; predSum += ahead }
     func samples(_ c: Int) { samples += c; events += 1 }
+    var writing: Bool { link != nil }
     private var llN = 0, llOK = 0, llNow = 0
     func lowLatency(confirmed: Bool, immediate: Bool) { llN += 1; if confirmed { llOK += 1 }; if immediate { llNow += 1 } }
     func strokeEnded() {
