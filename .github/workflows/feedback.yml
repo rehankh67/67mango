@@ -50,7 +50,7 @@ jobs:
               out.write(f"\n--- {a.get('createdDate')} build {a.get('buildBundleId','')} device {a.get('deviceModel')} iOS {a.get('osVersion')} batt {a.get('batteryPercentage')}\n")
               if a.get("comment"): out.write(f"Comment: {a['comment']}\n")
               log = get(f"/v1/betaFeedbackCrashSubmissions/{c['id']}/crashLog")
-              if log: out.write(((log.get("data") or {}).get("attributes") or {}).get("logText", "")[:12000] + "\n")
+              if log: out.write(((log.get("data") or {}).get("attributes") or {}).get("logText", "")[:200000] + "\n")
           # screenshot feedback
           out.write("\n=== TestFlight screenshot feedback ===\n")
           fb = get(f"/v1/apps/{aid}/betaFeedbackScreenshotSubmissions", **{"limit": 50, "sort": "-createdDate"})
