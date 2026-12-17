@@ -848,7 +848,12 @@ final class LogicTests: XCTestCase {
         // a highlighter isn't vector; lifting the pen clears it
         live.stroke = nil
         XCTAssertNil(shape?.path)
-        var hl = st; hl.tool = "hl"; hl.id = "h"; live.stroke = hl
+        // the highlighter is a vector line too, see-through as one layer
+        var hl = st; hl.tool = "hl"; hl.id = "h"; hl.w = 16; live.stroke = hl
+        XCTAssertNotNil(shape?.path); XCTAssertNil(shape?.fillColor)
+        XCTAssertEqual(CGFloat(shape!.opacity), StrokeDraw.HLA, accuracy: 0.001)
+        // a dashed pen still draws the old way
+        var d = st; d.id = "d"; d.dash = "dash"; live.stroke = d
         XCTAssertNil(shape?.path)
     }
 }

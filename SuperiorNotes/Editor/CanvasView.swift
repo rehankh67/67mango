@@ -364,7 +364,9 @@ final class LiveLayer: UIView {
         l.fillRule = .nonZero
         return l
     }()
-    static func vector(_ s: Stroke) -> Bool { s.tool == "pen" && s.kind == nil && s.shape != true && (s.dash ?? "solid") == "solid" }
+    static func vector(_ s: Stroke) -> Bool {
+        s.kind == nil && s.shape != true && (s.tool == "hl" || (s.tool == "pen" && (s.dash ?? "solid") == "solid"))
+    }
     /// Puts the current pen stroke (with its predicted tip) into the vector shape, or clears it.
     func syncPen() {
         guard let pv = superview else { return }
@@ -376,10 +378,29 @@ final class LiveLayer: UIView {
         // the predicted tip only when it continues from where the pen is (never a leftover from the last stroke)
         let n = s.pts.count
         if predicted.count >= 3, hypot(predicted[0] - s.pts[n - 3], predicted[1] - s.pts[n - 2]) < 40 { s.pts += predicted }
-        let p = Settings.shared.t.pen
-        s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true)
         let k = pageW / Ink.PW
         let t = CGAffineTransform(scaleX: k, y: k)
+        if s.tool == "hl" {
+            // highlighter: the same stroked line the page draws, see-through as one layer (its own overlaps don't darken)
+            let flat = s.cap == "flat"
+            s.pts = Geo.cleanHL(s.pts, w: s.w)
+            let line = CGMutablePath(); StrokeDraw.trace(s, line)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            penShape.frame = pv.bounds
+            penShape.contentsScale = contentScaleFactor
+            penShape.fillColor = nil
+            penShape.strokeColor = UIColor(hex: s.color).cgColor
+            penShape.lineWidth = CGFloat(s.w) * k
+            penShape.lineCap = flat ? .butt : .round
+            penShape.lineJoin = flat ? .miter : .round
+            penShape.miterLimit = flat ? 2 : 10
+            penShape.opacity = Float(StrokeDraw.HLA)
+            penShape.path = line.copy(using: [t])
+            CATransaction.commit()
+            return
+        }
+        let p = Settings.shared.t.pen
+        s.pts = Geo.finishPen(s.pts, smooth: p.smooth ?? 0, taper: p.taper == true)
         let path = CGMutablePath()
         let m = s.pts.count / 3
         if m >= 3 {
@@ -398,6 +419,7 @@ final class LiveLayer: UIView {
         penShape.frame = pv.bounds
         penShape.contentsScale = contentScaleFactor
         penShape.fillColor = UIColor(hex: s.color).cgColor
+        penShape.strokeColor = nil
         penShape.opacity = Float(max(0.05, min(1, s.op ?? 1)))     // see-through pen: the whole stroke at once, no darker overlaps
         penShape.path = path
         CATransaction.commit()
