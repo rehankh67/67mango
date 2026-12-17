@@ -1,0 +1,37 @@
+name: Probe
+# Runs the LinkProbe tests one at a time with hard time limits, so a hang or trap is reported instead of stalling.
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate && sed -i '' '/GoogleMLKit/d' Podfile && pod install
+      - name: Build for testing
+        run: |
+          read RT DT <<< "$(python3 Tools/ci/pickdev.py "iPad Air 11-inch (M4)" "iPad Air 11-inch" "iPad Pro 11-inch" "iPad Pro 13")"
+          UDID=$(xcrun simctl create probe "$DT" "$RT"); echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcodebuild build-for-testing -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug -destination "id=$UDID" -derivedDataPath dd 2>&1 | tail -3
+      - name: Run each probe
+        run: |
+          for t in test1_appLinkInSceneWindow test2_appLinkNoSpin test3_eachPreferenceAlone test4_continuousBeforeEnable; do
+            echo "===== $t"
+            TEST_RUNNER_LINK_PROBE=1 timeout 240 xcodebuild test-without-building -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug \
+              -destination "id=$UDID" -derivedDataPath dd -only-testing:SuperiorNotesLogicTests/LinkProbe/$t \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 60 2>&1 \
+              | grep -E "PROBE|Test Case|error|crash|Restarting|timed out|exceeded|TEST|signal" | head -40
+            echo "exit: ${PIPESTATUS[0]}"
+          done 2>&1 | tee probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: probe.log
