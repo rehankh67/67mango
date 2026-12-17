@@ -592,7 +592,7 @@ final class LiveLayer: UIView {
     /// soft edges until the pen lifted and the stroke was drawn fresh (the "blurry while drawing").
     func strokeGrew() {
         // the pen is a vector shape: nothing to repaint in the bitmap
-        if let s = stroke, Self.vector(s), !parked { syncPen(); return }
+        if let s = stroke, Self.vector(s), !parked { return }      // setting `stroke` already updated it
         guard let s = stroke, pageW > 0, bounds.width > 0 else { setNeedsDisplay(); return }
         let n = s.pts.count / 3
         guard n > 0 else { return }
@@ -600,7 +600,10 @@ final class LiveLayer: UIView {
         var j = n <= 48 ? 0 : n - 24
         while j < n { r = r.union(CGRect(x: s.pts[j * 3], y: s.pts[j * 3 + 1], width: 0, height: 0)); j += 1 }
         var now = CGRect.null
-        if predicted.count >= 2 { now = CGRect(x: predicted[0], y: predicted[1], width: 0, height: 0).union(CGRect(x: s.pts[(n - 1) * 3], y: s.pts[(n - 1) * 3 + 1], width: 0, height: 0)) }
+        if predicted.count >= 2 {
+            now = CGRect(x: s.pts[(n - 1) * 3], y: s.pts[(n - 1) * 3 + 1], width: 0, height: 0)
+            var q = 0; while q + 1 < predicted.count { now = now.union(CGRect(x: predicted[q], y: predicted[q + 1], width: 0, height: 0)); q += 3 }
+        }
         r = r.union(now).union(lastPred); lastPred = now
         let k = pageW / Ink.PW
         let w = max(CGFloat(s.tool == "hl" ? s.w + 10 : s.w * 2.4) * k + 8, 16)
@@ -2129,6 +2132,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         defer { InkStats.shared.add(.moved, CACurrentMediaTime() - t0) }
         guard let c = ctrl, let cu = cur, pageOK(cu) else { return }
         let all = e.coalescedTouches(for: t) ?? [t]
+        InkStats.shared.samples(all.count)
         switch cu {
         case .ink(let i, var s) where snapped != nil:
             if snapped == "line", let g = s.geo {
@@ -2153,10 +2157,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 if ct.estimatedPropertiesExpectingUpdates.contains(.force), let u = ct.estimationUpdateIndex { pending[u.intValue] = s.pts.count / 3 - 1 }
                 if s.tl != nil { s.tl!.append(ct.type == .pencil ? Double(ct.altitudeAngle) : s.tl!.last ?? 1.2) }
             }
+            // every predicted point, not just the first: the last is where the pen is about to be (redrawn for real next frame)
             var pred: [Double] = []
-            if let pt = e.predictedTouches(for: t)?.first {
+            for pt in e.predictedTouches(for: t) ?? [] {
                 let lp = pt.location(in: pv)
-                pred = [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
+                pred += [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
             cur = .ink(page: i, stroke: s)
             // "holding still" means the pen stayed put: a tight scribble over a small word never gets 7 units from where
@@ -2164,7 +2169,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 || holdPath > 20 {
                 anchor = last; holdPath = 0; armHold()
             }
-            pv.live.stroke = s; pv.live.predicted = pred
+            if pred.count >= 3 { InkStats.shared.predicted(hypot(pred[pred.count - 3] - s.pts[s.pts.count - 3], pred[pred.count - 2] - s.pts[s.pts.count - 2])) }
+            pv.live.predicted = pred; pv.live.stroke = s
             _ = dirty
             // tape is a straight strip that swings with the pen: the old strip has to go too
             if s.tool == "tape" { pv.live.setNeedsDisplay() } else { pv.live.strokeGrew() }
@@ -2930,12 +2936,15 @@ final class InkStats {
     private var lateSum = 0.0, lateWorst = 0.0, lateN = 0, pxSum = 0.0
     private var strokes = 0, slowFrames = 0, worstFrame = 0.0
     private var link: CADisplayLink?, lastFrame = 0.0
+    private var frames = 0, frameTime = 0.0, predN = 0, predSum = 0.0, samples = 0, events = 0
     func add(_ k: K, _ d: Double, px: CGFloat = 0) {
         sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
         if k == .paint { pxSum += Double(px) }
         if link == nil && k == .moved { startFrames() }
     }
     func touch(late: Double) { guard late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
+    func predicted(_ ahead: Double) { predN += 1; predSum += ahead }
+    func samples(_ c: Int) { samples += c; events += 1 }
     func strokeEnded() { strokes += 1; link?.invalidate(); link = nil }
     /// Frames longer than 25 ms while a stroke is being drawn (the display runs at 60–120 Hz).
     private func startFrames() {
@@ -2945,12 +2954,13 @@ final class InkStats {
     }
     @objc private func frame(_ l: CADisplayLink) {
         if lastFrame > 0 { let d = l.timestamp - lastFrame; if d > 0.025 { slowFrames += 1; worstFrame = max(worstFrame, d) } }
+        if lastFrame > 0 { frames += 1; frameTime += l.timestamp - lastFrame }
         lastFrame = l.timestamp
     }
     var summary: String {
         func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
         func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
         let px = n[2] == 0 ? 0 : pxSum / Double(n[2])
-        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms)"
+        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead"
     }
 }
