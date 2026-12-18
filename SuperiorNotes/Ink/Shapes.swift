@@ -209,7 +209,14 @@ enum Shapes {
         var o: [Double] = []
         func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
         switch k {
-        case "line": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y1!)
+        case "line":
+            Lt(g.x0!, g.y0!); Lt(g.x1!, g.y1!)
+            // an arrow (connectors): a small open head at the end
+            if g.head == true {
+                let L = hypot(g.x1! - g.x0!, g.y1! - g.y0!), ang = atan2(g.y1! - g.y0!, g.x1! - g.x0!), h = min(L * 0.45, g.fs ?? max(5, min(14, L * 0.2)))   // fs: head length
+                o += [g.x1! - h * cos(ang - 0.45), g.y1! - h * sin(ang - 0.45), -1]
+                Lt(g.x1!, g.y1!); Lt(g.x1! - h * cos(ang + 0.45), g.y1! - h * sin(ang + 0.45))
+            }
         case "ellipse": guard (g.rx ?? 0).isFinite, (g.ry ?? 0).isFinite else { break }; for i in 0...96 { let t = Double(i) / 96 * 2 * .pi; Lt(g.cx! + g.rx! * cos(t), g.cy! + g.ry! * sin(t)) }
         case "rect": Lt(g.x0!, g.y0!); Lt(g.x1!, g.y0!); Lt(g.x1!, g.y1!); Lt(g.x0!, g.y1!); Lt(g.x0!, g.y0!)
         case "sine":

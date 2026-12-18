@@ -125,6 +125,9 @@ struct DocHost: View {
                     }
                     .transition(.opacity.combined(with: .scale(0.97)))
                 }
+                if ed.presenting != nil {
+                    PresentBar(ed: ed).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 24 + ui.tabBottom)
+                }
                 // a copied picture: share it, save it, or put it on the page
                 if let cp = ed.copied {
                     CopiedCard(ed: ed, pic: cp)
@@ -1374,6 +1377,29 @@ struct SelBar: View {
                 Divider()
             }
             if hasInk {
+                Menu("Arrange", systemImage: "rectangle.3.group") {
+                    if let s = ed.sel, s.strokes.count + s.objects.count >= 2 {
+                        Section("Align") {
+                            Button("Left", systemImage: "align.horizontal.left") { ed.alignSel("left") }
+                            Button("Centre", systemImage: "align.horizontal.center") { ed.alignSel("center") }
+                            Button("Right", systemImage: "align.horizontal.right") { ed.alignSel("right") }
+                            Button("Top", systemImage: "align.vertical.top") { ed.alignSel("top") }
+                            Button("Middle", systemImage: "align.vertical.center") { ed.alignSel("middle") }
+                            Button("Bottom", systemImage: "align.vertical.bottom") { ed.alignSel("bottom") }
+                        }
+                        Section {
+                            Button("Space evenly across", systemImage: "distribute.horizontal.center") { ed.distributeSel(horizontal: true) }
+                            Button("Space evenly down", systemImage: "distribute.vertical.center") { ed.distributeSel(horizontal: false) }
+                        }
+                    }
+                    Section {
+                        if let s = ed.sel, s.strokes.count + s.objects.count == 2 { Button("Connect with an arrow", systemImage: "arrow.right") { ed.connectSelection() } }
+                        if ed.selGrouped { Button("Ungroup", systemImage: "square.dashed") { ed.ungroupSel() } }
+                        else if let s = ed.sel, s.strokes.count + s.objects.count >= 2 { Button("Group", systemImage: "square.on.square.dashed") { ed.groupSel() } }
+                        Button("Lock", systemImage: "lock") { ed.lockSel() }
+                    }
+                }
+                if ed.nb.isBoard { Button("Export SVG", systemImage: "square.and.arrow.up") { ed.exportSVG() } }
                 Button("Copy picture of this area", systemImage: "photo.on.rectangle") { ed.copyArea() }
                 Button("Save as snippet", systemImage: "square.and.arrow.down") { if let c = ed.copy(quiet: true) { ui.pendingClip = c; ui.modal = .snippet(existing: nil) } }
                 Button("Comment", systemImage: "text.bubble") { if let s = ed.sel { let box = s.box, p = s.page; ed.clearSel(); ed.cmNew(p, box, "#c9a3ff", sid: nil) } }

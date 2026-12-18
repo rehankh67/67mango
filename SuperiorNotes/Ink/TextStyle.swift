@@ -124,6 +124,12 @@ enum TextStyle {
 
     /// Height of the box's text at its width, in page units.
     static func height(_ o: PageObject) -> Double {
+        // a sticky note: its text inside the margin, and never shorter than a little card
+        if o.fill != nil {
+            let p = o.pad ?? 0
+            var t = o; t.fill = nil; t.pad = nil; t.w = max(1, o.w - p * 2)
+            return max(o.w * 0.62, height(t) + p * 2)
+        }
         var m = o; if (m.text ?? "").isEmpty { m.text = " " }
         let r = attributed(m).boundingRect(with: CGSize(width: max(1, m.w), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
         return Double(ceil(r.height)) + 4

@@ -1839,6 +1839,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         centre(page: i, x: c0.x * f + dx, y: c0.y * f + up)
         showFrames()
     }
+    /// Presenting: the frame fills the screen.
+    func show(frame f: BoardFrame) {
+        guard let c = ctrl else { return }
+        let b = min(max(0, c.curPage), pages.count - 1)
+        guard b >= 0 else { return }
+        let pv = pages[b], k = pv.bounds.width / Ink.PW
+        let r = CGRect(x: pv.frame.minX + CGFloat(f.x) * k, y: pv.frame.minY + CGFloat(f.y) * k, width: CGFloat(f.w) * k, height: CGFloat(f.h) * k)
+        zoom(to: r.insetBy(dx: -r.width * 0.03, dy: -r.height * 0.03), animated: true)
+    }
     /// A whiteboard's export frames, while you're placing them.
     func showFrames() {
         guard !isMirror, let c = ctrl, !pages.isEmpty else { return }
@@ -2984,6 +2993,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.05)
         tv.layer.borderColor = UIColor(hex: "#0a84ff").cgColor; tv.layer.borderWidth = 1; tv.layer.cornerRadius = 4
         tv.textContainerInset = .zero; tv.textContainer.lineFragmentPadding = 0
+        // a sticky note types on its own colour, inside its margin
+        if let f = o.fill { tv.backgroundColor = UIColor(hex: f); let p = CGFloat(o.pad ?? 0) * k; tv.textContainerInset = UIEdgeInsets(top: p, left: p, bottom: p, right: p); tv.layer.cornerRadius = min(8, CGFloat(o.w) * 0.04) * k }
         tv.isScrollEnabled = false
         tv.autocorrectionType = .default
         tv.attributedText = TextStyle.attributed(o, scale: k)

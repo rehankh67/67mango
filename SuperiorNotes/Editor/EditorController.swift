@@ -107,6 +107,8 @@ final class EditorController: ObservableObject {
     @Published var shpRect: CGRect?
     /// The open graph's box on screen (its axes, also while one of its curves is open): menus sit around it.
     @Published var graphRect: CGRect?
+    /// Presenting a whiteboard's frames: which one is on screen.
+    @Published var presenting: Int?
     /// Points card: the graph should grow to hold imported points (asks first); what was just imported.
     @Published var fitResize = false
     @Published var fitImported: (String, Int)?
@@ -694,6 +696,8 @@ final class EditorController: ObservableObject {
     // MARK: undo
     func snap(_ i: Int) -> (Int, [Stroke], [PageObject]) { (i, nb.pages[i].strokes, nb.pages[i].images) }
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String, cost: Int? = nil) {
+        // connectors follow what they join, whatever moved it
+        for b in befores where fixConnectors(b.0) { canvas?.refresh(b.0) }
         touched(befores.map { $0.0 })
         undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores)))
         trimUndo()
@@ -914,6 +918,7 @@ final class EditorController: ObservableObject {
         for (sx, sy) in samples {
             var out: [Stroke] = []; out.reserveCapacity(strokes.count)
             for st in strokes {
+                if st.lk == true { out.append(st); continue }      // locked ink stays
                 let rr = r + st.w / 2
                 let b: [Double]
                 if let c = eraseBoxes[st.id] { b = c } else { b = Geo.bb(st); eraseBoxes[st.id] = b }
@@ -1041,8 +1046,11 @@ final class EditorController: ObservableObject {
         addImage(im, page: p, at: CGPoint(x: min(Double(Ink.PW) - 40, b[2] + (b[2] - b[0]) / 2 + 16), y: (b[1] + b[3]) / 2))
     }
 
-    func select(_ i: Int, _ ss: Set<String>, _ objs: Set<String>) {
+    func select(_ i: Int, _ ss0: Set<String>, _ objs0: Set<String>) {
         let pg = nb.pages[i]
+        // groups come along whole; locked things never get picked up
+        let (ss, objs) = Self.widen(pg, ss0, objs0)
+        guard !(ss.isEmpty && objs.isEmpty) || (ss0.isEmpty && objs0.isEmpty) else { sel = nil; canvas?.refresh(i); return }
         let box = Geo.bounds(pg.strokes.filter { ss.contains($0.id) }, pg.images.filter { objs.contains($0.id) })
         sel = Selection(page: i, strokes: ss, objects: objs, box: box)
         canvas?.refresh(i)
@@ -1368,6 +1376,11 @@ final class EditorController: ObservableObject {
         if let w = width { n.w = max(0.3, w) }
         if let d = dash { n.dash = d == "solid" ? nil : d }
         applyShape(n, commit: true, label: "Shape restyled")
+    }
+    func shapeFill(_ c: String?) {
+        guard var n = shpStroke else { return }
+        n.fl = c
+        applyShape(n, commit: true, label: c == nil ? "Fill removed" : "Filled")
     }
     func shapeCopyImage() {
         guard let c = shapeClip, let sh = shp else { return }
@@ -1924,7 +1937,7 @@ final class EditorController: ObservableObject {
         }
         if n.runs?.isEmpty == true { n.runs = nil }
         let old = nb.pages[i].images.first { $0.id == n.id }
-        if tr.isEmpty {
+        if tr.isEmpty && n.fill == nil {
             if old != nil { nb.pages[i].images.removeAll { $0.id == n.id }; push(i, before, "Deleted text") }
         } else {
             n.h = ObjectDraw.textHeight(n)

@@ -20,13 +20,18 @@
  *   GET    /reports/<key>/<id>/shot  a report's screenshot (JPEG)
  *   DELETE /reports/<key>/<id>       remove one
  */
-export interface Env { HUB: DurableObjectNamespace }
+import { Room, roomRoute } from "./room"
+export { Room }
+export interface Env { HUB: DurableObjectNamespace; ROOM: DurableObjectNamespace }
 
 const KEY = /^\/(mcp|ipad|up|dl)\/([A-Za-z0-9_-]{24,64})(?:\/([A-Za-z0-9-]{8,64}))?\/?$/
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    // shared notebooks and folders
+    const r = roomRoute(req, env)
+    if (r) return r
     if (url.pathname === "/report" || url.pathname.startsWith("/reports/")) return env.HUB.get(env.HUB.idFromName("__reports__")).fetch(req)
     const m = url.pathname.match(KEY)
     if (!m) return new Response("Superior Notes connector. Add /mcp/<your key> in Claude.", { status: 404 })

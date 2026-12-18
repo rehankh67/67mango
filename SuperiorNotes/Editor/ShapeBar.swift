@@ -94,6 +94,23 @@ struct ShapeStyle: View {
             }
             Text("Line width").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             SafeSlider(value: w ?? s?.w ?? 2, lo: 0.5, hi: 12, curve: 1.6, live: { w = $0 }, done: { v in ed.shapeRestyle(width: v); w = nil })
+            if ["rect", "ellipse", "poly"].contains(s?.kind ?? "") || (s?.kind == nil && s?.shape == true) {
+                Text("Fill").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), spacing: 6) {
+                    Button { ed.shapeFill(nil) } label: {
+                        Circle().stroke(Color.secondary, lineWidth: 1.5).frame(width: 26, height: 26).overlay(Rectangle().fill(Color.red).frame(width: 1.5, height: 30).rotationEffect(.degrees(45)))
+                    }.buttonStyle(.plain).accessibilityLabel("No fill")
+                    ForEach(EditorController.fillColors + [s?.color ?? "#1d1d1f"], id: \.self) { c in
+                        Button { ed.shapeFill(c) } label: { Swatch(hex: c, on: c.lowercased() == s?.fl?.lowercased(), size: 28) }.buttonStyle(.plain)
+                    }
+                }
+            }
+            if ed.nb.isBoard, !ed.boardColors.isEmpty {
+                Text("On this board").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), spacing: 6) {
+                    ForEach(ed.boardColors, id: \.self) { c in Button { ed.shapeRestyle(color: c) } label: { Swatch(hex: c, on: false, size: 28) }.buttonStyle(.plain) }
+                }
+            }
             Picker("Line", selection: Binding(get: { s?.dash ?? "solid" }, set: { ed.shapeRestyle(dash: $0) })) {
                 Text("Solid").tag("solid"); Text("Dashed").tag("dash"); Text("Dotted").tag("dot")
             }

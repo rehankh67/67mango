@@ -190,6 +190,18 @@ enum StrokeDraw {
             ctx.saveGState(); ctx.setFillColor(UIColor(hex: s.color).withAlphaComponent(0.28).cgColor); ctx.addPath(p); ctx.fillPath(); ctx.restoreGState()
             return
         }
+        // a filled shape: its inside first, then the outline over it
+        if s.shape == true, let f = s.fl, n >= 3 {
+            let p = CGMutablePath(); var open = false
+            var i = 0
+            while i + 2 < P.count {
+                let pt = CGPoint(x: P[i], y: P[i + 1])
+                if P[i + 2] < 0 || !open { if open { p.closeSubpath() }; p.move(to: pt); open = true } else { p.addLine(to: pt) }
+                i += 3
+            }
+            if open { p.closeSubpath() }
+            ctx.saveGState(); ctx.setFillColor(UIColor(hex: f).cgColor); ctx.addPath(p); ctx.fillPath(); ctx.restoreGState()
+        }
         let col = UIColor(hex: s.color).cgColor
         ctx.saveGState()
         // see-through pen: one layer for the whole stroke so its own overlaps don't darken
@@ -658,7 +670,16 @@ enum ObjectDraw {
             if m.kind == "link" { continue }
             if m.kind == "sheet", let s = m.sheet { s.draw(in: r, ctx: ctx); continue }
             if m.kind == "text" {
-                TextStyle.attributed(m).draw(with: CGRect(x: m.x, y: m.y, width: max(1, m.w), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
+                // a sticky note: a soft coloured card with a little shadow, the text inside it
+                if let f = m.fill {
+                    ctx.saveGState()
+                    ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 6, color: UIColor.black.withAlphaComponent(0.16).cgColor)
+                    ctx.setFillColor(UIColor(hex: f).cgColor)
+                    ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: min(8, m.w * 0.04)).cgPath); ctx.fillPath()
+                    ctx.restoreGState()
+                }
+                let p = m.pad ?? 0
+                TextStyle.attributed(m).draw(with: CGRect(x: m.x + p, y: m.y + p, width: max(1, m.w - p * 2), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
             } else if let b = m.blob, let img = ImageCache.get(pkg, b) {
                 if let c = m.crop, c.count == 4, c[2] > c[0], c[3] > c[1] {
                     // the whole picture, positioned so the kept part fills the box; clipped to the box

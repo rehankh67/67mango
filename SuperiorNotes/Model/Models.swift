@@ -28,6 +28,9 @@ struct Stroke: Codable, Equatable {
     var op: Double? = nil               // pen: opacity (nil = 1)
     var ai: String? = nil               // written by Claude/the Assistant and not kept yet: floats above the page (batch id)
     var pat: String? = nil              // tape: pattern (solid | stripes | dots | grid)
+    var fl: String? = nil               // closed shape: fill colour (hex, may carry alpha)
+    var grp: String? = nil              // grouped: selecting one selects the group
+    var lk: Bool? = nil                 // locked: can't be selected, moved or erased until unlocked
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -68,6 +71,9 @@ struct Stroke: Codable, Equatable {
         op = c.opt(Double.self, .op)
         ps = c.opt(Double.self, .ps)
         pat = c.opt(String.self, .pat)
+        fl = c.opt(String.self, .fl)
+        grp = c.opt(String.self, .grp)
+        lk = c.opt(Bool.self, .lk)
     }
 }
 
@@ -90,6 +96,7 @@ struct ShapeGeo: Codable, Equatable {
     var data: [Double]?, res: Bool?                               // points on a graph (kind "pts"): x, y pairs in graph units; residuals shown
     var fit: String?, src: String?, r2: Double?, ext: Bool?       // a fitted curve: the fit (lin quad cubic exp pow log sin best), its points' id, R², drawn past the points
     var fitK: String?                                             // what "best" picked
+    var from: String?, to: String?, head: Bool?                   // connector: the items it joins (ids), arrowhead at the end
 }
 
 /// Typed text, pictures and pasted images placed on a page.
@@ -116,6 +123,10 @@ struct PageObject: Codable, Equatable {
     var srcPage: Int? = nil             // …and which page of it
     var srcAt: Double? = nil            // …and when that file had last changed when this was made
     var srcName: String? = nil
+    var fill: String? = nil             // text: a coloured card behind it (a sticky note)
+    var pad: Double? = nil              // text: room between the card's edge and the text
+    var grp: String? = nil              // grouped with other items
+    var lk: Bool? = nil                 // locked
 }
 
 /// Bold / italic / underline / colour on part of a text box (UTF-16 offsets).

@@ -380,7 +380,7 @@ struct StatusPill: View {
                 .buttonStyle(.plain)
             }
             TimerSlot(s: ed.study)
-            if ed.nb.isBoard { BoardTabs(ed: ed) } else {
+            if ed.nb.isBoard { BoardAdd(ed: ed); BoardTabs(ed: ed) } else {
             // the page counter opens the index (pages, contents, search); hold it to reset the zoom
             Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
                 OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(Swift.abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
@@ -498,5 +498,60 @@ struct AISlot: View {
         .animation(Motion.panel, value: ed.fly == "ai" || ed.fly == "index")
         .onAppear { let o = ed.fly == "ai" || ed.fly == "index"; if ui.aiOpen != o { ui.aiOpen = o } }
         .onChange(of: ed.fly) { _, f in let o = f == "ai" || f == "index"; if ui.aiOpen != o { ui.aiOpen = o }; if f == "ai" { ed.aiUnread = 0 } }
+    }
+}
+
+/// A whiteboard's + menu: sticky notes, templates, icons, frames, SVG, presenting, dates into Calendar.
+struct BoardAdd: View {
+    @ObservedObject var ed: EditorController
+    @State private var svgIn = false
+    static let icons = ["star.fill", "heart.fill", "checkmark.circle.fill", "xmark.circle.fill", "exclamationmark.triangle.fill", "lightbulb.fill",
+                        "flag.fill", "bolt.fill", "person.fill", "person.2.fill", "calendar", "clock.fill", "envelope.fill", "phone.fill",
+                        "house.fill", "cart.fill", "dollarsign.circle.fill", "chart.bar.fill", "gearshape.fill", "wrench.and.screwdriver.fill",
+                        "arrow.right.circle.fill", "arrow.up.circle.fill", "questionmark.circle.fill", "pin.fill", "mappin.circle.fill", "airplane",
+                        "car.fill", "book.fill", "graduationcap.fill", "trophy.fill", "target", "cloud.fill", "sun.max.fill", "moon.fill", "leaf.fill", "flame.fill"]
+    var body: some View {
+        Menu {
+            Menu("Sticky note") {
+                ForEach(EditorController.stickyColors, id: \.self) { c in
+                    Button { ed.addSticky(c) } label: { Label(["#fff3a8": "Yellow", "#ffd6e0": "Pink", "#cdeefd": "Blue", "#d8f5d0": "Green", "#e8dcff": "Purple", "#ffe2c4": "Orange"][c] ?? "Note", systemImage: "note.text") }
+                }
+            }
+            Menu("Template") {
+                ForEach(EditorController.templates, id: \.0) { t in Button(t.1, systemImage: t.2) { ed.insertTemplate(t.0) } }
+            }
+            Menu("Icon") {
+                ForEach(Self.icons, id: \.self) { n in Button(n.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " ").capitalized, systemImage: n) { ed.addIcon(n) } }
+            }
+            Divider()
+            Button("Frame", systemImage: "rectangle.dashed") { ed.framing = true; ed.addFrame() }
+            if ed.presentCount > 0 { Button("Present frames", systemImage: "play.rectangle") { ed.present(0) } }
+            Divider()
+            Button("Import SVG", systemImage: "square.and.arrow.down") { svgIn = true }
+            Button("Export SVG", systemImage: "square.and.arrow.up") { ed.exportSVG() }
+            Button("Add dates to Calendar", systemImage: "calendar.badge.plus") { Task { await ed.addDatesToCalendar() } }
+            if ed.hasLocked(ed.curPage) { Button("Unlock everything", systemImage: "lock.open") { ed.unlockAll(ed.curPage) } }
+        } label: {
+            Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.accentColor)
+                .frame(width: 34, height: 32).glass(Capsule())
+        }
+        .accessibilityLabel("Add to the board")
+        .fileImporter(isPresented: $svgIn, allowedContentTypes: [.svg]) { r in if case .success(let u) = r { ed.importSVG(u) } }
+    }
+}
+
+/// Presenting a whiteboard's frames: back, where you are, next, done.
+struct PresentBar: View {
+    @ObservedObject var ed: EditorController
+    var body: some View {
+        let k = ed.presenting ?? 0, n = ed.presentCount
+        HStack(spacing: 14) {
+            Button { ed.present(k - 1) } label: { Image(systemName: "chevron.left").frame(width: 40, height: 40) }.disabled(k == 0)
+            Text("\(k + 1) / \(n)").font(.headline.monospacedDigit())
+            Button { if k + 1 < n { ed.present(k + 1) } } label: { Image(systemName: "chevron.right").frame(width: 40, height: 40) }.disabled(k + 1 >= n)
+            Button("Done") { ed.present(nil) }.font(.headline)
+        }
+        .padding(.horizontal, 16).frame(height: 52)
+        .glass(Capsule())
     }
 }
