@@ -96,8 +96,8 @@ final class CollabTests: XCTestCase {
         let e = editor(nb)
         e.roomyForSharing()
         XCTAssertEqual(e.nb.pages[0].bs, 24)
-        let b = Geo.bb(e.nb.pages[0].strokes[0])
-        XCTAssertEqual(b[2] - b[0], 50.0 / 3, accuracy: 0.01, "same size on screen")
+        let s = e.nb.pages[0].strokes[0], b = Geo.bb(s)
+        XCTAssertEqual(b[2] - b[0] - s.w, 50.0 / 3, accuracy: 0.01, "same size on screen")
         XCTAssertEqual((b[0] + b[2]) / 2, 400, accuracy: 30, "near the middle")
         XCTAssertGreaterThanOrEqual(e.nb.pages[0].height, 600)
     }

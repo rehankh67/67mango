@@ -153,7 +153,12 @@ extension EditorController {
     /// An arrow joining the two selected items; it follows them when they move.
     func connectSelection() {
         guard let s = sel, s.strokes.count + s.objects.count == 2 else { UIState.shared.say("Select two things to connect"); return }
-        let i = s.page, ids = Array(s.strokes) + Array(s.objects)
+        let i = s.page
+        // left to right (then top to bottom), so the arrow's direction doesn't depend on selection order
+        let ids = (Array(s.strokes) + Array(s.objects)).sorted { p, q in
+            let a = itemBox(i, p) ?? [0, 0, 0, 0], b = itemBox(i, q) ?? [0, 0, 0, 0]
+            return abs(a[0] - b[0]) > 1 ? a[0] < b[0] : a[1] < b[1]
+        }
         let before = snap(i), u = unit(i)
         var b = Stroke(); b.tool = "pen"; b.color = t.pen.color; b.w = 2 / u
         var g = ShapeGeo(); g.x0 = 0; g.y0 = 0; g.x1 = 1; g.y1 = 1; g.free = true; g.head = true; g.fs = 9 / u; g.from = ids[0]; g.to = ids[1]
