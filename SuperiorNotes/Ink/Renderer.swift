@@ -678,6 +678,14 @@ enum ObjectDraw {
                     ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: min(8, m.w * 0.04)).cgPath); ctx.fillPath()
                     ctx.restoreGState()
                 }
+                // dot votes along the bottom edge, in each voter's colour
+                if let v = m.votes, !v.isEmpty {
+                    let d = max(4, min(10, m.w * 0.05)), cols = v.keys.sorted().compactMap { v[$0] }
+                    for (k, c) in cols.enumerated() {
+                        ctx.setFillColor(UIColor(hex: c).cgColor)
+                        ctx.fillEllipse(in: CGRect(x: m.x + m.w - d * 1.4 * Double(k + 1) - d * 0.4, y: m.y + m.h - d * 1.5, width: d, height: d))
+                    }
+                }
                 let p = m.pad ?? 0
                 TextStyle.attributed(m).draw(with: CGRect(x: m.x + p, y: m.y + p, width: max(1, m.w - p * 2), height: 100_000), options: [.usesLineFragmentOrigin], context: nil)
             } else if let b = m.blob, let img = ImageCache.get(pkg, b) {

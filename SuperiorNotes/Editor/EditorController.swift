@@ -18,6 +18,7 @@ struct UndoOp {
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
     var frames: [BoardFrame]? = nil, hasFrames = false   // a whiteboard's export frames (they move when it grows)
+    var delta: [UndoDelta]? = nil       // shared notebooks: exactly what this step changed (Undo takes back only that)
     /// Roughly how much ink this step keeps alive (points of the strokes it holds), worked out once.
     var cost = 0
 
@@ -109,6 +110,19 @@ final class EditorController: ObservableObject {
     @Published var graphRect: CGRect?
     /// Presenting a whiteboard's frames: which one is on screen.
     @Published var presenting: Int?
+    // MARK: sharing (CollabEditor.swift)
+    @Published var collab: CollabClient?
+    var remoteApplying = false
+    var lastMeta: MetaOp?
+    var metaWork: DispatchWorkItem?
+    @Published var layerHidden: Set<String> = []
+    @Published var layerFaded: Set<String> = []
+    @Published var onlyMine = false
+    @Published var privateMode = false
+    @Published var following: String?
+    var lookAround = false
+    /// New ink from others, outlined in their colour until you've seen it: page id → (colour, box).
+    @Published var newInk: [String: [(String, [Double])]] = [:]
     /// Points card: the graph should grow to hold imported points (asks first); what was just imported.
     @Published var fitResize = false
     @Published var fitImported: (String, Int)?
@@ -134,7 +148,7 @@ final class EditorController: ObservableObject {
     /// Writing near an edge of a whiteboard makes room: down and up by adding to the page, sideways by fitting
     /// everything into less of its width (so the screen still shows things the same size). One Undo step.
     func growBoard(_ s: Stroke, page i: Int) {
-        guard nb.isBoard, i < nb.pages.count, s.ai == nil, s.pts.count >= 3, s.tool != "laser" else { return }
+        guard nb.isBoard, collab == nil, i < nb.pages.count, s.ai == nil, s.pts.count >= 3, s.tool != "laser" else { return }
         guard let g = Self.grown(nb, page: i, box: Geo.ptsBox(s.pts)) else { return }
         let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         nb = g.nb
@@ -550,6 +564,7 @@ final class EditorController: ObservableObject {
     private var journalTask: Task<Void, Never>?
     private var journalFirst: Date?
     func changed() {
+        if collab != nil, !remoteApplying { shareMetaSoon() }
         rev += 1        // tells only the views that show the notebook (DocPulse), not the whole editor
         let now = Date()
         if firstChange == nil { firstChange = now }
@@ -699,7 +714,9 @@ final class EditorController: ObservableObject {
         // connectors follow what they join, whatever moved it
         for b in befores where fixConnectors(b.0) { canvas?.refresh(b.0) }
         touched(befores.map { $0.0 })
-        undoS.append(UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores)))
+        var op = UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores))
+        if collab != nil, !remoteApplying { op.delta = shareStep(befores) }
+        undoS.append(op)
         trimUndo()
         redoS = []
         undoN = undoS.count; redoN = 0
@@ -708,6 +725,7 @@ final class EditorController: ObservableObject {
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil) {
         structural = true
+        if collab != nil, !remoteApplying { shareStructure(before) }
         var op = UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta)
         if let f = frames { op.frames = f; op.hasFrames = true }
         undoS.append(op)
@@ -717,6 +735,17 @@ final class EditorController: ObservableObject {
     }
     private func restore(redo: Bool) {
         guard let op = redo ? redoS.popLast() : undoS.popLast() else { return }
+        // shared: take back only what this step did, leaving everyone else's changes alone
+        if let ds = op.delta {
+            let back = ds.map(\.inverted)
+            for d in back { applyUndoDelta(d) }
+            collab?.send(CollabOp(by: Me.id, k: "d", d: back.map { shareable($0.wire) }.filter { !$0.isEmpty }))
+            var inv = UndoOp(pages: [], label: op.label, t: op.t); inv.delta = back
+            if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
+            sel = nil; undoN = undoS.count; redoN = redoS.count
+            changed()
+            return
+        }
         var inv: UndoOp
         if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
@@ -815,6 +844,7 @@ final class EditorController: ObservableObject {
         if st.tool == "hl", st.shape != true, t.hlText != false, let w = pdfWords(i), let snapped = PDFText.snap(st, w) { st = snapped }
         if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
         if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
+        if collab != nil { st.by = Me.id; if privateMode { st.pv = true } }
         nb.pages[i].strokes.append(st)
         // adding a stroke: the page before it shares all its ink with the page now, so it costs nothing extra
         push([before], st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen", cost: 0)

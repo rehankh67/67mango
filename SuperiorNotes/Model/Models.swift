@@ -31,6 +31,8 @@ struct Stroke: Codable, Equatable {
     var fl: String? = nil               // closed shape: fill colour (hex, may carry alpha)
     var grp: String? = nil              // grouped: selecting one selects the group
     var lk: Bool? = nil                 // locked: can't be selected, moved or erased until unlocked
+    var by: String? = nil               // shared notebooks: who wrote it (their device id)
+    var pv: Bool? = nil                 // shared notebooks: on your private layer (never sent to anyone)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -74,6 +76,8 @@ struct Stroke: Codable, Equatable {
         fl = c.opt(String.self, .fl)
         grp = c.opt(String.self, .grp)
         lk = c.opt(Bool.self, .lk)
+        by = c.opt(String.self, .by)
+        pv = c.opt(Bool.self, .pv)
     }
 }
 
@@ -127,6 +131,18 @@ struct PageObject: Codable, Equatable {
     var pad: Double? = nil              // text: room between the card's edge and the text
     var grp: String? = nil              // grouped with other items
     var lk: Bool? = nil                 // locked
+    var by: String? = nil               // shared notebooks: who added it
+    var pv: Bool? = nil                 // shared notebooks: private
+    var votes: [String: String]? = nil  // sticky note: dot votes (device id: their colour)
+}
+
+/// A shared notebook's piece of work: a problem or a page, who has it, and how it's going.
+struct TaskItem: Codable, Equatable, Identifiable {
+    var id = UID.make()
+    var title: String
+    var page: Int? = nil
+    var who: String? = nil              // device id
+    var status = "todo"                 // todo | doing | stuck | done
 }
 
 /// Bold / italic / underline / colour on part of a text box (UTF-16 offsets).
@@ -295,6 +311,11 @@ struct Notebook: Codable {
     var pageBk: Bool? = nil             // new pages are booklet pages (two side by side; pageH is then the booklet page's height)
     var board: Bool? = nil              // a whiteboard: one page that grows as you write near its edges
     var frames: [BoardFrame]? = nil     // a whiteboard's pages for PDF export
+    var uid: String? = nil              // a lasting id (given when shared)
+    var share: String? = nil            // shared: its room
+    var tasks: [TaskItem]? = nil        // shared: who's doing what
+    var timer: Double? = nil            // shared whiteboard: when the group's timer ends (seconds since 1970)
+    var title: String? = nil            // shared: its name, for the people who join
 
     /// A new page the way this notebook makes them (its size, booklet or not).
     func newPage() -> Page {
@@ -320,6 +341,11 @@ struct Notebook: Codable {
         named = (c.opt(Bool.self, .named)) ?? false
         board = c.opt(Bool.self, .board)
         frames = c.opt([BoardFrame].self, .frames)
+        uid = c.opt(String.self, .uid)
+        share = c.opt(String.self, .share)
+        tasks = c.opt([TaskItem].self, .tasks)
+        timer = c.opt(Double.self, .timer)
+        title = c.opt(String.self, .title)
     }
     var isBoard: Bool { board == true }
 }

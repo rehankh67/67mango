@@ -128,6 +128,8 @@ struct DocHost: View {
                 if ed.presenting != nil {
                     PresentBar(ed: ed).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 24 + ui.tabBottom)
                 }
+                // a shared notebook catching up: a thin bar under the top bar
+                if let c = ed.collab { SyncLine(c: c).padding(.top, ui.tabTop + 2) }
                 // a copied picture: share it, save it, or put it on the page
                 if let cp = ed.copied {
                     CopiedCard(ed: ed, pic: cp)
@@ -144,6 +146,7 @@ struct DocHost: View {
         .onAppear {
             // the side window doesn't take over undo/redo and the toolbar just by opening
             if !ed.inPeek || ui.editor == nil { ui.editor = ed }; ui.editors.add(ed)
+            ed.attachCollab()
             if let j = Jump.pending, j.0 == item.id { Jump.pending = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { ed.canvas?.jump(page: j.1, y: j.2) } }
             // otherwise pick up on the page you left off on
             else { let p = LastPage.get(item.url); if p > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if ed.curPage == 0 { ed.canvas?.jump(page: p, y: nil) } } } }
@@ -162,7 +165,7 @@ struct DocHost: View {
         .onChange(of: ui.barFrames) { ed.canvas?.layoutPages() }
         .onChange(of: ui.tabTop + ui.tabBottom) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
-        .onDisappear { ui.rightPanel = 0 }
+        .onDisappear { ui.rightPanel = 0; ed.detachCollab() }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.freePan) { ed.canvas?.centerContent() }
         .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
@@ -664,6 +667,7 @@ struct Rail: View {
             if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
             Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
             Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
+            Button(ed.isShared ? "Sharing…" : "Share…", systemImage: "person.2") { ui.shareItem = ed.itemID }
             Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.startReveal() }
             if ed.nb.isBoard { Button("Export pages", systemImage: "rectangle.portrait.on.rectangle.portrait") { ed.framing = true; if (ed.nb.frames ?? []).isEmpty { ed.addFrame() } else { ed.canvas?.showFrames() } } }
             Button(ed.magOn ? "Close magnifier" : "Magnifier", systemImage: "plus.magnifyingglass") { withAnimation(.snappy) { ed.toggleMag() } }

@@ -1480,6 +1480,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         refreshSel(); refreshShape(); if textView != nil { refreshTextRect() }
         if ctrl?.cmOpens.isEmpty == false { refreshPins() }
         ctrl?.viewTick &+= 1
+        ctrl?.sendPresence()
     }
     var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
 
@@ -1629,7 +1630,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         c.shp = nil
         pages.forEach { $0.removeFromSuperview() }
         pages = c.nb.pages.enumerated().map { i, p in
-            PageView(index: i, tiles: PageTiles(snap: .init(page: p, nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover), pkg: c.pkg, pdf: c.pdf))
+            PageView(index: i, tiles: PageTiles(snap: .init(page: c.viewPage(i), nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover), pkg: c.pkg, pdf: c.pdf))
         }
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
@@ -1658,7 +1659,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pv = pages[i], ids = Set(ss.map(\.id)), oids = Set(objs.map(\.id))
         if pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids {
             let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
-            pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
+            pv.tiles.snap = .init(page: c.viewPage(i), nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
             // the tiles only need redrawing where the hidden things were
             let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
             let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
@@ -1712,7 +1713,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let pv = pages[i]
         guard pv.tiles.snap.hideStrokes != ids || pv.tiles.snap.hideObjs != oids else { return }
         let old = pv.tiles.snap.hideStrokes, oldO = pv.tiles.snap.hideObjs
-        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
+        pv.tiles.snap = .init(page: c.viewPage(i), nb: c.nb, hideObj: pv.tiles.snap.hideObj, hideStrokes: ids, hideObjs: oids, open: c.tapeShown, cover: c.tapeCover)
         let bs = c.nb.pages[i].strokes.filter { ids.contains($0.id) || old.contains($0.id) }
         let bo = c.nb.pages[i].images.filter { oids.contains($0.id) || oldO.contains($0.id) }
         if !bs.isEmpty || !bo.isEmpty { let b = Geo.bounds(bs, bo); refresh(i, rect: [b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30], keepHidden: true) }
@@ -1754,7 +1755,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if !Self.syncing, let t = twin { Self.syncing = true; t.refresh(i, rect: rect, added: added); Self.syncing = false }
         }
         // things mid-drag stay hidden from the tiles (they're on the live layer) whatever else refreshes
-        pv.tiles.snap = .init(page: c.nb.pages[i], nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
+        pv.tiles.snap = .init(page: c.viewPage(i), nb: c.nb, hideObj: c.textEditing?.page == i ? c.textEditing?.obj.id : nil,
                               hideStrokes: keepHidden ? pv.tiles.snap.hideStrokes : pv.dragIDs, hideObjs: keepHidden ? pv.tiles.snap.hideObjs : pv.dragObjIDs,
                               open: c.tapeShown, cover: c.tapeCover)
         if let r = rect {
@@ -1838,6 +1839,61 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if f != 1 { setZoomScale(min(maximumZoomScale, z / CGFloat(f)), animated: false) }
         centre(page: i, x: c0.x * f + dx, y: c0.y * f + up)
         showFrames()
+    }
+    // MARK: other people (shared notebooks)
+    private static var ghosts: [ObjectIdentifier: [String: (CAShapeLayer, UILabel)]] = [:]
+    /// Someone else's stroke as they write it, with their name at the pen.
+    func ghost(by who: String, page: Int?, stroke: Stroke?, color: String, name: String) {
+        let me = ObjectIdentifier(self)
+        var g = Self.ghosts[me] ?? [:]
+        guard let i = page, let s = stroke, i < pages.count, s.pts.count >= 3 else {
+            if let (l, t) = g[who] { l.removeFromSuperlayer(); t.removeFromSuperview(); g[who] = nil; Self.ghosts[me] = g }
+            return
+        }
+        let pv = pages[i], k = pv.bounds.width / Ink.PW
+        let (l, t): (CAShapeLayer, UILabel) = g[who] ?? {
+            let l = CAShapeLayer(); l.fillColor = nil; l.lineCap = .round; l.lineJoin = .round
+            let t = UILabel(); t.font = .systemFont(ofSize: 11, weight: .semibold); t.textColor = .white; t.textAlignment = .center
+            t.layer.cornerRadius = 9; t.clipsToBounds = true
+            return (l, t)
+        }()
+        if l.superlayer !== pv.layer { l.removeFromSuperlayer(); pv.layer.addSublayer(l) }
+        if t.superview !== pv { t.removeFromSuperview(); pv.addSubview(t) }
+        let path = CGMutablePath(), P = s.pts
+        path.move(to: CGPoint(x: P[0] * k, y: P[1] * k))
+        var j = 3; while j + 2 < P.count { path.addLine(to: CGPoint(x: P[j] * k, y: P[j + 1] * k)); j += 3 }
+        l.path = path; l.strokeColor = UIColor(hex: s.color).withAlphaComponent(s.tool == "hl" ? 0.38 : 0.85).cgColor; l.lineWidth = CGFloat(s.w) * k
+        t.text = "  \(name)  "; t.backgroundColor = UIColor(hex: color.isEmpty ? "#007aff" : color); t.sizeToFit()
+        let s2 = 1 / max(zoomScale, 0.3)
+        t.transform = CGAffineTransform(scaleX: s2, y: s2)
+        t.center = CGPoint(x: P[P.count - 3] * k + t.bounds.width * s2 / 2 + 6 * s2, y: P[P.count - 2] * k - 12 * s2)
+        g[who] = (l, t); Self.ghosts[me] = g
+    }
+    /// Following someone: their page, where they're looking, their zoom.
+    func follow(page i: Int, x: Double?, y: Double?, zoom: Double?) {
+        guard i < pages.count, !isDragging, !isZooming, cur == nil else { return }
+        if let z = zoom { let zz = min(maximumZoomScale, max(minimumZoomScale, CGFloat(z))); if abs(zz - zoomScale) > 0.01 { setZoomScale(zz, animated: false) } }
+        if let x, let y { UIView.animate(withDuration: 0.2) { self.centre(page: i, x: x, y: y) } } else { jump(page: i, y: nil) }
+    }
+    private static var outlines: [ObjectIdentifier: [CAShapeLayer]] = [:]
+    /// New ink from others: a dashed box in their colour until you've seen it.
+    func refreshNewInk() {
+        let me = ObjectIdentifier(self)
+        (Self.outlines[me] ?? []).forEach { $0.removeFromSuperlayer() }
+        var out: [CAShapeLayer] = []
+        guard let c = ctrl, !isMirror else { Self.outlines[me] = []; return }
+        for (pid, boxes) in c.newInk {
+            guard let i = c.nb.pages.firstIndex(where: { $0.id == pid }), i < pages.count else { continue }
+            let pv = pages[i], k = pv.bounds.width / Ink.PW
+            for (col, b) in boxes {
+                let l = CAShapeLayer(), r = CGRect(x: b[0] * k - 8, y: b[1] * k - 8, width: (b[2] - b[0]) * k + 16, height: (b[3] - b[1]) * k + 16)
+                l.path = UIBezierPath(roundedRect: r, cornerRadius: 10).cgPath
+                l.fillColor = UIColor(hex: col).withAlphaComponent(0.06).cgColor; l.strokeColor = UIColor(hex: col).cgColor
+                l.lineWidth = 1.5; l.lineDashPattern = [5, 4]
+                pv.layer.addSublayer(l); out.append(l)
+            }
+        }
+        Self.outlines[me] = out
     }
     /// Presenting: the frame fills the screen.
     func show(frame f: BoardFrame) {
@@ -2499,6 +2555,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             if pred.count >= 3 { InkStats.shared.predicted(hypot(pred[pred.count - 3] - s.pts[s.pts.count - 3], pred[pred.count - 2] - s.pts[s.pts.count - 2])) }
             pv.live.predicted = pred; pv.live.stroke = s
+            if c.collab != nil, s.tool != "laser" { c.sendLive(s, page: i); c.sendPresence(at: (s.pts[s.pts.count - 3], s.pts[s.pts.count - 2])) }
             _ = dirty
             // tape is a straight strip that swings with the pen: the old strip has to go too
             if s.tool == "tape" { pv.live.setNeedsDisplay() } else { pv.live.strokeGrew() }
@@ -2620,6 +2677,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pv.live.predicted = []
             pv.live.stroke = nil
             if cancelled { pv.live.setNeedsDisplay(); return }
+            if c.collab != nil { c.sendLive(nil, page: i) }
             // points for a fit: with the points card open, a Pencil tap on its graph drops a point there
             if c.fitDot(i, s) { pv.live.setNeedsDisplay(); return }
             // the laser is never kept: it fades away a moment after the Pencil lifts

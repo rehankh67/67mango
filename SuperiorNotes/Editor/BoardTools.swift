@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 extension EditorController {
     /// The open board's scale (1 on a notebook page): new things are sized to look right on screen.
     var bu: Double { unit(curPage) }
-    var boardCenter: (Double, Double) { let v = canvas?.visibleCenter(page: curPage) ?? (400, 300); return (v.x, v.y) }
+    var boardCenter: (Double, Double) { let v = canvas?.visibleCenter(page: curPage); return (v?.x ?? 400, v?.y ?? 300) }
     static let stickyColors = ["#fff3a8", "#ffd6e0", "#cdeefd", "#d8f5d0", "#e8dcff", "#ffe2c4"]
     static let fillColors = ["#fff3a8", "#ffd6e0", "#cdeefd", "#d8f5d0", "#e8dcff", "#ffe2c4", "#ffffff", "#e5e5ea"]
 

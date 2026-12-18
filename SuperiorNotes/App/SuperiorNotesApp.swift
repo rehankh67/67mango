@@ -92,6 +92,10 @@ final class UIState: ObservableObject {
     var toastAction: (String, () -> Void)?
     var renameText = ""
     @Published var renameAsk: String?                    // rename through Apple's own alert
+    // sharing
+    @Published var shareItem: String?                    // the share sheet for this notebook or folder
+    @Published var invite: CollabShare.Invite?           // a share link was opened: the join sheet
+    @Published var showTabs = false                      // a live notebook: your tabs instead of the collaboration bar
     @Published var topic: String?                        // library filtered to one #topic
     func say(_ s: String, action: (String, () -> Void)? = nil) {
         toastAction = action
@@ -160,7 +164,7 @@ struct RootView: View {
             ZStack(alignment: set.t.tabsPos == "bottom" ? .bottom : .top) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if inDoc {
-                    TabBar().padding(.horizontal, 8).padding(set.t.tabsPos == "bottom" ? .bottom : .top, 8)
+                    TopBar().padding(.horizontal, 8).padding(set.t.tabsPos == "bottom" ? .bottom : .top, 8)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height + 8 } action: { h in
                             let top = set.t.tabsPos != "bottom"
                             if top { if ui.tabTop != h || ui.tabBottom != 0 { ui.tabTop = h; ui.tabBottom = 0 } }
@@ -230,6 +234,7 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if let inv = CollabShare.invite(url) { ui.invite = inv; return }
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
             // a PDF from another app: put it where you are, then ask where it should live
             else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) {
@@ -251,7 +256,11 @@ struct RootView: View {
             else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() } }
+        .sheet(item: $ui.invite) { inv in JoinSheet(invite: inv).environmentObject(lib).environmentObject(ui) }
+        .sheet(isPresented: Binding(get: { ui.shareItem != nil }, set: { if !$0 { ui.shareItem = nil } })) {
+            if let id = ui.shareItem { ShareSheet(itemID: id).environmentObject(lib).environmentObject(ui) }
+        }
     }
 
     @ViewBuilder var content: some View {

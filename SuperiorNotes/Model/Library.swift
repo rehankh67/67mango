@@ -280,10 +280,13 @@ final class Library: ObservableObject {
         NotebookFile.queue.sync {}      // a save still on its way goes into the copy
         try? fm.copyItem(at: it.url, to: dest)
         try? fm.removeItem(at: dest.appendingPathComponent(NotebookFile.versionsName))     // the copy starts its own history
+        // a copy of a shared notebook is your own: it doesn't join the share
+        if it.type == .notebook { var nb = NotebookFile.load(dest); if nb.share != nil { nb.share = nil; nb.uid = nil; nb.tasks = nil; _ = NotebookFile.save(nb, at: dest) } }
         scan()
     }
     private func remap(_ old: String, to new: String) {
         Locks.moved(old, to: new)
+        ShareStore.shared.moved(old, to: new)
         tabs = tabs.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 }
         if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
         if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }

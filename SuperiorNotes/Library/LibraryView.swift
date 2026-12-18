@@ -433,6 +433,7 @@ struct Card: View {
                     if ui.renaming != item.id {
                         // a small star before the name for starred things (takes no extra room)
                         ((lib.isStarred(item.id) ? Text(Image(systemName: "star.fill")).foregroundColor(.yellow) + Text(" ") : Text(""))
+                         + (ShareStore.shared.isShared(item.id) ? Text(Image(systemName: "person.2.fill")).foregroundColor(.accentColor) + Text(" ") : Text(""))
                          + Text(item.name).foregroundColor(Color.primary))
                             .font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10)
                         TileDescription(id: item.id)
@@ -593,6 +594,9 @@ struct ItemMenu: View {
         }
         if item.type == .notebook {
             Button("Name with AI", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }
+        }
+        if item.type == .notebook || item.type == .folder {
+            Button(ShareStore.shared.isShared(item.id) ? "Sharing…" : "Share…", systemImage: "person.2") { ui.shareItem = item.id }
         }
         Button("Show in Files", systemImage: "folder") { lib.showInFiles(item.id) }
         Button("Duplicate", systemImage: Icon.sf("dup")) { lib.duplicate(item.id) }

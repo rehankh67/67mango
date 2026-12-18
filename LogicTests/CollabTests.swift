@@ -1,0 +1,104 @@
+import XCTest
+@testable import SuperiorNotes
+
+/// Sharing: sealing, the changes that go out and come in, your own Undo, structure and notes, invites.
+@MainActor
+final class CollabTests: XCTestCase {
+    var dir: URL!
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("cl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    func editor(_ nb: Notebook) -> EditorController {
+        let u = dir.appendingPathComponent("C\(UUID().uuidString.prefix(6)).snote")
+        try? NotebookFile.create(at: u, nb)
+        return EditorController(item: Item(id: u.lastPathComponent, type: .notebook, name: "C", parent: nil, url: u, created: Date(), modified: Date()))
+    }
+    func line(_ x: Double) -> Stroke { var s = Stroke(); s.pts = [x, 100, 0.5, x + 50, 120, 0.5]; return s }
+
+    func testSealRoundTrip() {
+        let k = Seal.newKey(), key = Seal.key(k)!
+        let box = Seal.seal(Data("hello".utf8), key)!
+        XCTAssertEqual(String(data: Seal.open(box, key)!, encoding: .utf8), "hello")
+        XCTAssertNil(Seal.open(box, Seal.key(Seal.newKey())!), "another key can't open it")
+        XCTAssertNil(Seal.key("short"))
+    }
+    func testChangesGoOutAndComeIn() {
+        var nb = Notebook(); nb.pages = [Page(), Page()]
+        let a = editor(nb), b = editor(nb)
+        // a writes a line
+        let before = a.snap(0)
+        a.nb.pages[0].strokes.append(line(100))
+        let ds = a.shareStep([before])
+        XCTAssertEqual(ds.count, 1)
+        XCTAssertEqual(ds[0].added.first?.by, Me.id, "new ink is stamped with who wrote it")
+        // b gets it
+        b.applyRemote(CollabOp(by: "other", k: "d", d: ds.map(\.wire)), at: Date(), quiet: true)
+        XCTAssertEqual(b.nb.pages[0].strokes.count, 1)
+        XCTAssertEqual(b.nb.pages[0].strokes[0].id, a.nb.pages[0].strokes[0].id)
+        // a changes it (same id): b's copy is replaced, not doubled
+        let b2 = a.snap(0)
+        a.nb.pages[0].strokes[0].color = "#ff0000"
+        let ds2 = a.shareStep([b2])
+        XCTAssertEqual(ds2[0].wire.dS, nil, "a change replaces; nothing to delete")
+        b.applyRemote(CollabOp(by: "other", k: "d", d: ds2.map(\.wire)), at: Date(), quiet: true)
+        XCTAssertEqual(b.nb.pages[0].strokes.count, 1); XCTAssertEqual(b.nb.pages[0].strokes[0].color, "#ff0000")
+        // private ink never leaves
+        let b3 = a.snap(0)
+        var secret = line(300); secret.pv = true
+        a.nb.pages[0].strokes.append(secret)
+        let ds3 = a.shareStep([b3])
+        XCTAssertTrue(a.shareable(ds3[0].wire).isEmpty)
+    }
+    func testOwnUndoLeavesOthersAlone() {
+        var nb = Notebook(); nb.pages = [Page()]
+        let e = editor(nb)
+        let before = e.snap(0)
+        e.nb.pages[0].strokes.append(line(100))
+        let mine = e.shareStep([before])
+        // someone else writes after
+        var theirs = line(400); theirs.by = "them"
+        e.applyRemote(CollabOp(by: "them", k: "d", d: [PageDelta(p: e.nb.pages[0].id, aS: [theirs])]), at: Date(), quiet: true)
+        XCTAssertEqual(e.nb.pages[0].strokes.count, 2)
+        // undo mine: theirs stays
+        for d in mine.map(\.inverted) { e.applyUndoDelta(d) }
+        XCTAssertEqual(e.nb.pages[0].strokes.map(\.by), ["them"])
+        // redo
+        for d in mine { e.applyUndoDelta(d) }
+        XCTAssertEqual(e.nb.pages[0].strokes.count, 2)
+    }
+    func testStructureAndNotes() {
+        var nb = Notebook(); nb.pages = [Page(), Page()]
+        let e = editor(nb)
+        let ids = e.nb.pages.map(\.id)
+        var fresh = Page(); fresh.h = 500
+        e.applyRemote(CollabOp(by: "x", k: "s", s: Structure(order: [ids[1], fresh.id, ids[0]], props: [fresh.id: PageProps(h: 500)], add: [fresh])), at: Date(), quiet: true)
+        XCTAssertEqual(e.nb.pages.map(\.id), [ids[1], fresh.id, ids[0]])
+        XCTAssertEqual(e.nb.pages[1].height, 500)
+        e.applyRemote(CollabOp(by: "x", k: "m", m: MetaOp(comments: [Comment(page: 0, y: 10, text: "hi")], tasks: [TaskItem(title: "#1", status: "stuck")])), at: Date(), quiet: true)
+        XCTAssertEqual(e.nb.comments.count, 1); XCTAssertEqual(e.nb.tasks?.first?.status, "stuck")
+        XCTAssertEqual(e.lastMeta, e.metaNow, "what came in isn't sent back out")
+    }
+    func testInviteLinks() {
+        let k = Seal.newKey()
+        let u = URL(string: "superiornotes://join?k=v&r=ABCDEFGHIJKL&t=TOKENTOKENTOKENTOKEN12&x=\(k)")!
+        let inv = CollabShare.invite(u)
+        XCTAssertEqual(inv?.room, "ABCDEFGHIJKL"); XCTAssertEqual(inv?.kind, "v")
+        XCTAssertNil(CollabShare.invite(URL(string: "superiornotes://join?r=A&t=B&x=bad")!))
+        let r = ShareRec(room: "ROOM123456", kind: "n", role: "owner", token: "o", edit: "EDITTOKEN", view: "VIEWTOKEN", key: k, name: "N")
+        XCTAssertEqual(CollabWire.link(r, view: true)?.absoluteString.contains("/v/ROOM123456~VIEWTOKEN#"), true)
+        XCTAssertEqual(CollabWire.link(r, view: false)?.absoluteString.contains("/j/ROOM123456~EDITTOKEN#\(k)"), true)
+    }
+    func testSharedBoardsGetRoomFirst() {
+        var nb = Notebook(); nb.board = true; nb.pages = [Page.board("B")]
+        nb.pages[0].strokes = [line(400)]
+        let e = editor(nb)
+        e.roomyForSharing()
+        XCTAssertEqual(e.nb.pages[0].bs, 24)
+        let b = Geo.bb(e.nb.pages[0].strokes[0])
+        XCTAssertEqual(b[2] - b[0], 50.0 / 3, accuracy: 0.01, "same size on screen")
+        XCTAssertEqual((b[0] + b[2]) / 2, 400, accuracy: 30, "near the middle")
+        XCTAssertGreaterThanOrEqual(e.nb.pages[0].height, 600)
+    }
+}
