@@ -44,6 +44,11 @@ targets:
         NSFaceIDUsageDescription: Locked notebooks open with Face ID.
         NSSpeechRecognitionUsageDescription: Makes transcripts for videos that have no captions, on this iPad.
         NSPhotoLibraryAddUsageDescription: Saves pictures you copy from your notes to Photos.
+        NSCalendarsWriteOnlyAccessUsageDescription: Adds the dates on your whiteboard timelines to Calendar.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.rehankh67.superiornotes.join
+            CFBundleURLSchemes:
+              - superiornotes
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
