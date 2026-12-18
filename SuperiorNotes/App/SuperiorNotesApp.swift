@@ -95,6 +95,7 @@ final class UIState: ObservableObject {
     // sharing
     @Published var shareItem: String?                    // the share sheet for this notebook or folder
     @Published var invite: CollabShare.Invite?           // a share link was opened: the join sheet
+    @Published var updatingShared = false                // shared folders are checking for new notebooks: a thin bar in the library
     @Published var showTabs = false                      // a live notebook: your tabs instead of the collaboration bar
     @Published var topic: String?                        // library filtered to one #topic
     func say(_ s: String, action: (String, () -> Void)? = nil) {

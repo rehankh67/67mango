@@ -6,6 +6,7 @@ struct FileTree: View {
     var current: String? = nil          // the open notebook, highlighted
     var onOpen: ((Item) -> Void)? = nil  // a notebook was tapped (default: open it)
     @EnvironmentObject var lib: Library
+    @ObservedObject private var shares = ShareStore.shared
     @Environment(\.pal) var pal
     @AppStorage("tree.open") private var openRaw = ""
     @State private var filter = ""
@@ -86,6 +87,7 @@ struct FileTree: View {
                 if let path, !path.isEmpty { Text(path).font(.system(size: 11)).foregroundStyle(Color.secondary).lineLimit(1) }
             }
             Spacer(minLength: 0)
+            if shares.isShared(it.id) { Image(systemName: "person.2.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.accentColor).accessibilityLabel("Shared") }
             if openN > 0 { Image(systemName: "rectangle.stack").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).accessibilityLabel("\(openN) open") }
             if folder { Text("\(lib.kids(it.id).count)").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(Color.secondary) }
         }

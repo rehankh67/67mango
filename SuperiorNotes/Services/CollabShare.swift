@@ -152,8 +152,13 @@ enum CollabShare {
     }
 
     /// Folders you joined: notebooks added to them since come in too (when the app comes back to the front).
-    static func refreshFolders() async {
-        for r in ShareStore.shared.recs.values where r.kind == "f" && r.role != "owner" {
+    /// `only`: just this folder (when you open it). Shows the library's thin loading bar while it runs.
+    @MainActor static func refreshFolders(only: String? = nil) async {
+        let todo = ShareStore.shared.recs.values.filter { $0.kind == "f" && $0.role != "owner" && (only == nil || $0.item == only) }
+        guard !todo.isEmpty, !UIState.shared.updatingShared else { return }
+        UIState.shared.updatingShared = true
+        defer { UIState.shared.updatingShared = false }
+        for r in todo {
             guard let key = Seal.key(r.key), let (snap, _) = await CollabClient.http("GET", "room/\(r.room)/snap", token: r.token),
                   let o = Seal.open(snap, key), let m = try? JSONDecoder().decode(FolderManifest.self, from: o) else { continue }
             for b in m.books where ShareStore.shared.rec(b.room) == nil {

@@ -53,6 +53,19 @@ struct LibraryView: View {
                     .padding(.top, 26).padding(.horizontal, pad)
                     .frame(maxWidth: 1280).frame(maxWidth: .infinity)
             }
+            .overlay(alignment: .top) {
+                if ui.updatingShared {
+                    ProgressView().progressViewStyle(.linear).tint(.accentColor).frame(maxWidth: 260)
+                        .padding(.top, 6).transition(.opacity).accessibilityLabel("Checking shared folders")
+                }
+            }
+            // opening a shared folder (or Shared with me) checks it for new notebooks
+            .task(id: folder) {
+                guard let f = folder else { return }
+                if ShareStore.shared.recs.values.contains(where: { $0.kind == "f" && $0.item == f }) { await CollabShare.refreshFolders(only: f) }
+                else if lib.items[f]?.name == "Shared with me" && lib.items[f]?.parent == nil { await CollabShare.refreshFolders() }
+            }
+            .animation(.easeOut(duration: 0.2), value: ui.updatingShared)
             .overlay(alignment: .bottom) { if ui.picking { pickBar.padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
             // Add PDF pages (from a notebook's menu): the one picker below, aimed at that notebook
             .onChange(of: ui.pdfInto) { _, x in if let x { ui.pdfInto = nil; pdfTarget = x; importGN = false; importing = true } }
@@ -404,6 +417,7 @@ struct Card: View {
     var searching = false
     @EnvironmentObject var lib: Library
     @EnvironmentObject var ui: UIState
+    @ObservedObject private var shares = ShareStore.shared   // the shared badge appears as soon as a share starts
     @Environment(\.pal) var pal
 
     var sub: String {
@@ -433,7 +447,7 @@ struct Card: View {
                     if ui.renaming != item.id {
                         // a small star before the name for starred things (takes no extra room)
                         ((lib.isStarred(item.id) ? Text(Image(systemName: "star.fill")).foregroundColor(.yellow) + Text(" ") : Text(""))
-                         + (ShareStore.shared.isShared(item.id) ? Text(Image(systemName: "person.2.fill")).foregroundColor(.accentColor) + Text(" ") : Text(""))
+                         + (shares.isShared(item.id) ? Text(Image(systemName: "person.2.fill")).foregroundColor(.accentColor) + Text(" ") : Text(""))
                          + Text(item.name).foregroundColor(Color.primary))
                             .font(.system(size: 15, weight: .semibold)).lineSpacing(1).multilineTextAlignment(.center).lineLimit(2).padding(.top, 10)
                         TileDescription(id: item.id)
