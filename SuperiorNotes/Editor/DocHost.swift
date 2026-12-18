@@ -1381,6 +1381,9 @@ struct SelBar: View {
                 Divider()
             }
             if hasInk {
+                if let s = ed.sel, s.strokes.isEmpty, s.objects.count == 1, let oid = s.objects.first, let o = ed.nb.pages[safe: s.page]?.images.first(where: { $0.id == oid }), o.fill != nil {
+                    Button(o.votes?[Me.id] != nil ? "Take back my vote" : "Vote for this", systemImage: "hand.thumbsup") { ed.toggleVote(s.page, oid) }
+                }
                 Menu("Arrange", systemImage: "rectangle.3.group") {
                     if let s = ed.sel, s.strokes.count + s.objects.count >= 2 {
                         Section("Align") {

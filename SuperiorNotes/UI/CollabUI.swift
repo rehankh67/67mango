@@ -34,7 +34,7 @@ struct CollabBar: View {
             if c.role == "view" { Text("View only").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(Color.secondary.opacity(0.15), in: Capsule()) }
             people
             Spacer(minLength: 4)
-            if let end = ed.nb.timer, end > Date().timeIntervalSince1970 { TimerPill(end: end) }
+            if let end = ed.nb.timer, end > Date().timeIntervalSince1970 { GroupTimer(end: end) }
             chip("Follow", on: ed.following != nil, id: "follow")
             chip("Layers", on: ed.onlyMine || !ed.layerHidden.isEmpty || !ed.layerFaded.isEmpty || ed.privateMode, id: "layers")
             chip(c.unseen > 0 ? "Activity \(c.unseen)" : "Activity", on: c.unseen > 0, id: "activity")
@@ -92,7 +92,7 @@ struct Avatar: View {
     }
 }
 
-struct TimerPill: View {
+struct GroupTimer: View {
     let end: Double
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
