@@ -87,6 +87,9 @@ struct ShapeGeo: Codable, Equatable {
     var ticks: Bool?, grid: Bool?, xname: String?, yname: String?, fs: Double?   // axes: tick marks (nil = on), grid lines, axis names, number size
     var deg: Bool?, eqLabel: Bool?, keyPts: Bool?                 // curve: trig in degrees, equation shown on it, key points marked
     var kp: [Double]?, la: [Double]?                              // curve, worked out when plotted: key points (page x, y, then x, y values) and where its equation goes
+    var data: [Double]?, res: Bool?                               // points on a graph (kind "pts"): x, y pairs in graph units; residuals shown
+    var fit: String?, src: String?, r2: Double?, ext: Bool?       // a fitted curve: the fit (lin quad cubic exp pow log sin best), its points' id, R², drawn past the points
+    var fitK: String?                                             // what "best" picked
 }
 
 /// Typed text, pictures and pasted images placed on a page.

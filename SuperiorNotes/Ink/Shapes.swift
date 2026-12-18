@@ -75,11 +75,12 @@ enum Shapes {
         if g.polar == true {
             let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
             M(m.X(-R), cy); Lt(m.X(R), cy); M(cx, m.Y(-R)); Lt(cx, m.Y(R))
-            for v in tickVals(-R, R, g.xstep ?? 1) where g.ticks != false && abs(v) > 1e-9 { M(m.X(v), cy - 4); Lt(m.X(v), cy + 4) }
+            for v in tickVals(-R, R, g.xstep ?? 1) where g.ticks != false && abs(v) > 1e-9 { M(m.X(v), cy - 2.5); Lt(m.X(v), cy + 2.5) }
             return o
         }
         let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
-        func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let bx = tx - 9 * dx, by = ty - 9 * dy; M(bx - 5 * dy, by + 5 * dx); Lt(tx, ty); Lt(bx + 5 * dy, by - 5 * dx) }
+        // small, light arrowheads (they used to be big enough to read as part of the drawing)
+        func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let bx = tx - 5.5 * dx, by = ty - 5.5 * dy; M(bx - 3.2 * dy, by + 3.2 * dx); Lt(tx, ty); Lt(bx + 3.2 * dy, by - 3.2 * dx) }
         M(m.X(g.xmin!), yA); Lt(m.X(g.xmax!), yA); M(xA, m.Y(g.ymin!)); Lt(xA, m.Y(g.ymax!))
         if g.arrows == true {
             let sx: Double = m.sx >= 0 ? 1 : -1, sy: Double = m.sy < 0 ? -1 : 1
@@ -88,10 +89,10 @@ enum Shapes {
             if g.ymin! < 0 { arrow(xA, m.Y(g.ymin!), 0, -sy) }
         }
         for v in tickVals(g.xmin!, g.xmax!, xStep(g)) where g.ticks != false && abs(v - z.xa) > 1e-9 {
-            let x = m.X(v); if abs(x - m.X(g.xmax!)) < 10 && g.arrows == true { continue }; M(x, yA - 4); Lt(x, yA + 4)
+            let x = m.X(v); if abs(x - m.X(g.xmax!)) < 7 && g.arrows == true { continue }; M(x, yA - 2.5); Lt(x, yA + 2.5)
         }
         for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where g.ticks != false && abs(v - z.ya) > 1e-9 {
-            let y = m.Y(v); if abs(y - m.Y(g.ymax!)) < 10 && g.arrows == true { continue }; M(xA - 4, y); Lt(xA + 4, y)
+            let y = m.Y(v); if abs(y - m.Y(g.ymax!)) < 7 && g.arrows == true { continue }; M(xA - 2.5, y); Lt(xA + 2.5, y)
         }
         return o
     }
@@ -550,5 +551,6 @@ enum ShapeDraw {
     static func overlay(_ s: Stroke, ctx: CGContext) {
         if s.kind == "axes" { Shapes.axisLabels(s, ctx: ctx) }
         else if s.kind == "plot" { Plots.drawMarks(s, ctx: ctx) }
+        else if s.kind == "pts" { Plots.drawResiduals(s, ctx: ctx) }
     }
 }

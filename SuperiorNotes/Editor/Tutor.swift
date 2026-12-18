@@ -5,6 +5,15 @@ import SwiftUI
 extension EditorController {
     var scopeLabel: String { if let s = aiScope { return s.box != nil ? "Selection on page \(s.page + 1)" : "Page \(s.page + 1)" }; return "Page \(curPage + 1)" }
 
+    /// Ask AI about the open shape or graph (and what's right around it).
+    func askAboutShape() {
+        guard let sh = shp, let c = shapeClip else { return }
+        let b = Geo.bounds(c.ss, []), pad = 24.0, H = nb.pages[sh.page].height
+        aiScope = AIScope(page: sh.page, box: [max(0, b[0] - pad), max(0, b[1] - pad), min(Double(Ink.PW), b[2] + pad), min(H, b[3] + pad)])
+        closeShape()
+        fly = "ai"
+    }
+
     func askAboutSelection() {
         guard let s = sel else { return }
         let pad = 24.0, H = nb.pages[s.page].height

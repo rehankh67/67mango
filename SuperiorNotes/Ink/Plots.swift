@@ -174,7 +174,19 @@ enum Plots {
             g.kp = keyPoints(g, A).flatMap { [m.X($0.0), m.Y($0.1), $0.0, $0.1] }
         } else { g.kp = nil }
         let c = n.pts.count / 3
-        if g.eqLabel == true, c >= 2 { let k = min(c - 1, c * 85 / 100) * 3; g.la = [n.pts[k], n.pts[k + 1]] } else { g.la = nil }
+        // the equation rides the curve's right-hand end; where the curve runs off the top or bottom of the graph
+        // the label pins to that spot with ↑ or ↓ (third number: 1 up, -1 down, 0 neither)
+        if g.eqLabel == true, c >= 2 {
+            let k = (c - 1) * 3, x = n.pts[k], y = n.pts[k + 1]
+            var edge = 0.0
+            if g.polar != true {
+                let m = Shapes.AxMap(g: A), top = m.Y(A.ymax!), bot = m.Y(A.ymin!), right = m.X(A.xmax!)
+                let atRight = abs(x - right) < 0.75
+                if !atRight && abs(y - top) < 0.75 { edge = top < bot ? 1 : -1 }
+                else if !atRight && abs(y - bot) < 0.75 { edge = top < bot ? -1 : 1 }
+            }
+            g.la = [x, y, edge]
+        } else { g.la = nil }
         n.geo = g
         return n
     }
@@ -283,6 +295,67 @@ enum Plots {
         return Array(kept.sorted { $0.0 < $1.0 }.prefix(12))
     }
 
+    // MARK: points and fits
+    /// Points on a graph (kind "pts"): each a small ring at its spot; with residuals on, where each goes on the fit.
+    static func placePoints(_ s: Stroke, on A0: ShapeGeo, fit: F?) -> Stroke {
+        guard var g = s.geo else { return s }
+        var A = A0; Shapes.normAxes(&A)
+        guard A.xmax! > A.xmin!, A.ymax! > A.ymin! else { return s }
+        let m = Shapes.AxMap(g: A), d = g.data ?? [], r = 3.4
+        var o: [Double] = [], res: [Double] = []
+        var i = 0
+        while i + 1 < d.count {
+            let X = d[i], Y = d[i + 1]; i += 2
+            guard X >= A.xmin! - 1e-9, X <= A.xmax! + 1e-9, Y >= A.ymin! - 1e-9, Y <= A.ymax! + 1e-9 else { continue }
+            let cx = m.X(X), cy = m.Y(Y)
+            for k in 0...12 { let t = Double(k) / 12 * 2 * .pi; o += [cx + r * cos(t), cy + r * sin(t), k == 0 ? -1 : 0.5] }
+            if g.res == true, let f = fit { let fy = f(X); if fy.isFinite { res += [cx, cy, cx, m.Y(min(max(fy, A.ymin!), A.ymax!))] } }
+        }
+        if o.isEmpty { o = [m.X(A.xmin!), m.Y(A.ymin!), -1] }
+        o[2] = 0.5
+        var n = s
+        n.pts = o
+        g.kp = res.isEmpty ? nil : res
+        n.geo = g
+        return n
+    }
+    /// Re-works every fit and its points on the graph `gid` (all graphs when nil): new equation and R² from the
+    /// points, the curve re-plotted over the points (or across the graph), residuals redrawn.
+    static func refit(_ strokes: [Stroke], gid: String?) -> [Stroke] {
+        guard strokes.contains(where: { $0.kind == "pts" }) else { return strokes }
+        var out = strokes
+        let axes = Dictionary(strokes.compactMap { s -> (String, ShapeGeo)? in guard s.kind == "axes", let g = s.geo, let id = g.gid else { return nil }; return (id, g) }, uniquingKeysWith: { a, _ in a })
+        var fns: [String: F] = [:]
+        for (i, s) in out.enumerated() where s.kind == "plot" && s.geo?.fit != nil && (gid == nil || s.geo?.gid == gid) {
+            guard var g = s.geo, let A0 = axes[g.gid ?? ""], let src = g.src, let p = out.first(where: { $0.id == src && $0.kind == "pts" }) else { continue }
+            var A = A0; Shapes.normAxes(&A)
+            let d = p.geo?.data ?? []
+            let xs = stride(from: 0, to: d.count - 1, by: 2).map { d[$0] }, ys = stride(from: 1, to: d.count, by: 2).map { d[$0] }
+            if let r = Fits.fit(g.fit ?? "lin", xs, ys) {
+                g.tpl = "custom"; g.expr = r.expr; g.r2 = r.r2; g.fitK = r.kind
+            } else { g.r2 = nil; g.fitK = nil }
+            if g.ext == true || xs.isEmpty { g.x0 = A.xmin; g.x1 = A.xmax } else { g.x0 = xs.min(); g.x1 = xs.max() }
+            var n = s; n.geo = g
+            out[i] = place(n, on: A)
+            if g.expr != nil { fns[src] = fn(g) }
+        }
+        for (i, s) in out.enumerated() where s.kind == "pts" && (gid == nil || s.geo?.gid == gid) {
+            guard let A = axes[s.geo?.gid ?? ""] else { continue }
+            out[i] = placePoints(s, on: A, fit: fns[s.id])
+        }
+        return out
+    }
+    /// Residuals: dashed lines from each point to the fit.
+    static func drawResiduals(_ s: Stroke, ctx: CGContext) {
+        guard let r = s.geo?.kp, r.count >= 4 else { return }
+        ctx.saveGState()
+        ctx.setStrokeColor(UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.85).cgColor)
+        ctx.setLineWidth(1.2); ctx.setLineDash(phase: 0, lengths: [3, 3])
+        var i = 0
+        while i + 3 < r.count { ctx.move(to: CGPoint(x: r[i], y: r[i + 1])); ctx.addLine(to: CGPoint(x: r[i + 2], y: r[i + 3])); i += 4 }
+        ctx.strokePath(); ctx.restoreGState()
+    }
+
     /// The equation beside the curve and its key points with their coordinates (drawn over the curve).
     static func drawMarks(_ s: Stroke, ctx: CGContext) {
         guard let g = s.geo, g.kp != nil || g.la != nil else { return }
@@ -301,10 +374,22 @@ enum Plots {
                 i += 4
             }
         }
-        if let la = g.la, la.count == 2 {
+        if let la = g.la, la.count >= 2 {
+            let edge = la.count >= 3 ? la[2] : 0
             let f = UIFont.italicSystemFont(ofSize: 12)
-            let t = ((g.polar == true ? "r = " : "y = ") + pretty(text(g), polar: g.polar == true)) as NSString
-            t.draw(at: CGPoint(x: la[0] + 6, y: la[1] - 18), withAttributes: [.font: f, .foregroundColor: col])
+            let t = ((g.polar == true ? "r = " : "y = ") + pretty(text(g), polar: g.polar == true) + (edge > 0 ? " ↑" : edge < 0 ? " ↓" : "")) as NSString
+            let at: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: col]
+            let sz = t.size(withAttributes: at)
+            // beside the end (to its right), or over/under the spot where it leaves the graph
+            let o = edge > 0 ? CGPoint(x: la[0] - sz.width / 2, y: la[1] - sz.height - 7)
+                : edge < 0 ? CGPoint(x: la[0] - sz.width / 2, y: la[1] + 7)
+                : CGPoint(x: la[0] + 8, y: la[1] - sz.height / 2)
+            // a soft white chip so the label reads over grid lines and other curves
+            let chip = CGRect(x: o.x - 4, y: o.y - 1, width: sz.width + 8, height: sz.height + 2)
+            ctx.setFillColor(UIColor.white.withAlphaComponent(0.85).cgColor)
+            ctx.addPath(UIBezierPath(roundedRect: chip, cornerRadius: chip.height / 2).cgPath); ctx.fillPath()
+            t.draw(at: o, withAttributes: at)
+            if edge != 0 { ctx.setFillColor(col.cgColor); ctx.fillEllipse(in: CGRect(x: la[0] - 2.6, y: la[1] - 2.6, width: 5.2, height: 5.2)) }
         }
         ctx.restoreGState()
     }

@@ -105,6 +105,11 @@ final class EditorController: ObservableObject {
     @Published var cmPins: [CmPin] = []
     @Published var shp: ShapeSel?          // a shape being edited (bar + handles)
     @Published var shpRect: CGRect?
+    /// The open graph's box on screen (its axes, also while one of its curves is open): menus sit around it.
+    @Published var graphRect: CGRect?
+    /// Points card: the graph should grow to hold imported points (asks first); what was just imported.
+    @Published var fitResize = false
+    @Published var fitImported: (String, Int)?
     @Published var eqOpen = false
     /// A curve was just added from the graph panel: its panel opens with the keypad up.
     var eqTyping = false
@@ -1017,7 +1022,17 @@ final class EditorController: ObservableObject {
             StrokeDraw.drawInk(pg.strokes, ctx: ctx, k: k)
         }
     }
-    func copyArea() { if let im = areaImage() { UIPasteboard.general.image = im; UIState.shared.say("Picture copied") } }
+    func copyArea() {
+        guard let s = sel, let im = areaImage() else { return }
+        let b = s.box
+        showCopied(im, clear: s.area ? nil : selImage(ink: false, page: s.page), page: s.page, x: min(Double(Ink.PW) - 40, b[2] + (b[2] - b[0]) / 2 + 16), y: (b[1] + b[3]) / 2)
+    }
+    /// The selection as a picture, shown in the copied card.
+    func copySelImage() {
+        guard let s = sel, let im = selImage(ink: true, page: s.page) else { return }
+        let b = s.box
+        showCopied(im, clear: selImage(ink: false, page: s.page), page: s.page, x: min(Double(Ink.PW) - 40, b[2] + (b[2] - b[0]) / 2 + 16), y: (b[1] + b[3]) / 2)
+    }
     /// Drops a picture of the area onto the page beside it, ready to move.
     func areaToPicture() {
         guard let s = sel, let im = areaImage() else { return }
@@ -1229,11 +1244,11 @@ final class EditorController: ObservableObject {
     }
     func cut() { copy(quiet: true); delSel(); UIState.shared.say("Cut") }
     func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
-    func paste(_ c: ClipData? = nil, atView: Bool = true, at spot: (Int, Double, Double)? = nil) {
+    func paste(_ c: ClipData? = nil, atView: Bool = true, at spot: (Int, Double, Double)? = nil, page pg: Int? = nil) {
         guard let data = c ?? Self.clips.first, !(data.ss.isEmpty && data.ims.isEmpty) else { return }
         // the page you're looking at (pasting after scrolling used to land back on the copied selection's page);
         // Duplicate keeps the copy beside the original
-        let i = min(spot?.0 ?? (atView ? cp : (sel?.page ?? cp)), nb.pages.count - 1)
+        let i = min(spot?.0 ?? pg ?? (atView ? cp : (sel?.page ?? cp)), nb.pages.count - 1)
         guard i >= 0 else { return }
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)
@@ -1270,19 +1285,95 @@ final class EditorController: ObservableObject {
 
     func selImage(ink: Bool, page i: Int) -> UIImage? {
         guard let s = sel else { return nil }
-        let pad = 12.0, b = s.box
-        guard b.allSatisfy({ $0.isFinite }), b[2] > b[0], b[3] > b[1] else { return nil }
+        return picture(page: i, strokes: s.strokes, objects: s.objects, box: s.box, background: ink)
+    }
+    /// A picture of some of a page's ink and objects (with the paper behind them, or on a clear background).
+    func picture(page i: Int, strokes ids: Set<String>, objects oids: Set<String>, box b: [Double], background: Bool) -> UIImage? {
+        guard i < nb.pages.count else { return nil }
+        let pad = 12.0
+        guard b.count == 4, b.allSatisfy({ $0.isFinite }), b[2] > b[0], b[3] > b[1] else { return nil }
         let r = CGRect(x: b[0] - pad, y: b[1] - pad, width: b[2] - b[0] + pad * 2, height: b[3] - b[1] + pad * 2)
-        let k: CGFloat = min(3, 2400 / max(r.width, r.height))
-        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = !ink ? false : true
+        let k: CGFloat = min(3 * max(1, CGFloat(unit(i))), 2400 / max(r.width, r.height))
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = background
         let pg = nb.pages[i]
         return UIGraphicsImageRenderer(size: CGSize(width: r.width * k, height: r.height * k), format: fmt).image { rc in
             let ctx = rc.cgContext
             ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -r.minX, y: -r.minY)
-            if ink { PageRenderer.drawBackground(page: pg, nb: nb, pdf: pdf, ctx: ctx, k: k) }
-            ObjectDraw.draw(pg.images.filter { s.objects.contains($0.id) }, pkg: pkg, ctx: ctx)
-            StrokeDraw.drawInk(pg.strokes.filter { s.strokes.contains($0.id) }, ctx: ctx, k: k)
+            if background { PageRenderer.drawBackground(page: pg, nb: nb, pdf: pdf, ctx: ctx, k: k) }
+            ObjectDraw.draw(pg.images.filter { oids.contains($0.id) }, pkg: pkg, ctx: ctx)
+            StrokeDraw.drawInk(pg.strokes.filter { ids.contains($0.id) }, ctx: ctx, k: k)
         }
+    }
+
+    // MARK: copied picture (a card with the picture: share, save, add to the page)
+    struct CopiedPic: Identifiable { let id = UUID(); var paper: UIImage; var clear: UIImage?; var page: Int; var x: Double; var y: Double; var transparent = false
+        var image: UIImage { transparent ? (clear ?? paper) : paper } }
+    @Published var copied: CopiedPic?
+    /// Puts a picture on the clipboard and shows it in a card for a few seconds.
+    func showCopied(_ paper: UIImage, clear: UIImage?, page: Int, x: Double, y: Double) {
+        UIPasteboard.general.image = paper
+        copied = CopiedPic(paper: paper, clear: clear, page: page, x: x, y: y)
+    }
+    func copiedTransparent(_ on: Bool) {
+        guard var c = copied else { return }
+        c.transparent = on; copied = c
+        UIPasteboard.general.image = c.image
+    }
+    func copiedToPage() {
+        guard let c = copied else { return }
+        copied = nil
+        addImage(c.image, page: c.page, at: CGPoint(x: c.x, y: c.y))
+    }
+
+    // MARK: shape bar actions
+    /// The open shape, with its curves and shading when it's a graph.
+    var shapeClip: ClipData? {
+        guard let sh = shp, let s = shpStroke, sh.page < nb.pages.count else { return nil }
+        var ss = [s]
+        if s.kind == "axes", let gid = s.geo?.gid { ss += nb.pages[sh.page].strokes.filter { $0.id != s.id && $0.geo?.gid == gid } }
+        return ClipData(ss: ss, ims: [], image: nil, src: pkg.appendingPathComponent("images", isDirectory: true))
+    }
+    func shapeCopy() {
+        guard let c = shapeClip, let sh = shp else { return }
+        Self.clips.insert(c, at: 0); if Self.clips.count > 12 { Self.clips.removeLast() }
+        let ids = Set(c.ss.map(\.id)), b = Geo.bounds(c.ss, [])
+        UIPasteboard.general.image = picture(page: sh.page, strokes: ids, objects: [], box: b, background: true)
+        rev += 1
+        UIState.shared.say("Copied")
+    }
+    func shapeCut() { shapeCopy(); shapeAction("del") }
+    func shapeDuplicate() {
+        guard let c = shapeClip, let sh = shp else { return }
+        closeShape()
+        paste(c, atView: false, at: nil, page: sh.page)
+    }
+    func shapePaste() {
+        guard let sh = shp, let s = shpStroke else { paste(); return }
+        let b = Geo.bb(s)
+        closeShape()
+        paste(nil, atView: false, at: (sh.page, (b[0] + b[2]) / 2 + 24, (b[1] + b[3]) / 2 + 24))
+    }
+    /// Front (true) or back (false): the shape, with its graph's curves, moves to the top or bottom of the page.
+    func shapeArrange(front: Bool) {
+        guard let sh = shp, let c = shapeClip, sh.page < nb.pages.count else { return }
+        let before = snap(sh.page), ids = Set(c.ss.map(\.id))
+        let moved = nb.pages[sh.page].strokes.filter { ids.contains($0.id) }, rest = nb.pages[sh.page].strokes.filter { !ids.contains($0.id) }
+        nb.pages[sh.page].strokes = front ? rest + moved : moved + rest
+        push(sh.page, before, front ? "Brought to front" : "Sent to back")
+        canvas?.refresh(sh.page)
+    }
+    func shapeRestyle(color: String? = nil, width: Double? = nil, dash: String? = nil) {
+        guard var n = shpStroke else { return }
+        if let c = color { n.color = c }
+        if let w = width { n.w = max(0.3, w) }
+        if let d = dash { n.dash = d == "solid" ? nil : d }
+        applyShape(n, commit: true, label: "Shape restyled")
+    }
+    func shapeCopyImage() {
+        guard let c = shapeClip, let sh = shp else { return }
+        let ids = Set(c.ss.map(\.id)), b = Geo.bounds(c.ss, [])
+        guard let im = picture(page: sh.page, strokes: ids, objects: [], box: b, background: true) else { return }
+        showCopied(im, clear: picture(page: sh.page, strokes: ids, objects: [], box: b, background: false), page: sh.page, x: min(Double(Ink.PW) - 40, b[2] + (b[2] - b[0]) / 2 + 16), y: (b[1] + b[3]) / 2)
     }
 
     // MARK: comments
@@ -1354,7 +1445,7 @@ final class EditorController: ObservableObject {
             guard s.kind == "plot", let g = s.geo, let A = axesByID(i, g.gid)?.geo else { return s }
             _ = g; return Plots.place(s, on: A)
         }
-        nb.pages[i].strokes = Plots.refillAll(nb.pages[i].strokes)
+        nb.pages[i].strokes = Plots.refit(Plots.refillAll(nb.pages[i].strokes), gid: nil)
     }
     /// Turns cartesian axes into polar axes (same as the Polar chip).
     func makePolar(_ s: Stroke, page i: Int) -> Stroke {
@@ -1408,6 +1499,20 @@ final class EditorController: ObservableObject {
         shp = ShapeSel(page: i, id: s.id); eqOpen = true
         canvas?.refreshShape()
     }
+    /// A finger tap on a graph: one of its curves (tapped on or near the line), else the graph itself.
+    func graphTap(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
+        guard i < nb.pages.count else { return nil }
+        let tol = 12 / max(1, unit(i))
+        if let c = nb.pages[i].strokes.last(where: { $0.kind == "plot" && Geo.hits($0, x, y, tol + $0.w / 2) }) { return c }
+        return axesAt(i, x, y)
+    }
+    /// Opens a graph's or curve's menu.
+    func openGraph(_ i: Int, _ s: Stroke) {
+        if let sh = shp, let b = shapeBefore { push(sh.page, b, "Shape edited"); shapeBefore = nil }
+        clearSel()
+        shp = ShapeSel(page: i, id: s.id); eqOpen = true
+        canvas?.refreshShape()
+    }
     /// Selects what's under a point (finger hold): a shape, graph, picture or text box — and, with `anyInk`,
     /// any stroke. Returns false when there's nothing it may select there.
     func selectAt(_ i: Int, _ x: Double, _ y: Double, anyInk: Bool = false) -> Bool {
@@ -1433,6 +1538,12 @@ final class EditorController: ObservableObject {
     /// Handle positions for any shape, including curve ends (which need their axes).
     func handles(_ s: Stroke, page i: Int) -> [(String, Double, Double, Double, Double)] {
         guard let k = s.kind, let g = s.geo else { return [] }
+        if k == "pts" {
+            guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A), d = g.data ?? []
+            return stride(from: 0, to: d.count - 1, by: 2).map { j in ("d\(j / 2)", m.X(d[j]), m.Y(d[j + 1]), 0, 0) }
+        }
         if k == "plot" && g.polar == true {
             guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
             var A = A0; Shapes.normAxes(&A)
@@ -1479,6 +1590,18 @@ final class EditorController: ObservableObject {
             if n.kind == "plot", let g = n.geo { n = plotStroke(n, g, i) }
             return n
         }
+        // dragging a point: it moves in graph units (snapping to half ticks when close), the fit follows
+        if s.kind == "pts", key.hasPrefix("d"), let j = Int(key.dropFirst()), var g = s.geo, let A0 = axesByID(i, g.gid)?.geo, var d = g.data, j * 2 + 1 < d.count {
+            var A = A0; Shapes.normAxes(&A)
+            let m = Shapes.AxMap(g: A)
+            guard m.sx != 0, m.sy != 0 else { return s }
+            func near(_ v: Double, _ st: Double) -> Double { let h = st / 2, r = (v / h).rounded() * h; return abs(r - v) < h * 0.2 ? r : (v * 1000).rounded() / 1000 }
+            d[j * 2] = Geo.clamp(near(A.xmin! + (x - A.ox!) / m.sx, Shapes.xStep(A)), A.xmin!, A.xmax!)
+            d[j * 2 + 1] = Geo.clamp(near(A.ymin! + (y - A.oy!) / m.sy, A.ystep ?? 1), A.ymin!, A.ymax!)
+            g.data = d
+            var n = s; n.geo = g
+            return Plots.placePoints(n, on: A, fit: nil)
+        }
         if s.kind == "plot", var g = s.geo, g.polar == true, let A0 = axesByID(i, g.gid)?.geo {
             var A = A0; Shapes.normAxes(&A)
             let m = Shapes.AxMap(g: A)
@@ -1516,6 +1639,11 @@ final class EditorController: ObservableObject {
             // curves follow their axes when the axes change
             if nw.kind == "axes", s.kind == "plot", s.geo?.gid == nw.geo?.gid, s.geo != nil, let A = nw.geo { let p = Plots.place(s, on: A); touched.append(p); return p }
             return s
+        }
+        // points and fits follow their graph (and a fit follows its points)
+        if let gid = nw.geo?.gid, nw.kind == "axes" || nw.kind == "pts" || nw.geo?.fit != nil, nb.pages[i].strokes.contains(where: { $0.kind == "pts" && $0.geo?.gid == gid }) {
+            nb.pages[i].strokes = Plots.refit(nb.pages[i].strokes, gid: gid)
+            touched = nb.pages[i].strokes.filter { $0.geo?.gid == gid && $0.kind != "axes" || $0.id == nw.id }
         }
         // shaded areas follow their graph and its curves
         if let gid = nw.geo?.gid, nw.kind == "axes" || nw.kind == "plot", nb.pages[i].strokes.contains(where: { $0.kind == "fill" && $0.geo?.gid == gid }) {

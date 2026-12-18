@@ -97,7 +97,7 @@ struct DocHost: View {
                         }.transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }
-                if let r = ed.shpRect, let sh = ed.shp {
+                if let r = ed.shpRect, let sh = ed.shp, !["axes", "plot", "pts"].contains(ed.shpStroke?.kind ?? "") {
                     OnView(pulse: ed.vp) { moving, tick in
                         ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: tick))
                             .modifier(StepAside(hidden: moving))
@@ -109,18 +109,29 @@ struct DocHost: View {
                             .modifier(StepAside(hidden: moving))
                     }.transition(.opacity.combined(with: .scale(0.96)))
                 }
-                if ed.eqOpen, ed.shp != nil {
-                    let top = 12 + ui.tabTop, room = max(200, geo.size.height - top - 12 - ui.tabBottom)
-                    Group {
-                        // all of it on screen: a tall panel scrolls instead of running off the bottom
-                        ViewThatFits(in: .vertical) {
-                            graphPanel
-                            ScrollView { graphPanel }.scrollBounceBehavior(.basedOnSize).frame(width: 330)
+                // graphs: the settings card sits on top of the graph; a curve's card and the points card dock under it
+                if ed.shp != nil, let kind = ed.shpStroke?.kind, ["axes", "plot", "pts"].contains(kind), let gr = ed.graphRect ?? ed.shpRect {
+                    OnView(pulse: ed.vp) { moving, tick in
+                        Group {
+                            if kind == "axes" {
+                                AxisPanel(ed: ed).modifier(StickyPlace(key: (ed.shp?.id ?? "") + "a", rect: gr, size: geo.size, tick: tick))
+                            } else {
+                                Group { if kind == "pts" { FitPanel(ed: ed) } else { CurvePanel(ed: ed) } }
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in ed.canvas?.roomBelowGraph(h) }
+                                    .modifier(DockPlace(rect: gr, size: geo.size))
+                            }
                         }
-                        .frame(maxHeight: room)
+                        .modifier(StepAside(hidden: moving))
                     }
-                    .modifier(SidePlace(size: geo.size, origin: geo.frame(in: .global).origin, top: top, leftSide: set.t.hand != "left", bars: ui.barFrames))
-                    .transition(.opacity.combined(with: .move(edge: set.t.hand != "left" ? .leading : .trailing)))
+                    .transition(.opacity.combined(with: .scale(0.97)))
+                }
+                // a copied picture: share it, save it, or put it on the page
+                if let cp = ed.copied {
+                    CopiedCard(ed: ed, pic: cp)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 24 + ui.tabBottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .id(cp.id)
                 }
             }
             .coordinateSpace(.named("doc"))
@@ -299,6 +310,59 @@ struct StickyPlace: ViewModifier {
         content.modifier(SelPlace(rect: anchor ?? rect, size: size))
             .onAppear { anchor = rect; at = "\(key)|\(tick)" }
             .onChange(of: "\(key)|\(tick)") { _, n in if n != at { anchor = rect; at = n } }
+    }
+}
+
+/// Under a graph (its curve or points card): centred on it, just below its bottom edge; never off screen.
+struct DockPlace: ViewModifier {
+    let rect: CGRect
+    let size: CGSize
+    func body(content: Content) -> some View {
+        content.fixedSize()
+            .alignmentGuide(.leading) { d in -max(8, min(rect.midX - d.width / 2, size.width - d.width - 8)) }
+            .alignmentGuide(.top) { d in -max(8, min(rect.maxY + 12, size.height - d.height - 8)) }
+    }
+}
+
+/// The picture just copied, for a few seconds: share it (the system share sheet), save it to Photos, put it on
+/// the page, or take it without the paper behind it.
+struct CopiedCard: View {
+    @ObservedObject var ed: EditorController
+    let pic: EditorController.CopiedPic
+    @EnvironmentObject var ui: UIState
+    @State private var touched = false
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(uiImage: pic.image).resizable().scaledToFit().frame(width: 120, height: 84)
+                .background(pic.transparent ? AnyShapeStyle(Color.gray.opacity(0.15)) : AnyShapeStyle(Color.white), in: RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12)))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Picture copied").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button { withAnimation { ed.copied = nil } } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary).frame(width: 28, height: 28).background(Color.primary.opacity(0.08), in: Circle()) }
+                        .buttonStyle(.plain).accessibilityLabel("Close")
+                }
+                HStack(spacing: 8) {
+                    Button { touched = true; ui.share = ShareItems(items: [pic.image]) } label: { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(.borderedProminent)
+                    Button { touched = true; UIImageWriteToSavedPhotosAlbum(pic.image, nil, nil, nil); UIState.shared.say("Saved to Photos") } label: { Label("Save", systemImage: "photo") }.buttonStyle(.bordered)
+                    Button { ed.copiedToPage() } label: { Label("Add to page", systemImage: "plus.rectangle.on.rectangle") }.buttonStyle(.bordered)
+                    if pic.clear != nil {
+                        Toggle("Clear", isOn: Binding(get: { pic.transparent }, set: { touched = true; ed.copiedTransparent($0) })).toggleStyle(.button).buttonStyle(.bordered)
+                    }
+                }
+                .font(.subheadline).controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 560)
+        .surface(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .task {
+            // closes by itself unless you've used it
+            try? await Task.sleep(for: .seconds(6))
+            if !touched, ed.copied?.id == pic.id { withAnimation { ed.copied = nil } }
+        }
     }
 }
 
@@ -1320,7 +1384,7 @@ struct SelBar: View {
                 if let s = ed.sel, ed.nb.pages[safe: s.page]?.images.contains(where: { s.objects.contains($0.id) && $0.src != nil }) == true {
                     Button("Update from file", systemImage: "arrow.clockwise") { ed.refreshLive(force: true, only: s.objects) }
                 }
-                Button("Copy as image", systemImage: "photo.on.rectangle") { if let s = ed.sel { UIPasteboard.general.image = ed.selImage(ink: true, page: s.page); ui.say("Image copied") } }
+                Button("Copy as image", systemImage: "photo.on.rectangle") { ed.copySelImage() }
                 Button("Copy everything here as a picture", systemImage: "camera.viewfinder") { ed.copyArea() }
 
                 Divider()

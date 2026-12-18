@@ -43,6 +43,7 @@ targets:
         NSCameraUsageDescription: Scan pages and take photos for your notes.
         NSFaceIDUsageDescription: Locked notebooks open with Face ID.
         NSSpeechRecognitionUsageDescription: Makes transcripts for videos that have no captions, on this iPad.
+        NSPhotoLibraryAddUsageDescription: Saves pictures you copy from your notes to Photos.
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:

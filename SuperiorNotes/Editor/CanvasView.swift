@@ -1892,7 +1892,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func layoutPages() {
         guard let c = ctrl, bounds.width > 0 else { return }
-        let pad = railPad, cols = Settings.shared.t.cols == 2 ? 2 : 1, gap: CGFloat = ["tight": 10, "roomy": 44][Settings.shared.t.pageGap] ?? 22
+        let pad = railPad, cols = Settings.shared.t.cols == 2 && !c.nb.isBoard ? 2 : 1, gap: CGFloat = ["tight": 10, "roomy": 44][Settings.shared.t.pageGap] ?? 22
         let avail = bounds.width - pad.l - pad.r
         let W = floor(min((avail - gap * CGFloat(cols - 1)) / CGFloat(cols), cols == 1 ? 1000 : 760))
         guard W > 80 else { return }
@@ -1966,7 +1966,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let topWant = 10 + UIState.shared.tabTop, topHave = railPad.t * zoomScale
         let top = max(0, topWant - topHave)
         if abs(contentInset.top - top) > 0.5 { contentInset.top = top }
-        let bot = max(ey, kbOverlap)
+        let bot = max(ey, kbOverlap, dockRoom)
         if abs(contentInset.bottom - bot) > 0.5 { contentInset.bottom = bot }
         isDirectionalLockEnabled = free      // a plain scroll doesn't drift sideways
     }
@@ -2611,6 +2611,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pv.live.predicted = []
             pv.live.stroke = nil
             if cancelled { pv.live.setNeedsDisplay(); return }
+            // points for a fit: with the points card open, a Pencil tap on its graph drops a point there
+            if c.fitDot(i, s) { pv.live.setNeedsDisplay(); return }
             // the laser is never kept: it fades away a moment after the Pencil lifts
             if s.tool == "laser" { pv.live.addLaser(s); return }
             // circle, then tap inside → select what was circled
@@ -2735,6 +2737,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // a video link opens the video at its moment (with the text tool, it edits like any text)
         if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y)), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
+        // a graph or one of its lines: its menu (a tap anywhere else closes an open shape)
+        if let g = c.graphTap(i, Double(p.x), Double(p.y)) { c.openGraph(i, g); return }
         // a finger tap never selects ink (that's a hold on a shape now); it only closes an open shape
         if c.shp != nil { c.closeShape() }
     }
@@ -2773,7 +2777,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func refreshShape() {
         guard let c = ctrl else { return }
         for p in pages where !p.live.handles.isEmpty || p.live.moveHandle != nil { p.live.handles = []; p.live.moveHandle = nil; p.live.setNeedsDisplay() }
-        guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else { if c.shpRect != nil { c.shpRect = nil }; return }
+        guard let sh = c.shp, sh.page < pages.count, let s = c.shpStroke else {
+            if c.shpRect != nil { c.shpRect = nil }; if c.graphRect != nil { c.graphRect = nil }; roomBelowGraph(0); return
+        }
         let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
         if s.kind != nil, Settings.shared.t.dotsOn(s.kind == "axes" || s.kind == "plot" ? "graph" : "shape") {
             let hs = c.handles(s, page: sh.page)
@@ -2786,6 +2792,31 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let r = CGRect(x: CGFloat(b[0]) * k, y: CGFloat(b[1]) * k, width: CGFloat(b[2] - b[0]) * k, height: CGFloat(b[3] - b[1]) * k)
         let vis = pv.convert(r, to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
         if c.shpRect != vis && !quiet { c.shpRect = vis }
+        // the graph's whole box (its axes), for the menus that sit above and below it
+        let ax: Stroke? = s.kind == "axes" ? s : s.kind == "plot" || s.kind == "fill" ? c.axesByID(sh.page, s.geo?.gid) : nil
+        if let a = ax, let g0 = a.geo {
+            var g = g0; Shapes.normAxes(&g)
+            let gb = Shapes.box("axes", g)
+            let gr = CGRect(x: CGFloat(gb[0]) * k, y: CGFloat(gb[1]) * k, width: CGFloat(gb[2] - gb[0]) * k, height: CGFloat(gb[3] - gb[1]) * k)
+            let gv = pv.convert(gr, to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
+            if c.graphRect != gv && !quiet { c.graphRect = gv }
+        } else if c.graphRect != nil { c.graphRect = nil }
+    }
+    /// Room under the open graph for its curve card: the page scrolls up (into the space below the last page if it
+    /// has to) so the card sits under the graph without covering it. 0 gives the room back.
+    private var dockRoom: CGFloat = 0
+    func roomBelowGraph(_ h: CGFloat) {
+        guard !isMirror else { return }
+        guard h > 0, let r = ctrl?.graphRect else {
+            if dockRoom > 0 { dockRoom = 0; centerContent() }
+            return
+        }
+        let need = r.maxY + 10 + h + 12 - bounds.height
+        guard need > 1 else { return }
+        dockRoom = max(dockRoom, need + 20)
+        centerContent()
+        let maxY = contentSize.height - bounds.height + contentInset.bottom
+        setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, contentOffset.y + need)), animated: true)
     }
     var fingerLasso: (Int, [Double])?
     /// A finger hold: on a shape (or a picture or text box) it selects it — any ink too, with "Selects anything"

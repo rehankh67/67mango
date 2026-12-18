@@ -252,7 +252,7 @@ struct GraphPrefs: Codable, Equatable {
     /// New curves start with these.
     func applyCurve(_ g: inout ShapeGeo) {
         if g.tpl == "custom" || g.tpl == nil { g.deg = deg == true ? true : nil }
-        g.eqLabel = eqLabel == true ? true : nil
+        g.eqLabel = eqLabel != false ? true : nil      // labels on by default: you can see which line is which
         g.keyPts = keyPts == true ? true : nil
     }
     func apply(_ g: inout ShapeGeo, polar: Bool) {
