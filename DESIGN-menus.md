@@ -35,3 +35,14 @@ General rule: menus are glass and stuck to the page (they move with the graph or
 
 ## Copy as image (everywhere)
 - Glass popup with the picture: Share (Apple share sheet), Save to Photos, Add to page, Transparent toggle. Closes itself after a few seconds.
+
+# Collaboration (agreed Dec 18 2026, same mockup link, page "Collaboration")
+- No accounts. Share a notebook or folder: QR + link (notes.rehankh.me/j/CODE#key), Can edit / Can comment / View only, link expiry, who's here (remove), Stop sharing. Joiner picks name + colour once (kept on the iPad), joining always free.
+- Keep the normal app UI (rail, page pill, menus). When a notebook is live, the tab bar row becomes the collab bar: ‹ Tabs, name, ● Live, avatars + who's on which page, Follow, Layers, Activity (badge), Tasks, Comments, Share.
+- Live Pencil dots with names. Per-person layers (show / fade / hide), Private layer, Show only mine, Merge into mine. Undo only undoes your own strokes. Offline writing merges later.
+- Catching up: "Since <day>" change list; new ink outlined in the writer's colour until seen; replay bar coloured by writer.
+- Tasks: assign problems OR pages to people; status Not started / Working / Stuck / Done (Stuck pings the group); progress bar.
+- Comments work like today: write or draw (diagrams) with the Pencil, or type; @mentions (list of people who joined) send a notification.
+- Group whiteboard: presenter mode (everyone follows, laser for all, "Look around"), dot votes on stickies, shared timer, suggest mode (owner adds or not), reactions, lock a frame.
+- Whiteboard boards (Plan / Timeline / Ideas / + New board) float where the index sits on a normal notebook.
+- Timeline dates: "Add N dates to Calendar" in one tap.
