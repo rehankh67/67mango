@@ -966,4 +966,97 @@ final class LogicTests: XCTestCase {
         Counters.add(k); XCTAssertEqual(Counters.get(k), 1)
         UserDefaults.standard.removeObject(forKey: "sn.c." + k)
     }
+
+    /// Tiles look strokes up in a grid instead of scanning every stroke: the picture must be byte-for-byte the same.
+    func testTileInkIndexDrawsTheSame() {
+        var page = Page()
+        for k in 0..<600 {
+            var s = Stroke(); s.tool = k % 9 == 0 ? "hl" : (k % 13 == 0 ? "marker" : "pen"); s.w = s.tool == "hl" ? 18 : 2.4
+            s.color = ["#1d1d1f", "#0055ff", "#ffd60a"][k % 3]
+            let x = Double(k % 30) * 26 + 10, y = Double(k / 30) * 48 + 20
+            s.pts = (0..<30).flatMap { j -> [Double] in [x + Double(j) * 0.9, y + 6 * sin(Double(j) / 3), 0.5] }
+            page.strokes.append(s)
+        }
+        var long = Stroke(); long.tool = "pen"; long.w = 3
+        long.pts = (0..<400).flatMap { j -> [Double] in [Double(j) * 2, 500 + 200 * sin(Double(j) / 40), 0.5] }   // crosses many cells
+        page.strokes.append(long)
+        let snap = PageTiles.Snap(page: page, nb: Notebook(), hideObj: nil)
+        let idx = PageTiles.InkIndex(snap, v: 1)
+        for r in [CGRect(x: 0, y: 0, width: 128, height: 128), CGRect(x: 300, y: 420, width: 128, height: 128), CGRect(x: 700, y: 900, width: 100, height: 135)] {
+            let a = PageTiles.render(snap, rect: r, pageW: 800, scale: 2, pkg: URL(fileURLWithPath: "/tmp"), pdf: nil)
+            let b = PageTiles.render(snap, rect: r, pageW: 800, scale: 2, pkg: URL(fileURLWithPath: "/tmp"), pdf: nil, index: idx)
+            XCTAssertEqual(a?.dataProvider?.data as Data?, b?.dataProvider?.data as Data?, "tile \(r) differs with the index")
+        }
+    }
+
+    /// Booklet pages: two pages side by side at half size; split back into two normal pages and joined again.
+    func testBookletSplitAndJoin() {
+        var p = Page.booklet(1035)
+        XCTAssertEqual(p.height, 517.5); XCTAssertEqual(p.bs, 2); XCTAssertTrue(p.booklet)
+        p.strokes = [line([(50, 100), (100, 120)]), line([(500, 200), (600, 210)]), line([(300, 300), (500, 300)])]
+        guard let (L, R) = EditorController.splitBooklet(p) else { return XCTFail("no split") }
+        XCTAssertEqual(L.height, 1035); XCTAssertEqual(R.height, 1035); XCTAssertNil(L.bk); XCTAssertNil(R.bk)
+        let lb = L.strokes.map(Geo.bb), rb = R.strokes.map(Geo.bb)
+        XCTAssertTrue(lb.contains { abs($0[0] - 100) < 4 && abs($0[2] - 200) < 4 }, "left stroke doubled in place")
+        XCTAssertTrue(rb.contains { abs($0[0] - 200) < 4 && abs($0[2] - 400) < 4 }, "right stroke moved to its own page")
+        XCTAssertTrue(lb.allSatisfy { $0[2] <= 802 }); XCTAssertTrue(rb.allSatisfy { $0[0] >= -2 })
+        XCTAssertGreaterThanOrEqual(L.strokes.count, 2); XCTAssertGreaterThanOrEqual(R.strokes.count, 2, "the stroke over the fold is on both")
+        XCTAssertEqual(L.strokes.first { abs(Geo.bb($0)[0] - 100) < 4 }?.w, 4, "pen width doubles with the page")
+        guard let J = EditorController.joinBooklet(L, R) else { return XCTFail("no join") }
+        XCTAssertTrue(J.booklet); XCTAssertEqual(J.height, 517.5)
+        XCTAssertTrue(J.strokes.map(Geo.bb).contains { abs($0[0] - 500) < 3 && abs($0[2] - 600) < 3 }, "joined back where it was")
+        // new notebooks of a booklet size make booklet pages
+        var nb = Notebook(); nb.pageH = 517.5; nb.pageBk = true
+        XCTAssertTrue(nb.newPage().booklet)
+        XCTAssertEqual(Exporter.pdfWidth(J, half: false), 1224); XCTAssertEqual(Exporter.pdfWidth(J, half: true), 612); XCTAssertEqual(Exporter.pdfWidth(L, half: false), 612)
+    }
+
+    /// Splitting a booklet page in a notebook moves its comments and bookmarks with their ink, in one Undo step.
+    @MainActor func testBookletSplitInNotebook() {
+        let ed = editor(pages: 3) { nb in
+            nb.pages[1] = Page.booklet(1035)
+            nb.comments = [Comment(page: 1, y: 100, box: [450, 100, 470, 120]), Comment(page: 2, y: 50)]
+            nb.index = [IndexEntry(page: 1, y: 40, box: [100, 40, 140, 60], label: "L", kind: "bookmark")]
+        }
+        ed.splitBooklet(1)
+        XCTAssertEqual(ed.nb.pages.count, 4)
+        XCTAssertEqual(ed.nb.comments.first { $0.y == 200 }?.page, 2, "right-half comment goes to the new right page")
+        XCTAssertEqual(ed.nb.comments.first { $0.y == 50 }?.page, 3, "later pages shift")
+        XCTAssertEqual(ed.nb.index.first?.page, 1)
+        ed.undo()
+        XCTAssertEqual(ed.nb.pages.count, 3); XCTAssertTrue(ed.nb.pages[1].booklet)
+    }
+
+    /// With "keep proportions" on, a new oval comes out a circle and a rectangle a square right away.
+    @MainActor func testRatioLockMakesCirclesRightAway() {
+        let ed = editor(pages: 1)
+        ed.set.t.lockRatio["ellipse"] = true; ed.set.t.lockRatio["rect"] = true
+        defer { ed.set.t.lockRatio["ellipse"] = nil; ed.set.t.lockRatio["rect"] = nil }
+        var g = ShapeGeo(); g.cx = 300; g.cy = 300; g.rx = 120; g.ry = 60
+        let s = ed.shapeFrom(line([(180, 300), (420, 300)]), "ellipse", g, page: 0)
+        XCTAssertEqual(s.geo?.ratio, true); XCTAssertEqual(s.geo!.rx!, s.geo!.ry!, accuracy: 0.01)
+        var r = ShapeGeo(); r.x0 = 100; r.y0 = 100; r.x1 = 400; r.y1 = 200
+        let q = ed.shapeFrom(line([(100, 100), (400, 200)]), "rect", r, page: 0)
+        XCTAssertEqual(q.geo!.x1! - q.geo!.x0!, q.geo!.y1! - q.geo!.y0!, accuracy: 0.01)
+    }
+
+    /// Dragging along a grid: it snaps near lines, and once pulled off a line it stays free for that drag.
+    @MainActor func testSnapLetsGoWhenPulledAway() {
+        let ed = editor(pages: 1)
+        ed.set.t.snapRelease = true
+        let gr = Shapes.Grid(gx: 32, gy: 32, ox: 0, oy: 0)
+        ed.snapDragBegin()
+        let a = ed.snapDrag(65, 65, gr)
+        XCTAssertEqual(a.0, 64); XCTAssertEqual(a.1, 64, "near a line: snaps")
+        let b = ed.snapDrag(80, 80, gr)
+        XCTAssertEqual(b.0, 80, "pulled off: free")
+        let c = ed.snapDrag(97, 97, gr)
+        XCTAssertEqual(c.0, 97, "stays free past the next line during this drag")
+        ed.snapDragBegin()
+        XCTAssertEqual(ed.snapDrag(97, 97, gr).0, 96, "a new drag snaps again")
+        ed.set.t.snapRelease = false
+        ed.snapDragBegin(); _ = ed.snapDrag(65, 65, gr); _ = ed.snapDrag(80, 80, gr)
+        XCTAssertEqual(ed.snapDrag(97, 97, gr).0, 96, "without pull-away: magnetic as before")
+        ed.set.t.snapRelease = true
+    }
 }

@@ -8,11 +8,13 @@ enum Shapes {
 
     static func grid(_ paper: String) -> Grid? { Paper.grid(paper).map { Grid(gx: $0.gx, gy: $0.gy, ox: $0.ox, oy: $0.oy) } }
 
+    /// How close (share of a grid square) a point has to be to a grid line to snap onto it. Settings → Snap strength.
+    nonisolated(unsafe) static var magnet = 0.22
     static func snapG(_ x: Double, _ y: Double, _ gr: Grid?) -> (Double, Double) {
         guard let gr else { return (x, y) }
         let sx = gr.ox + ((x - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((y - gr.oy) / gr.gy).rounded() * gr.gy
         // magnetic: pulls in near a grid line, moves freely in between (no jumping)
-        return (abs(sx - x) < gr.gx * 0.22 ? sx : x, abs(sy - y) < gr.gy * 0.22 ? sy : y)
+        return (abs(sx - x) < gr.gx * magnet ? sx : x, abs(sy - y) < gr.gy * magnet ? sy : y)
     }
     static func snapAng(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> (Double, Double) {
         let a = atan2(y1 - y0, x1 - x0) * 180 / .pi, L = hypot(x1 - x0, y1 - y0)
@@ -449,10 +451,12 @@ enum Shapes {
         }
     }
 
+    /// While dragging, the editor can supply its own snapping (pull-away release).
+    nonisolated(unsafe) static var snapper: ((Double, Double, Grid) -> (Double, Double))?
     static func moveHandle(_ s: Stroke, _ h: String, _ x0: Double, _ y0: Double, gr: Grid?) -> ShapeGeo {
         guard let k = s.kind, let g = s.geo else { return s.geo ?? ShapeGeo() }
         let free = g.free == true
-        let (x, y) = free ? (x0, y0) : snapG(x0, y0, gr)
+        let (x, y) = free || gr == nil ? (x0, y0) : (snapper?(x0, y0, gr!) ?? snapG(x0, y0, gr))
         var n = g
         switch k {
         case "line":
@@ -507,6 +511,11 @@ enum Shapes {
         }
     }
 
+    /// "Keep proportions": an ellipse becomes a circle (same centre), a rectangle a square (same top-left corner).
+    static func square(_ k: String, _ g: inout ShapeGeo) {
+        if k == "ellipse", let a = g.rx, let b = g.ry { let r = max(a, b); g.rx = r; g.ry = r }
+        else if k == "rect", let x0 = g.x0, let y0 = g.y0, let x1 = g.x1, let y1 = g.y1 { let sd = max(x1 - x0, y1 - y0); g.x1 = x0 + sd; g.y1 = y0 + sd }
+    }
     static func convert(_ s: Stroke, to: String) -> Stroke {
         let b = Geo.bb(s), h = s.w / 2
         let x0 = b[0] + h, y0 = b[1] + h, x1 = b[2] - h, y1 = b[3] - h, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2

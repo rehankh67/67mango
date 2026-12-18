@@ -80,25 +80,34 @@ struct DocHost: View {
                 }
                 // open comments: cards down the margin beside their markers, never on top of each other
                 ForEach(marginCards(geo.size), id: \.id) { m in
-                    CommentPop(ed: ed, id: m.id).id(m.id).fixedSize(horizontal: false, vertical: true)
+                    // they step aside while the page moves and come back beside their markers when it stops
+                    OnView(pulse: ed.vp) { moving, _ in
+                        CommentPop(ed: ed, id: m.id).fixedSize(horizontal: false, vertical: true).modifier(StepAside(hidden: moving))
+                    }.id(m.id)
                         .alignmentGuide(.leading) { _ in -m.x }
                         .alignmentGuide(.top) { _ in -m.y }
                 }
                 if let r = ed.selRect, ed.sel != nil {
                     if let id = ed.cropping, let o = ed.selPicture, o.id == id {
-                        CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size).id(id)
+                        OnView(pulse: ed.vp) { _, _ in CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size) }.id(id)
                     } else {
-                        SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: ed.viewTick))
-                            .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                        OnView(pulse: ed.vp) { moving, tick in
+                            SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: tick))
+                                .modifier(StepAside(hidden: moving))
+                        }.transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }
                 if let r = ed.shpRect, let sh = ed.shp {
-                    ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: ed.viewTick))
-                        .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                    OnView(pulse: ed.vp) { moving, tick in
+                        ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: tick))
+                            .modifier(StepAside(hidden: moving))
+                    }.transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
-                    TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: ed.viewTick))
-                        .modifier(StepAside(hidden: ed.moving)).transition(.opacity.combined(with: .scale(0.96)))
+                    OnView(pulse: ed.vp) { moving, tick in
+                        TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
+                            .modifier(StepAside(hidden: moving))
+                    }.transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if ed.eqOpen, ed.shp != nil {
                     let top = 12 + ui.tabTop, room = max(200, geo.size.height - top - 12 - ui.tabBottom)

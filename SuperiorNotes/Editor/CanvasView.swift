@@ -37,7 +37,9 @@ final class PageTiles: UIView {
     /// Tile edge in pixels. Small enough that edge tiles waste little, big enough to keep the layer count low.
     static let T: CGFloat = 256
     struct Key: Hashable { let c: Int, r: Int }
-    private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false; var ink: [Stroke] = []; var fails = 0 }
+    private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false; var ink: [Stroke] = []; var fails = 0
+        weak var op: Operation?                    // its drawing, cancelled if the tile goes before it starts
+        func drop() { op?.cancel(); layer.removeFromSuperlayer() } }
     private var tiles: [Key: Tile] = [:]          // at `scale`
     private var stale: [CALayer] = []             // from before a zoom: shown until the new ones are ready
     private(set) var scale: CGFloat = 0           // pixels per page-view point the tiles are drawn at
@@ -73,11 +75,80 @@ final class PageTiles: UIView {
     }
 
     /// Drawing happens here: a few at a time, nearest the middle of the screen first.
+    private static let autoWorkers = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2))
+    private static var workers = autoWorkers
+    /// Settings → Drawing threads (0: automatic).
+    static func setWorkers(_ n: Int) {
+        let w = n > 0 ? max(1, min(6, n)) : autoWorkers
+        guard w != workers else { return }
+        workers = w; q.maxConcurrentOperationCount = w
+    }
     private static let q: OperationQueue = {
         let q = OperationQueue(); q.name = "page-tiles"; q.qualityOfService = .userInitiated
-        q.maxConcurrentOperationCount = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount - 2))
+        q.maxConcurrentOperationCount = workers
         return q
     }()
+    /// While a finger moves the page, two workers draw (on a 4-fast-core iPad the full set took every fast core
+    /// from the main thread and the screen right when they're busiest); all of them once it settles.
+    static func moving(_ on: Bool) {
+        let n = on ? min(2, workers) : workers
+        if q.maxConcurrentOperationCount != n { q.maxConcurrentOperationCount = n }
+    }
+
+    /// Finished tiles are put on screen together, once per main-thread turn: one Core Animation commit for a whole
+    /// batch instead of one per 256-pixel tile (after a zoom that was over a hundred commits in a row).
+    private static var finished: [() -> Void] = []
+    private static func finish(_ f: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            finished.append(f)
+            guard finished.count == 1 else { return }
+            DispatchQueue.main.async {
+                let fs = finished; finished = []
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                fs.forEach { $0() }
+                CATransaction.commit()
+            }
+        }
+    }
+
+    /// Where each stroke is, worked out once per change of the page (not by every tile scanning every point of
+    /// every stroke): tiles look up only the strokes in their own cells, in drawing order.
+    final class InkIndex: @unchecked Sendable {
+        let v: Int, strokes: [Stroke]
+        private let cell: Double = 64
+        private var grid: [Int: [Int]] = [:]
+        private var wide: [Int] = []                 // strokes too big for the grid: checked by every tile
+        init(_ s: Snap, v: Int) {
+            self.v = v
+            strokes = s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }
+            for (i, st) in strokes.enumerated() {
+                let b = st.bounds
+                guard !b.isNull, !b.isInfinite else { wide.append(i); continue }
+                let c0 = Int(floor(Double(b.minX) / cell)), c1 = Int(floor(Double(b.maxX) / cell))
+                let r0 = Int(floor(Double(b.minY) / cell)), r1 = Int(floor(Double(b.maxY) / cell))
+                if (c1 - c0 + 1) * (r1 - r0 + 1) > 400 { wide.append(i); continue }
+                for r in r0...r1 { for c in c0...c1 { grid[r &* 4096 &+ c, default: []].append(i) } }
+            }
+        }
+        /// The strokes that may touch `r` (page units), in the page's order.
+        func strokes(in r: CGRect) -> [Stroke] {
+            guard !r.isNull, !r.isEmpty else { return [] }
+            let c0 = Int(floor(Double(r.minX) / cell)), c1 = Int(floor(Double(r.maxX) / cell))
+            let r0 = Int(floor(Double(r.minY) / cell)), r1 = Int(floor(Double(r.maxY) / cell))
+            var hit = Set(wide)
+            if r1 >= r0, c1 >= c0 { for y in r0...r1 { for x in c0...c1 { if let l = grid[y &* 4096 &+ x] { hit.formUnion(l) } } } }
+            return hit.sorted().map { strokes[$0] }
+        }
+    }
+    private let indexLock = NSLock()
+    private var _index: InkIndex?
+    /// The index for this version of the page (made by the first tile that needs it; the others wait for it).
+    nonisolated func index(_ s: Snap, v: Int) -> InkIndex {
+        indexLock.lock(); defer { indexLock.unlock() }
+        if let i = _index, i.v == v { return i }
+        let i = InkIndex(s, v: v); _index = i
+        return i
+    }
 
     /// What should be on screen: `rect` (page-view points, already clipped to the page) at `scale` pixels per point.
     /// A null rect lets go of every tile. While zooming, pass `keepScale` so nothing is redrawn mid-pinch.
@@ -99,6 +170,7 @@ final class PageTiles: UIView {
             // the drawn tiles are the better stand-in: older stand-ins go (at most two zooms' worth at once)
             if !drawn.isEmpty && drawn.count == tiles.count { stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll() }
             for t in tiles.values {
+                t.op?.cancel()
                 if t.layer.contents != nil { t.layer.zPosition = -1; stale.append(t.layer) } else { t.layer.removeFromSuperlayer() }
             }
             CATransaction.commit()
@@ -119,7 +191,7 @@ final class PageTiles: UIView {
         var keep = Set<Key>()
         if c1 >= c0 && r1 >= r0 { for r in r0...r1 { for c in c0...c1 { keep.insert(Key(c: c, r: r)) } } }
         // tiles that scrolled out of range go right away
-        for (k, t) in tiles where !keep.contains(k) { t.layer.removeFromSuperlayer(); tiles[k] = nil }
+        for (k, t) in tiles where !keep.contains(k) { t.drop(); tiles[k] = nil }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for k in keep where tiles[k] == nil {
             if !skip.isNull, skip.contains(frameOf(k)) { continue }
@@ -149,7 +221,7 @@ final class PageTiles: UIView {
         guard !tiles.isEmpty || !stale.isEmpty else { want = .null; scale = 0; return }
         gen &+= 1
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        tiles.values.forEach { $0.layer.removeFromSuperlayer() }; tiles.removeAll()
+        tiles.values.forEach { $0.drop() }; tiles.removeAll()
         stale.forEach { $0.removeFromSuperlayer() }; stale.removeAll()
         CATransaction.commit()
         want = .null; scale = 0
@@ -197,30 +269,37 @@ final class PageTiles: UIView {
             .sorted { a, b in let fa = frameOf(a.key), fb = frameOf(b.key); return hypot(fa.midX - mid.x, fa.midY - mid.y) < hypot(fb.midX - mid.x, fb.midY - mid.y) }
         guard !jobs.isEmpty else { return }
         let w = shift == nil ? bounds.width : (superview?.bounds.width ?? bounds.width), s = scale, g = gen, pkg = pkg, pdf = pdf, page = bounds, sh = shift, dk = dark
+        // what's actually on screen goes first, ahead of every page's margin tiles already waiting
+        let core = want.insetBy(dx: want.width * 0.06, dy: want.height * 0.12)
         for (k, t) in jobs {
             // only new strokes on top of a picture it already has: draw just those over it
             let base: CGImage? = t.dirty ? nil : (t.layer.contents.map { $0 as! CGImage })
             let add = t.ink
             t.dirty = false; t.busy = true; t.ink = []
             let r = frameOf(k).intersection(page)
-            Self.q.addOperation { [weak self] in
-                // gone, or the zoom changed while it waited: skip
-                guard let self, self.current(g) else { DispatchQueue.main.async { t.busy = false; if base != nil { t.dirty = true } }; return }
+            let op = BlockOperation()
+            op.queuePriority = r.intersects(core) ? .veryHigh : .low
+            op.addExecutionBlock { [weak self, unowned op] in
+                // gone, scrolled away, or the zoom changed while it waited: skip
+                guard let self, !op.isCancelled, self.current(g) else { DispatchQueue.main.async { t.busy = false; if base != nil { t.dirty = true } }; return }
                 let img = sh != nil ? Self.renderOutside(snap, rect: r, pageW: w, scale: s, shift: sh!, dark: dk)
-                    : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) } ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf)
-                DispatchQueue.main.async { [weak self] in
+                    : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) }
+                    ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf, index: self.index(snap, v: v))
+                Self.finish { [weak self] in
                     t.busy = false
                     guard let self, self.gen == g, self.tiles[k] === t else { return }
-                    CATransaction.begin(); CATransaction.setDisableActions(true)
                     if let img { t.layer.contents = img; t.fails = 0 }
                     else if t.fails < 3 { t.fails += 1; t.dirty = true }    // couldn't make the bitmap: try again
-                    CATransaction.commit()
                     t.drawnV = max(t.drawnV, v)
                     if t.dirty || !t.ink.isEmpty { self.pump() }       // changed again while drawing
                     self.dropCoveredStale()
                     self.reportIfDone()
                 }
             }
+            // a tile cancelled before it started never runs its block: free it for the next pump
+            op.completionBlock = { [unowned op] in if op.isCancelled { DispatchQueue.main.async { t.busy = false } } }
+            t.op = op
+            Self.q.addOperation(op)
         }
     }
     /// Nothing left to draw: every tile shows the page as it is now.
@@ -319,7 +398,7 @@ final class PageTiles: UIView {
     }
 
     /// One tile's bitmap: paper or PDF, pictures, then ink, at `scale` pixels per point.
-    nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?) -> CGImage? {
+    nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?, index: InkIndex? = nil) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         let t0 = CFAbsoluteTimeGetCurrent()
         // 4 bytes a pixel, no alpha (tiles are opaque paper), standard range even on wide-colour screens (8 bytes)
@@ -335,9 +414,17 @@ final class PageTiles: UIView {
         PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
         Energy.end("  of which paper/PDF", e1)
         // Claude's marks that you haven't kept float on the live layer, not on the paper
-        ObjectDraw.draw(s.page.images.filter { $0.ai == nil && $0.id != s.hideObj && !s.hideObjs.contains($0.id) }, pkg: pkg, ctx: ctx)
+        // only what reaches this tile (a text box grows downward, so it's kept unless it starts below or beside it)
+        let near = clip.insetBy(dx: -4, dy: -4)
+        ObjectDraw.draw(s.page.images.filter { m in
+            guard m.ai == nil, m.id != s.hideObj, !s.hideObjs.contains(m.id) else { return false }
+            if m.kind == "text" { return m.y <= near.maxY && m.x <= near.maxX && m.x + max(1, m.w) >= near.minX }
+            return CGRect(x: m.x, y: m.y, width: m.w, height: m.h).intersects(near)
+        }, pkg: pkg, ctx: ctx)
         let e2 = Energy.begin()
-        StrokeDraw.drawInk(s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }, ctx: ctx, k: dev, clip: clip.insetBy(dx: -40, dy: -40), open: s.open, cover: s.cover)
+        let reach = clip.insetBy(dx: -40, dy: -40)
+        let ink = index?.strokes(in: reach) ?? s.page.strokes.filter { $0.ai == nil && (s.hideStrokes.isEmpty || !s.hideStrokes.contains($0.id)) }
+        StrokeDraw.drawInk(ink, ctx: ctx, k: dev, clip: reach, open: s.open, cover: s.cover)
         Energy.end("  of which ink", e2)
         let now = CFAbsoluteTimeGetCurrent()
         statLock.lock(); drawnCount += 1; drawnBytes += pw * ph * 4; lastDrawn = now; drawSecs += now - t0; statLock.unlock()
@@ -1283,7 +1370,7 @@ final class InkGesture: UIGestureRecognizer {
             return
         }
         touch = t
-        if t.type == .pencil { Awake.shared.pencil(); c.writing(true) }
+        if t.type == .pencil { Awake.shared.pencil(); if Settings.shared.t.hz120 { c.writing(true) } }
         canvas?.clearHover()
         state = .began
         c.inkBegan(t, event)
@@ -1385,12 +1472,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     private var dragOn = false
     /// Menus hide while the page or an item is moving, and come back where things ended up.
-    func setMoving(_ m: Bool) { if ctrl?.moving != m { ctrl?.moving = m } }
+    func setMoving(_ m: Bool) { if ctrl?.moving != m { ctrl?.moving = m }; PageTiles.moving(m) }
     var quiet: Bool { ctrl?.moving == true }
     func settle() {
         guard !dragOn, !isDragging, !isDecelerating, !isZooming else { return }
         setMoving(false)
         refreshSel(); refreshShape(); if textView != nil { refreshTextRect() }
+        if ctrl?.cmOpens.isEmpty == false { refreshPins() }
         ctrl?.viewTick &+= 1
     }
     var loopCand: (page: Int, id: String, poly: [Double], t: Date)?
@@ -1503,13 +1591,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func applyTouchMode() {
         let view = ctrl?.viewOnly == true
         // reading only: no ink, undo/redo taps, holds, selection or Pencil double-tap/squeeze — just scroll and zoom
-        for g in editGs { g.isEnabled = !view }
-        pencilI?.isEnabled = !view
+        // only what changed (this runs whenever the editor view updates; changing a gesture mid-scroll isn't free)
+        for g in editGs where g.isEnabled == view { g.isEnabled = !view }
+        if let p = pencilI, p.isEnabled == view { p.isEnabled = !view }
         if view, let c = ctrl { c.quick = nil; if c.sel != nil { c.clearSel() } }
         // a disabled double-tap doesn't make single taps wait
-        dtapG?.isEnabled = !view && Settings.shared.t.g.dtap != "none"
+        let dt = !view && Settings.shared.t.g.dtap != "none"
+        if let d = dtapG, d.isEnabled != dt { d.isEnabled = dt }
         let fingerDraws = Settings.shared.t.g.finger == "draw" && !view
-        panGestureRecognizer.minimumNumberOfTouches = fingerDraws ? 2 : 1
+        let minT = fingerDraws ? 2 : 1
+        if panGestureRecognizer.minimumNumberOfTouches != minT { panGestureRecognizer.minimumNumberOfTouches = minT }
         var types = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         if view { types.append(NSNumber(value: UITouch.TouchType.pencil.rawValue)) }   // reading: the Pencil scrolls
         if panGestureRecognizer.allowedTouchTypes != types { panGestureRecognizer.allowedTouchTypes = types }
@@ -1520,6 +1611,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func endTextEditing() { textView?.resignFirstResponder() }
     func rebuild() {
         guard let c = ctrl else { return }
+        // booklet pages hold two pages in one width: zoom in twice as far, so a half gets as close as a normal page
+        if !c.nb.isBoard {
+            let mz = CGFloat(max(2, min(10, Settings.shared.t.maxZoom))) * (c.nb.pages.contains { $0.booklet } ? 2 : 1)
+            if maximumZoomScale != mz { maximumZoomScale = mz }
+            let lo = CGFloat(max(0.2, min(1, Settings.shared.t.minZoom)))
+            if minimumZoomScale != lo { minimumZoomScale = lo }
+        }
+        decelerationRate = Settings.shared.t.decel == "fast" ? .fast : .normal
         let et = Energy.begin(); defer { Energy.end("Building page views (main)", et) }
         defer { if !Self.syncing, let t = twin { Self.syncing = true; t.rebuild(); Self.syncing = false } }
         // anything in progress refers to page numbers that are about to change
@@ -1922,7 +2021,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             slow = pinchRate < 0.9
         } else { pinchRate = 0; pinchZ = zoomScale; pinchAt = CACurrentMediaTime() }
-        let m: CGFloat = pinching ? 0 : Power.lite ? 0.1 : 0.25
+        let ahead: CGFloat = Settings.shared.t.preload == "small" ? 0.1 : Settings.shared.t.preload == "large" ? 0.5 : 0.25
+        let m: CGFloat = pinching ? 0 : Power.lite ? min(0.1, ahead) : ahead
         let area = bounds.insetBy(dx: pinching ? 0 : -bounds.width * 0.04, dy: -bounds.height * m)
         let inContent = convert(area, to: content)       // one conversion, then cheap rectangle checks per page
         for p in pages {
@@ -1934,7 +2034,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             guard p.frame.intersects(inContent) else { if p.tiles.scale > 0 { p.tiles.purge() }; continue }
             let r = convert(area, to: p).intersection(p.bounds)
-            p.tiles.show(r.isNull || r.isEmpty ? .null : r, scale: s, keepScale: pinching, mayRedraw: slow)
+            p.tiles.show(r.isNull || r.isEmpty ? .null : r, scale: s, keepScale: pinching, mayRedraw: slow && Settings.shared.t.pinchSharpen)
         }
     }
 
@@ -2198,7 +2298,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if Addons.shared.pending != nil, let h = pageAt(pt) { placeStart = h; cur = nil; return }
         snapped = nil
         if let h = handleHit(t), let base = c.shpStroke {
-            cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3)
+            cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3); c.snapDragBegin()
             return
         }
         if c.shp != nil { c.closeShape() }
@@ -2347,7 +2447,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             // every predicted point, not just the first: the last is where the pen is about to be (redrawn for real next frame)
             var pred: [Double] = []
-            for pt in e.predictedTouches(for: t) ?? [] {
+            for pt in (Settings.shared.t.predictInk ? e.predictedTouches(for: t) : nil) ?? [] {
                 let lp = pt.location(in: pv)
                 pred += [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
@@ -2613,6 +2713,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let c = ctrl else { return }
         let show = Settings.shared.t.showComments
         var out: [CmPin] = []
+        let byPage = show ? Dictionary(grouping: c.nb.comments, by: \.page) : [:]      // once, not a full scan per page per frame
         for (i, pv) in pages.enumerated() {
             let k = pv.bounds.width / Ink.PW
             var lastY: CGFloat = -99, list: [(String, CGFloat, String, Bool)] = []
@@ -2620,7 +2721,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if pv.onFloat == nil { pv.onFloat = { [weak self] id, keep in guard let c = self?.ctrl else { return }; if keep { c.keepFloat(page: i, id) } else { c.removeFloat(page: i, id) } } }
             if !pv.chips.subviews.isEmpty { refreshFloat(i) }
             if show {
-                for cm in c.nb.comments.filter({ $0.page == i }).sorted(by: { $0.y < $1.y }) {
+                for cm in (byPage[i] ?? []).sorted(by: { $0.y < $1.y }) {
                     let y = max(CGFloat(cm.box?[1] ?? cm.y) * k - 4, lastY + 30 / max(zoomScale, 0.01)); lastY = y
                     list.append((cm.id, y, cm.color, !cm.ink.isEmpty))
                     // only the open comment's anchor is needed by the popover
@@ -2632,7 +2733,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             pv.setPins(list, zoom: zoomScale)
         }
-        if out != c.cmPins { c.cmPins = out }
+        // an open comment's card follows its pin: published every scroll frame, that rebuilt the whole editor view each
+        // frame. While the page moves the card steps aside; it's placed again when the page settles.
+        if out != c.cmPins, !quiet { c.cmPins = out }
     }
 
     /// Shape handles and the shape bar position.

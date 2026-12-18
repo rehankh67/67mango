@@ -171,7 +171,7 @@ enum NotebookFile {
     /// After a save: a compressed copy of the saved file, at most every 15 minutes (or now, with `force`).
     static func snapshot(_ u: URL, pages: Int, force: Bool = false) {
         let vs = versions(u)
-        if !force, let last = vs.first, Date().timeIntervalSince(last.date) < 15 * 60 { return }
+        if !force, let last = vs.first, Date().timeIntervalSince(last.date) < Double(Power.versionMins) * 60 { return }
         guard let d = try? Data(contentsOf: u.appendingPathComponent(mainName)),
               let z = try? (d as NSData).compressed(using: .lzfse) as Data else { return }
         let dir = u.appendingPathComponent(versionsName)

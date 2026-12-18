@@ -326,6 +326,11 @@ struct Navigator: View {
         }
         if p.pdf == nil {
             Menu("Paper", systemImage: Icon.sf("paper")) { ForEach(Ink.papers, id: \.0) { pp in Button(pp.1) { ed.setPaper(pp.0, page: j) } } }
+            if p.booklet {
+                Button("Split into 2 pages", systemImage: "rectangle.split.2x1") { ed.splitBooklet(j) }
+            } else if j + 1 < ed.nb.pages.count, !ed.nb.pages[j + 1].booklet, ed.nb.pages[j + 1].pdf == nil {
+                Button("Make booklet with next", systemImage: "book.pages") { ed.joinBooklet(j) }
+            }
         }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { ed.deletePages([p.id]) }.disabled(ed.nb.pages.count < 2)

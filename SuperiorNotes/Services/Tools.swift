@@ -132,6 +132,7 @@ struct ToolDef {
     static func pageText(_ it: Item, _ nb: Notebook, _ i: Int) -> String {
         let p = nb.pages[i]
         var out = "Page \(i + 1) of \(nb.pages.count) — 800 × \(Int(p.height)) units\n"
+        if p.booklet { out += "Booklet: two pages side by side, left x 0–400, right x 400–800 (fold at 400); everything on it is drawn at half size, so pen widths and text sizes are halved\n" }
         if let ai = Brain.load(it.url)?.pages[p.id], !ai.title.isEmpty { out += "Title: \(ai.title)\n"; if let s = ai.summary { out += "About: \(s)\n" } }
         let ocr = OCR.load(it.url)[p.id]?.lines ?? []
         if !ocr.isEmpty {
@@ -339,7 +340,7 @@ struct ToolDef {
             if let ed = editor(it.id) { ed.addPage(after: int(a, "after").map { $0 - 1 }); return ToolResult(text: "Added page \(ed.nb.pages.count > 0 ? (int(a, "after") ?? ed.nb.pages.count - 1) + 1 : 1).") }
             var at = 0
             let ok = NotebookFile.update(it.url) { nb in
-                var p = Page(); p.h = nb.pageH
+                let p = nb.newPage()
                 at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
                 nb.pages.insert(p, at: at); return true
             }

@@ -46,28 +46,28 @@ struct Stroke: Codable, Equatable {
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(String.self, forKey: .id)) ?? UID.make()
-        tool = (try? c.decode(String.self, forKey: .tool)) ?? "pen"
-        color = (try? c.decode(String.self, forKey: .color)) ?? "#1d1d1f"
-        w = (try? c.decode(Double.self, forKey: .w)) ?? 2.2
-        dash = try? c.decode(String.self, forKey: .dash)
-        cap = try? c.decode(String.self, forKey: .cap)
-        grade = try? c.decode(String.self, forKey: .grade)
-        tip = try? c.decode(String.self, forKey: .tip)
-        seed = try? c.decode(Int.self, forKey: .seed)
-        pts = (try? c.decode([Double].self, forKey: .pts)) ?? []
-        tl = try? c.decode([Double].self, forKey: .tl)
-        shape = try? c.decode(Bool.self, forKey: .shape)
-        closed = try? c.decode(Bool.self, forKey: .closed)
-        kind = try? c.decode(String.self, forKey: .kind)
-        geo = try? c.decode(ShapeGeo.self, forKey: .geo)
-        raw = try? c.decode([Double].self, forKey: .raw)
-        orig = try? c.decode(String.self, forKey: .orig)
-        cm = try? c.decode(String.self, forKey: .cm)
-        ai = try? c.decode(String.self, forKey: .ai)
-        op = try? c.decode(Double.self, forKey: .op)
-        ps = try? c.decode(Double.self, forKey: .ps)
-        pat = try? c.decode(String.self, forKey: .pat)
+        id = (c.opt(String.self, .id)) ?? UID.make()
+        tool = (c.opt(String.self, .tool)) ?? "pen"
+        color = (c.opt(String.self, .color)) ?? "#1d1d1f"
+        w = (c.opt(Double.self, .w)) ?? 2.2
+        dash = c.opt(String.self, .dash)
+        cap = c.opt(String.self, .cap)
+        grade = c.opt(String.self, .grade)
+        tip = c.opt(String.self, .tip)
+        seed = c.opt(Int.self, .seed)
+        pts = (c.opt([Double].self, .pts)) ?? []
+        tl = c.opt([Double].self, .tl)
+        shape = c.opt(Bool.self, .shape)
+        closed = c.opt(Bool.self, .closed)
+        kind = c.opt(String.self, .kind)
+        geo = c.opt(ShapeGeo.self, .geo)
+        raw = c.opt([Double].self, .raw)
+        orig = c.opt(String.self, .orig)
+        cm = c.opt(String.self, .cm)
+        ai = c.opt(String.self, .ai)
+        op = c.opt(Double.self, .op)
+        ps = c.opt(Double.self, .ps)
+        pat = c.opt(String.self, .pat)
     }
 }
 
@@ -146,20 +146,27 @@ struct Page: Codable, Equatable {
     var pdf: Int? = nil                 // page index in source.pdf, for PDFs
     var h: Double? = nil                // page height in page units (PDF pages vary)
     var bs: Double? = nil               // whiteboard: how many screens wide the page is (pens and paper are sized for it)
+    var bk: Bool? = nil                 // booklet: two pages side by side (left x 0–400, right 400–800, fold at 400; bs = 2)
 
     var height: Double { h ?? Double(Ink.PH) }
+    var booklet: Bool { bk == true }
+    /// A booklet page: two pages of height `base` side by side with no gap. The page is the usual 800 wide, so each
+    /// half is 400 and everything on it is drawn at half size (`bs` 2: pens, text and paper look as on a normal page).
+    static func booklet(_ base: Double) -> Page { var p = Page(); p.h = base / 2; p.bs = 2; p.bk = true; return p }
+    static let fold = Double(Ink.PW) / 2
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(String.self, forKey: .id)) ?? UID.make()
+        id = (c.opt(String.self, .id)) ?? UID.make()
         // one bad stroke or picture used to empty the whole page (and the next save made that permanent):
         // now only that one item is skipped, and the loss is noted so the original file is kept aside
         strokes = Lossy<Stroke>.list(c, .strokes)
         images = Lossy<PageObject>.list(c, .images)
-        paper = try? c.decode(String.self, forKey: .paper)
-        pdf = try? c.decode(Int.self, forKey: .pdf)
-        h = try? c.decode(Double.self, forKey: .h)
-        bs = try? c.decode(Double.self, forKey: .bs)
+        paper = c.opt(String.self, .paper)
+        pdf = c.opt(Int.self, .pdf)
+        h = c.opt(Double.self, .h)
+        bs = c.opt(Double.self, .bs)
+        bk = c.opt(Bool.self, .bk)
     }
 }
 
@@ -264,26 +271,34 @@ struct Notebook: Codable {
     var smart: [SmartRule]? = nil       // notebook override of highlighter index rules
     var named: Bool = false             // user or Claude gave it a real name
     var pageH: Double? = nil            // height of new pages (paper size); width is always Ink.PW
+    var pageBk: Bool? = nil             // new pages are booklet pages (two side by side; pageH is then the booklet page's height)
     var board: Bool? = nil              // a whiteboard: one page that grows as you write near its edges
     var frames: [BoardFrame]? = nil     // a whiteboard's pages for PDF export
 
+    /// A new page the way this notebook makes them (its size, booklet or not).
+    func newPage() -> Page {
+        var p = Page(); p.h = pageH
+        if pageBk == true { p.bs = 2; p.bk = true }
+        return p
+    }
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
-        paper = (try? c.decode(String.self, forKey: .paper)) ?? "eng"
+        paper = (c.opt(String.self, .paper)) ?? "eng"
         pages = Lossy<Page>.list(c, .pages)
         if pages.isEmpty { pages = [Page()] }
         pageH = try? c.decodeIfPresent(Double.self, forKey: .pageH)
-        index = (try? c.decode([IndexEntry].self, forKey: .index)) ?? []
-        comments = (try? c.decode([Comment].self, forKey: .comments)) ?? []
-        marks = (try? c.decode([TutorMark].self, forKey: .marks)) ?? []
-        chat = (try? c.decode([TutorMsg].self, forKey: .chat)) ?? []
-        draw = (try? c.decode([AIDraw].self, forKey: .draw)) ?? []
-        isPDF = (try? c.decode(Bool.self, forKey: .isPDF)) ?? false
-        smart = try? c.decode([SmartRule].self, forKey: .smart)
-        named = (try? c.decode(Bool.self, forKey: .named)) ?? false
-        board = try? c.decode(Bool.self, forKey: .board)
-        frames = try? c.decode([BoardFrame].self, forKey: .frames)
+        pageBk = c.opt(Bool.self, .pageBk)
+        index = (c.opt([IndexEntry].self, .index)) ?? []
+        comments = (c.opt([Comment].self, .comments)) ?? []
+        marks = (c.opt([TutorMark].self, .marks)) ?? []
+        chat = (c.opt([TutorMsg].self, .chat)) ?? []
+        draw = (c.opt([AIDraw].self, .draw)) ?? []
+        isPDF = (c.opt(Bool.self, .isPDF)) ?? false
+        smart = c.opt([SmartRule].self, .smart)
+        named = (c.opt(Bool.self, .named)) ?? false
+        board = c.opt(Bool.self, .board)
+        frames = c.opt([BoardFrame].self, .frames)
     }
     var isBoard: Bool { board == true }
 }
@@ -352,4 +367,11 @@ extension JSONEncoder {
 }
 extension JSONDecoder {
     static var sn: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+}
+
+extension KeyedDecodingContainer {
+    /// A value that may be missing or of the wrong kind. `try? decode` threw (and built an error with its coding
+    /// path) for every key a stroke doesn't have — about 15 per stroke when a notebook opens. This doesn't throw for
+    /// a missing key at all.
+    @inline(__always) func opt<T: Decodable>(_ t: T.Type, _ k: Key) -> T? { (try? decodeIfPresent(t, forKey: k)) ?? nil }
 }

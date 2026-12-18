@@ -202,6 +202,7 @@ struct PaperSwatch: View {
 /// Page sizes. Width is always the same in page units, so only the height changes.
 struct PaperSize: Identifiable {
     let id: String, name: String, detail: String, h: Double
+    var booklet = false                 // two pages of this size side by side (h is the whole booklet page's height)
     static let all: [PaperSize] = [
         PaperSize(id: "letter", name: "Letter", detail: "8.5 × 11 in", h: 1035),
         PaperSize(id: "a4", name: "A4", detail: "210 × 297 mm", h: 1131),
@@ -209,7 +210,10 @@ struct PaperSize: Identifiable {
         PaperSize(id: "a5", name: "A5", detail: "148 × 210 mm", h: 1135),
         PaperSize(id: "square", name: "Square", detail: "1 : 1", h: 800),
         PaperSize(id: "wide", name: "Widescreen", detail: "16 : 9, landscape", h: 450),
-        PaperSize(id: "land", name: "Letter landscape", detail: "11 × 8.5 in", h: 618)]
+        PaperSize(id: "land", name: "Letter landscape", detail: "11 × 8.5 in", h: 618),
+        PaperSize(id: "bk-letter", name: "Letter booklet", detail: "2 pages side by side", h: 1035 / 2, booklet: true),
+        PaperSize(id: "bk-a4", name: "A4 booklet", detail: "2 pages side by side", h: 1131 / 2, booklet: true),
+        PaperSize(id: "bk-a5", name: "A5 booklet", detail: "2 pages side by side", h: 1135 / 2, booklet: true)]
 }
 
 /// One layout for making things (notebook, folder, group): preview and name on top, then the choices; Cancel / Create in the bar.

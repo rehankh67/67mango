@@ -42,6 +42,19 @@ final class DocPulse: ObservableObject {
 }
 
 /// Rebuilds its content when the notebook's contents change (see DocPulse).
+/// Scrolling/zooming state, apart from the editor: flipping it at the start and end of every scroll rebuilt every
+/// view that watches the editor (all the bars) on the first frame of the move. Only the few menus that step aside
+/// or re-anchor watch this.
+final class ViewPulse: ObservableObject {
+    @Published var moving = false
+    @Published var tick = 0
+}
+struct OnView<Content: View>: View {
+    @ObservedObject var pulse: ViewPulse
+    @ViewBuilder var content: (_ moving: Bool, _ tick: Int) -> Content
+    var body: some View { content(pulse.moving, pulse.tick) }
+}
+
 struct OnDoc<Content: View>: View {
     @ObservedObject var pulse: DocPulse
     @ViewBuilder var content: () -> Content
@@ -935,8 +948,13 @@ final class EditorController: ObservableObject {
     var inPeek = false                  // the quick-view panel
     @Published var viewOnly = false { didSet { canvas?.applyTouchMode() } }   // Pencil scrolls instead of writing
     weak var mirror: CanvasView?           // a second view of this notebook (split view, same notebook on both sides)
-    @Published var moving = false       // scrolling, zooming or dragging something: menus step aside
-    @Published var viewTick = 0          // the page view settled after a scroll or zoom (menus re-anchor then)
+    let vp = ViewPulse()
+    var moving: Bool {                   // scrolling, zooming or dragging something: menus step aside
+        get { vp.moving } set { if vp.moving != newValue { vp.moving = newValue } }
+    }
+    var viewTick: Int {                  // the page view settled after a scroll or zoom (menus re-anchor then)
+        get { vp.tick } set { vp.tick = newValue }
+    }
     let study = StudySession()
     @Published var cropping: String?          // picture being cropped in place
     func cropCommit(_ id: String, frame: [Double], crop: [Double]) {
@@ -1260,7 +1278,9 @@ final class EditorController: ObservableObject {
         // new shapes start with the grid / ratio choice last made for that kind of shape
         var g = g0
         if let f = t.lockFree[k] { g.free = f }
-        if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r }
+        // with the ratio locked, a new shape comes out as a circle or square right away (it used to only light the
+        // lock and stay oval until you tapped it off and on again)
+        if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r; if r { Shapes.square(k, &g) } }
         if k == "axes" { t.graph.apply(&g, polar: g.polar == true) }     // graphs start the way you last set one up
         if k == "plot" { t.graph.applyCurve(&g) }                         // curves: equation shown, points marked, as set
         return k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g)
@@ -1339,11 +1359,29 @@ final class EditorController: ObservableObject {
         }
         return Shapes.handles(k, g)
     }
+    /// Snapping while dragging a shape or a handle: it pulls onto a grid line when close, and once you pull it back
+    /// off a line it lets go for the rest of the drag (place it anywhere), until you rest for a moment near a line.
+    /// Settings → Snap strength, Pull away to place freely.
+    private var snapLoose = false, snapHeld = false, snapStill: (x: Double, y: Double, t: Double) = (0, 0, 0)
+    func snapDragBegin() { snapLoose = false; snapHeld = false; snapStill = (0, 0, 0) }
+    func snapDrag(_ x: Double, _ y: Double, _ gr: Shapes.Grid) -> (Double, Double) {
+        let now = CACurrentMediaTime()
+        if hypot(x - snapStill.x, y - snapStill.y) > gr.gx * 0.12 { snapStill = (x, y, now) }
+        else if now - snapStill.t > t.snapRest { snapLoose = false }       // rested: snapping comes back
+        guard t.snapRelease else { return Shapes.snapG(x, y, gr) }
+        if snapLoose { return (x, y) }
+        let p = Shapes.snapG(x, y, gr)
+        let on = p.0 != x || p.1 != y
+        if on { snapHeld = true } else if snapHeld { snapLoose = true; snapHeld = false }
+        return snapLoose ? (x, y) : p
+    }
     func moved(_ s: Stroke, _ key: String, _ x: Double, _ y: Double, page i: Int) -> Stroke {
+        Shapes.snapper = { [weak self] x, y, gr in self?.snapDrag(x, y, gr) ?? Shapes.snapG(x, y, gr) }
+        defer { Shapes.snapper = nil }
         // the middle handle (or a finger on the shape) moves the whole shape; the handle follows the finger
         if key == "m", let c = handles(s, page: i).first(where: { $0.0 == "m" }) {
             var dx = x - c.1, dy = y - c.2
-            if s.geo?.free != true, let gr = gridFor(i, s) { let p = Shapes.snapG(x, y, gr); dx = p.0 - c.1; dy = p.1 - c.2 }
+            if s.geo?.free != true, let gr = gridFor(i, s) { let p = snapDrag(x, y, gr); dx = p.0 - c.1; dy = p.1 - c.2 }
             var n = Geo.xf(s, { ($0 + dx, $1 + dy) }, sc: 1, scaleWidth: false)
             if n.kind == "plot", let g = n.geo { n = plotStroke(n, g, i) }
             return n
@@ -1413,10 +1451,7 @@ final class EditorController: ObservableObject {
             guard var g = s.geo, let k = s.kind else { return }
             g.ratio = !(g.ratio == true)
             Settings.shared.t.lockRatio[k] = g.ratio
-            if g.ratio == true {
-                if k == "ellipse" { let r = max(g.rx!, g.ry!); g.rx = r; g.ry = r }
-                else if k == "rect" { let sd = max(g.x1! - g.x0!, g.y1! - g.y0!); g.x1 = g.x0! + sd; g.y1 = g.y0! + sd }
-            }
+            if g.ratio == true { Shapes.square(k, &g) }
             applyShape(Shapes.withGeo(s, g), commit: true, label: g.ratio == true ? "Locked ratio" : "Unlocked ratio")
         case "orig":
             guard let o = s.orig, let raw = s.raw else { return }
@@ -1424,7 +1459,10 @@ final class EditorController: ObservableObject {
             let ctx = shapeCtx(sh.page, raw, free: false)
             if let r = Shapes.recognize(raw, force: true, ctx: ctx, xshapes: true), r.0 == o { applyShape(shapeFrom(base, r.0, r.1, page: sh.page), commit: true, label: "Back to \(o)") }
         default:
-            applyShape(Shapes.convert(s, to: a), commit: true, label: a == "free" ? "Back to freehand" : "Converted to \(a == "rect" ? "rectangle" : a)")
+            var out = Shapes.convert(s, to: a)
+            // switching to an ellipse or rectangle follows the lock saved for that kind, like drawing a new one
+            if (a == "ellipse" || a == "rect"), t.lockRatio[a] == true, var g = out.geo { g.ratio = true; Shapes.square(a, &g); out = Shapes.withGeo(out, g) }
+            applyShape(out, commit: true, label: a == "free" ? "Back to freehand" : "Converted to \(a == "rect" ? "rectangle" : a)")
         }
     }
 
@@ -1456,8 +1494,9 @@ final class EditorController: ObservableObject {
     func addPage(after i: Int? = nil) {
         Counters.add("pagesAdded")
         let before = nb.pages
-        var p = Page()
-        p.h = nb.pageH
+        var p = nb.newPage()
+        // after a booklet page, another booklet page (same size); after a normal page, the notebook's kind
+        if let i, i >= 0, i < nb.pages.count, nb.pages[i].booklet { p.h = nb.pages[i].h; p.bs = 2; p.bk = true }
         let at = max(0, (i ?? (nb.pages.count - 1)) + 1)
         if let i, i >= 0, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
         let meta = (nb.index, nb.comments)
@@ -1470,6 +1509,80 @@ final class EditorController: ObservableObject {
         canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil) }
         UIState.shared.say("Page \(at + 1) added")
+    }
+    /// A booklet page as two normal pages (left, right). Everything keeps its place and size on its half: positions
+    /// and sizes double, ink crossing the fold is cut onto both sides. Pure, for tests and closed notebooks.
+    nonisolated static func splitBooklet(_ p: Page) -> (Page, Page)? {
+        guard p.booklet, p.pdf == nil else { return nil }
+        let half = Page.fold, H = p.height * 2
+        var L = Page(), R = Page()
+        L.h = H; R.h = H; L.paper = p.paper; R.paper = p.paper
+        let toL: (Double, Double) -> (Double, Double) = { ($0 * 2, $1 * 2) }
+        let toR: (Double, Double) -> (Double, Double) = { (($0 - half) * 2, $1 * 2) }
+        for s in p.strokes {
+            let b = Geo.bb(s)
+            if b[2] <= half { L.strokes.append(Geo.xf(s, toL, sc: 2, scaleWidth: true)) }
+            else if b[0] >= half { R.strokes.append(Geo.xf(s, toR, sc: 2, scaleWidth: true)) }
+            else {
+                let c = Geo.splitBy(s) { x, _ in x < half }
+                L.strokes += c.ins.map { Geo.xf($0, toL, sc: 2, scaleWidth: true) }
+                R.strokes += c.outs.map { Geo.xf($0, toR, sc: 2, scaleWidth: true) }
+            }
+        }
+        for o in p.images {
+            if o.x + o.w / 2 < half { L.images.append(Geo.xf(o, toL, sc: 2)) } else { R.images.append(Geo.xf(o, toR, sc: 2)) }
+        }
+        return (L, R)
+    }
+    /// Two normal pages as one booklet page (the inverse of splitting).
+    nonisolated static func joinBooklet(_ a: Page, _ b: Page) -> Page? {
+        guard !a.booklet, !b.booklet, a.pdf == nil, b.pdf == nil else { return nil }
+        let half = Page.fold
+        var p = Page.booklet(max(a.height, b.height)); p.paper = a.paper
+        let fromL: (Double, Double) -> (Double, Double) = { ($0 / 2, $1 / 2) }
+        let fromR: (Double, Double) -> (Double, Double) = { ($0 / 2 + half, $1 / 2) }
+        p.strokes = a.strokes.map { Geo.xf($0, fromL, sc: 0.5, scaleWidth: true) } + b.strokes.map { Geo.xf($0, fromR, sc: 0.5, scaleWidth: true) }
+        p.images = a.images.map { Geo.xf($0, fromL, sc: 0.5) } + b.images.map { Geo.xf($0, fromR, sc: 0.5) }
+        return p
+    }
+    /// Index entries and comments follow their ink when a page splits or two join.
+    private func remapMarks(_ f: (Int, Double, [Double]?) -> (Int, Double, [Double]?)) {
+        for k in nb.index.indices { let r = f(nb.index[k].page, nb.index[k].y, nb.index[k].box); nb.index[k].page = r.0; nb.index[k].y = r.1; nb.index[k].box = r.2 }
+        for k in nb.comments.indices { let r = f(nb.comments[k].page, nb.comments[k].y, nb.comments[k].box); nb.comments[k].page = r.0; nb.comments[k].y = r.1; nb.comments[k].box = r.2 }
+    }
+    func splitBooklet(_ i: Int) {
+        guard i < nb.pages.count, let (L, R) = Self.splitBooklet(nb.pages[i]) else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments)
+        nb.pages[i] = L; nb.pages.insert(R, at: i + 1)
+        let half = Page.fold
+        remapMarks { pg, y, box in
+            if pg > i { return (pg + 1, y, box) }
+            guard pg == i else { return (pg, y, box) }
+            let right = (box?.first ?? 0) >= half
+            let b = box.map { bx in bx.enumerated().map { j, v in j % 2 == 0 ? (right ? (v - half) * 2 : v * 2) : v * 2 } }
+            return (right ? i + 1 : i, y * 2, b)
+        }
+        pushStructural(before, "Split booklet", meta: meta)
+        canvas?.refreshPins(); canvas?.rebuild()
+        DispatchQueue.main.async { self.canvas?.jump(page: i, y: nil) }
+        UIState.shared.say("Split into two pages")
+    }
+    func joinBooklet(_ i: Int) {
+        guard i + 1 < nb.pages.count, let p = Self.joinBooklet(nb.pages[i], nb.pages[i + 1]) else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments)
+        nb.pages[i] = p; nb.pages.remove(at: i + 1)
+        let half = Page.fold
+        remapMarks { pg, y, box in
+            if pg > i + 1 { return (pg - 1, y, box) }
+            guard pg == i || pg == i + 1 else { return (pg, y, box) }
+            let right = pg == i + 1
+            let b = box.map { bx in bx.enumerated().map { j, v in j % 2 == 0 ? v / 2 + (right ? half : 0) : v / 2 } }
+            return (i, y / 2, b)
+        }
+        pushStructural(before, "Made booklet", meta: meta)
+        canvas?.refreshPins(); canvas?.rebuild()
+        DispatchQueue.main.async { self.canvas?.jump(page: i, y: nil) }
+        UIState.shared.say("Made into a booklet page")
     }
     func dupPage(_ i: Int) {
         guard i < nb.pages.count else { return }

@@ -10,6 +10,7 @@ struct ExportOptions: Codable, Equatable {
     var jpeg = false, long = false    // pictures
     var md = true               // text: Markdown (or plain)
     var docPics = true          // Word: a picture of each page too
+    var splitBk: Bool? = nil    // PDF: booklet pages as two normal pages each (otherwise one double-width page)
     static func load() -> ExportOptions { (UserDefaults.standard.data(forKey: "sn.exp").flatMap { try? JSONDecoder().decode(ExportOptions.self, from: $0) }) ?? ExportOptions() }
     func save() { if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "sn.exp") } }
 }
@@ -52,7 +53,7 @@ enum Exporter {
     static func pdf(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions) -> Data {
         let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
         let data = r.pdfData { ctx in render(nb, pkg: pkg, pages: pages, o: o, ctx) }
-        guard o.marks, let doc = PDFDocument(data: data), outline(doc, nb, pkg: pkg, pages: pages) else { return data }
+        guard o.marks, !splits(nb, pages, o), let doc = PDFDocument(data: data), outline(doc, nb, pkg: pkg, pages: pages) else { return data }
         return doc.dataRepresentation() ?? data
     }
 
@@ -65,7 +66,7 @@ enum Exporter {
         let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
         guard (try? r.writePDF(to: tmp) { ctx in render(nb, pkg: pkg, pages: pages, o: o, ctx) }) != nil else { return false }
         // bookmarks need the PDF opened again and rewritten: only when there are any
-        if o.marks, !nb.index.isEmpty || !(Brain.load(pkg)?.outline ?? []).isEmpty, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
+        if o.marks, !splits(nb, pages, o), !nb.index.isEmpty || !(Brain.load(pkg)?.outline ?? []).isEmpty, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
             let t2 = tmp.appendingPathExtension("o")
             defer { try? fm.removeItem(at: t2) }
             if doc.write(to: t2) { _ = try? fm.replaceItemAt(url, withItemAt: t2); return true }
@@ -74,22 +75,37 @@ enum Exporter {
         return (try? fm.moveItem(at: tmp, to: url)) != nil
     }
 
+    /// Booklet pages exported as two pages each (bookmarks would point at the wrong pages, so they're left out then).
+    static func splits(_ nb: Notebook, _ pages: [Int], _ o: ExportOptions) -> Bool {
+        o.splitBk == true && pages.contains { $0 < nb.pages.count && nb.pages[$0].booklet }
+    }
+    /// PDF width of a page: a booklet page is two Letter-width pages side by side (or one, for each half when split).
+    static func pdfWidth(_ p: Page, half: Bool) -> CGFloat { p.booklet && !half ? 1224 : 612 }
+
     private static func render(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions, _ ctx: UIGraphicsPDFRendererContext) {
         let src = nb.isPDF ? NotebookFile.pdf(pkg) : nil
-        let scale: CGFloat = 612 / Ink.PW
         let ocr = o.ink ? OCR.load(pkg) : [:]
         for i in pages where i < nb.pages.count {
+          let p = nb.pages[i]
+          let sides: [Int?] = p.booklet && o.splitBk == true ? [0, 1] : [nil]
+          for side in sides {
             autoreleasepool {
-                let p = nb.pages[i]
                 let H = CGFloat(p.height)
-                ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 612, height: H * scale), pageInfo: [:])
+                // a booklet half is 400 units wide on a 612-point page; everything else maps 800 units to its width
+                let pw = pdfWidth(p, half: side != nil), scale: CGFloat = side != nil ? pw / Page.fold : pw / Ink.PW
+                ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: pw, height: H * scale), pageInfo: [:])
                 let cg = ctx.cgContext
                 cg.saveGState(); cg.scaleBy(x: scale, y: scale)
+                if let side {
+                    cg.translateBy(x: -CGFloat(side) * Page.fold, y: 0)
+                    cg.clip(to: CGRect(x: CGFloat(side) * Page.fold, y: 0, width: Page.fold, height: H))
+                }
                 if let pi = p.pdf, let src, let pp = src.page(at: pi + 1) {
                     cg.setFillColor(UIColor.white.cgColor); cg.fill(CGRect(x: 0, y: 0, width: Ink.PW, height: H))
                     if o.orig { PDFDraw.draw(pp, in: CGRect(x: 0, y: 0, width: Ink.PW, height: H), ctx: cg) }
                 } else if o.paper {
-                    Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2, unit: CGFloat(p.bs ?? 1))
+                    if p.booklet { PageRenderer.drawBooklet(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2, fold: false) }
+                    else { Paper.draw(p.paper ?? nb.paper, ctx: cg, H: H, k: scale * 2, unit: CGFloat(p.bs ?? 1)) }
                 }
                 if o.media { ObjectDraw.draw(p.images.filter { $0.ai == nil }, pkg: pkg, ctx: cg) }
                 // Claude's marks you haven't kept aren't part of the page; the marker only if you asked for it (and then
@@ -101,6 +117,7 @@ enum Exporter {
                 if let lines = ocr[p.id]?.lines, !lines.isEmpty { textLayer(lines, cg) }
                 cg.restoreGState()
             }
+          }
         }
     }
 

@@ -702,8 +702,28 @@ enum PageRenderer {
         if let i = page.pdf, let pdf, let p = pdf.page(at: i + 1) {
             ctx.setFillColor(UIColor.white.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: Ink.PW, height: H))
             PDFDraw.draw(p, in: CGRect(x: 0, y: 0, width: Ink.PW, height: H), ctx: ctx)
+        } else if page.booklet {
+            drawBooklet(page.paper ?? nb.paper, ctx: ctx, H: H, k: k, fold: true)
         } else {
             Paper.draw(page.paper ?? nb.paper, ctx: ctx, H: H, k: k, unit: CGFloat(page.bs ?? 1))
+        }
+    }
+    /// A booklet's paper: each half is a whole normal page at half size (its own margins and header), with no gap
+    /// between them; `fold`: a faint line down the middle on screen (left out of exports).
+    static func drawBooklet(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, fold: Bool) {
+        let half = Ink.PW / 2
+        for side in 0..<2 {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: CGFloat(side) * half, y: 0, width: half, height: H))
+            ctx.translateBy(x: CGFloat(side) * half, y: 0); ctx.scaleBy(x: 0.5, y: 0.5)
+            Paper.draw(type, ctx: ctx, H: H * 2, k: k * 0.5, unit: 1)
+            ctx.restoreGState()
+        }
+        if fold {
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor(white: 0.55, alpha: 0.35).cgColor); ctx.setLineWidth(1 / max(k, 0.5))
+            ctx.move(to: CGPoint(x: half, y: 0)); ctx.addLine(to: CGPoint(x: half, y: H)); ctx.strokePath()
+            ctx.restoreGState()
         }
     }
 

@@ -174,7 +174,9 @@ final class Library: ObservableObject {
         var nb = Notebook()
         nb.paper = paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper
         if let size, let s = PaperSize.all.first(where: { $0.id == size }), s.id != "letter" {
-            nb.pageH = s.h; nb.pages = nb.pages.map { var p = $0; p.h = s.h; return p }
+            nb.pageH = s.h
+            if s.booklet { nb.pageBk = true }
+            nb.pages = nb.pages.map { _ in nb.newPage() }
         }
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }

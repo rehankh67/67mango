@@ -160,7 +160,7 @@ struct ToolState: Codable, Equatable {
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
         if claudeModel == "apple" { claudeModel = "claude-sonnet-5-5" }
-        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); simpleUI = v(.simpleUI, z.simpleUI); simpleUIChecked = v(.simpleUIChecked, false); if !simpleUIChecked { if ToolState.olderIPad { simpleUI = true }; simpleUIChecked = true }; diagnostics = v(.diagnostics, z.diagnostics); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
+        eraserAgain = v(.eraserAgain, z.eraserAgain); tapTwice = v(.tapTwice, z.tapTwice); keepDays = v(.keepDays, z.keepDays); tp = v(.tp, z.tp); tpPat = v(.tpPat, z.tpPat); tpHide = v(.tpHide, z.tpHide); locked = v(.locked, z.locked); pageGap = v(.pageGap, z.pageGap); pageShadow = v(.pageShadow, z.pageShadow); zoomTo = v(.zoomTo, z.zoomTo); freePan = v(.freePan, z.freePan); aiOff = v(.aiOff, z.aiOff); lite = v(.lite, z.lite); simpleUI = v(.simpleUI, z.simpleUI); advanced = v(.advanced, z.advanced); snapStrength = v(.snapStrength, z.snapStrength); snapRelease = v(.snapRelease, z.snapRelease); snapRest = v(.snapRest, z.snapRest); predictInk = v(.predictInk, z.predictInk); hz120 = v(.hz120, z.hz120); tileWorkers = v(.tileWorkers, z.tileWorkers); preload = v(.preload, z.preload); pinchSharpen = v(.pinchSharpen, z.pinchSharpen); decel = v(.decel, z.decel); minZoom = v(.minZoom, z.minZoom); versionMins = v(.versionMins, z.versionMins); simpleUIChecked = v(.simpleUIChecked, false); if !simpleUIChecked { if ToolState.olderIPad { simpleUI = true }; simpleUIChecked = true }; diagnostics = v(.diagnostics, z.diagnostics); maxZoom = v(.maxZoom, z.maxZoom); undoSteps = v(.undoSteps, z.undoSteps)
     }
     var hlText: Bool? = nil   // highlighter snaps to PDF text (nil = on)
     var freePan = true        // pages can be dragged past their edges, half a screen each way
@@ -175,6 +175,18 @@ struct ToolState: Codable, Equatable {
     var simpleUI = ToolState.olderIPad   // Simple look: solid bars and panels instead of glass (on by default on pre-A14 iPads)
     var simpleUIChecked = true           // older iPads were switched to Simple look once (build 277 saved it off)
     var diagnostics = true    // timing numbers for problem reports, usage counts; off = none of it is recorded
+    var advanced = false      // Settings shows the advanced options too
+    var snapStrength = 0.22   // how close to a grid line snaps (share of a square)
+    var snapRelease = true    // pulled off a grid line while dragging, it stays free for the rest of that drag
+    var snapRest = 0.35       // seconds resting near a line before snapping comes back
+    var predictInk = true     // ink reaches a little ahead of the Pencil (redrawn exactly a frame later)
+    var hz120 = true          // ask for 120 Hz while the Pencil is down
+    var tileWorkers = 0       // threads drawing pages (0 = automatic)
+    var preload = "normal"    // how far above and below the screen pages are drawn ahead: small | normal | large
+    var pinchSharpen = true   // redraw sharp mid-pinch once the fingers slow down
+    var decel = "normal"      // scrolling glide: normal | fast (stops sooner)
+    var minZoom = 0.5         // furthest zoom out
+    var versionMins = 15      // minutes between kept copies of a notebook
     var maxZoom = 4.0         // how far pages zoom in
     var undoSteps = 150       // how many steps Undo remembers (each one keeps a copy of the pages it changed)
     var pressure = true       // Pencil pressure changes line width

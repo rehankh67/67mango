@@ -135,6 +135,9 @@ struct SettingsDialog: View {
         switch sec ?? "general" {
         case "general":
             Section {
+                Sw("Advanced settings", "Show every option", $set.t.advanced)
+            }
+            Section {
                 Pk("Appearance", "Dark or light screens and panels", $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
                 Pk("Notebook tabs", "Where your open notebooks sit", $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
                 Pk("I write with my", "Panels open on the other side, so your hand doesn't cover them", $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
@@ -158,9 +161,16 @@ struct SettingsDialog: View {
             Section {
                 Pk("Zoom gesture goes to", "How far the zoom-in gesture zooms", $set.t.zoomTo) { Text("1.5×").tag(1.5); Text("2×").tag(2.0); Text("3×").tag(3.0) }
                 Pk("Zoom in up to", "The most pages can zoom; applies to notebooks you open next", $set.t.maxZoom) { Text("3×").tag(3.0); Text("4×").tag(4.0); Text("6×").tag(6.0); Text("8×").tag(8.0) }
+                if set.t.advanced {
+                    Pk("Zoom out down to", "The furthest pages zoom out", $set.t.minZoom) { Text("20%").tag(0.2); Text("30%").tag(0.3); Text("50%").tag(0.5); Text("75%").tag(0.75) }
+                    Pk("Scrolling glide", "How long a flick keeps going", $set.t.decel) { Text("Long").tag("normal"); Text("Short").tag("fast") }
+                }
             } header: { Text("Zoom") }
             Section {
-                Pk("Keep earlier versions for", "Copies of each notebook to go back to, from its menu → Versions", $set.t.keepDays) { Text("A week").tag(7); Text("A month").tag(30); Text("Three months").tag(90) }
+                Pk("Keep earlier versions for", "From a notebook's menu → Versions", $set.t.keepDays) { Text("A week").tag(7); Text("A month").tag(30); Text("Three months").tag(90) }
+                if set.t.advanced {
+                    Pk("Keep a copy every", "While a notebook changes", $set.t.versionMins) { Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("30 minutes").tag(30); Text("Hour").tag(60) }
+                }
             } header: { Text("Saving") } footer: { Text("Every change saves on its own within seconds, and a crash costs at most a few seconds of writing. A copy of each notebook is also kept every 15 minutes while it changes, then one an hour for two days, then one a day.") }
         case "writing":
             Section {
@@ -183,6 +193,15 @@ struct SettingsDialog: View {
                 Sw("Hold to snap", "Hold the Pencil still at the end of a line to turn it into a clean shape", $set.t.holdShape)
                 Pk("How long to hold", "Before a line snaps to a shape", $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
                 Sw("Snap to the grid", "Shapes line up with grid and dot paper", $set.t.gridsnap)
+                if set.t.gridsnap {
+                    Sw("Pull away to place freely", "Drag off a line and it stops snapping", $set.t.snapRelease)
+                    if set.t.advanced {
+                        Pk("Snap strength", "How close counts as on a line", $set.t.snapStrength) { Text("Gentle").tag(0.12); Text("Normal").tag(0.22); Text("Strong").tag(0.35) }
+                        if set.t.snapRelease {
+                            Pk("Snaps again after", "Resting near a line", $set.t.snapRest) { Text("A moment").tag(0.2); Text("Half a second").tag(0.35); Text("A second").tag(0.7) }
+                        }
+                    }
+                }
                 Sw("More shapes", "Also recognise stars, arrows, hexagons and more", $set.t.xshapes)
             } header: { Text("Shapes") }
             Section {
@@ -281,17 +300,17 @@ struct SettingsDialog: View {
                 Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
                 HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
             } header: { Text("Lighter mode") } footer: {
-                Text("For older or slower iPads, and to save battery: ink always stays full sharpness; pictures and page previews are kept smaller in memory, handwriting is read when you close a notebook instead of while you write, smart features wait until you're done, Undo keeps up to 40 steps, the hover dot is off and animations are quicker. Automatic turns it on in Low Power Mode or when the iPad gets hot.")
+                Text("Ink stays full sharpness. Saves memory and background work. Automatic: in Low Power Mode or when the iPad is hot.")
             }
             Section {
                 Sw("Simple look", "Solid bars and panels instead of glass", $set.t.simpleUI)
             } header: { Text("Look") } footer: {
-                Text("Glass is redrawn whenever what's behind it changes, including while you write. Simple look uses plain bars in your theme's colour: less work for the iPad, and they never change colour over the page.")
+                Text("Plain bars: less work for the iPad, and they never change colour over the page.")
             }
             Section {
                 Sw("Diagnostics", "Timing numbers in problem reports and usage counts", $set.t.diagnostics)
             } header: { Text("Logging") } footer: {
-                Text("Off: nothing is timed, counted or recorded in the background while you work. Problem reports still send what's on screen and your settings.")
+                Text("Off: nothing is timed or counted in the background.")
             }
             Section {
                 Pk("Undo remembers", "Fewer steps use less memory on big notebooks", $set.t.undoSteps) { Text("40 steps").tag(40); Text("80 steps").tag(80); Text("150 steps").tag(150); Text("300 steps").tag(300) }
@@ -303,6 +322,15 @@ struct SettingsDialog: View {
             Section {
                 Sw("Battery monitor", "Battery drain in the corner of notebooks; tap it for details", $set.t.energy)
             } header: { Text("Battery") }
+            if set.t.advanced {
+                Section {
+                    Sw("Draw ahead of the Pencil", "Ink reaches where the Pencil is going", $set.t.predictInk)
+                    Sw("120 Hz while writing", "Smoothest ink on ProMotion iPads", $set.t.hz120)
+                    Sw("Sharpen while pinching", "Redraws when your fingers slow down", $set.t.pinchSharpen)
+                    Pk("Draw pages ahead", "Above and below the screen", $set.t.preload) { Text("A little").tag("small"); Text("Normal").tag("normal"); Text("A lot").tag("large") }
+                    Pk("Drawing threads", "More is faster, uses more battery", $set.t.tileWorkers) { Text("Automatic").tag(0); Text("2").tag(2); Text("3").tag(3); Text("4").tag(4) }
+                } header: { Text("Speed") }
+            }
             BenchmarkSettings()
         case "stats":
             StatsView()
@@ -490,6 +518,9 @@ struct ExportDialog: View {
                     Section {
                         Sw("Ink other apps can edit", "Your writing goes in as PDF ink, so other PDF apps can move, recolour or erase it", $o.annot)
                         Sw("List comments and bookmarks", "Adds pages at the end with each one and its page", $o.list)
+                        if nb?.pages.contains(where: { $0.booklet }) == true {
+                            Sw("Split booklet pages", "Each booklet page as two normal pages", Binding(get: { o.splitBk == true }, set: { o.splitBk = $0 }))
+                        }
                         SecureField(Locks.isLocked(id) ? "Password (this notebook is locked)" : "Password (optional)", text: $password)
                         Picker("Quality", selection: $o.q) { Text("Standard").tag("std"); Text("High").tag("hi") }
                     }

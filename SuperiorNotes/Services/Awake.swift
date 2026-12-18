@@ -49,7 +49,9 @@ enum Power {
     nonisolated(unsafe) static var liteSetting = "auto"
     nonisolated(unsafe) static var aiOff = false
     nonisolated(unsafe) static var undoSteps = 150
-    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps); simpleUI = t.simpleUI; Diag.off = !t.diagnostics }
+    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps); simpleUI = t.simpleUI; Diag.off = !t.diagnostics
+        Shapes.magnet = max(0.05, min(0.45, t.snapStrength)); PageTiles.setWorkers(t.tileWorkers); versionMins = max(1, t.versionMins) }
+    nonisolated(unsafe) static var versionMins = 15
     /// Settings → Simple look: solid bars and panels, no glass (read by the few UIKit pieces; SwiftUI gets it from the environment)
     nonisolated(unsafe) static var simpleUI = false
     /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
@@ -76,14 +78,26 @@ enum Power {
 /// copy) free what they used, but the allocator keeps those pages for reuse, and they count against the app as
 /// if still in use: measured, that was ~50 MB left behind after opening and saving a 24-page notebook.
 /// Cheap (a few ms), so it runs after each such job.
-func relieveMemory() { _ = malloc_zone_pressure_relief(nil, 0) }
+/// Hands freed memory back to iOS. It walks every allocator zone holding its locks, so the main thread can stall on
+/// its next allocation while this runs: at most once every 30 s (after saves and drawing bursts), right away only
+/// when iOS is short of memory.
+private let reliefLock = NSLock()
+nonisolated(unsafe) private var lastRelief = 0.0
+func relieveMemory(force: Bool = false) {
+    let now = CFAbsoluteTimeGetCurrent()
+    reliefLock.lock()
+    if !force && now - lastRelief < 30 { reliefLock.unlock(); return }
+    lastRelief = now
+    reliefLock.unlock()
+    _ = malloc_zone_pressure_relief(nil, 0)
+}
 
 /// Frees caches when iOS says memory is low, so the app gives memory back instead of being closed.
 @MainActor
 enum Memory {
     static var purgers: [() -> Void] = []
     static func onLow(_ f: @escaping () -> Void) { purgers.append(f) }
-    static func purge() { for f in purgers { f() }; DispatchQueue.global(qos: .utility).async { relieveMemory() } }
+    static func purge() { for f in purgers { f() }; DispatchQueue.global(qos: .utility).async { relieveMemory(force: true) } }
     private static var started = false
     static func start() {
         guard !started else { return }; started = true
