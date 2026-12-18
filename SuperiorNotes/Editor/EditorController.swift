@@ -136,15 +136,24 @@ final class EditorController: ObservableObject {
         canvas?.boardGrew(page: i, f: g.f, dx: g.dx, up: g.up)
     }
     /// The board after making room for writing in box `b` (page units), or nil when it's not near an edge.
+    /// Room is made well before the edge (about a screen and a half away) and in big steps, so you never reach it.
+    /// Sideways, everything is fitted into less of the width (the board gets more screens wide). The shifts are
+    /// whole dot spacings, so the dots stay under the ink exactly where they were.
     nonisolated static func grown(_ n: Notebook, page i: Int, box b: [Double]) -> (nb: Notebook, f: Double, dx: Double, up: Double)? {
         guard i < n.pages.count else { return nil }
         var nb = n
-        let W = Double(Ink.PW), H = nb.pages[i].height, m = W * 0.05
+        let W = Double(Ink.PW), H = nb.pages[i].height, u = max(1, nb.pages[i].bs ?? 4)
+        let m = min(W * 0.2, W * 1.5 / u)          // about a screen and a half, in page units
         let side = b[2] > W - m ? 1 : b[0] < m ? -1 : 0
-        let up = b[1] < m ? W * 0.25 : 0, down = b[3] > H - m ? W * 0.25 : 0
-        guard side != 0 || up > 0 || down > 0 else { return nil }
+        let wantUp = b[1] < m, wantDown = b[3] > H - m
+        guard side != 0 || wantUp || wantDown else { return nil }
         var p = nb.pages[i]
-        let f = side != 0 ? 0.8 : 1.0, dx = side < 0 ? W * (1 - f) : 0
+        let f = side != 0 ? 0.75 : 1.0
+        let G = 32 / (u / f)                        // the dot spacing after the change
+        func whole(_ v: Double) -> Double { (v / G).rounded(.down) * G }
+        let dx = side < 0 ? whole(W * (1 - f)) : 0
+        let step = whole(W * 3 / u * f)             // three screens of new room up or down
+        let up = wantUp ? step : 0, down = wantDown ? step : 0
         let mv: (Double, Double) -> (Double, Double) = { (x, y) in (x * f + dx, y * f + up) }
         let box: ([Double]?) -> [Double]? = { b in
             guard let b, b.count == 4 else { return b }
@@ -153,12 +162,95 @@ final class EditorController: ObservableObject {
         p.strokes = p.strokes.map { Geo.xf($0, mv, sc: f, scaleWidth: true) }
         p.images = p.images.map { Geo.xf($0, mv, sc: f) }
         p.h = H * f + up + down
-        if f != 1 { p.bs = (p.bs ?? 4) / f }
+        if f != 1 { p.bs = u / f }
         nb.pages[i] = p
         nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y = c.y * f + up; c.box = box(c.box) }; return c }
         nb.index = nb.index.map { var e = $0; if e.page == i { e.y = e.y * f + up; e.box = box(e.box) }; return e }
-        nb.frames = nb.frames?.map { var fr = $0; let a = mv(fr.x, fr.y); fr.x = a.0; fr.y = a.1; fr.w *= f; return fr }
+        nb.frames = nb.frames?.map { var fr = $0; guard (fr.page ?? 0) == i else { return fr }; let a = mv(fr.x, fr.y); fr.x = a.0; fr.y = a.1; fr.w *= f; return fr }
         return (nb, f, dx, up)
+    }
+
+    // MARK: whiteboard boards (a whiteboard's pages)
+    /// The board names, in order.
+    var boardNames: [String] { nb.pages.enumerated().map { i, p in p.nm ?? "Board \(i + 1)" } }
+    func showBoard(_ i: Int) {
+        guard nb.isBoard, i >= 0, i < nb.pages.count, i != curPage else { return }
+        canvas?.endTextEditing(); clearSel(); closeShape()
+        curPage = i
+        canvas?.showBoard()
+    }
+    func addBoard() {
+        guard nb.isBoard else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments)
+        var p = Page.board(uniqueBoardName("Board \(nb.pages.count + 1)"))
+        p.paper = nb.pages[safe: curPage]?.paper
+        nb.pages.append(p)
+        pushStructural(before, "New board", meta: meta)
+        canvas?.rebuild()
+        showBoard(nb.pages.count - 1)
+    }
+    func uniqueBoardName(_ base: String) -> String {
+        var n = base, k = 2
+        while boardNames.contains(n) { n = base + " \(k)"; k += 1 }
+        return n
+    }
+    func renameBoard(_ i: Int, _ name: String) {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard nb.isBoard, i < nb.pages.count, !t.isEmpty, t != nb.pages[i].nm else { return }
+        let before = nb.pages
+        nb.pages[i].nm = String(t.prefix(40))
+        pushStructural(before, "Renamed board")
+        objectWillChange.send()
+    }
+    func duplicateBoard(_ i: Int) {
+        guard nb.isBoard, i < nb.pages.count else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
+        var p = nb.pages[i]; p.id = UID.make()
+        p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
+        p.images = p.images.map { var o = $0; o.id = UID.make(); return o }
+        p.nm = uniqueBoardName((p.nm ?? "Board") + " copy")
+        nb.pages.insert(p, at: i + 1)
+        nb.frames = Self.shiftFrames(nb.frames, from: i + 1, by: 1)
+        nb.comments = nb.comments.map { var c = $0; if c.page > i { c.page += 1 }; return c }
+        nb.index = nb.index.map { var e = $0; if e.page > i { e.page += 1 }; return e }
+        pushStructural(before, "Duplicated board", meta: meta, frames: .some(fr))
+        canvas?.rebuild()
+        curPage = i; showBoard(i + 1)
+    }
+    func deleteBoard(_ i: Int) {
+        guard nb.isBoard, nb.pages.count > 1, i < nb.pages.count else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
+        nb.pages.remove(at: i)
+        nb.frames = Self.shiftFrames(nb.frames?.filter { ($0.page ?? 0) != i }, from: i + 1, by: -1)
+        nb.comments = nb.comments.filter { $0.page != i }.map { var c = $0; if c.page > i { c.page -= 1 }; return c }
+        nb.index = nb.index.filter { $0.page != i }.map { var e = $0; if e.page > i { e.page -= 1 }; return e }
+        pushStructural(before, "Deleted board", meta: meta, frames: .some(fr))
+        curPage = min(curPage, nb.pages.count - 1)
+        canvas?.rebuild(); canvas?.showBoard()
+    }
+    /// Moves board `i` one place left (-1) or right (+1).
+    func moveBoard(_ i: Int, _ d: Int) {
+        let j = i + d
+        guard nb.isBoard, i < nb.pages.count, j >= 0, j < nb.pages.count else { return }
+        let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
+        nb.pages.swapAt(i, j)
+        func sw(_ p: Int) -> Int { p == i ? j : p == j ? i : p }
+        nb.frames = nb.frames?.map { var f = $0; f.page = sw(f.page ?? 0); return f }
+        nb.comments = nb.comments.map { var c = $0; c.page = sw(c.page); return c }
+        nb.index = nb.index.map { var e = $0; e.page = sw(e.page); return e }
+        pushStructural(before, "Moved board", meta: meta, frames: .some(fr))
+        curPage = sw(curPage)
+        canvas?.rebuild(); canvas?.showBoard()
+    }
+    nonisolated static func shiftFrames(_ f: [BoardFrame]?, from i: Int, by d: Int) -> [BoardFrame]? {
+        f?.map { var x = $0; if (x.page ?? 0) >= i { x.page = (x.page ?? 0) + d }; return x }
+    }
+    /// The paper's grid for snapping on page `i`: on a whiteboard it's sized like the dots you see.
+    func pgrid(_ i: Int) -> Shapes.Grid? {
+        guard i < nb.pages.count, var g = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper)) else { return nil }
+        let u = unit(i)
+        if u > 1 { g.gx /= u; g.gy /= u; g.ox /= u; g.oy /= u }
+        return g
     }
 
     // MARK: whiteboard export frames
@@ -167,8 +259,9 @@ final class EditorController: ObservableObject {
     /// A new frame in the middle of what's on screen, the size of the paper last used.
     func addFrame() {
         guard nb.isBoard else { return }
-        let v: (x: Double, y: Double) = canvas?.visibleCenter(page: 0) ?? (400, 300)
-        var f = BoardFrame(x: 0, y: 0, w: Double(Ink.PW) / 4)
+        let v: (x: Double, y: Double) = canvas?.visibleCenter(page: curPage) ?? (400, 300)
+        var f = BoardFrame(x: 0, y: 0, w: Double(Ink.PW) / max(2, unit(curPage)))
+        f.page = curPage > 0 ? curPage : nil
         if let last = nb.frames?.last { f.size = last.size; f.land = last.land; f.w = last.w }
         f.x = v.x - f.w / 2; f.y = v.y - f.h / 2
         nb.frames = (nb.frames ?? []) + [f]
@@ -1227,7 +1320,7 @@ final class EditorController: ObservableObject {
     func shapeCtx(_ i: Int, _ P: [Double], free: Bool) -> Shapes.Ctx {
         let b = Geo.ptsBox(P)
         let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        let pg = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
+        let pg = pgrid(i)
         let on = t.gridsnap && !free
         // drawn curves inside a graph become equations unless that's switched off
         return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs)
@@ -1243,7 +1336,7 @@ final class EditorController: ObservableObject {
         guard t.gridsnap, s.geo?.free != true, let k = s.kind, let g = s.geo else { return nil }
         let b = Shapes.box(k, g)
         if k != "axes", let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), let ag = ax.geo { return Shapes.axisGrid(ag) }
-        return Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper))
+        return pgrid(i)
     }
     func axesByID(_ i: Int, _ gid: String?) -> Stroke? { guard let gid else { return nil }; return nb.pages[i].strokes.first { $0.kind == "axes" && $0.geo?.gid == gid } }
     /// Builds a plotted-curve stroke on its axes.
@@ -1677,7 +1770,7 @@ final class EditorController: ObservableObject {
         if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
         let size = t.text.size / unit(i)
         var px = x, py = y - size * 0.6
-        if t.text.grid, let g = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper)) {
+        if t.text.grid, let g = pgrid(i) {
             px = g.ox + ((px - g.ox) / g.gx).rounded() * g.gx; py = g.oy + ((py - g.oy) / g.gy).rounded() * g.gy
         }
         var o = PageObject(kind: "text", x: px, y: py, w: 40, h: size * 1.3, text: "", size: size, color: t.text.color)

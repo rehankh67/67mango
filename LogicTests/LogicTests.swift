@@ -589,52 +589,94 @@ final class LogicTests: XCTestCase {
         var p = Page(); p.h = 600; p.bs = 4; p.strokes = [line([(300, 300), (320, 310), (340, 300)])]; nb.pages = [p]
         nb.comments = [Comment(page: 0, y: 300, box: [290, 290, 350, 320])]
         nb.frames = [BoardFrame(x: 100, y: 100, w: 200)]
-        // nowhere near an edge: nothing
+        // well away from every edge: nothing
         XCTAssertNil(EditorController.grown(nb, page: 0, box: [300, 300, 340, 310]))
-        // near the bottom: taller, nothing moves, scale stays
-        let d = EditorController.grown(nb, page: 0, box: [300, 570, 340, 590])!
-        XCTAssertEqual(d.nb.pages[0].height, 800, accuracy: 0.01)
+        // getting near the bottom (within a screen and a half): three screens taller, nothing moves, scale stays
+        let d = EditorController.grown(nb, page: 0, box: [300, 470, 340, 500])!
+        XCTAssertEqual(d.nb.pages[0].height, 1200, accuracy: 0.01)
         XCTAssertEqual(d.nb.pages[0].strokes[0].pts[1], 300, accuracy: 0.01)
         XCTAssertEqual(d.nb.pages[0].bs, 4); XCTAssertEqual(d.f, 1)
-        // near the top: taller, everything (comments, frames) shifts down together
-        let u = EditorController.grown(nb, page: 0, box: [300, 10, 340, 30])!
-        XCTAssertEqual(u.up, 200, accuracy: 0.01)
-        XCTAssertEqual(u.nb.pages[0].height, 800, accuracy: 0.01)
-        XCTAssertEqual(u.nb.pages[0].strokes[0].pts[1], 500, accuracy: 0.01)
-        XCTAssertEqual(u.nb.comments[0].y, 500, accuracy: 0.01)
-        XCTAssertEqual(u.nb.comments[0].box?[1] ?? 0, 490, accuracy: 0.01)
-        XCTAssertEqual(u.nb.frames?[0].y ?? 0, 300, accuracy: 0.01)
+        // near the top: taller, everything (comments, frames) shifts down together, by whole dot spacings
+        let u = EditorController.grown(nb, page: 0, box: [300, 100, 340, 130])!
+        XCTAssertEqual(u.up, 600, accuracy: 0.01)
+        XCTAssertEqual(u.up.truncatingRemainder(dividingBy: 8), 0, accuracy: 1e-9)
+        XCTAssertEqual(u.nb.pages[0].height, 1200, accuracy: 0.01)
+        XCTAssertEqual(u.nb.pages[0].strokes[0].pts[1], 900, accuracy: 0.01)
+        XCTAssertEqual(u.nb.comments[0].y, 900, accuracy: 0.01)
+        XCTAssertEqual(u.nb.comments[0].box?[1] ?? 0, 890, accuracy: 0.01)
+        XCTAssertEqual(u.nb.frames?[0].y ?? 0, 700, accuracy: 0.01)
     }
 
     func testBoardGrowsSideways() {
         var nb = Notebook(); nb.board = true
         var p = Page(); p.h = 600; p.bs = 4; p.strokes = [line([(100, 300), (120, 310), (790, 300)], w: 2)]; nb.pages = [p]
-        nb.frames = [BoardFrame(x: 100, y: 100, w: 200)]
-        // right edge: everything fits into 80% of the width, the scale goes up so it looks the same size
+        nb.frames = [BoardFrame(x: 100, y: 100, w: 200), BoardFrame(x: 100, y: 100, w: 200, page: 1)]
+        // right edge: everything fits into 75% of the width, the scale goes up so it looks the same size
         let r = EditorController.grown(nb, page: 0, box: [100, 300, 790, 310])!
-        XCTAssertEqual(r.f, 0.8); XCTAssertEqual(r.dx, 0)
+        XCTAssertEqual(r.f, 0.75); XCTAssertEqual(r.dx, 0)
         let s = r.nb.pages[0].strokes[0]
-        XCTAssertEqual(s.pts[0], 80, accuracy: 0.01); XCTAssertEqual(s.pts[1], 240, accuracy: 0.01)
-        XCTAssertEqual(s.w, 1.6, accuracy: 0.01)
-        XCTAssertEqual(r.nb.pages[0].bs ?? 0, 5, accuracy: 0.001)
-        XCTAssertEqual(r.nb.pages[0].height, 480, accuracy: 0.01)
-        XCTAssertEqual(r.nb.frames?[0].w ?? 0, 160, accuracy: 0.01)
-        XCTAssertLessThan(Geo.ptsBox(s.pts)[2], 800 * 0.95)       // the stroke is clear of the edge now
-        // left edge: shrinks toward the right, so there's room on the left
+        XCTAssertEqual(s.pts[0], 75, accuracy: 0.01); XCTAssertEqual(s.pts[1], 225, accuracy: 0.01)
+        XCTAssertEqual(s.w, 1.5, accuracy: 0.01)
+        XCTAssertEqual(r.nb.pages[0].bs ?? 0, 16.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(r.nb.pages[0].height, 450, accuracy: 0.01)
+        XCTAssertEqual(r.nb.frames?[0].w ?? 0, 150, accuracy: 0.01)
+        XCTAssertEqual(r.nb.frames?[1].w ?? 0, 200, accuracy: 0.01)       // a frame on another board stays put
+        XCTAssertLessThan(Geo.ptsBox(s.pts)[2], 800 * 0.95)
+        // left edge: shrinks toward the right by whole (new) dot spacings, so the dots stay under the ink
         let l = EditorController.grown(nb, page: 0, box: [10, 300, 120, 310])!
-        XCTAssertEqual(l.dx, 160, accuracy: 0.01)
-        XCTAssertEqual(l.nb.pages[0].strokes[0].pts[0], 240, accuracy: 0.01)
-        XCTAssertEqual(l.nb.frames?[0].x ?? 0, 240, accuracy: 0.01)
+        let G = 32 / (l.nb.pages[0].bs ?? 1)
+        XCTAssertEqual(G, 6, accuracy: 1e-9)
+        XCTAssertEqual(l.dx, 198, accuracy: 0.01)
+        XCTAssertEqual((l.dx / G).rounded(), l.dx / G, accuracy: 1e-9)
+        XCTAssertEqual(l.nb.pages[0].strokes[0].pts[0], 273, accuracy: 0.01)
+        XCTAssertEqual(l.nb.frames?[0].x ?? 0, 273, accuracy: 0.01)
     }
 
     func testBoardDrawingGrowsAndUndoes() {
         let e = editor(pages: 1) { nb in nb.board = true; nb.pages[0].h = 600; nb.pages[0].bs = 4 }
         e.commit(line([(300, 560), (320, 590), (340, 595)]), page: 0)
-        XCTAssertEqual(e.nb.pages[0].height, 800, accuracy: 0.01)
+        XCTAssertEqual(e.nb.pages[0].height, 1200, accuracy: 0.01)
         XCTAssertEqual(e.unit(0), 4)
         e.undo()
         XCTAssertEqual(e.nb.pages[0].height, 600, accuracy: 0.01)
         XCTAssertEqual(e.nb.pages[0].strokes.count, 1)            // one Undo takes back the growth, the stroke stays
+    }
+
+    func testNewBoardIsBigAndNamed() {
+        let p = Page.board("Plan")
+        XCTAssertEqual(p.bs, 8); XCTAssertEqual(p.height, 600, accuracy: 0.01); XCTAssertEqual(p.nm, "Plan")
+        // a board's points keep finer steps when saved (its units are 8× bigger on screen)
+        var q = p; q.strokes = [line([(100.12345, 200.98765), (110, 210)])]
+        let c = q.compact()
+        XCTAssertEqual(c.strokes[0].pts[0], 100.12375, accuracy: 0.0007)
+        XCTAssertNotEqual(c.strokes[0].pts[0], 100.12)
+        var n = Page(); n.strokes = q.strokes
+        XCTAssertEqual(n.compact().strokes[0].pts[0], 100.12, accuracy: 1e-9)   // normal pages as before
+    }
+
+    func testBoardsAddRenameMoveDelete() {
+        let e = editor(pages: 1) { nb in nb.board = true; nb.pages[0] = Page.board("Board 1") }
+        e.nb.frames = [BoardFrame(x: 10, y: 10, w: 100)]
+        e.addBoard()
+        XCTAssertEqual(e.nb.pages.count, 2); XCTAssertEqual(e.curPage, 1)
+        XCTAssertEqual(e.boardNames, ["Board 1", "Board 2"])
+        e.renameBoard(1, "  Timeline  "); XCTAssertEqual(e.boardNames[1], "Timeline")
+        e.renameBoard(1, "   "); XCTAssertEqual(e.boardNames[1], "Timeline")    // a blank name is ignored
+        e.nb.frames?.append(BoardFrame(x: 0, y: 0, w: 50, page: 1))
+        e.moveBoard(1, -1)
+        XCTAssertEqual(e.boardNames, ["Timeline", "Board 1"]); XCTAssertEqual(e.curPage, 0)
+        XCTAssertEqual(e.nb.frames?[0].page, 1); XCTAssertEqual(e.nb.frames?[1].page, 0)    // frames go with their board
+        e.duplicateBoard(0)
+        XCTAssertEqual(e.boardNames, ["Timeline", "Timeline copy", "Board 1"])
+        XCTAssertEqual(e.nb.frames?.first { $0.w == 100 }?.page, 2)
+        e.deleteBoard(0)
+        XCTAssertEqual(e.boardNames, ["Timeline copy", "Board 1"])
+        XCTAssertNil(e.nb.frames?.first { $0.w == 50 })                       // its frame went with it
+        XCTAssertEqual(e.nb.frames?.first { $0.w == 100 }?.page, 1)
+        e.undo(); XCTAssertEqual(e.boardNames, ["Timeline", "Timeline copy", "Board 1"])
+        // never deletes the last board
+        let one = editor(pages: 1) { nb in nb.board = true }
+        one.deleteBoard(0); XCTAssertEqual(one.nb.pages.count, 1)
     }
 
     func testRevealStopsFollowRows() {

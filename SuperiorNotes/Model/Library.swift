@@ -181,13 +181,13 @@ final class Library: ObservableObject {
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }
 
-    /// A whiteboard: one dotted page about four screens wide and four tall, that grows as you write near its edges.
+    /// A whiteboard: one dotted board about eight screens wide and six tall, that quietly makes more room as you write
+    /// toward an edge (so it feels endless). More boards can be added; they're the notebook's pages.
     func newBoard(_ name: String, in pid: String?) -> String? {
         let u = unique(name, ext: "snote", in: dir(for: pid))
         var nb = Notebook()
         nb.board = true; nb.paper = "dots"; nb.named = name != "Untitled whiteboard"
-        var p = Page(); p.h = 600; p.bs = 4
-        nb.pages = [p]
+        nb.pages = [Page.board("Board 1")]
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }
 

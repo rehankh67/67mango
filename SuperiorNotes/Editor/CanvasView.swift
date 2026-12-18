@@ -1797,8 +1797,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             minimumZoomScale = 0.3; maximumZoomScale = boardMaxZoom()
             if !isMirror && !boardSet {
                 boardSet = true
-                setZoomScale(min(maximumZoomScale, CGFloat(c.unit(0))), animated: false)
-                centre(page: 0, x: 400, y: min(c.nb.pages[0].height / 2, 260))
+                let b = min(max(0, c.curPage), pages.count - 1)
+                setZoomScale(min(maximumZoomScale, CGFloat(c.unit(b))), animated: false)
+                centre(page: b, x: 400, y: c.nb.pages[b].height / 2)
             }
         }
         // the magnifier's panel opens on its box
@@ -1807,7 +1808,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     // MARK: whiteboard
     private var boardSet = false
-    func boardMaxZoom() -> CGFloat { CGFloat(max(2, min(10, Settings.shared.t.maxZoom))) * CGFloat(ctrl?.unit(0) ?? 1) }
+    func boardMaxZoom() -> CGFloat { CGFloat(max(2, min(10, Settings.shared.t.maxZoom))) * CGFloat(ctrl.map { $0.unit($0.curPage) } ?? 1) }
+    /// Another board was picked: lay it out alone and open it in the middle, at its scale.
+    func showBoard() {
+        boardSet = false
+        layoutPages()
+        setNeedsLayout(); layoutIfNeeded()
+        showFrames()
+    }
     /// Puts a point of a page (page units) in the middle of the screen.
     func centre(page i: Int, x: Double, y: Double) {
         guard i < pages.count else { return }
@@ -1818,6 +1826,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// The board made room: lay it out again and keep what you were looking at where it was, the same size.
     func boardGrew(page i: Int, f: Double, dx: Double, up: Double) {
         let c0 = visibleCenter(page: i), z = zoomScale
+        // the pages are remade (their tiles start empty): a picture of the screen covers that until they're drawn
+        if let cover = snapshotView(afterScreenUpdates: false), let sv = superview {
+            cover.frame = frame; cover.isUserInteractionEnabled = false
+            sv.insertSubview(cover, aboveSubview: self)
+            UIView.animate(withDuration: 0.25, delay: 0.35, options: [.allowUserInteraction]) { cover.alpha = 0 } completion: { _ in cover.removeFromSuperview() }
+        }
         rebuild()
         layoutIfNeeded()
         maximumZoomScale = boardMaxZoom()
@@ -1828,11 +1842,13 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// A whiteboard's export frames, while you're placing them.
     func showFrames() {
         guard !isMirror, let c = ctrl, !pages.isEmpty else { return }
-        pages[0].showFrames(c.framing ? (c.nb.frames ?? []) : [], selected: c.frameSel,
+        let b = min(max(0, c.curPage), pages.count - 1)
+        for (j, p) in pages.enumerated() where j != b { p.showFrames([], selected: nil, select: { _ in }, change: { _, _ in }) }
+        pages[b].showFrames(c.framing ? (c.nb.frames ?? []).filter { ($0.page ?? 0) == b } : [], selected: c.frameSel,
                             select: { [weak c] id in c?.frameSel = id; c?.canvas?.showFrames() },
                             change: { [weak c] f, done in
                                 guard let c, let k = c.nb.frames?.firstIndex(where: { $0.id == f.id }) else { return }
-                                if done { c.updateFrame(f) } else { c.nb.frames?[k] = f; c.canvas?.pages.first?.moveFrame(f) }
+                                if done { c.updateFrame(f) } else { c.nb.frames?[k] = f; c.canvas?.pages[safe: f.page ?? 0]?.moveFrame(f) }
                             })
     }
 
@@ -1884,10 +1900,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let rowW = CGFloat(cols) * W + CGFloat(cols - 1) * gap
         let x0 = pad.l + max(0, (avail - rowW) / 2)
         var y = pad.t, rowH: CGFloat = 0
+        let board = c.nb.isBoard
         for (i, pv) in pages.enumerated() {
+            // a whiteboard shows one board at a time; the others wait far off, out of reach of every touch
+            if board && i != c.curPage {
+                pv.frame = CGRect(x: -1_000_000, y: -1_000_000 - CGFloat(i) * 10, width: W, height: 10)
+                pv.reach = pv.frame; pv.isHidden = true
+                continue
+            }
+            pv.isHidden = false
             let H = (W * CGFloat(c.nb.pages[i].height) / Ink.PW).rounded()
-            let col = i % cols
-            if col == 0 && i > 0 { y += rowH + gap; rowH = 0 }
+            let col = board ? 0 : i % cols
+            if col == 0 && rowH > 0 { y += rowH + gap; rowH = 0 }
             pv.frame = CGRect(x: x0 + CGFloat(col) * (W + gap), y: y, width: W, height: H)
             // its writing room: out to the screen's edges (between columns, half way), and half the gap above and below
             let l: CGFloat = cols == 1 || col == 0 ? -400 : pv.frame.minX - gap / 2
@@ -1897,10 +1921,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             rowH = max(rowH, H)
         }
         y += rowH + 6
+        pullButton.isHidden = board; pullBG.isHidden = board
+        backgroundColor = board ? UIColor(white: Settings.shared.dark ? 0.11 : 1, alpha: 1) : .clear
         pullButton.sizeToFit()
         pullButton.frame = CGRect(x: (bounds.width - pullButton.bounds.width) / 2, y: y, width: pullButton.bounds.width, height: 40)
         pullBG.frame = pullButton.frame
-        y += 40 + 24 + pad.b
+        y += board ? pad.b : 40 + 24 + pad.b
         let z = zoomScale
         content.transform = .identity
         content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: y)
@@ -2126,6 +2152,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     func currentPage() -> Int {
+        if let c = ctrl, c.nb.isBoard { return min(max(0, c.curPage), max(0, pages.count - 1)) }
         // in the pages' own coordinates: one conversion, not one per page per scroll frame
         let mid = convert(CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2), to: content)
         var best = 0, bd = CGFloat.greatestFiniteMagnitude
@@ -2433,12 +2460,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case .ink(let i, var s):
             let pv = pages[i]
             let k = pv.bounds.width / Ink.PW
+            // distances measured on screen, not in page units: the same feel zoomed in, and on a whiteboard (whose
+            // units are many times bigger on screen) every movement of the pen is still kept
+            let su = max(0.01, Double(k * zoomScale))
+            let minStep2 = (0.9 / su) * (0.9 / su), holdU = 1.25 / su
             var dirty = CGRect.null
             for ct in all {
                 let lp = ct.location(in: pv)
                 let x = Double(lp.x / k), y = Double(lp.y / k)
                 let n = s.pts.count
-                if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < 0.6 { continue }
+                if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < minStep2 { continue }
                 dirty = dirty.union(CGRect(x: s.pts[n - 3], y: s.pts[n - 2], width: 0, height: 0)).union(CGRect(x: x, y: y, width: 0, height: 0))
                 holdPath += ((x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2])).squareRoot()
                 s.pts += [x, y, pressure(ct)]
@@ -2454,7 +2485,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             cur = .ink(page: i, stroke: s)
             // "holding still" means the pen stayed put: a tight scribble over a small word never gets 7 units from where
             // it started but travels a long way, and must not be snapped into a shape halfway through
-            if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 || holdPath > 20 {
+            if let last = s.pts.count >= 3 ? CGPoint(x: s.pts[s.pts.count - 3], y: s.pts[s.pts.count - 2]) : nil, hypot(last.x - anchor.x, last.y - anchor.y) > 7 * holdU || holdPath > 20 * holdU {
                 anchor = last; holdPath = 0; armHold()
             }
             if pred.count >= 3 { InkStats.shared.predicted(hypot(pred[pred.count - 3] - s.pts[s.pts.count - 3], pred[pred.count - 2] - s.pts[s.pts.count - 2])) }
@@ -2978,9 +3009,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     private func snapText(_ p: CGPoint) -> CGPoint {
         guard Settings.shared.t.text.grid, let c = ctrl, textPage < c.nb.pages.count else { return p }
-        let pg = c.nb.pages[textPage], k = textK
-        let g = Shapes.grid(pg.pdf != nil ? "blank" : (pg.paper ?? c.nb.paper))
-        guard let g else { return p }
+        let k = textK
+        guard let g = c.pgrid(textPage) else { return p }
         let gr = Shapes.Grid(gx: g.gx, gy: g.gy, ox: g.ox, oy: g.oy)
         let sx = gr.ox + ((Double(p.x / k) - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((Double(p.y / k) - gr.oy) / gr.gy).rounded() * gr.gy
         return CGPoint(x: CGFloat(sx) * k, y: CGFloat(sy) * k)

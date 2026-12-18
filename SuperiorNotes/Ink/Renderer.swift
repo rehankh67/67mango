@@ -37,6 +37,9 @@ enum Paper {
             ctx.restoreGState(); return
         }
         let G: CGFloat = 32 / max(1, unit)
+        let U = max(1, unit)
+        /// A line width: `a` page units on a normal page (scaled down on a whiteboard), never thinner than `b` pixels.
+        func lw(_ a: CGFloat, _ b: CGFloat) -> CGFloat { max(a / U, b / k) }
         func stroke(_ color: UIColor, _ lw: CGFloat, _ build: () -> Void) {
             ctx.beginPath(); build(); ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(lw); ctx.strokePath()
         }
@@ -46,7 +49,7 @@ enum Paper {
             // the measured layout in the app's own colours: a cream sheet, soft green squares and inch lines,
             // lighter green margin and header lines
             ctx.setFillColor(UIColor(hex: "#fdfcf2").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
-            let minor = max(0.6, 0.45 / k)
+            let minor = lw(0.6, 0.45)
             stroke(UIColor(red: 150/255, green: 185/255, blue: 125/255, alpha: 0.11), minor) {
                 var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g }
                 var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g }
@@ -55,67 +58,77 @@ enum Paper {
                 var x = L; while x <= R + 0.1 { ctx.move(to: CGPoint(x: x, y: top)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g * 5 }
                 var y = top; while y <= H { ctx.move(to: CGPoint(x: L, y: y)); ctx.addLine(to: CGPoint(x: R, y: y)); y += g * 5 }
             }
-            stroke(UIColor(hex: "#8cc68a"), max(1.4, 0.8 / k)) {
+            stroke(UIColor(hex: "#8cc68a"), lw(1.4, 0.8)) {
                 ctx.move(to: CGPoint(x: 0, y: top)); ctx.addLine(to: CGPoint(x: W, y: top))
                 ctx.move(to: CGPoint(x: L, y: 0)); ctx.addLine(to: CGPoint(x: L, y: H))
                 ctx.move(to: CGPoint(x: R, y: 0)); ctx.addLine(to: CGPoint(x: R, y: H))
                 for x in ENG.div { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: top)) }
             }
         case "lined":
-            let lw = max(0.9, 0.7 / k)
-            stroke(UIColor(hex: "#cfdaf0"), lw) { var y: CGFloat = 112; while y < H - 20 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G } }
-            stroke(UIColor(hex: "#f1b9b4"), lw) { ctx.move(to: CGPoint(x: 84, y: 0)); ctx.addLine(to: CGPoint(x: 84, y: H)) }
+            let lwv = lw(0.9, 0.7)
+            stroke(UIColor(hex: "#cfdaf0"), lwv) { var y: CGFloat = 112; while y < H - 20 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G } }
+            stroke(UIColor(hex: "#f1b9b4"), lwv) { ctx.move(to: CGPoint(x: 84, y: 0)); ctx.addLine(to: CGPoint(x: 84, y: H)) }
         case "grid":
-            stroke(UIColor(hex: "#e0e4eb"), max(0.9, 0.7 / k)) {
+            stroke(UIColor(hex: "#e0e4eb"), lw(0.9, 0.7)) {
                 var x = G; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += G }
                 var y = G; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G }
             }
         case "college", "legal":
-            let lw = max(0.9, 0.7 / k)
+            let lwv = lw(0.9, 0.7)
             if type == "legal" { ctx.setFillColor(UIColor(hex: "#fdf6b8").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H)) }
-            stroke(UIColor(hex: type == "legal" ? "#9fb8d8" : "#cfdaf0"), lw) { var y: CGFloat = 112; while y < H - 16 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += 24 } }
-            stroke(UIColor(hex: "#f1b9b4"), lw) {
+            stroke(UIColor(hex: type == "legal" ? "#9fb8d8" : "#cfdaf0"), lwv) { var y: CGFloat = 112; while y < H - 16 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += 24 } }
+            stroke(UIColor(hex: "#f1b9b4"), lwv) {
                 ctx.move(to: CGPoint(x: 84, y: 0)); ctx.addLine(to: CGPoint(x: 84, y: H))
                 if type == "legal" { ctx.move(to: CGPoint(x: 90, y: 0)); ctx.addLine(to: CGPoint(x: 90, y: H)) }
             }
         case "cornell":
-            let lw = max(0.9, 0.7 / k)
+            let lwv = lw(0.9, 0.7)
             let sumTop = H - 190
-            stroke(UIColor(hex: "#cfdaf0"), lw) { var y: CGFloat = 112; while y < sumTop - 8 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G } }
-            stroke(UIColor(hex: "#9fb3d6"), max(1.2, 0.9 / k)) {
+            stroke(UIColor(hex: "#cfdaf0"), lwv) { var y: CGFloat = 112; while y < sumTop - 8 { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G } }
+            stroke(UIColor(hex: "#9fb3d6"), lw(1.2, 0.9)) {
                 ctx.move(to: CGPoint(x: 0, y: 80)); ctx.addLine(to: CGPoint(x: W, y: 80))
                 ctx.move(to: CGPoint(x: 220, y: 80)); ctx.addLine(to: CGPoint(x: 220, y: sumTop))
                 ctx.move(to: CGPoint(x: 0, y: sumTop)); ctx.addLine(to: CGPoint(x: W, y: sumTop))
             }
         case "small", "graph":
             let g: CGFloat = type == "small" ? 16 : G
-            stroke(UIColor(hex: "#e6e9ef"), max(0.7, 0.5 / k)) {
+            stroke(UIColor(hex: "#e6e9ef"), lw(0.7, 0.5)) {
                 var x = g; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += g }
                 var y = g; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += g }
             }
             if type == "graph" {
-                stroke(UIColor(hex: "#c9cfd9"), max(1, 0.8 / k)) {
+                stroke(UIColor(hex: "#c9cfd9"), lw(1, 0.8)) {
                     var x = G * 5; while x < W { ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: H)); x += G * 5 }
                     var y = G * 5; while y < H { ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: W, y: y)); y += G * 5 }
                 }
             }
         case "iso":
             ctx.setFillColor(UIColor(hex: "#d4d8df").cgColor)
-            let dr = max(1.0, 0.7 / k), dx = G * 0.866, dy = G / 2
+            let dr = lw(1.0, 0.7), dx = G * 0.866, dy = G / 2
             var row = 0, y: CGFloat = dy
             while y < H { var x: CGFloat = row % 2 == 0 ? dx / 2 : dx; while x < W { ctx.addEllipse(in: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)); x += dx }; y += dy; row += 1 }
             ctx.fillPath()
         case "music":
-            let lw = max(0.9, 0.7 / k)
-            stroke(UIColor(hex: "#b9c2d0"), lw) {
+            let lwv = lw(0.9, 0.7)
+            stroke(UIColor(hex: "#b9c2d0"), lwv) {
                 var top: CGFloat = 96
                 while top + 40 < H - 40 { for l in 0..<5 { let y = top + CGFloat(l) * 10; ctx.move(to: CGPoint(x: 48, y: y)); ctx.addLine(to: CGPoint(x: W - 48, y: y)) }; top += 96 }
             }
         case "dots":
-            ctx.setFillColor(UIColor(hex: "#d9dde3").cgColor)
-            let dr = max(1.05, 0.7 / k)   // small, soft dots
-            var x = G
-            while x < W { var y = G; while y < H { ctx.addEllipse(in: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)); y += G }; x += G }
+            // small round dots, the same size on screen at any zoom (1.4 pixels across the radius); when they'd
+            // crowd together, only every fourth one shows, and they fade out before they turn into a grey wash
+            var g = G
+            if g * k < 14 { g = G * 4 }
+            let a = min(1, max(0, (g * k - 9) / 16))
+            guard a > 0.03 else { break }
+            ctx.setFillColor(UIColor(hex: "#bfc5ce").withAlphaComponent(0.9 * a).cgColor)
+            let dr = 1.4 / k
+            // only the dots in the part being drawn (a tile), not the whole board
+            let clip = ctx.boundingBoxOfClipPath.intersection(CGRect(x: 0, y: 0, width: W, height: H))
+            guard !clip.isNull, !clip.isEmpty else { break }
+            let x0 = max(g, (clip.minX / g).rounded(.down) * g), y0 = max(g, (clip.minY / g).rounded(.down) * g)
+            var x = x0
+            while x < min(W, clip.maxX + g) { var y = y0; while y < min(H, clip.maxY + g) { ctx.addEllipse(in: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)); y += g }; x += g }
             ctx.fillPath()
         default: break
         }

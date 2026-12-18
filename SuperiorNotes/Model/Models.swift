@@ -130,9 +130,11 @@ extension Page {
     func compact() -> Page {
         var p = self
         for i in p.strokes.indices {
-            p.strokes[i].pts = p.strokes[i].pts.map { ($0 * 100).rounded() / 100 }
+            // a whiteboard page is many screens wide: its units are that much bigger on screen, so keep finer steps
+            let q = 100 * max(1, (p.bs ?? 1).rounded(.up))
+            p.strokes[i].pts = p.strokes[i].pts.map { ($0 * q).rounded() / q }
             if let t = p.strokes[i].tl { p.strokes[i].tl = t.map { ($0 * 100).rounded() / 100 } }
-            if let r = p.strokes[i].raw { p.strokes[i].raw = r.map { ($0 * 100).rounded() / 100 } }
+            if let r = p.strokes[i].raw { p.strokes[i].raw = r.map { ($0 * q).rounded() / q } }
         }
         return p
     }
@@ -147,6 +149,7 @@ struct Page: Codable, Equatable {
     var h: Double? = nil                // page height in page units (PDF pages vary)
     var bs: Double? = nil               // whiteboard: how many screens wide the page is (pens and paper are sized for it)
     var bk: Bool? = nil                 // booklet: two pages side by side (left x 0–400, right 400–800, fold at 400; bs = 2)
+    var nm: String? = nil               // whiteboard: the board's name (a whiteboard's pages are its boards)
 
     var height: Double { h ?? Double(Ink.PH) }
     var booklet: Bool { bk == true }
@@ -154,6 +157,8 @@ struct Page: Codable, Equatable {
     /// half is 400 and everything on it is drawn at half size (`bs` 2: pens, text and paper look as on a normal page).
     static func booklet(_ base: Double) -> Page { var p = Page(); p.h = base / 2; p.bs = 2; p.bk = true; return p }
     static let fold = Double(Ink.PW) / 2
+    /// A new whiteboard board: 8 screens wide, 6 tall (it grows as you write near an edge).
+    static func board(_ name: String) -> Page { var p = Page(); p.bs = 8; p.h = Double(Ink.PW) * 6 / 8; p.nm = name; return p }
     init() {}
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -167,6 +172,7 @@ struct Page: Codable, Equatable {
         h = c.opt(Double.self, .h)
         bs = c.opt(Double.self, .bs)
         bk = c.opt(Bool.self, .bk)
+        nm = c.opt(String.self, .nm)
     }
 }
 
@@ -176,6 +182,7 @@ struct BoardFrame: Codable, Equatable, Identifiable {
     var x: Double, y: Double, w: Double
     var size = "letter"                 // letter | a4 | slide
     var land = false
+    var page: Int? = nil                // which board it sits on (nil: the first)
     static let sizes: [String: (Double, Double)] = ["letter": (612, 792), "a4": (595, 842), "slide": (720, 405)]
     /// The paper in points, turned for landscape (a slide is picked landscape).
     var paper: (w: Double, h: Double) {

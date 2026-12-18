@@ -123,11 +123,12 @@ enum Exporter {
 
     /// A whiteboard's frames, each as a PDF page of its paper size.
     static func boardPDF(_ nb: Notebook, pkg: URL) -> Data {
-        let frames = nb.frames ?? []
+        // board by board, in the order the frames were placed on each
+        let frames = (nb.frames ?? []).enumerated().sorted { ($0.element.page ?? 0, $0.offset) < ($1.element.page ?? 0, $1.offset) }.map(\.element)
         let first: (w: Double, h: Double) = frames.first?.paper ?? (w: 612, h: 792)
         return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: first.w, height: first.h)).pdfData { ctx in
-            guard let p = nb.pages.first else { return }
             for f in frames {
+                guard let p = nb.pages[safe: f.page ?? 0] else { continue }
                 autoreleasepool {
                     let pw = CGFloat(f.paper.w), ph = CGFloat(f.paper.h), s = pw / CGFloat(f.w)
                     ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: pw, height: ph), pageInfo: [:])

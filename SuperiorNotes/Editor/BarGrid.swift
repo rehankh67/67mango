@@ -380,6 +380,7 @@ struct StatusPill: View {
                 .buttonStyle(.plain)
             }
             TimerSlot(s: ed.study)
+            if ed.nb.isBoard { BoardTabs(ed: ed) } else {
             // the page counter opens the index (pages, contents, search); hold it to reset the zoom
             Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
                 OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(Swift.abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
@@ -389,8 +390,52 @@ struct StatusPill: View {
             .buttonStyle(.plain)
             .contextMenu { if Swift.abs(ed.zoom - 1) > 0.01 { Button("Reset zoom to 100%", systemImage: "arrow.down.right.and.arrow.up.left") { ed.canvas?.resetZoom() } } }
             .accessibilityLabel("Page \(ed.curPage + 1). Open the index")
+            }
         }
         .fixedSize()
+    }
+}
+
+/// A whiteboard's boards, like sheets in a spreadsheet: tap one to open it, + adds one, hold one for more.
+/// Sits where a notebook's page counter is (top right), clear of the magnifier.
+struct BoardTabs: View {
+    @ObservedObject var ed: EditorController
+    @State private var renaming: Int?
+    @State private var name = ""
+    var body: some View {
+        let names = ed.boardNames
+        HStack(spacing: 2) {
+            ForEach(Array(names.enumerated()), id: \.offset) { i, n in
+                let on = i == ed.curPage
+                Button { ed.showBoard(i) } label: {
+                    Text(n).font(.system(size: 13, weight: on ? .semibold : .regular)).lineLimit(1)
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 11).frame(height: 28)
+                        .background(on ? Color.primary.opacity(0.1) : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Rename", systemImage: "pencil") { name = n; renaming = i }
+                    Button("Duplicate", systemImage: "plus.square.on.square") { ed.duplicateBoard(i) }
+                    if i > 0 { Button("Move left", systemImage: "arrow.left") { ed.moveBoard(i, -1) } }
+                    if i < names.count - 1 { Button("Move right", systemImage: "arrow.right") { ed.moveBoard(i, 1) } }
+                    if names.count > 1 { Divider(); Button("Delete", systemImage: "trash", role: .destructive) { ed.deleteBoard(i) } }
+                }
+            }
+            Button { ed.addBoard() } label: {
+                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    .frame(width: 30, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("New board")
+        }
+        .padding(.horizontal, 3).padding(.vertical, 2)
+        .glass(Capsule())
+        .alert("Rename board", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) { renaming = nil }
+            Button("Rename") { if let i = renaming { ed.renameBoard(i, name) }; renaming = nil }
+        }
     }
 }
 
