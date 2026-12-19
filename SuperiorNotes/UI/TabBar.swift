@@ -341,7 +341,7 @@ struct GroupCluster: View {
             .popover(isPresented: $panel, arrowEdge: .top) {
                 GroupPanel(group: group, active: active, importPDF: { panel = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { importing = true } })
                     .environmentObject(lib).environmentObject(ui)
-                    .presentationCompactAdaptation(.popover)
+                    .presentationCompactAdaptation(.popover).popSurface()
             }
             ForEach(shown) { DocTab(item: $0, on: $0.id == active || $0.id == lib.split, hl: hl) }
             if !col {

@@ -35,7 +35,7 @@ struct ShapeBar: View {
                     }
                     .buttonStyle(.plain).accessibilityLabel("Style")
                     .popover(isPresented: $styling, arrowEdge: .bottom) {
-                        ShapeStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover).environmentObject(set)
+                        ShapeStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover).popSurface().environmentObject(set)
                     }
                     Menu {
                         if kind != nil && kind != "plot" && kind != "fill" {
@@ -203,7 +203,7 @@ struct MathStep: View {
             .buttonStyle(.plain)
             .popover(isPresented: $typing, arrowEdge: .leading) {
                 NumberPad(start: MathStep.fmt(v, step)) { n in set(min(max(n, lo), hi)); typing = false }
-                    .presentationCompactAdaptation(.popover)
+                    .presentationCompactAdaptation(.popover).popSurface()
             }
             Stepper("", onIncrement: { go(v, +1) }, onDecrement: { go(v, -1) }).labelsHidden().fixedSize()
         }
@@ -888,7 +888,7 @@ struct DragNum: View {
         .onTapGesture { typing = true }
         .popover(isPresented: $typing, arrowEdge: .bottom) {
             NumberPad(start: MathStep.fmt(value, step)) { n in set(min(max(n, lo), hi), true); typing = false }
-                .presentationCompactAdaptation(.popover)
+                .presentationCompactAdaptation(.popover).popSurface()
         }
         .accessibilityElement(children: .combine)
         .accessibilityAdjustableAction { d in set(min(max(value + (d == .increment ? step : -step), lo), hi), true) }
@@ -911,7 +911,7 @@ struct NumField: View {
         .buttonStyle(.plain)
         .popover(isPresented: $typing, arrowEdge: .bottom) {
             NumberPad(start: NumField.fmt(value)) { n in set(min(max(n, lo), hi)); typing = false }
-                .presentationCompactAdaptation(.popover)
+                .presentationCompactAdaptation(.popover).popSurface()
         }
     }
     static func fmt(_ v: Double) -> String {

@@ -507,7 +507,7 @@ struct Rail: View {
                     // hold and drag to move it along the toolbar
                     .onDrag { PresetDrag.provider(kind, i) }
                     .onDrop(of: [.plainText], delegate: PresetDrop(kind: kind, to: i))
-                    .popover(isPresented: editBinding("\(kind):\(i)"), arrowEdge: arrow) { PresetEditor(kind: kind, index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
+                    .popover(isPresented: editBinding("\(kind):\(i)"), arrowEdge: arrow) { PresetEditor(kind: kind, index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover).popSurface() }
                     .accessibilityLabel(p.name ?? "\(noun) \(i + 1)")))
             }
         } else {
@@ -519,7 +519,7 @@ struct Rail: View {
                     // hold and drag to move it along the toolbar
                     .onDrag { PresetDrag.provider("pen", i) }
                     .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
-                    .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover) }
+                    .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover).popSurface() }
                     .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
             }
         }
@@ -1348,7 +1348,7 @@ struct SelBar: View {
                         if ed.selPicture != nil { icon("crop", "Crop") { ed.cropping = ed.selPicture?.id } }
                         icon("paintpalette", "Style") { styling.toggle() }
                             .popover(isPresented: $styling, arrowEdge: .bottom) {
-                                SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover)
+                                SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover).popSurface()
                                     .environmentObject(set).environment(\.pal, pal)
                             }
                     }
@@ -1910,7 +1910,7 @@ struct FlyPopover: ViewModifier {
             FlyPanel(ed: ed, kind: ed.fly ?? kinds.first!)
                 .frame(width: ed.fly == "tool" ? (ToolState.isInk(set.t.tool) || set.t.tool == "tape" ? 548 : 290) : 330)
                 .frame(maxHeight: 660)
-                .presentationCompactAdaptation(.popover)
+                .presentationCompactAdaptation(.popover).popSurface()
                 .environmentObject(Settings.shared).environmentObject(UIState.shared).environmentObject(Library.shared)
                 .environment(\.pal, pal)
         }

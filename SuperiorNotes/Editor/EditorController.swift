@@ -1167,15 +1167,37 @@ final class EditorController: ObservableObject {
     var selStrokes: [Stroke] { guard let s = sel else { return [] }; return nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) } }
     var selObjects: [PageObject] { guard let s = sel else { return [] }; return nb.pages[s.page].images.filter { s.objects.contains($0.id) } }
 
+    /// Settings → Snapping → Selections: the nearer edge of a moved selection pulls onto a grid line when close.
+    /// Pulled back off a line, it lets go for the rest of the drag (with "Pull away to place freely").
+    private var selSnapState = (held: false, loose: false)
+    func selSnapped(_ i: Int, _ box: [Double], _ dx: Double, _ dy: Double) -> (Double, Double) {
+        guard t.selSnap, box.count == 4, let g = pgrid(i), !selSnapState.loose else { return (dx, dy) }
+        let k = Geo.clamp(t.selSnapStrength, 0.05, 0.45)
+        func pull(_ a: Double, _ b: Double, _ d: Double, _ step: Double, _ o: Double) -> Double? {
+            // the edge nearer to a line wins; returns the change to `d`
+            func off(_ v: Double) -> Double { let s = o + ((v - o) / step).rounded() * step; return s - v }
+            let ea = off(a + d), eb = off(b + d)
+            let e = abs(ea) <= abs(eb) ? ea : eb
+            return abs(e) < step * k ? e : nil
+        }
+        let px = pull(box[0], box[2], dx, g.gx, g.ox), py = pull(box[1], box[3], dy, g.gy, g.oy)
+        let on = px != nil || py != nil, ex = px ?? 0, ey = py ?? 0
+        if t.snapRelease {
+            if on { selSnapState.held = true } else if selSnapState.held { selSnapState = (false, true); return (dx, dy) }
+        }
+        return (dx + ex, dy + ey)
+    }
     /// Moves or resizes the selection. Called live while dragging; `done` records undo.
     var moveBefore: (Int, [Stroke], [PageObject])?
     func transformSel(dx: Double, dy: Double, scale: Double, from base: Selection, baseStrokes: [Stroke], baseObjs: [PageObject], done: Bool) {
         let i = base.page
-        if moveBefore == nil { moveBefore = snap(i) }
+        if moveBefore == nil { moveBefore = snap(i); selSnapState = (false, false) }
+        var dx = dx, dy = dy
+        if scale == 1 { (dx, dy) = selSnapped(i, base.box, dx, dy) }
         // keep the result on a sensible scale (no runaway sizes from extreme drags)
         let bw = max(base.box[2] - base.box[0], 1), bh = max(base.box[3] - base.box[1], 1)
         let scale = Geo.clamp(scale, max(0.02, 4 / max(bw, bh)), min(20, 4000 / max(bw, bh)))
-        let dx = Geo.clamp(dx, -3000, 3000), dy = Geo.clamp(dy, -3000, 3000)
+        dx = Geo.clamp(dx, -3000, 3000); dy = Geo.clamp(dy, -3000, 3000)
         let ox = base.box[0], oy = base.box[1]
         let f: (Double, Double) -> (Double, Double) = { (ox + ($0 - ox) * scale + dx, oy + ($1 - oy) * scale + dy) }
         let scaleW = t.wmode == "scale"
@@ -1987,7 +2009,11 @@ final class EditorController: ObservableObject {
         case "undo": if !undoS.isEmpty { undo(); UIState.shared.say("Undo") }
         case "redo": if !redoS.isEmpty { redo(); UIState.shared.say("Redo") }
         case "last": let p = prevTool; prevTool = t.tool; set.t.tool = p
-        case "eraser", "pen", "hl", "lasso": if t.tool == a && a != "pen" { tool(prevTool) } else { tool(a) }
+        case "eraser", "pen", "hl", "lasso", "marker", "tape", "laser": if t.tool == a && a != "pen" { tool(prevTool) } else { tool(a) }
+        case "mag": toggleMag()
+        case "bookmark": addBookmark(page: cp, y: canvas?.visibleCenter(page: cp).y ?? 0); UIState.shared.say("Bookmarked page \(cp + 1)")
+        case "fullscreen": set.t.fullScreen.toggle()
+        case "dark": set.t.theme = set.dark ? "light" : "dark"
         case "zoom": canvas?.resetZoom()
         case "two": setCols()
         case "claude": fly = "ai"

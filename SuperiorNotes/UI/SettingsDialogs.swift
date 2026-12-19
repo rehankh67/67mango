@@ -84,7 +84,8 @@ struct SettingsDialog: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var key = ""
-    @State private var sec: String? = "general"
+    @State private var sec: String? = "look"
+    @State private var query = ""
     @State private var gnPick = false
     @State private var ntPick = false
     @State private var folderPick = false
@@ -99,7 +100,10 @@ struct SettingsDialog: View {
                                      ("zoomio", "Zoom in / zoom back out"), ("zoom", "Reset zoom"), ("two", "One or two pages side by side"),
                                      ("index", "Pages & index"), ("clip", "Clipboard"), ("peek", "Side window"),
                                      ("finger", "Switch finger: draw / scroll"), ("read", "Reading only on / off"), ("lite", "Lighter mode on / off"),
-                                     ("paste", "Paste")]
+                                     ("marker", "Marker"), ("tape", "Tape"), ("laser", "Laser pointer"), ("mag", "Magnifier on / off"),
+                                     ("bookmark", "Bookmark this page"), ("fullscreen", "Full screen on / off"), ("dark", "Dark / light"),
+                                     ("paste", "Paste"), ("dup", "Duplicate the selection"), ("copy", "Copy the selection"), ("cut", "Cut the selection"),
+                                     ("delsel", "Delete the selection"), ("deselect", "Deselect")]
         if ai { l.insert(("claude", "AI panel"), at: 17) }
         return l
     }
@@ -108,20 +112,44 @@ struct SettingsDialog: View {
          ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Select"), ("opts", "Tool options"), ("undo", "Undo"), ("redo", "Redo"),
          ("zoomio", "Zoom in / zoom back out"), ("none", "Nothing")]
     }
-    static let secs: [(String, String, String)] = [("general", "General", "gearshape"), ("writing", "Writing", "pencil.tip"), ("shapes", "Shapes & Graphs", "triangle"),
-                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library & Files", "folder"),
+    static let secs: [(String, String, String)] = [("look", "Look", "paintbrush"), ("pages", "Pages & Zoom", "doc.on.doc"), ("writing", "Pencil & Writing", "pencil.tip"),
+                                                    ("select", "Select & Snap", "lasso"), ("shapes", "Shapes & Graphs", "triangle"),
+                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library, Saving & Files", "folder"),
                                                     ("perf", "Performance & Battery", "gauge.with.dots.needle.33percent"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
 
     var body: some View {
         NavigationSplitView {
             List(selection: $sec) {
-                ForEach(Self.secs, id: \.0) { k, l, ic in Label(l, systemImage: ic).tag(k) }
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    ForEach(Self.secs, id: \.0) { k, l, ic in Label(l, systemImage: ic).tag(k) }
+                    Section {
+                        Toggle(isOn: $set.t.advanced) {
+                            VStack(alignment: .leading, spacing: 2) { Text("Show every option"); Text("Fine-tuning for zoom, saving and speed").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                } else {
+                    // search: every setting whose name or description matches, with where it is
+                    let hits = SettingsIndex.search(query)
+                    if hits.isEmpty { Text("No settings match").foregroundStyle(.secondary) }
+                    ForEach(hits.indices, id: \.self) { n in
+                        let h = hits[n]
+                        Button { sec = h.sec; query = "" } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(h.title).foregroundStyle(Color.primary)
+                                Text((Self.secs.first { $0.0 == h.sec }?.1 ?? "") + (h.sub.isEmpty ? "" : " · " + h.sub)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                    }
+                }
             }
+            .searchable(text: $query, placement: .sidebar, prompt: "Search settings")
             .navigationTitle("Settings")
         } detail: {
             Form { section }
                 .formStyle(.grouped)
+                .onChange(of: set.t.pageGap) { _, _ in Self.relayout() }
+                .onChange(of: set.t.pageShadow) { _, _ in Self.relayout() }
                 .navigationTitle(Self.secs.first { $0.0 == sec }?.1 ?? "")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
         }
@@ -133,32 +161,26 @@ struct SettingsDialog: View {
     }
 
     @ViewBuilder var section: some View {
-        switch sec ?? "general" {
-        case "general":
-            Section {
-                Sw("Advanced settings", "Show every option", $set.t.advanced)
-            }
+        switch sec ?? "look" {
+        case "look":
             Section {
                 Pk("Appearance", "Dark or light screens and panels", $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
                 Pk("Notebook tabs", "Where your open notebooks sit", $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
                 Pk("I write with my", "Panels open on the other side, so your hand doesn't cover them", $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
+                Sw("Page shadow", "A soft shadow under each page", $set.t.pageShadow)
+                Sw("Page numbers", "A small number under each page", $set.t.pageNums)
+                Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
+                Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
+                Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
+                Sw("Simple look", "Solid bars and panels instead of glass: less work for older iPads", $set.t.simpleUI)
             } header: { Text("Look") }
+        case "pages":
             Section {
                 Pk("Pages on screen", "One page at a time, or two side by side", Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
                 Pk("Space between pages", "How far apart pages sit as you scroll", $set.t.pageGap) { Text("Tight").tag("tight"); Text("Normal").tag("normal"); Text("Roomy").tag("roomy") }
-                Sw("Page shadow", "A soft shadow under each page", $set.t.pageShadow)
                 Sw("Move pages freely", "Drag a page past its edges at any zoom, to write near an edge in the middle of the screen", $set.t.freePan)
-                Sw("Page numbers", "A small number under each page", $set.t.pageNums)
-                Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
                 Pk("Keep the screen on", "Stops the iPad dimming while you work", $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }
-                Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
-                Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
-            } header: { Text("Notebooks") }
-            Section {
-                Sw("Transcribe videos without captions", "Makes a transcript on this iPad for side-window videos that have none. Downloads the video once; long ones take a while", $set.t.videoTranscribe)
-            } header: { Text("Video") }
-            .onChange(of: set.t.pageGap) { _, _ in Self.relayout() }
-            .onChange(of: set.t.pageShadow) { _, _ in Self.relayout() }
+            } header: { Text("Pages") }
             Section {
                 Pk("Zoom gesture goes to", "How far the zoom-in gesture zooms", $set.t.zoomTo) { Text("1.5×").tag(1.5); Text("2×").tag(2.0); Text("3×").tag(3.0) }
                 Pk("Zoom in up to", "The most pages can zoom; applies to notebooks you open next", $set.t.maxZoom) { Text("3×").tag(3.0); Text("4×").tag(4.0); Text("6×").tag(6.0); Text("8×").tag(8.0) }
@@ -168,11 +190,8 @@ struct SettingsDialog: View {
                 }
             } header: { Text("Zoom") }
             Section {
-                Pk("Keep earlier versions for", "From a notebook's menu → Versions", $set.t.keepDays) { Text("A week").tag(7); Text("A month").tag(30); Text("Three months").tag(90) }
-                if set.t.advanced {
-                    Pk("Keep a copy every", "While a notebook changes", $set.t.versionMins) { Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("30 minutes").tag(30); Text("Hour").tag(60) }
-                }
-            } header: { Text("Saving") } footer: { Text("Every change saves on its own within seconds, and a crash costs at most a few seconds of writing. A copy of each notebook is also kept every 15 minutes while it changes, then one an hour for two days, then one a day.") }
+                Sw("Transcribe videos without captions", "Makes a transcript on this iPad for side-window videos that have none. Downloads the video once; long ones take a while", $set.t.videoTranscribe)
+            } header: { Text("Side window") }
         case "writing":
             Section {
                 Sw("Pressure", "Press harder for a thicker line", $set.t.pressure)
@@ -183,33 +202,41 @@ struct SettingsDialog: View {
                 Pk("Tapping the eraser again", "Shows its size and mode, or goes back to the last pen", $set.t.eraserAgain) { Text("Shows eraser size and mode").tag("options"); Text("Goes back to the last pen").tag("back") }
             } header: { Text("Apple Pencil") } footer: { Text("With \"Goes back to the last pen\", touch and hold the eraser for its size and mode.") }
             Section {
-                Pk("Line width when resizing", "Stays the same, or grows and shrinks with what you resize", $set.t.wmode) { Text("Stays the same").tag("keep"); Text("Scales too").tag("scale") }
-                Pk("Select picks up", "Whole strokes the loop touches, or only what's inside it", $set.t.sel) { Text("Whole strokes").tag("stroke"); Text("Cut at the loop").tag("precision") }
-            } header: { Text("Selecting") }
-            Section {
                 Pk("Paper", "The paper new notebooks start with; any page can change later", $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
             } header: { Text("New notebooks") }
-        case "shapes":
+        case "select":
             Section {
-                Sw("Hold to snap", "Hold the Pencil still at the end of a line to turn it into a clean shape", $set.t.holdShape)
-                Pk("How long to hold", "Before a line snaps to a shape", $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
-                Sw("Snap to the grid", "Shapes line up with grid and dot paper", $set.t.gridsnap)
+                Pk("Line width when resizing", "Stays the same, or grows and shrinks with what you resize", $set.t.wmode) { Text("Stays the same").tag("keep"); Text("Scales too").tag("scale") }
+                Pk("Select picks up", "Whole strokes the loop touches, or only what's inside it", $set.t.sel) { Text("Whole strokes").tag("stroke"); Text("Cut at the loop").tag("precision") }
+                Sw("Selection shortcuts", "On something selected: hold two fingers to duplicate it, three to copy it", Binding(get: { set.t.g.selShort != false }, set: { set.t.g.selShort = $0 }))
+            } header: { Text("Selecting") }
+            Section {
+                Sw("Shapes", "Shapes and their handles line up with grid and dot paper", $set.t.gridsnap)
                 if set.t.gridsnap {
+                    Pk("Shape snap strength", "How close counts as on a line", $set.t.snapStrength) { Text("Gentle").tag(0.12); Text("Normal").tag(0.22); Text("Strong").tag(0.35) }
+                }
+                Sw("Selections", "Moved ink, pictures and text line their edges up with the grid", $set.t.selSnap)
+                if set.t.selSnap {
+                    Pk("Selection snap strength", "How close counts as on a line", $set.t.selSnapStrength) { Text("Gentle").tag(0.12); Text("Normal").tag(0.22); Text("Strong").tag(0.35) }
+                }
+                if set.t.gridsnap || set.t.selSnap {
                     Sw("Pull away to place freely", "Drag off a line and it stops snapping", $set.t.snapRelease)
-                    if set.t.advanced {
-                        Pk("Snap strength", "How close counts as on a line", $set.t.snapStrength) { Text("Gentle").tag(0.12); Text("Normal").tag(0.22); Text("Strong").tag(0.35) }
-                        if set.t.snapRelease {
-                            Pk("Snaps again after", "Resting near a line", $set.t.snapRest) { Text("A moment").tag(0.2); Text("Half a second").tag(0.35); Text("A second").tag(0.7) }
-                        }
+                    if set.t.snapRelease {
+                        Pk("Snaps again after", "Resting near a line (shapes)", $set.t.snapRest) { Text("A moment").tag(0.2); Text("Half a second").tag(0.35); Text("A second").tag(0.7) }
                     }
                 }
-                Sw("More shapes", "Also recognise stars, arrows, hexagons and more", $set.t.xshapes)
-            } header: { Text("Shapes") }
+            } header: { Text("Snap to the grid") } footer: { Text("Works on grid and dot paper.") }
             Section {
                 Sw("Shapes", "Dots to resize lines, boxes and circles", dots("shape"))
                 Sw("Graphs and curves", "Dots on graph corners and curve ends", dots("graph"))
                 Sw("Selections and pictures", "Dots around what you select", dots("select"))
             } header: { Text("Resize dots") } footer: { Text("With dots off, drag inside an item to move it.") }
+        case "shapes":
+            Section {
+                Sw("Hold to snap", "Hold the Pencil still at the end of a line to turn it into a clean shape", $set.t.holdShape)
+                Pk("How long to hold", "Before a line snaps to a shape", $set.t.holdTime) { Text("Short").tag("fast"); Text("Normal").tag("normal"); Text("Long").tag("slow") }
+                Sw("More shapes", "Also recognise stars, arrows, hexagons and more", $set.t.xshapes)
+            } header: { Text("Shapes") }
             Section {
                 Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
                 Sw("Open the graph panel", "Show the panel when a new graph is made", $set.t.eqAuto)
@@ -251,9 +278,6 @@ struct SettingsDialog: View {
                 PickRow(label: "Double tap", options: acts, value: opt(\.dtap3))
                 PickRow(label: "Touch and hold", options: acts, value: opt(\.hold3))
             } header: { Text("Three fingers") } footer: { Text("The iPad also uses three-finger swipes for its own undo and redo. Taps and holds here work alongside them.") }
-            Section {
-                Sw("Selection shortcuts", "On something selected: hold two fingers to duplicate it, three to copy it", Binding(get: { set.t.g.selShort != false }, set: { set.t.g.selShort = $0 }))
-            } header: { Text("Selection") }
             Section {
                 PickRow(label: "Double tap", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
                 PickRow(label: "Squeeze", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
@@ -299,17 +323,18 @@ struct SettingsDialog: View {
                 Text("Choose a GoodNotes backup (.zip) or .goodnotes files. Notebooks keep their pages, PDFs, pictures and folders, and the handwriting stays editable ink. They go in a new GoodNotes folder in your library.")
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
+            Section {
+                Pk("Keep earlier versions for", "From a notebook's menu → Versions", $set.t.keepDays) { Text("A week").tag(7); Text("A month").tag(30); Text("Three months").tag(90) }
+                if set.t.advanced {
+                    Pk("Keep a copy every", "While a notebook changes", $set.t.versionMins) { Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("30 minutes").tag(30); Text("Hour").tag(60) }
+                }
+            } header: { Text("Saving") } footer: { Text("Every change saves on its own within seconds, and a crash costs at most a few seconds of writing. A copy of each notebook is also kept every 15 minutes while it changes, then one an hour for two days, then one a day.") }
         case "perf":
             Section {
                 Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
                 HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
             } header: { Text("Lighter mode") } footer: {
                 Text("Ink stays full sharpness. Saves memory and background work. Automatic: in Low Power Mode or when the iPad is hot.")
-            }
-            Section {
-                Sw("Simple look", "Solid bars and panels instead of glass", $set.t.simpleUI)
-            } header: { Text("Look") } footer: {
-                Text("Plain bars: less work for the iPad, and they never change colour over the page.")
             }
             Section {
                 Sw("Diagnostics", "Timing numbers in problem reports and usage counts", $set.t.diagnostics)

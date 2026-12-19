@@ -55,7 +55,7 @@ struct CollabBar: View {
                 default: TasksPanel(ed: ed, c: c)
                 }
             }
-            .frame(width: 340).presentationCompactAdaptation(.popover)
+            .frame(width: 340).presentationCompactAdaptation(.popover).popSurface()
         }
     }
     var people: some View {

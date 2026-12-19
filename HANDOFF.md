@@ -262,3 +262,11 @@ run-loop turns > 4 ms (with Core Animation commit part), main thread stack sampl
 pointer walk, nothing allocates while stopped), other threads ~50/s when they run, per-thread CPU, Energy sections, Pencil
 timing, SwiftUI change counts, memory/heat, timeline. Names: system code via dladdr on the iPad; app code comes out as app@<unslid function start> (LC_FUNCTION_STARTS) —
 name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact dsym-<build> (keeping names in the app doubled its size). Unsent recordings retry on foreground.
+
+## Round 17 (Dec 19): lag fix from the recording, gestures, snapping, settings
+- Recording (2018 iPad Pro): Convert.types was a computed var making UTTypes (IPC to launchservices) every time Rail/DocHost bodies ran — ~55% of main thread, 100–370 ms stalls. Now static let (also GoodNotesImport.types, Convert.backupTypes). Never compute UTTypes in a view body.
+- Tiles keep their PDF picture (Tile.paper, keyed by pdf page + tile pixels) and reuse it on redraw.
+- Gestures: a second finger ends a finger drag (InkGesture) and ink may recognize alongside the multi-finger taps/holds. Selection shortcuts (g.selShort, default on): two-finger hold duplicates, three-finger hold copies. More gesture actions (marker, tape, laser, magnifier, bookmark, full screen, dark/light, paste, selection actions).
+- Snapping: t.selSnap / t.selSnapStrength — moved selections pull their nearer edge onto grid lines (EditorController.selSnapped), with snapRelease.
+- Settings regrouped: Look · Pages & Zoom · Pencil & Writing · Select & Snap · Shapes & Graphs · Highlighter · Gestures · Library, Saving & Files · Performance · AI · Stats; search box (SettingsIndex.swift, generated: run `python3 Tools/settings_index.py` after changing settings); "Show every option" at the bottom of the sidebar.
+- Popovers follow the app's dark/light (PopSurface). Simple look uses one colour everywhere (UIK.solid). Glass on iPadOS 26 vs 27 still to compare: screens job now shoots the oldest iPadOS 26 runtime too.

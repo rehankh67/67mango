@@ -83,8 +83,9 @@ struct GlassBG<S: Shape>: ViewModifier {
             // no glass at all: an opaque fill in the theme's colour and a hairline edge. Nothing behind it is
             // sampled or blurred, so it costs the iPad nothing while you write, and it never changes colour.
             content
-                .background { shape.fill(pal.dark ? Color(white: 0.13) : Color(white: 0.97)) }
-                .overlay { shape.strokeBorderIfPossible(pal.dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08)) }
+                .background { shape.fill(UIK.solid(pal.dark)) }
+                .overlay { shape.strokeBorderIfPossible(UIK.edge(pal.dark)) }
+                .environment(\.colorScheme, pal.dark ? .dark : .light)
         } else {
             // interactive glass is left out: on older iPads (A12X, iPadOS 26.7) its touch effect updated off the main
             // thread and iOS stopped the app (TestFlight crash, Dec 8).
@@ -92,7 +93,7 @@ struct GlassBG<S: Shape>: ViewModifier {
             // mode (iPadOS 26), and a bar half over the page and half over the dark margin looked half black. A
             // nearly solid backing in the theme's colour means it only ever sees that colour: dark stays dark.
             content.glassEffect(.regular, in: shape)
-                .background { shape.fill(pal.dark ? Color(white: 0.1).opacity(0.88) : Color.white.opacity(0.88)) }
+                .background { shape.fill(UIK.solid(pal.dark).opacity(0.88)) }
                 .environment(\.colorScheme, pal.dark ? .dark : .light)
         }
     }
@@ -116,14 +117,16 @@ struct AppButton: ViewModifier {
     @Environment(\.pal) private var pal
     func body(content: Content) -> some View {
         if simple {
-            if prominent { content.buttonStyle(.borderedProminent).round(circle) } else { content.buttonStyle(.bordered).round(circle) }
+            // the same colours as the bars and panels (a .bordered button is a see-through grey that never matched them)
+            if prominent { content.buttonStyle(.borderedProminent).round(circle) }
+            else { content.buttonStyle(SolidButton(circle: circle, dark: pal.dark)).environment(\.colorScheme, pal.dark ? .dark : .light) }
         } else if prominent {
             content.buttonStyle(.glassProminent).round(circle)
         } else {
             // round glass buttons float over the page (tab bar, library): the same steady backing as the bars, so
             // they don't turn light over a white page
             content.buttonStyle(.glass).round(circle)
-                .background { if circle { Circle().fill(pal.dark ? Color(white: 0.1).opacity(0.88) : Color.white.opacity(0.88)) } }
+                .background { if circle { Circle().fill(UIK.solid(pal.dark).opacity(0.88)) } }
                 .environment(\.colorScheme, pal.dark ? .dark : .light)
         }
     }
@@ -132,8 +135,37 @@ private extension View {
     @ViewBuilder func round(_ on: Bool) -> some View { if on { self.buttonBorderShape(.circle) } else { self } }
 }
 
+/// Simple look's plain button: the bars' solid colour and hairline, the size of a standard button.
+struct SolidButton: ButtonStyle {
+    var circle = false
+    var dark = false
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label
+            .padding(.horizontal, circle ? 9 : 14).padding(.vertical, circle ? 9 : 7)
+            .background { if circle { Circle().fill(UIK.solid(dark)) } else { Capsule().fill(UIK.solid(dark)) } }
+            .overlay { if circle { Circle().strokeBorderIfPossible(UIK.edge(dark)) } else { Capsule().strokeBorderIfPossible(UIK.edge(dark)) } }
+            .opacity(c.isPressed ? 0.6 : 1)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Popovers follow Simple look too: solid, in the same colour as the bars, in the app's light or dark.
+struct PopSurface: ViewModifier {
+    @Environment(\.simpleUI) private var simple
+    @Environment(\.pal) private var pal
+    func body(content: Content) -> some View {
+        // popovers always follow the app's dark or light setting (not the iPad's); Simple look makes them solid like the bars
+        if simple { content.presentationBackground(UIK.solid(pal.dark)).environment(\.colorScheme, pal.dark ? .dark : .light) }
+        else { content.environment(\.colorScheme, pal.dark ? .dark : .light) }
+    }
+}
+extension View { func popSurface() -> some View { modifier(PopSurface()) } }
+
 /// One set of measurements for every floating element, so bars, panels and fields match everywhere.
 enum UIK {
+    /// Simple look's one fill: the colour the glass shows (its backing), so both looks match.
+    static func solid(_ dark: Bool) -> Color { dark ? Color(white: 0.1) : Color.white }
+    static func edge(_ dark: Bool) -> Color { dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08) }
     static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
     static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
     static let field: CGFloat = 12    // fields, chips and bubbles inside panels
@@ -159,7 +191,7 @@ enum UIGlass {
         if Power.simpleUI {
             if v.effect != nil { v.effect = nil }
             let dark = Settings.shared.dark
-            v.contentView.backgroundColor = tint ?? (dark ? UIColor(white: 0.13, alpha: 1) : UIColor(white: 0.97, alpha: 1))
+            v.contentView.backgroundColor = tint ?? (dark ? UIColor(white: 0.1, alpha: 1) : .white)
         } else {
             let wantTint = tint
             if let g = v.effect as? UIGlassEffect, g.tintColor == wantTint { return }

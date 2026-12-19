@@ -42,7 +42,7 @@ struct MoreCell: View {
                 ForEach(rest.indices, id: \.self) { rest[$0].frame(width: BarGrid.cell - 4, height: BarGrid.cell - 4) }
             }
             .padding(8)
-            .presentationCompactAdaptation(.popover)
+            .presentationCompactAdaptation(.popover).popSurface()
         }
     }
 }
