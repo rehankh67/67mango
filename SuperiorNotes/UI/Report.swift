@@ -50,13 +50,14 @@ enum Report {
     }
 
     /// Sends it; true when the server has it.
-    static func send(text: String, state: [String: String], image: UIImage?) async -> Bool {
+    static func send(text: String, state: [String: String], image: UIImage?, profile: String? = nil) async -> Bool {
         guard let url = URL(string: server + "/report") else { return false }
         var body: [String: Any] = ["text": text, "state": state, "at": Date().timeIntervalSince1970]
         if let jpg = image?.jpegData(compressionQuality: 0.55) { body["shot"] = jpg.base64EncodedString() }
+        if let profile { body["profile"] = String(profile.prefix(3_000_000)) }
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return false }
         var req = URLRequest(url: url); req.httpMethod = "POST"; req.httpBody = data
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.timeoutInterval = profile == nil ? 30 : 90
         guard let (_, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return false }
         return true
     }
@@ -111,6 +112,12 @@ struct ReportSheet: View {
                     }
                 }
                 if failed { Section { Text("Couldn't send — check the connection and try again.").foregroundStyle(.red) } }
+                Section {
+                    Button("Record 1 minute of use", systemImage: "record.circle") {
+                        done()
+                        Task { @MainActor in try? await Task.sleep(for: .seconds(0.7)); LiveProfile.shared.start() }
+                    }
+                } footer: { Text("For lag: use the app normally for a minute. It sends itself when done.") }
             }
             .navigationTitle("Report a problem").navigationBarTitleDisplayMode(.inline)
             .toolbar {

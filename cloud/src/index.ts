@@ -18,6 +18,7 @@
  *   POST   /reports/<key>/claim      the first key to claim the store owns it (the owner's connector key)
  *   GET    /reports/<key>            all reports, newest first (no screenshots)
  *   GET    /reports/<key>/<id>/shot  a report's screenshot (JPEG)
+ *   GET    /reports/<key>/<id>/profile  a performance recording (text)
  *   DELETE /reports/<key>/<id>       remove one
  */
 import { Room, roomRoute } from "./room"
@@ -115,7 +116,7 @@ export class Hub {
   }
 
   // MARK: problem reports
-  private static REP = /^\/reports\/([A-Za-z0-9_-]{24,64})(?:\/(claim)|\/([a-z0-9-]{6,40})(?:\/(shot))?)?\/?$/
+  private static REP = /^\/reports\/([A-Za-z0-9_-]{24,64})(?:\/(claim)|\/([a-z0-9-]{6,40})(?:\/(shot|profile))?)?\/?$/
   private static RCH = 400 * 1024
   private async reports(req: Request, url: URL): Promise<Response> {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS })
@@ -139,13 +140,23 @@ export class Hub {
           await st.put(puts)
         } catch { n = 0 }
       }
-      await st.put(`r:${id}`, { id, at: Date.now(), text: String(b?.text ?? "").slice(0, 8000), state, shot: n })
+      // a performance recording (Report → Record 1 minute): plain text, kept in parts
+      let prof = 0
+      if (typeof b?.profile === "string" && b.profile.length > 0) {
+        const p = b.profile.slice(0, 3_200_000)
+        prof = Math.ceil(p.length / Hub.RCH)
+        const puts: Record<string, unknown> = {}
+        for (let i = 0; i < prof; i++) puts[`rp:${id}:${i}`] = p.slice(i * Hub.RCH, (i + 1) * Hub.RCH)
+        await st.put(puts)
+      }
+      await st.put(`r:${id}`, { id, at: Date.now(), text: String(b?.text ?? "").slice(0, 8000), state, shot: n, profile: prof })
       // keep the newest 300
       const all = [...(await st.list({ prefix: "r:" })).keys()]
       if (all.length > 300) {
         for (const k of all.slice(0, all.length - 300)) {
           const old = (await st.get<any>(k))
           const del = [k]; for (let i = 0; i < (old?.shot ?? 0); i++) del.push(`rs:${old.id}:${i}`)
+          for (let i = 0; i < (old?.profile ?? 0); i++) del.push(`rp:${old.id}:${i}`)
           await st.delete(del)
         }
       }
@@ -164,8 +175,16 @@ export class Hub {
     if (rid && req.method === "DELETE") {
       const r = await st.get<any>(`r:${rid}`)
       const del = [`r:${rid}`]; for (let i = 0; i < (r?.shot ?? 0); i++) del.push(`rs:${rid}:${i}`)
+      for (let i = 0; i < (r?.profile ?? 0); i++) del.push(`rp:${rid}:${i}`)
       await st.delete(del)
       return new Response(null, { status: 204, headers: CORS })
+    }
+    if (rid && shot === "profile") {
+      const r = await st.get<any>(`r:${rid}`)
+      if (!r?.profile) return new Response("No recording", { status: 404, headers: CORS })
+      let out = ""
+      for (let i = 0; i < r.profile; i++) out += (await st.get<string>(`rp:${rid}:${i}`)) ?? ""
+      return new Response(out, { headers: { "Content-Type": "text/plain; charset=utf-8", ...CORS } })
     }
     if (rid && shot) {
       const r = await st.get<any>(`r:${rid}`)

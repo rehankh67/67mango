@@ -3375,12 +3375,13 @@ final class InkStats {
         subs[id] = o.objectWillChange.sink { [weak self] _ in if let self, self.link != nil { self.uiN += 1 } }
     }
     func add(_ k: K, _ d: Double, px: CGFloat = 0) {
+        if LiveProfile.on { LiveProfile.shared.ink(k, d) }
         guard !Diag.off else { return }
         sum[k.rawValue] += d; n[k.rawValue] += 1; worst[k.rawValue] = max(worst[k.rawValue], d)
         if k == .paint { pxSum += Double(px) }
         if link == nil && k == .moved { startFrames() }
     }
-    func touch(late: Double) { guard !Diag.off, late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
+    func touch(late: Double) { if LiveProfile.on, late >= 0, late < 2 { LiveProfile.shared.inkLate(late) }; guard !Diag.off, late >= 0, late < 2 else { return }; lateSum += late; lateN += 1; lateWorst = max(lateWorst, late) }
     func predicted(_ ahead: Double) { guard !Diag.off else { return }; predN += 1; predSum += ahead }
     func samples(_ c: Int) { guard !Diag.off else { return }; samples += c; events += 1 }
     var writing: Bool { link != nil }

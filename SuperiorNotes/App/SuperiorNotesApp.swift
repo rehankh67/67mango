@@ -257,7 +257,7 @@ struct RootView: View {
             else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() }; LiveProfile.sendPending() }
         .sheet(item: $ui.invite) { inv in JoinSheet(invite: inv).environmentObject(lib).environmentObject(ui) }
         .sheet(isPresented: Binding(get: { ui.shareItem != nil }, set: { if !$0 { ui.shareItem = nil } })) {
             if let id = ui.shareItem { ShareSheet(itemID: id).environmentObject(lib).environmentObject(ui) }
