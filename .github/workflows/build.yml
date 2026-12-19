@@ -117,6 +117,12 @@ jobs:
           PL
           xcodebuild -exportArchive -archivePath build/SN.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/export $AUTH
           rm -rf keys
+      - name: Keep the debug symbols (names the app's functions in performance recordings)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsym-${{ github.run_number }}
+          path: build/SN.xcarchive/dSYMs
+          retention-days: 90
 
   screens:
     # simulator screenshots + stress test: only on request (slow)

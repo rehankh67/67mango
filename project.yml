@@ -30,8 +30,6 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SUPPORTS_MACCATALYST: "NO"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
-        STRIP_STYLE: debugging          # keep function names in the app (Report → Record 1 minute names what was slow)
-        STRIP_SWIFT_SYMBOLS: "NO"
     info:
       path: SuperiorNotes/Info.plist
       properties:

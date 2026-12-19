@@ -260,5 +260,5 @@ Report → "Record 1 minute of use" (App/LiveProfile.swift). Records 60 s and se
 (worker: GET /reports/<key>/<id>/profile). Contents: frames + missed frames by context (writing/scrolling/zooming/menu/library),
 run-loop turns > 4 ms (with Core Animation commit part), main thread stack samples ~200/s while busy (thread_suspend + frame
 pointer walk, nothing allocates while stopped), other threads ~50/s when they run, per-thread CPU, Energy sections, Pencil
-timing, SwiftUI change counts, memory/heat, timeline. Names: the app keeps its symbol table (STRIP_STYLE debugging,
-STRIP_SWIFT_SYMBOLS NO), read from __LINKEDIT + swift_demangle; system code via dladdr. Unsent recordings retry on foreground.
+timing, SwiftUI change counts, memory/heat, timeline. Names: system code via dladdr on the iPad; app code comes out as app@<unslid function start> (LC_FUNCTION_STARTS) —
+name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact dsym-<build> (keeping names in the app doubled its size). Unsent recordings retry on foreground.

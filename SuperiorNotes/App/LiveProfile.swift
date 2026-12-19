@@ -14,7 +14,8 @@ import MachO
 /// - processor time per thread, memory, heat, Low Power Mode
 /// - Pencil timing (how late touches arrive, move/draw/end times), the app's own timed sections
 /// - SwiftUI updates per second, and every change of screen, page, zoom, tool and menu
-/// Function names come from the app's own symbol table (kept in the binary: STRIP_STYLE debugging) and dladdr.
+/// System functions are named on the iPad (dladdr). The app's own come out as app@<function start> (TestFlight builds carry no
+/// names) and are named afterwards from that build's dSYM (CI artifact dsym-<build>): Tools/symbolize.py.
 final class LiveProfile {
     static let shared = LiveProfile()
     nonisolated(unsafe) static var on = false
@@ -407,8 +408,9 @@ final class LiveProfile {
 
     private struct Sym { let name: String; let module: String; let app: Bool }
     private final class Symbolizer {
-        var appLo: UInt = 0, appHi: UInt = 0
+        var appLo: UInt = 0, appHi: UInt = 0, slide: UInt = 0, uuid = "?"
         var addrs: [UInt] = [], names: [String] = []
+        var starts: [UInt] = []      // function starts (LC_FUNCTION_STARTS: in every build, unlike names)
         let demangle: (@convention(c) (UnsafePointer<CChar>?, Int, UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<Int>?, UInt32) -> UnsafeMutablePointer<CChar>?)?
         var cache: [UInt: Sym] = [:]
         init() {
@@ -424,20 +426,39 @@ final class LiveProfile {
             guard h.pointee.magic == UInt32(MH_MAGIC_64) else { return }
             var cmd = UnsafeRawPointer(me).advanced(by: MemoryLayout<mach_header_64>.size)
             var linkVM: UInt64 = 0, linkOff: UInt64 = 0, symoff: UInt32 = 0, nsyms: UInt32 = 0, stroff: UInt32 = 0
+            var fsOff: UInt32 = 0, fsSize: UInt32 = 0, textVM: UInt64 = 0
+            self.slide = UInt(bitPattern: slide)
             for _ in 0..<h.pointee.ncmds {
                 let lc = cmd.assumingMemoryBound(to: load_command.self).pointee
                 if lc.cmd == UInt32(LC_SEGMENT_64) {
                     let seg = cmd.assumingMemoryBound(to: segment_command_64.self).pointee
                     let name = withUnsafeBytes(of: seg.segname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-                    if name == "__TEXT" { appLo = UInt(seg.vmaddr) &+ UInt(bitPattern: slide); appHi = appLo &+ UInt(seg.vmsize) }
+                    if name == "__TEXT" { textVM = seg.vmaddr; appLo = UInt(seg.vmaddr) &+ UInt(bitPattern: slide); appHi = appLo &+ UInt(seg.vmsize) }
                     if name == "__LINKEDIT" { linkVM = seg.vmaddr; linkOff = seg.fileoff }
+                } else if lc.cmd == UInt32(LC_FUNCTION_STARTS) {
+                    let d = cmd.assumingMemoryBound(to: linkedit_data_command.self).pointee
+                    fsOff = d.dataoff; fsSize = d.datasize
+                } else if lc.cmd == UInt32(LC_UUID) {
+                    let u = cmd.assumingMemoryBound(to: uuid_command.self).pointee
+                    uuid = UUID(uuid: u.uuid).uuidString
                 } else if lc.cmd == UInt32(LC_SYMTAB) {
                     let s = cmd.assumingMemoryBound(to: symtab_command.self).pointee
                     symoff = s.symoff; nsyms = s.nsyms; stroff = s.stroff
                 }
                 cmd = cmd.advanced(by: Int(lc.cmdsize))
             }
-            guard linkVM > 0, nsyms > 0, let base = UnsafeRawPointer(bitPattern: UInt(linkVM) &+ UInt(bitPattern: slide) &- UInt(linkOff)) else { return }
+            guard linkVM > 0, let base = UnsafeRawPointer(bitPattern: UInt(linkVM) &+ UInt(bitPattern: slide) &- UInt(linkOff)) else { return }
+            if fsSize > 0 {
+                // ULEB128 gaps from the start of __TEXT
+                let p = base.advanced(by: Int(fsOff)).assumingMemoryBound(to: UInt8.self)
+                var a = UInt(textVM), k = 0, v: UInt = 0, shift: UInt = 0
+                while k < Int(fsSize) {
+                    let b = p[k]; k += 1
+                    v |= UInt(b & 0x7f) << shift; shift += 7
+                    if b & 0x80 == 0 { if v == 0 { break }; a &+= v; starts.append(a); v = 0; shift = 0 }
+                }
+            }
+            guard nsyms > 0 else { return }
             let syms = base.advanced(by: Int(symoff)).assumingMemoryBound(to: nlist_64.self)
             let strs = base.advanced(by: Int(stroff)).assumingMemoryBound(to: CChar.self)
             var pairs: [(UInt, String)] = []; pairs.reserveCapacity(Int(nsyms))
@@ -463,7 +484,14 @@ final class LiveProfile {
             if a >= appLo && a < appHi {
                 var lo = 0, hi = addrs.count - 1, best = -1
                 while lo <= hi { let m = (lo + hi) / 2; if addrs[m] <= a { best = m; lo = m + 1 } else { hi = m - 1 } }
-                r = best >= 0 ? Sym(name: clean(names[best]), module: "app", app: true) : Sym(name: String(format: "app+0x%lx", a - appLo), module: "app", app: true)
+                if best >= 0 { r = Sym(name: clean(names[best]), module: "app", app: true) }
+                else {
+                    // no names in this build: the start of the function, as an unslid address (named later from the dSYM)
+                    let u = a &- slide
+                    var lo = 0, hi = starts.count - 1, f = -1
+                    while lo <= hi { let m = (lo + hi) / 2; if starts[m] <= u { f = m; lo = m + 1 } else { hi = m - 1 } }
+                    r = Sym(name: String(format: "app@0x%lx", f >= 0 ? starts[f] : u), module: "app", app: true)
+                }
             } else {
                 var info = Dl_info()
                 if dladdr(UnsafeRawPointer(bitPattern: a), &info) != 0 {
@@ -630,7 +658,7 @@ final class LiveProfile {
         w(); w("== Page view (every 5 s) ==")
         for (t, s) in diagnostics { w(String(format: "  %5.1f s  %@", t, s as NSString)) }
         w(); w("== App state at end =="); for (k, v) in endState.sorted(by: { $0.key < $1.key }) { w("\(k): \(v)") }
-        w(); w(String(format: "symbols: %ld from the app's table, app code %lx–%lx", sy.addrs.count, sy.appLo, sy.appHi))
+        w(); w(String(format: "symbols: %ld names, %ld function starts · app slide 0x%lx · UUID %@ · app@ addresses are unslid: name them with the build's dSYM", sy.addrs.count, sy.starts.count, sy.slide, sy.uuid as NSString))
         return o
     }
 
