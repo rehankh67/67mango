@@ -43,7 +43,9 @@ enum Convert {
     }
 
     /// Everything the import pickers accept.
-    static var types: [UTType] {
+    /// Built once: every UTType lookup asks the system over IPC, and SwiftUI reads this each time a view with a
+    /// file picker redraws (it was half the main thread's time while writing on the 2018 iPad Pro).
+    static let types: [UTType] = {
         var t: [UTType] = [.pdf, .image, .rtf, .rtfd, .plainText, .commaSeparatedText, .tabSeparatedText, .html, .zip, .webArchive]
         for e in docExts + slideExts + sheetExts + ["md", "markdown", "goodnotes", "note"] { if let x = UTType(filenameExtension: e) { t.append(x) } }
         for id in ["org.openxmlformats.wordprocessingml.document", "org.openxmlformats.presentationml.presentation", "org.openxmlformats.spreadsheetml.sheet",
@@ -52,7 +54,8 @@ enum Convert {
             if let x = UTType(id) { t.append(x) }
         }
         return Array(Set(t))
-    }
+    }()
+    static let backupTypes: [UTType] = [UTType(filenameExtension: "snbackup") ?? .data, .zip, .data]
     /// Files that can be a live table.
     static func isTable(_ u: URL) -> Bool { ["xlsx", "xlsm", "csv", "tsv"].contains(u.pathExtension.lowercased()) }
 

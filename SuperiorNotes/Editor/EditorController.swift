@@ -2008,6 +2008,12 @@ final class EditorController: ObservableObject {
             viewOnly.toggle()
             UIState.shared.say(viewOnly ? "Reading only — the Pencil scrolls" : "Writing on")
         case "peek": withAnimation(Motion.panel) { UIState.shared.peek.toggle() }
+        case "dup": if sel != nil { dup(); UIState.shared.say("Duplicated") }
+        case "copy": if sel != nil { copy(); UIState.shared.say("Copied") }
+        case "cut": if sel != nil { cut() }
+        case "paste": paste()
+        case "delsel": if sel != nil { delSel(); UIState.shared.say("Deleted") }
+        case "deselect": clearSel()
         case "lite":
             set.t.lite = Power.lite ? "off" : "on"
             UIState.shared.say(Power.lite ? "Lighter mode on" : "Lighter mode off")

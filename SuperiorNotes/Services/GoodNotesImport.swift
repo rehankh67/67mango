@@ -50,12 +50,13 @@ enum GoodNotesImport {
     struct Stats { var notebooks = 0, pages = 0, strokes = 0, pictures = 0, failed: [String] = [] }
 
     /// What the picker offers: GoodNotes notebooks (its own type, or by extension) and backup zips.
-    static var types: [UTType] {
+    static let types: [UTType] = {  // built once (each lookup is an IPC call)
         var t: [UTType] = [.zip]
         if let g = UTType("com.goodnotesapp.goodnotes.v5") { t.append(g) }
         if let g = UTType(filenameExtension: "goodnotes") { t.append(g) }
         return t
-    }
+    }()
+
 
     /// Imports .goodnotes files and backup zips into a new "GoodNotes" folder inside `pid`.
     @MainActor static func run(_ urls: [URL], into pid: String?) {

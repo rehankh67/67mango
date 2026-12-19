@@ -38,6 +38,7 @@ final class PageTiles: UIView {
     static let T: CGFloat = 256
     struct Key: Hashable { let c: Int, r: Int }
     private final class Tile { let layer = CALayer(); var drawnV = -1; var dirty = true; var busy = false; var ink: [Stroke] = []; var fails = 0
+        var paper: (key: String, img: CGImage)?     // a PDF page's picture under this tile: redrawing the tile (a selection, an erase) reuses it
         weak var op: Operation?                    // its drawing, cancelled if the tile goes before it starts
         func drop() { op?.cancel(); layer.removeFromSuperlayer() } }
     private var tiles: [Key: Tile] = [:]          // at `scale`
@@ -274,7 +275,7 @@ final class PageTiles: UIView {
         for (k, t) in jobs {
             // only new strokes on top of a picture it already has: draw just those over it
             let base: CGImage? = t.dirty ? nil : (t.layer.contents.map { $0 as! CGImage })
-            let add = t.ink
+            let add = t.ink, paper = t.paper
             t.dirty = false; t.busy = true; t.ink = []
             let r = frameOf(k).intersection(page)
             let op = BlockOperation()
@@ -282,11 +283,13 @@ final class PageTiles: UIView {
             op.addExecutionBlock { [weak self, unowned op] in
                 // gone, scrolled away, or the zoom changed while it waited: skip
                 guard let self, !op.isCancelled, self.current(g) else { DispatchQueue.main.async { t.busy = false; if base != nil { t.dirty = true } }; return }
+                var newPaper: (key: String, img: CGImage)?
                 let img = sh != nil ? Self.renderOutside(snap, rect: r, pageW: w, scale: s, shift: sh!, dark: dk)
                     : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) }
-                    ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf, index: self.index(snap, v: v))
+                    ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf, index: self.index(snap, v: v), paper: paper, paperOut: { newPaper = $0 })
                 Self.finish { [weak self] in
                     t.busy = false
+                    if let np = newPaper { t.paper = np }
                     guard let self, self.gen == g, self.tiles[k] === t else { return }
                     if let img { t.layer.contents = img; t.fails = 0 }
                     else if t.fails < 3 { t.fails += 1; t.dirty = true }    // couldn't make the bitmap: try again
@@ -398,7 +401,10 @@ final class PageTiles: UIView {
     }
 
     /// One tile's bitmap: paper or PDF, pictures, then ink, at `scale` pixels per point.
-    nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?, index: InkIndex? = nil) -> CGImage? {
+    /// `paper`: this tile's PDF picture from before (same page, same zoom), drawn instead of the PDF again — the PDF
+    /// was 80% of every tile redraw on the 2018 iPad Pro. `paperOut` gets a new one when the PDF had to be drawn.
+    nonisolated static func render(_ s: Snap, rect: CGRect, pageW w: CGFloat, scale: CGFloat, pkg: URL, pdf: CGPDFDocument?, index: InkIndex? = nil,
+                                   paper: (key: String, img: CGImage)? = nil, paperOut: (((key: String, img: CGImage)) -> Void)? = nil) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing pages", et) }
         let t0 = CFAbsoluteTimeGetCurrent()
         // 4 bytes a pixel, no alpha (tiles are opaque paper), standard range even on wide-colour screens (8 bytes)
@@ -411,8 +417,17 @@ final class PageTiles: UIView {
         ctx.clip(to: clip)
         UIGraphicsPushContext(ctx); defer { UIGraphicsPopContext() }
         let e1 = Energy.begin()
-        PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
-        Energy.end("  of which paper/PDF", e1)
+        let pk = s.page.pdf.map { "\($0)|\(s.page.height)|\(pw)x\(ph)" }
+        if let pk, let pp = paper, pp.key == pk {
+            ctx.saveGState(); ctx.resetClip(); ctx.concatenate(ctx.ctm.inverted())
+            ctx.draw(pp.img, in: CGRect(x: 0, y: 0, width: pw, height: ph))
+            ctx.restoreGState()
+            Energy.end("  of which paper/PDF (reused)", e1)
+        } else {
+            PageRenderer.drawBackground(page: s.page, nb: s.nb, pdf: pdf, ctx: ctx, k: dev)
+            if let pk, let out = paperOut, let img = ctx.makeImage() { out((pk, img)) }
+            Energy.end("  of which paper/PDF", e1)
+        }
         // Claude's marks that you haven't kept float on the live layer, not on the paper
         // only what reaches this tile (a text box grows downward, so it's kept unless it starts below or beside it)
         let near = clip.insetBy(dx: -4, dy: -4)
@@ -2352,8 +2367,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// action (otherwise Undo would lag for nothing). Same for three fingers.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf o: UIGestureRecognizer) -> Bool {
         let gs = Settings.shared.t.g
-        if g === twoG && o === dtap2G { return (gs.dtap2 ?? "none") != "none" }
-        if g === threeG && o === dtap3G { return (gs.dtap3 ?? "none") != "none" }
+        if g === twoG && o === dtap2G { return (gs.dtap2 ?? "none") != "none" || (selected && (gs.selDtap2 ?? "none") != "none") }
+        if g === threeG && o === dtap3G { return (gs.dtap3 ?? "none") != "none" || (selected && (gs.selDtap3 ?? "none") != "none") }
         return false
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
@@ -2753,10 +2768,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: finger gestures
     @objc func twoTap() { ctrl?.runGest(Settings.shared.t.g.tap2) }
     @objc func threeTap() { ctrl?.runGest(Settings.shared.t.g.tap3) }
-    @objc func dTap2() { multi(Settings.shared.t.g.dtap2) }
-    @objc func dTap3() { multi(Settings.shared.t.g.dtap3) }
-    @objc func hold2(_ g: UILongPressGestureRecognizer) { if g.state == .began { multi(Settings.shared.t.g.hold2) } }
-    @objc func hold3(_ g: UILongPressGestureRecognizer) { if g.state == .began { multi(Settings.shared.t.g.hold3) } }
+    // with something selected, the selection gestures come first (two-finger hold duplicates it, three copies it)
+    private var selected: Bool { ctrl?.sel != nil }
+    @objc func dTap2() { let g = Settings.shared.t.g; multi(selected && (g.selDtap2 ?? "none") != "none" ? g.selDtap2 : g.dtap2) }
+    @objc func dTap3() { let g = Settings.shared.t.g; multi(selected && (g.selDtap3 ?? "none") != "none" ? g.selDtap3 : g.dtap3) }
+    @objc func hold2(_ r: UILongPressGestureRecognizer) { guard r.state == .began else { return }; let g = Settings.shared.t.g; multi(selected && (g.selHold2 ?? "dup") != "none" ? (g.selHold2 ?? "dup") : g.hold2) }
+    @objc func hold3(_ r: UILongPressGestureRecognizer) { guard r.state == .began else { return }; let g = Settings.shared.t.g; multi(selected && (g.selHold3 ?? "copy") != "none" ? (g.selHold3 ?? "copy") : g.hold3) }
     /// The newer gestures stay on while reading only, but then just do things that don't change the page.
     private func multi(_ a: String?) {
         guard let a, a != "none", let c = ctrl else { return }
