@@ -128,7 +128,7 @@ jobs:
     # simulator screenshots + stress test: only on request (slow)
     if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[screens]')
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Pick the newest Xcode
@@ -144,24 +144,29 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" sim.log
-      - name: Screenshot every screen
+      - name: Screenshot every screen (newest iPadOS, and the oldest iPadOS 26 the Mac has: older iPads run it)
         run: |
-          read RT DT <<< "$(python3 Tools/ci/pickdev.py "iPad Air 11-inch (M4)" "iPad Air 11-inch" "iPad Pro 11-inch" "iPad Pro 13")"   # same screen as the M1 iPad Air (the simulators no longer run the M1 models)
-          echo "$RT $DT"
-          UDID=$(xcrun simctl create snap "$DT" "$RT")
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark
-          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged || true
-          xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
+          python3 Tools/ci/pickdev.py --list || true
           mkdir -p shots
-          for th in dark light; do
-            xcrun simctl ui "$UDID" appearance $th
-            for s in library newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
-              xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
-              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme "$th"
-              sleep 8
-              xcrun simctl io "$UDID" screenshot "shots/$th-$s.png"
+          for ORDER in "" "--oldest"; do
+            read RT DT <<< "$(python3 Tools/ci/pickdev.py $ORDER "iPad Air 11-inch (M4)" "iPad Air 11-inch" "iPad Pro 11-inch" "iPad Pro 13")"
+            V=$(echo "$RT" | sed -E 's/.*iOS-([0-9]+)-([0-9]+).*/\1.\2/')
+            echo "$RT $DT ($V)"
+            [ -n "$ORDER" ] && ls shots | grep -q "^$V-" && { echo "only one runtime installed"; break; }
+            UDID=$(xcrun simctl create "snap$V" "$DT" "$RT")
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged || true
+            xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
+            for th in dark light; do
+              xcrun simctl ui "$UDID" appearance $th
+              for s in library newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
+                xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
+                xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme "$th"
+                sleep 8
+                xcrun simctl io "$UDID" screenshot "shots/$V-$th-$s.png"
+              done
             done
+            xcrun simctl shutdown "$UDID" || true
           done
           ls -la shots
           C=$(xcrun simctl get_app_container "$UDID" com.rehankh67.superiornotes data) && cp "$C/Documents/stress.txt" shots/ 2>/dev/null || true
