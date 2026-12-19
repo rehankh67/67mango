@@ -254,3 +254,11 @@ Design decisions: DESIGN-menus.md (mockups: https://claude.ai/artifact/JjFodM1qS
 - Shape bar: copy/cut/paste/duplicate/style (+fill), ••• menu. Copied picture card (ed.copied, CopiedCard).
 - Board tools (Editor/BoardTools.swift): stickies (PageObject.fill/pad), templates, icons, connectors (geo.from/to, fixed in push), align/distribute/group(grp)/lock(lk), SVG in/out (Services/SVG.swift), present frames, dates to Calendar (write-only access).
 - Collaboration: cloud/src/room.ts (Room DO: encrypted ops log, presence/live relay, snapshots, blobs, landing page /j/<room>~<token>#<key>). App: Services/Collab.swift (Me, Seal, ShareStore, CollabClient), Services/CollabShare.swift (share/join/folders), Editor/CollabEditor.swift (deltas out/in, own undo via UndoOp.delta, layers via viewPage, presence, tasks, votes), UI/CollabUI.swift (TopBar/CollabBar, panels, share/join sheets). Shared boards don't grow (roomyForSharing makes them 24 wide first). superiornotes:// scheme handles joins.
+
+## Round 16 (Dec 18): performance recording
+Report → "Record 1 minute of use" (App/LiveProfile.swift). Records 60 s and sends it as a report with the full text in `profile`
+(worker: GET /reports/<key>/<id>/profile). Contents: frames + missed frames by context (writing/scrolling/zooming/menu/library),
+run-loop turns > 4 ms (with Core Animation commit part), main thread stack samples ~200/s while busy (thread_suspend + frame
+pointer walk, nothing allocates while stopped), other threads ~50/s when they run, per-thread CPU, Energy sections, Pencil
+timing, SwiftUI change counts, memory/heat, timeline. Names: the app keeps its symbol table (STRIP_STYLE debugging,
+STRIP_SWIFT_SYMBOLS NO), read from __LINKEDIT + swift_demangle; system code via dladdr. Unsent recordings retry on foreground.
