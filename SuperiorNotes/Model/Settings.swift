@@ -46,11 +46,7 @@ struct Gestures: Codable, Equatable {
     var dtap3: String? = nil      // three-finger double tap
     var hold2: String? = nil      // two-finger touch and hold
     var hold3: String? = nil      // three-finger touch and hold
-    // while something is selected (nil = the default in brackets)
-    var selHold2: String? = nil   // two-finger touch and hold (duplicate)
-    var selHold3: String? = nil   // three-finger touch and hold (copy)
-    var selDtap2: String? = nil   // two-finger double tap (nothing)
-    var selDtap3: String? = nil   // three-finger double tap (nothing)
+    var selShort: Bool? = nil     // on a selection, two-finger hold duplicates it and three-finger hold copies it (nil = on)
 }
 
 /// Everything adjustable, mirroring the prototype's `T` object. Saved as one JSON blob.

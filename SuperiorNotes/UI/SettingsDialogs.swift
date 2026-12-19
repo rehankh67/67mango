@@ -103,9 +103,6 @@ struct SettingsDialog: View {
         if ai { l.insert(("claude", "AI panel"), at: 17) }
         return l
     }
-    /// What a gesture can do to a selection.
-    static let sact: [(String, String)] = [("none", "Same as without a selection"), ("dup", "Duplicate"), ("copy", "Copy"), ("cut", "Cut"),
-                                          ("delsel", "Delete"), ("deselect", "Deselect"), ("undo", "Undo")]
     static func pact(ai: Bool) -> [(String, String)] {
         [("system", "Same as the iPad setting"), ("quick", "Quick menu at the Pencil"), ("eraser", "Eraser"), ("last", "Switch to the last tool"),
          ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Select"), ("opts", "Tool options"), ("undo", "Undo"), ("redo", "Redo"),
@@ -255,11 +252,8 @@ struct SettingsDialog: View {
                 PickRow(label: "Touch and hold", options: acts, value: opt(\.hold3))
             } header: { Text("Three fingers") } footer: { Text("The iPad also uses three-finger swipes for its own undo and redo. Taps and holds here work alongside them.") }
             Section {
-                PickRow(label: "Two-finger hold", options: Self.sact, value: Binding(get: { set.t.g.selHold2 ?? "dup" }, set: { set.t.g.selHold2 = $0 }))
-                PickRow(label: "Three-finger hold", options: Self.sact, value: Binding(get: { set.t.g.selHold3 ?? "copy" }, set: { set.t.g.selHold3 = $0 }))
-                PickRow(label: "Two-finger double tap", options: Self.sact, value: Binding(get: { set.t.g.selDtap2 ?? "none" }, set: { set.t.g.selDtap2 = $0 }))
-                PickRow(label: "Three-finger double tap", options: Self.sact, value: Binding(get: { set.t.g.selDtap3 ?? "none" }, set: { set.t.g.selDtap3 = $0 }))
-            } header: { Text("With something selected") }
+                Sw("Selection shortcuts", "On something selected: hold two fingers to duplicate it, three to copy it", Binding(get: { set.t.g.selShort != false }, set: { set.t.g.selShort = $0 }))
+            } header: { Text("Selection") }
             Section {
                 PickRow(label: "Double tap", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
                 PickRow(label: "Squeeze", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))

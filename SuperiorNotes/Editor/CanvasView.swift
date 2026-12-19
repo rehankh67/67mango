@@ -1380,6 +1380,15 @@ final class InkGesture: UIGestureRecognizer {
     weak var canvas: CanvasView?
     var touch: UITouch?
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // a second finger while a finger drags (a selection, or drawing with a finger): it's a two-finger gesture —
+        // the drag ends where it is, so a two-finger hold on a selection can duplicate it, a two-finger tap undo, etc.
+        if let held = touch, held.type == .direct, touches.contains(where: { $0.type == .direct && $0 != held }) {
+            canvas?.inkEnded(held, event, cancelled: false)
+            canvas?.writing(false)
+            touch = nil
+            state = .ended
+            return
+        }
         guard touch == nil, let t = touches.first, touches.count == 1, let c = canvas, c.accepts(t) else {
             for t in touches where t != touch { ignore(t, for: event) }
             return
@@ -1548,7 +1557,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let hold2 = UILongPressGestureRecognizer(target: self, action: #selector(hold2(_:))); hold2.numberOfTouchesRequired = 2; hold2.minimumPressDuration = 0.5; hold2.allowableMovement = 12; hold2.allowedTouchTypes = fingers
         let hold3 = UILongPressGestureRecognizer(target: self, action: #selector(hold3(_:))); hold3.numberOfTouchesRequired = 3; hold3.minimumPressDuration = 0.5; hold3.allowableMovement = 14; hold3.allowedTouchTypes = fingers
         for g in [dtap2, dtap3, hold2, hold3] as [UIGestureRecognizer] { g.delegate = self; content.addGestureRecognizer(g) }
-        twoG = two; threeG = three; dtap2G = dtap2; dtap3G = dtap3
+        twoG = two; threeG = three; dtap2G = dtap2; dtap3G = dtap3; hold2G = hold2; hold3G = hold3
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         content.addGestureRecognizer(hover)
 
@@ -1601,7 +1610,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     private weak var dtapG: UIGestureRecognizer?
-    private weak var twoG: UIGestureRecognizer?, threeG: UIGestureRecognizer?, dtap2G: UIGestureRecognizer?, dtap3G: UIGestureRecognizer?
+    private weak var twoG: UIGestureRecognizer?, threeG: UIGestureRecognizer?, dtap2G: UIGestureRecognizer?, dtap3G: UIGestureRecognizer?, hold2G: UIGestureRecognizer?, hold3G: UIGestureRecognizer?
     private var editGs: [UIGestureRecognizer] = []      // everything except scrolling and zooming
     private weak var pencilI: UIPencilInteraction?
     func applyTouchMode() {
@@ -2367,12 +2376,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// action (otherwise Undo would lag for nothing). Same for three fingers.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf o: UIGestureRecognizer) -> Bool {
         let gs = Settings.shared.t.g
-        if g === twoG && o === dtap2G { return (gs.dtap2 ?? "none") != "none" || (selected && (gs.selDtap2 ?? "none") != "none") }
-        if g === threeG && o === dtap3G { return (gs.dtap3 ?? "none") != "none" || (selected && (gs.selDtap3 ?? "none") != "none") }
+        if g === twoG && o === dtap2G { return (gs.dtap2 ?? "none") != "none" }
+        if g === threeG && o === dtap3G { return (gs.dtap3 ?? "none") != "none" }
         return false
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
-        if g === ink || o === ink { return false }
+        if g === ink || o === ink {
+            // a finger on the page (dragging a selection) mustn't block the multi-finger taps and holds
+            let other = g === ink ? o : g
+            return ink.touch?.type != .pencil && [twoG, threeG, dtap2G, dtap3G, hold2G, hold3G].contains { $0 === other }
+        }
         return true
     }
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -2768,12 +2781,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: finger gestures
     @objc func twoTap() { ctrl?.runGest(Settings.shared.t.g.tap2) }
     @objc func threeTap() { ctrl?.runGest(Settings.shared.t.g.tap3) }
-    // with something selected, the selection gestures come first (two-finger hold duplicates it, three copies it)
-    private var selected: Bool { ctrl?.sel != nil }
-    @objc func dTap2() { let g = Settings.shared.t.g; multi(selected && (g.selDtap2 ?? "none") != "none" ? g.selDtap2 : g.dtap2) }
-    @objc func dTap3() { let g = Settings.shared.t.g; multi(selected && (g.selDtap3 ?? "none") != "none" ? g.selDtap3 : g.dtap3) }
-    @objc func hold2(_ r: UILongPressGestureRecognizer) { guard r.state == .began else { return }; let g = Settings.shared.t.g; multi(selected && (g.selHold2 ?? "dup") != "none" ? (g.selHold2 ?? "dup") : g.hold2) }
-    @objc func hold3(_ r: UILongPressGestureRecognizer) { guard r.state == .began else { return }; let g = Settings.shared.t.g; multi(selected && (g.selHold3 ?? "copy") != "none" ? (g.selHold3 ?? "copy") : g.hold3) }
+    // on a selection, two-finger hold duplicates it and three-finger hold copies it (Settings → Gestures → Selection)
+    private var selShort: Bool { ctrl?.sel != nil && Settings.shared.t.g.selShort != false }
+    @objc func dTap2() { multi(Settings.shared.t.g.dtap2) }
+    @objc func dTap3() { multi(Settings.shared.t.g.dtap3) }
+    @objc func hold2(_ r: UILongPressGestureRecognizer) { if r.state == .began { multi(selShort ? "dup" : Settings.shared.t.g.hold2) } }
+    @objc func hold3(_ r: UILongPressGestureRecognizer) { if r.state == .began { multi(selShort ? "copy" : Settings.shared.t.g.hold3) } }
     /// The newer gestures stay on while reading only, but then just do things that don't change the page.
     private func multi(_ a: String?) {
         guard let a, a != "none", let c = ctrl else { return }
