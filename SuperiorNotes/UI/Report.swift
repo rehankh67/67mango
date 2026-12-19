@@ -97,6 +97,12 @@ struct ReportSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    Button("Record 1 minute of use", systemImage: "record.circle") {
+                        done()
+                        Task { @MainActor in try? await Task.sleep(for: .seconds(0.7)); LiveProfile.shared.start() }
+                    }
+                } footer: { Text("For lag: use the app normally for a minute. It sends itself when done.") }
+                Section {
                     TextEditor(text: $text).frame(minHeight: 120).focused($focus)
                         .overlay(alignment: .topLeading) { if text.isEmpty { Text("What happened? What were you doing?").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
                 }
@@ -112,12 +118,6 @@ struct ReportSheet: View {
                     }
                 }
                 if failed { Section { Text("Couldn't send — check the connection and try again.").foregroundStyle(.red) } }
-                Section {
-                    Button("Record 1 minute of use", systemImage: "record.circle") {
-                        done()
-                        Task { @MainActor in try? await Task.sleep(for: .seconds(0.7)); LiveProfile.shared.start() }
-                    }
-                } footer: { Text("For lag: use the app normally for a minute. It sends itself when done.") }
             }
             .navigationTitle("Report a problem").navigationBarTitleDisplayMode(.inline)
             .toolbar {
