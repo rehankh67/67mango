@@ -144,7 +144,7 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" sim.log
-      - name: Screenshot every screen (newest iPadOS, and the oldest iPadOS 26 the Mac has: older iPads run it)
+      - name: Screenshot every screen on the newest iPadOS and the oldest iPadOS 26 (older iPads run it)
         run: |
           python3 Tools/ci/pickdev.py --list || true
           mkdir -p shots
