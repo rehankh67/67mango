@@ -130,6 +130,15 @@ struct DocHost: View {
                 }
                 // a shared notebook catching up: a thin bar under the top bar
                 if let c = ed.collab { SyncLine(c: c).padding(.top, ui.tabTop + 2) }
+                // sound: recording it, or playing it back
+                if ed.audioOpen {
+                    AudioBar(ed: ed, player: ed.player).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 24 + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let u = ed.units {
+                    UnitCard(ed: ed, text: u.text).id(u.id).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, (ed.audioOpen ? 88 : 24) + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 // a copied picture: share it, save it, or put it on the page
                 if let cp = ed.copied {
                     CopiedCard(ed: ed, pic: cp)
@@ -165,7 +174,8 @@ struct DocHost: View {
         .onChange(of: ui.barFrames) { ed.canvas?.layoutPages() }
         .onChange(of: ui.tabTop + ui.tabBottom) { ed.canvas?.layoutPages() }
         .onChange(of: ed.fly == "ai") { ed.canvas?.layoutPages() }
-        .onDisappear { ui.rightPanel = 0; ed.detachCollab() }
+        .onDisappear { ui.rightPanel = 0; ed.detachCollab(); ed.player.stop() }
+        .onAppear { if Recorder.shared.recording(ed.itemID) { ed.audioOpen = true } }
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.freePan) { ed.canvas?.centerContent() }
         .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
@@ -181,6 +191,9 @@ struct DocHost: View {
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }
+        }
+        .sheet(isPresented: Binding(get: { ed.linking }, set: { ed.linking = $0 })) {
+            LinkPicker(ed: ed) { ed.linking = false }.environmentObject(Library.shared).presentationSizing(.form)
         }
         // Insert PDF: first the PDFs already in your library (search them), or Files
         .sheet(isPresented: Binding(get: { ed.pdfAsk != nil }, set: { if !$0 { ed.pdfAsk = nil } })) {
@@ -605,6 +618,12 @@ struct Rail: View {
         case "magnifier":
             RailButton(on: ed.magOn) { Image(systemName: "plus.magnifyingglass").font(.system(size: 18)) } action: { withAnimation(.snappy) { if ed.magOn && ed.magHidden { ed.hideMag(false) } else { ed.toggleMag() } } }
                 .accessibilityLabel("Magnifier")
+        case "ruler":
+            RailButton(on: ed.rulerOn) { Image(systemName: "ruler").font(.system(size: 18)) } action: { ed.rulerOn.toggle() }.accessibilityLabel("Ruler")
+        case "record":
+            RecordButton(ed: ed)
+        case "units":
+            RailButton(on: ed.units != nil) { Image(systemName: "function").font(.system(size: 18)) } action: { if ed.units != nil { withAnimation(.snappy) { ed.units = nil } } else { ed.openUnits() } }.accessibilityLabel("Units calculator")
         case "timer":
             RailButton(on: false) { Image(systemName: "timer").font(.system(size: 18)) } action: {
                 if ed.study.shown { ed.study.shown = false } else { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
@@ -671,6 +690,10 @@ struct Rail: View {
             Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.startReveal() }
             if ed.nb.isBoard { Button("Export pages", systemImage: "rectangle.portrait.on.rectangle.portrait") { ed.framing = true; if (ed.nb.frames ?? []).isEmpty { ed.addFrame() } else { ed.canvas?.showFrames() } } }
             Button(ed.magOn ? "Close magnifier" : "Magnifier", systemImage: "plus.magnifyingglass") { withAnimation(.snappy) { ed.toggleMag() } }
+            Button(ed.rulerOn ? "Put the ruler away" : "Ruler", systemImage: "ruler") { ed.rulerOn.toggle() }
+            Button("Units calculator", systemImage: "function") { ed.openUnits() }
+            Button(Recorder.shared.item != nil ? "Stop recording" : "Record sound", systemImage: "mic") { Task { await Recorder.shared.start(ed) } }
+            if !(ed.nb.audio ?? []).isEmpty { Button("Recordings", systemImage: "waveform") { withAnimation(.snappy) { ed.audioOpen = true } } }
             if !Locks.isLocked(ed.itemID) { Button("Lock with Face ID", systemImage: "lock") { Task { await Locks.shared.lock(ed.itemID) } } }
             Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
             Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
@@ -712,6 +735,17 @@ struct Rail: View {
             Ic(name: "more", size: 21).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// The microphone on a toolbar: red while it records.
+struct RecordButton: View {
+    @ObservedObject var ed: EditorController
+    @ObservedObject private var rec = Recorder.shared
+    var body: some View {
+        RailButton(on: ed.audioOpen) { Image(systemName: rec.item != nil ? "stop.circle.fill" : "mic").font(.system(size: 18)).foregroundStyle(rec.item != nil ? Color.red : Color.primary) }
+            action: { if rec.item != nil || (ed.nb.audio ?? []).isEmpty { Task { await rec.start(ed) } } else { withAnimation(.snappy) { ed.audioOpen.toggle() }; if !ed.audioOpen { ed.player.stop() } } }
+            .accessibilityLabel(rec.item != nil ? "Stop recording" : "Record sound")
     }
 }
 
@@ -1381,6 +1415,9 @@ struct SelBar: View {
                 Divider()
             }
             if hasInk {
+                Button("Work out with units", systemImage: "function") { ed.openUnits() }
+                if ed.selLink != nil { Button("Remove link", systemImage: "link") { ed.unlinkSel() } }
+                Button(ed.selLink != nil ? "Change link…" : "Link to a page…", systemImage: "link.badge.plus") { ed.linking = true }
                 if let s = ed.sel, s.strokes.isEmpty, s.objects.count == 1, let oid = s.objects.first, let o = ed.nb.pages[safe: s.page]?.images.first(where: { $0.id == oid }), o.fill != nil {
                     Button(o.votes?[Me.id] != nil ? "Take back my vote" : "Vote for this", systemImage: "hand.thumbsup") { ed.toggleVote(s.page, oid) }
                 }

@@ -1832,6 +1832,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         super.layoutSubviews()
         if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false }
         centerContent()
+        placeRuler()
         // a whiteboard opens zoomed in to its scale, and zooms out far enough to see all of it
         if let c = ctrl, c.nb.isBoard, bounds.width > 0, !pages.isEmpty {
             minimumZoomScale = 0.3; maximumZoomScale = boardMaxZoom()
@@ -2384,6 +2385,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if touch.view is PinButton { return false }
         // touches inside the text being typed belong to the text view
         var v = touch.view; while let x = v { if x is UITextView || x is TextGrip { return false }; if x === content { break }; v = x.superview }
+        // fingers on the ruler move the ruler and nothing else
+        if touch.type == .direct, let r = ruler, r.superview === self {
+            let on = onRuler(touch.location(in: self))
+            if rulerGs.contains(where: { $0 === g }) { return on }
+            if on { return false }
+        }
         if g === ink { return accepts(touch) }
         // (no contact-size test here: a fingertip can report as big as a palm, and refusing big touches stopped
         // scrolling altogether in build 242. A palm's scroll is stopped when the Pencil touches, in inkBegan.)
@@ -2414,6 +2421,59 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard t.type == .pencil, t.maximumPossibleForce > 0 else { return 0.5 }
         guard Settings.shared.t.pressure else { return 0.5 }
         return Geo.clamp(Double(t.force / t.maximumPossibleForce) * 1.35, 0.05, 1)
+    }
+
+    // MARK: ruler
+    private var ruler: RulerView?
+    private var rulerAt = CGPoint.zero            // its middle, on the screen (it doesn't scroll with the page)
+    private var edge: RulerEdge?                  // the stroke being written follows this edge
+    private lazy var rulerGs: [UIGestureRecognizer] = {
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let a = UIPanGestureRecognizer(target: self, action: #selector(rulerPan(_:))), b = UIRotationGestureRecognizer(target: self, action: #selector(rulerTurn(_:))), c = UITapGestureRecognizer(target: self, action: #selector(rulerTap))
+        for g in [a, b, c] as [UIGestureRecognizer] { g.delegate = self; g.allowedTouchTypes = fingers; addGestureRecognizer(g) }
+        return [a, b, c]
+    }()
+    private var rulerFrom = (CGPoint.zero, 0.0)
+    func showRuler(_ on: Bool) {
+        guard on != (ruler != nil) else { return }
+        for g in rulerGs { g.isEnabled = on }
+        guard on else { ruler?.removeFromSuperview(); ruler = nil; edge = nil; return }
+        let r = RulerView()
+        rulerAt = CGPoint(x: bounds.width / 2, y: bounds.height * 0.45)
+        addSubview(r); ruler = r
+        placeRuler()
+    }
+    /// Keeps it where it is on the screen while the page moves under it.
+    func placeRuler() {
+        guard let r = ruler else { return }
+        let at = CGPoint(x: rulerAt.x + contentOffset.x, y: rulerAt.y + contentOffset.y)
+        if r.center != at { r.center = at }
+        if let p = pages[safe: ctrl?.curPage ?? 0], p.bounds.width > 0 {
+            // a normal page is a Letter sheet wide; a whiteboard's screenful counts as one
+            r.cm = p.bounds.width * zoomScale / 21.59 / CGFloat(ctrl?.unit(ctrl?.curPage ?? 0) ?? 1)
+        }
+    }
+    private func onRuler(_ p: CGPoint) -> Bool {
+        guard let r = ruler else { return false }
+        return RulerEdge(center: r.center, deg: r.deg, half: RulerView.thick / 2, start: p, reach: 0) != nil
+    }
+    @objc private func rulerPan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: superview)
+        if g.state == .began { rulerFrom.0 = rulerAt }
+        rulerAt = CGPoint(x: min(max(rulerFrom.0.x + t.x, 20), bounds.width - 20), y: min(max(rulerFrom.0.y + t.y, 20), bounds.height - 20))
+        placeRuler()
+    }
+    @objc private func rulerTurn(_ g: UIRotationGestureRecognizer) {
+        guard let r = ruler else { return }
+        if g.state == .began { rulerFrom.1 = r.deg }
+        if r.turn(to: rulerFrom.1 - Double(g.rotation) * 180 / .pi), Settings.shared.t.haptics { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+    @objc private func rulerTap() { guard let r = ruler else { return }; UIView.animate(withDuration: 0.2) { r.turn(to: (floor(r.deg / 45 + 0.01) + 1) * 45) } }
+    /// Where a touch counts, in `pv`: on the ruler's edge when the stroke follows it.
+    private func spot(_ t: UITouch, _ pv: UIView, _ s: Stroke) -> CGPoint {
+        guard let e = edge else { return t.location(in: pv) }
+        let half = CGFloat(s.w) * pv.bounds.width / Ink.PW * zoomScale / 2
+        return convert(e.on(t.location(in: self), gap: half), to: pv)
     }
 
     /// A stroke is being drawn in this view.
@@ -2483,7 +2543,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             case "hl":
                 s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
             case "marker":
-                s.tool = "marker"; s.color = c.t.mk.color; s.w = c.t.mk.w; if c.t.mk.cap == "flat" { s.cap = "flat" }
+                s.tool = "marker"; s.color = c.t.mk.color; s.w = c.t.mk.w; if c.t.mk.cap == "flat" { s.cap = "flat"; if t.type == .pencil, abs(t.rollAngle) > 0.02 { s.rl = (Double(MarkerDraw.nib - t.rollAngle) * 100).rounded() / 100 } }
             case "tape":
                 s.tool = "tape"; s.color = c.t.tp.color; s.w = c.t.tp.w; s.cap = c.t.tp.cap; s.pat = c.t.tpPat
             case "laser":
@@ -2494,6 +2554,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
             // on a whiteboard everything is sized for its scale (it's always zoomed in that far)
             let u = c.unit(i); if u > 1 { s.w /= u }
+            // started on the ruler or just beside it: the line follows its edge
+            edge = nil
+            if let r = ruler, ["pen", "hl", "marker"].contains(s.tool) {
+                edge = RulerEdge(center: r.center, deg: r.deg, half: RulerView.thick / 2, start: t.location(in: self), reach: 16)
+                if edge != nil { let q = spot(t, pages[i], s), k = pages[i].bounds.width / Ink.PW; s.pts[0] = Double(q.x / k); s.pts[1] = Double(q.y / k) }
+            }
             cur = .ink(page: i, stroke: s)
             anchor = p; holdPath = 0
             pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
@@ -2506,7 +2572,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var addonHold: Addons.HoldResult?
     var placeStart: (Int, CGPoint)?
     func armHold() {
-        if Addons.shared.drawMode != nil { holdT?.cancel(); return }      // an add-on is reading your strokes
+        if Addons.shared.drawMode != nil || edge != nil { holdT?.cancel(); return }      // an add-on is reading your strokes, or the ruler keeps them straight
         holdT?.cancel(); forceT?.cancel()
         guard let c = ctrl, c.t.holdShape, snapped == nil else { return }
         if case .ink(_, let s)? = cur, ["marker", "tape", "laser"].contains(s.tool) { return }      // these stay as drawn
@@ -2576,7 +2642,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let minStep2 = (0.9 / su) * (0.9 / su), holdU = 1.25 / su
             var dirty = CGRect.null
             for ct in all {
-                let lp = ct.location(in: pv)
+                let lp = spot(ct, pv, s)
                 let x = Double(lp.x / k), y = Double(lp.y / k)
                 let n = s.pts.count
                 if (x - s.pts[n - 3]) * (x - s.pts[n - 3]) + (y - s.pts[n - 2]) * (y - s.pts[n - 2]) < minStep2 { continue }
@@ -2589,7 +2655,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             // every predicted point, not just the first: the last is where the pen is about to be (redrawn for real next frame)
             var pred: [Double] = []
             for pt in (Settings.shared.t.predictInk ? e.predictedTouches(for: t) : nil) ?? [] {
-                let lp = pt.location(in: pv)
+                let lp = spot(pt, pv, s)
                 pred += [Double(lp.x / k), Double(lp.y / k), s.pts[s.pts.count - 1]]
             }
             cur = .ink(page: i, stroke: s)
@@ -2718,7 +2784,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             // handles and menus open on a finger tap, not right after drawing
             pages[i].handOff([s.id])
         case .ink(let i, let s):
-            let pv = pages[i]
+            let pv = pages[i], ruled = edge != nil
+            edge = nil
             pv.live.predicted = []
             pv.live.stroke = nil
             if cancelled { pv.live.setNeedsDisplay(); return }
@@ -2740,11 +2807,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     }
                 }
             }
-            if Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleFill(s, page: i) {
+            if !ruled, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleFill(s, page: i) {
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
-            if c.t.scribble, Addons.shared.drawMode == nil, c.t.scribbleTools.contains(s.tool == "pencil" ? "pen" : s.tool), ["pen", "pencil", "hl", "marker"].contains(s.tool),
+            if !ruled, c.t.scribble, Addons.shared.drawMode == nil, c.t.scribbleTools.contains(s.tool == "pencil" ? "pen" : s.tool), ["pen", "pencil", "hl", "marker"].contains(s.tool),
                c.scribbleErase(s.pts, page: i, tool: s.tool) {
                 Counters.add("scribble")
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
@@ -2840,9 +2907,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         guard Settings.shared.t.g.tap != "none", let hit = pageAt(pt) else { return }
         let (i, p) = hit
+        // with the recordings open, a tap on writing plays what was being said then
+        if c.audioOpen, Recorder.shared.item == nil, let at = c.heardAt(i, Double(p.x), Double(p.y)), c.player.hear(at, c) { return }
         // a link from a PDF: the web page in the side window, or the page it points to
         if let o = c.linkAt(i, Double(p.x), Double(p.y)), let l = o.link {
-            if l.hasPrefix("page:"), let n = Int(l.dropFirst(5)) { jump(page: max(0, min(c.nb.pages.count - 1, n - 1)), y: nil) }
+            if l.hasPrefix("note:") { c.follow(l) }
+            else if l.hasPrefix("page:"), let n = Int(l.dropFirst(5)) { jump(page: max(0, min(c.nb.pages.count - 1, n - 1)), y: nil) }
             else if let u = URL(string: l) { UIState.shared.openWeb(u) }
             return
         }

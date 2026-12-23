@@ -363,6 +363,10 @@ enum OnDevice {
         let audio = dir.appendingPathComponent("a.m4a")
         guard let ex = AVAssetExportSession(asset: AVURLAsset(url: video), presetName: AVAssetExportPresetAppleM4A) else { throw Fail.audio }
         try await ex.export(to: audio, as: .m4a)
+        return try await file(audio, status: status)
+    }
+    /// What's said in a sound file, with when.
+    @MainActor static func file(_ audio: URL, status: @escaping @MainActor (String) -> Void) async throws -> [Cue] {
         // permission (asked once)
         if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
             _ = await withCheckedContinuation { (k: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in SFSpeechRecognizer.requestAuthorization { k.resume(returning: $0) } }

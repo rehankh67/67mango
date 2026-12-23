@@ -338,7 +338,7 @@ enum RailItem {
     static let all: [(String, String, String)] = [
         ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("marker", "Marker", "marker"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("presets", "Presets", "circle.grid.2x1.fill"),
-        ("tape", "Tape", "tape"), ("laser", "Laser", "laser"), ("magnifier", "Magnifier", "plus.magnifyingglass"),
+        ("tape", "Tape", "tape"), ("laser", "Laser", "laser"), ("magnifier", "Magnifier", "plus.magnifyingglass"), ("ruler", "Ruler", "ruler"), ("record", "Record sound", "mic"), ("units", "Units", "function"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
         ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]

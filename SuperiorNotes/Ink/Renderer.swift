@@ -463,6 +463,7 @@ enum MarkerDraw {
         }
         // chisel: the nib (w long, a quarter as thick) swept along the line. Each step is the outline (convex hull)
         // of the nib at both ends, so the edges stay smooth; all wound the same way so overlaps add up.
+        let nib = s.rl.map { CGFloat($0) } ?? Self.nib         // turned with the Pencil's barrel when it can
         let v = CGPoint(x: cos(nib) * w / 2, y: -sin(nib) * w / 2)
         let thick = max(0.8, w * 0.24)
         let l = hypot(v.x, v.y), nx = -v.y / max(l, 0.001) * thick / 2, ny = v.x / max(l, 0.001) * thick / 2
@@ -667,7 +668,14 @@ enum ObjectDraw {
         UIGraphicsPushContext(ctx)
         for m in objs {
             let r = CGRect(x: m.x, y: m.y, width: m.w, height: m.h)
-            if m.kind == "link" { continue }
+            if m.kind == "link" {
+                // a link to a page: a line under the writing (links that came with a PDF have their own look)
+                if m.link?.hasPrefix("note:") == true {
+                    ctx.saveGState(); ctx.setStrokeColor(UIColor(red: 0, green: 0.44, blue: 1, alpha: 0.75).cgColor); ctx.setLineWidth(1.4)
+                    ctx.move(to: CGPoint(x: r.minX, y: r.maxY + 2)); ctx.addLine(to: CGPoint(x: r.maxX, y: r.maxY + 2)); ctx.strokePath(); ctx.restoreGState()
+                }
+                continue
+            }
             if m.kind == "sheet", let s = m.sheet { s.draw(in: r, ctx: ctx); continue }
             if m.kind == "text" {
                 // a sticky note: a soft coloured card with a little shadow, the text inside it

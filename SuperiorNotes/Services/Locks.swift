@@ -49,6 +49,7 @@ import LocalAuthentication
         guard let ctx = await prove("Unlock \(Library.shared.items[l]?.name ?? "this notebook")"), key(ctx) else { return false }
         unlocked.insert(l)
         reconcile()
+        Recorder.addWaiting()
         return true
     }
     /// Locks an item: its notebooks are encrypted, their search index, AI notes, previews and PDF copies go.
@@ -66,6 +67,7 @@ import LocalAuthentication
         Settings.shared.t.locked.append(id)
         unlocked.insert(id)
         AICache.shared.reloadAll()
+        Spotlight.forget(ds.map(\.id))
         UIState.shared.say(ok ? "Locked" : "Locked, but some files couldn't be encrypted")
     }
     /// Takes a lock off (after proving it's you): its notebooks are decrypted again.

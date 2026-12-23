@@ -333,27 +333,53 @@ enum AutoExport {
 
 /// Everything (notebooks with their versions, pictures and PDFs, folders, settings) in one .snbackup file, and back.
 enum Backup {
+    /// The settings, without the connector's key (whoever has it can read and change your notebooks).
+    @MainActor static func settingsData() -> Data {
+        var t = Settings.shared.t; t.remoteKey = ""
+        return (try? JSONEncoder().encode(t)) ?? Data()
+    }
+    private static func files(_ root: URL, keys: [URLResourceKey] = [], _ f: (URL, String) -> Bool) {
+        let base = root.standardizedFileURL.path
+        let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey] + keys, options: [])
+        while let u = e?.nextObject() as? URL {
+            guard (try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let rel = String(u.standardizedFileURL.path.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if rel.hasPrefix(".Trash") || rel.hasPrefix("Inbox/") { continue }
+            if !f(u, rel) { return }
+        }
+    }
+    static func size(_ root: URL) -> Int64 {
+        var n: Int64 = 0
+        files(root, keys: [.fileSizeKey]) { u, _ in n += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0); return true }
+        return n
+    }
+    /// When anything in the library last changed.
+    static func changed(_ root: URL) -> Date {
+        var d = Date.distantPast
+        files(root, keys: [.contentModificationDateKey]) { u, _ in d = max(d, (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast); return true }
+        return d
+    }
+    /// Everything into one file. Each file is read whole between saves, so a save half-way through can't mix in.
+    static func write(to out: URL, root: URL, settings: Data) -> Bool {
+        try? FileManager.default.removeItem(at: out)
+        guard let z = ZipWriter(out) else { return false }
+        z.add("settings.json", settings)
+        files(root) { f, rel in
+            if Task.isCancelled || z.failed { return false }
+            autoreleasepool { NotebookFile.queue.sync { _ = z.addFile("library/" + rel, from: f) } }
+            return true
+        }
+        return z.close() && !Task.isCancelled
+    }
     @MainActor static func make() {
-        let root = Library.shared.root
+        let root = Library.shared.root, settings = settingsData()
         UIState.shared.say("Making a backup…")
-        let settings = settingsData()
         Task.detached(priority: .userInitiated) {
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("Superior Notes backup \(df.string(from: Date())).snbackup")
-            try? FileManager.default.removeItem(at: out)
-            guard let z = ZipWriter(out) else { return }
-            z.add("settings.json", settings)
-            let base = root.standardizedFileURL.path
-            let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [])
-            while let f = e?.nextObject() as? URL {
-                guard (try? f.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-                let rel = String(f.standardizedFileURL.path.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                if rel.hasPrefix(".Trash") || rel.hasPrefix("Inbox/") { continue }
-                autoreleasepool { _ = z.addFile("library/" + rel, from: f) }
-            }
-            let ok = z.close()
+            let ok = write(to: out, root: root, settings: settings)
             await MainActor.run {
-                if ok { UIState.shared.share = ShareItems(items: [out]) } else { UIState.shared.say("Couldn't make the backup") }
+                if ok { UIState.shared.share = ShareItems(items: [out]) } else { UIState.shared.say("Couldn't make the backup. This iPad may be out of space.") }
             }
         }
     }

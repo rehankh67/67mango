@@ -22,7 +22,7 @@ extension EditorController {
     func sharedCopy() -> Notebook {
         var n = nb
         n.pages = nb.pages.map { var p = $0; p.strokes = p.strokes.filter { $0.pv != true && $0.ai == nil }; p.images = p.images.filter { $0.pv != true && $0.ai == nil }; return p }
-        n.chat = []; n.marks = []; n.draw = []
+        n.chat = []; n.marks = []; n.draw = []; n.audio = nil       // (recordings stay on your iPad)
         return n
     }
     /// The room's full copy replaces this one (keeping your private layer).
@@ -33,7 +33,7 @@ extension EditorController {
             guard let old = mine[p.id] else { return p }
             var q = p; q.strokes += old.strokes.filter { $0.pv == true }; q.images += old.images.filter { $0.pv == true }; return q
         }
-        n.share = nb.share; n.uid = nb.uid; n.chat = nb.chat; n.marks = nb.marks; n.draw = nb.draw
+        n.share = nb.share; n.uid = nb.uid; n.chat = nb.chat; n.marks = nb.marks; n.draw = nb.draw; n.audio = nb.audio
         remoteApplying = true
         nb = n; lastMeta = metaNow
         canvas?.rebuild()

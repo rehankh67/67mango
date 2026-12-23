@@ -1,0 +1,109 @@
+import XCTest
+import AVFoundation
+@testable import SuperiorNotes
+
+/// Units, links between notes, the ruler, recordings, backups and storage.
+@MainActor
+final class FeatureTests: XCTestCase {
+    var dir: URL!
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ft-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+    func editor(pages: Int = 2) -> EditorController {
+        var nb = Notebook(); nb.pages = (0..<pages).map { _ in Page() }
+        let u = dir.appendingPathComponent("F\(UUID().uuidString.prefix(6)).snote")
+        try? NotebookFile.create(at: u, nb)
+        return EditorController(item: Item(id: u.lastPathComponent, type: .notebook, name: "F", parent: nil, url: u, created: Date(), modified: Date()))
+    }
+    func line(_ x: Double, _ y: Double = 100) -> Stroke { var s = Stroke(); s.pts = [x, y, 0.5, x + 50, y + 20, 0.5]; return s }
+
+    func testUnits() {
+        func ok(_ q: String, _ a: String, line: UInt = #line) {
+            guard case .success(let r) = Units.solve(q) else { return XCTFail("\(q) gave no answer", line: line) }
+            XCTAssertEqual(r.main, a, q, line: line)
+        }
+        func no(_ q: String, line: UInt = #line) { if case .success(let r) = Units.solve(q) { XCTFail("\(q) = \(r.main)", line: line) } }
+        ok("4.5 kN / 12 mm²", "375 MPa"); ok("12 in to mm", "304.8 mm"); ok("2 kg · 9.81 m/s²", "19.62 N"); ok("3.75 kN × cos(45°)", "2.6517 kN")
+        ok("25 °C to °F", "77 °F"); ok("20 °C - 5 °C to °F", "27 °F"); ok("100 psi to kPa", "689.48 kPa"); ok("10 V / 2 kΩ", "5 mA"); ok("4.5 kN/12 mm² = 3", "375 MPa")
+        ok("sqrt(2 * 9.81 m/s^2 * 5 m)", "9.9045 m/s"); ok("1500 lbf to kN", "6.6723 kN"); ok("π (25 mm)²", "1963.5 mm²")
+        no("3 m + 2 kN"); no("5 kN to mm"); no("5 / 0"); no(""); no("3 bananas"); no("sin(5 m)"); no("(")
+        XCTAssertEqual(UnitCard.offers("375 MPa").contains("ksi"), true)
+    }
+    func testLinksPointAtPagesAndFollow() {
+        let l = EditorController.noteLink("ES 201/HW #3.snote", page: "abc")
+        XCTAssertEqual(EditorController.readLink(l)?.id, "ES 201/HW #3.snote"); XCTAssertEqual(EditorController.readLink(l)?.page, "abc")
+        XCTAssertNil(EditorController.readLink("https://a.b/#c"))
+        let ed = editor(); ed.commit(line(100), page: 0)
+        let s = ed.nb.pages[0].strokes[0].id
+        ed.select(0, [s], [])
+        ed.linkSel(to: ed.itemID, page: ed.nb.pages[1].id)
+        let o = ed.nb.pages[0].images[0]
+        XCTAssertEqual(o.kind, "link"); XCTAssertEqual(o.grp, ed.nb.pages[0].strokes[0].grp, "moves with its ink")
+        XCTAssertNotNil(ed.linkAt(0, 120, 110))
+        // linking again replaces it; removing it leaves the ink
+        ed.select(0, [s], []); XCTAssertNotNil(ed.selLink, "picking up the ink picks up its link")
+        ed.linkSel(to: "other.snote", page: "p"); XCTAssertEqual(ed.nb.pages[0].images.count, 1)
+        ed.select(0, [s], []); ed.unlinkSel()
+        XCTAssertTrue(ed.nb.pages[0].images.isEmpty); XCTAssertEqual(ed.nb.pages[0].strokes.count, 1)
+        ed.undo(); XCTAssertEqual(ed.nb.pages[0].images.count, 1)
+    }
+    func testRulerKeepsLinesStraight() {
+        for deg in [0.0, 30, 90, -45, 170] {
+            let c = CGPoint(x: 500, y: 400), a = -deg * .pi / 180, u = CGVector(dx: cos(a), dy: sin(a))
+            // start 5 points off one edge, then wander
+            let start = CGPoint(x: c.x + u.dx * 100 - u.dy * 43, y: c.y + u.dy * 100 + u.dx * 43)
+            guard let e = RulerEdge(center: c, deg: deg, half: 38, start: start, reach: 16) else { return XCTFail("\(deg)° not caught") }
+            var last: CGPoint?
+            for k in 0..<20 {
+                let p = e.on(CGPoint(x: start.x + u.dx * CGFloat(k) * 9 + CGFloat(k % 5) * 3, y: start.y + u.dy * CGFloat(k) * 9 - CGFloat(k % 3) * 4), gap: 1)
+                let off = (p.x - c.x) * -u.dy + (p.y - c.y) * u.dx
+                XCTAssertEqual(off, 39, accuracy: 0.001, "on the edge, at \(deg)°")
+                if let l = last { XCTAssertGreaterThan(hypot(p.x - l.x, p.y - l.y), 0) }
+                last = p
+            }
+        }
+        XCTAssertNil(RulerEdge(center: .zero, deg: 0, half: 38, start: CGPoint(x: 0, y: 70), reach: 16), "too far away: an ordinary line")
+        let r = RulerView()
+        r.turn(to: 44.2); XCTAssertEqual(r.deg, 45, "settles on 15° steps"); r.turn(to: 50); XCTAssertEqual(r.deg, 50); r.turn(to: 181); XCTAssertEqual(r.deg, 180, accuracy: 0.001)
+    }
+    func testTappedInkFindsItsMoment() {
+        let ed = editor()
+        var a = line(100), b = line(400); a.at = 1000; b.at = 1060
+        ed.nb.pages[0].strokes = [a, b, line(600)]
+        XCTAssertNil(ed.heardAt(0, 120, 110), "nothing recorded")
+        ed.nb.audio = [AudioClip(file: "x.aac", start: 990, dur: 100, name: "R")]
+        XCTAssertEqual(ed.heardAt(0, 120, 110), 1000); XCTAssertEqual(ed.heardAt(0, 425, 110), 1060)
+        XCTAssertNil(ed.heardAt(0, 120, 600))
+        ed.changed(); ed.flush(); NotebookFile.forget()
+        XCTAssertEqual(NotebookFile.load(ed.pkg).audio?.first?.dur, 100); XCTAssertEqual(NotebookFile.load(ed.pkg).pages[0].strokes[0].at, 1000)
+        XCTAssertNil(ed.sharedCopy().audio, "recordings never go to other people")
+    }
+    func testBackupIsWholeAndHasNoKey() throws {
+        let root = dir.appendingPathComponent("lib"); try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var nb = Notebook(); nb.pages[0].strokes = [line(10)]
+        try NotebookFile.create(at: root.appendingPathComponent("A.snote"), nb)
+        Settings.shared.t.remoteKey = "secretsecretsecretsecretsecret"
+        let s = Backup.settingsData()
+        XCTAssertFalse(String(decoding: s, as: UTF8.self).contains("secretsecret"))
+        let out = dir.appendingPathComponent("b.snbackup")
+        XCTAssertTrue(Backup.write(to: out, root: root, settings: s))
+        let d = try Data(contentsOf: out), es = Zip.entries(d) ?? []
+        XCTAssertTrue(es.contains { $0.name == "library/A.snote/notebook.json" }); XCTAssertTrue(es.contains { $0.name == "settings.json" })
+        XCTAssertGreaterThan(Backup.size(root), 100); XCTAssertLessThan(abs(Backup.changed(root).timeIntervalSinceNow), 60)
+        // only automatic backups are ever tidied away
+        for n in ["Superior Notes auto 2026-12-01 0200.snbackup", "Superior Notes auto 2026-12-02 0200.snbackup", "Superior Notes backup 2026-01-01.snbackup", "mine.txt"] { try Data().write(to: dir.appendingPathComponent(n)) }
+        XCTAssertEqual(AutoBackup.older(in: dir).map(\.lastPathComponent), ["Superior Notes auto 2026-12-02 0200.snbackup", "Superior Notes auto 2026-12-01 0200.snbackup"])
+    }
+    func testStorageCountsByKind() throws {
+        let root = dir.appendingPathComponent("lib"); try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try NotebookFile.create(at: root.appendingPathComponent("A.snote"), Notebook())
+        try Data(count: 50_000).write(to: root.appendingPathComponent("A.pdf"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("A.snote/audio"), withIntermediateDirectories: true)
+        try Data(count: 90_000).write(to: root.appendingPathComponent("A.snote/audio/x.aac"))
+        let s = StorageView.measure(root, ["A.snote": "A"])
+        XCTAssertGreaterThanOrEqual(s.copies, 50_000); XCTAssertGreaterThanOrEqual(s.sound, 90_000); XCTAssertGreaterThan(s.versions, 0); XCTAssertGreaterThan(s.notes, 0)
+        XCTAssertEqual(s.books.first?.name, "A")
+    }
+}

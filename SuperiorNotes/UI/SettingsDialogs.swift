@@ -100,7 +100,7 @@ struct SettingsDialog: View {
                                      ("zoomio", "Zoom in / zoom back out"), ("zoom", "Reset zoom"), ("two", "One or two pages side by side"),
                                      ("index", "Pages & index"), ("clip", "Clipboard"), ("peek", "Side window"),
                                      ("finger", "Switch finger: draw / scroll"), ("read", "Reading only on / off"), ("lite", "Lighter mode on / off"),
-                                     ("marker", "Marker"), ("tape", "Tape"), ("laser", "Laser pointer"), ("mag", "Magnifier on / off"),
+                                     ("marker", "Marker"), ("tape", "Tape"), ("laser", "Laser pointer"), ("mag", "Magnifier on / off"), ("ruler", "Ruler on / off"), ("record", "Record sound"), ("units", "Units calculator"),
                                      ("bookmark", "Bookmark this page"), ("fullscreen", "Full screen on / off"), ("dark", "Dark / light"),
                                      ("paste", "Paste"), ("dup", "Duplicate the selection"), ("copy", "Copy the selection"), ("cut", "Cut the selection"),
                                      ("delsel", "Delete the selection"), ("deselect", "Deselect")]
@@ -114,7 +114,7 @@ struct SettingsDialog: View {
     }
     static let secs: [(String, String, String)] = [("look", "Look", "paintbrush"), ("pages", "Pages & Zoom", "doc.on.doc"), ("writing", "Pencil & Writing", "pencil.tip"),
                                                     ("select", "Select & Snap", "lasso"), ("shapes", "Shapes & Graphs", "triangle"),
-                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library, Saving & Files", "folder"),
+                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library, Saving & Files", "folder"), ("storage", "Storage", "internaldrive"),
                                                     ("perf", "Performance & Battery", "gauge.with.dots.needle.33percent"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
 
@@ -297,6 +297,7 @@ struct SettingsDialog: View {
                     if case .success(let u) = r { AutoExport.set(u); autoName = AutoExport.name; AutoExport.all() }
                 }
                 if autoName != nil { Button("Stop copying PDFs", role: .destructive) { AutoExport.set(nil); autoName = nil } }
+                AutoBackupRow()
                 Button { Backup.make() } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Label("Back up everything", systemImage: "externaldrive.badge.timemachine")
@@ -329,6 +330,7 @@ struct SettingsDialog: View {
                     Pk("Keep a copy every", "While a notebook changes", $set.t.versionMins) { Text("5 minutes").tag(5); Text("15 minutes").tag(15); Text("30 minutes").tag(30); Text("Hour").tag(60) }
                 }
             } header: { Text("Saving") } footer: { Text("Every change saves on its own within seconds, and a crash costs at most a few seconds of writing. A copy of each notebook is also kept every 15 minutes while it changes, then one an hour for two days, then one a day.") }
+        case "storage": StorageView()
         case "perf":
             Section {
                 Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
@@ -347,7 +349,7 @@ struct SettingsDialog: View {
                     NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
                     ui.say("Memory freed")
                 }
-            } header: { Text("Memory") } footer: { Text("Each Undo step keeps a copy of the pages it changed.") }
+            } header: { Text("Memory") } footer: { Text("Writing takes almost none. Erasing and moving things keep a copy of the page they changed.") }
             Section {
                 Sw("Battery monitor", "Battery drain in the corner of notebooks; tap it for details", $set.t.energy)
             } header: { Text("Battery") }

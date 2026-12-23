@@ -1,9 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import CoreSpotlight
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         CrashReports.shared.start()
+        AutoBackup.register()
         return true
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -40,6 +42,7 @@ struct SuperiorNotesApp: App {
                 }
             }
         }
+        .commands { KeyCommands() }
     }
 }
 
@@ -206,12 +209,13 @@ struct RootView: View {
             UIDevice.current.isBatteryMonitoringEnabled = true
             HW.prepare()
             AICache.shared.reloadAll()
+            Recorder.addWaiting(); AutoBackup.catchUp(); Spotlight.soon()
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Remote.shared.start(); SeasonIcon.apply() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Remote.shared.stop(); Locks.shared.relock() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
-            if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
+            if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp(); AutoBackup.catchUp() }
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
         // a save that couldn't be written (no room left): say so, and say when it's fine again
@@ -243,6 +247,7 @@ struct RootView: View {
         }
         .onOpenURL { url in
             if let inv = CollabShare.invite(url) { ui.invite = inv; return }
+            if Quick.handle(url) { return }
             if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
             // a PDF from another app: put it where you are, then ask where it should live
             else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) {
@@ -264,7 +269,10 @@ struct RootView: View {
             else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() }; LiveProfile.sendPending() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() }; LiveProfile.sendPending(); Recorder.addWaiting(); Spotlight.soon(); AutoBackup.catchUp() }
+        // a notebook picked in the iPad's search
+        .onContinueUserActivity(CSSearchableItemActionType) { a in if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Quick.open(id) } }
+        .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { _ in Spotlight.soon() }
         .sheet(item: $ui.invite) { inv in JoinSheet(invite: inv).environmentObject(lib).environmentObject(ui) }
         .sheet(isPresented: Binding(get: { ui.shareItem != nil }, set: { if !$0 { ui.shareItem = nil } })) {
             if let id = ui.shareItem { ShareSheet(itemID: id).environmentObject(lib).environmentObject(ui) }

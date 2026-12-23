@@ -312,6 +312,11 @@ final class EditorController: ObservableObject {
     struct Mag: Equatable { var page: Int; var x, y, w, h: Double }
     var mag: Mag?
     @Published var magOn = false
+    @Published var rulerOn = false { didSet { if rulerOn != oldValue { canvas?.showRuler(rulerOn) } } }
+    @Published var units: UnitCalc?          // the units calculator, open
+    @Published var linking = false           // choosing where the selection links to
+    @Published var audioOpen = false         // the recordings bar
+    let player = ClipPlayer()
     /// Tucked away (a tab at the bottom brings it back); the box stays where it was.
     @Published var magHidden = false
     @Published var magAuto = true            // the box moves on by itself as you write
@@ -882,6 +887,7 @@ final class EditorController: ObservableObject {
         if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
         if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
         if collab != nil { st.by = Me.id; if privateMode { st.pv = true } }
+        if Recorder.shared.recording(itemID) { st.at = (Date().timeIntervalSince1970 * 10).rounded() / 10 }
         nb.pages[i].strokes.append(st)
         let label = st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen"
         if let before { push([before], label, cost: 0) } else { pushAdded(i, label) }
@@ -2066,6 +2072,9 @@ final class EditorController: ObservableObject {
         case "last": let p = prevTool; prevTool = t.tool; set.t.tool = p
         case "eraser", "pen", "hl", "lasso", "marker", "tape", "laser": if t.tool == a && a != "pen" { tool(prevTool) } else { tool(a) }
         case "mag": toggleMag()
+        case "ruler": rulerOn.toggle()
+        case "units": openUnits()
+        case "record": Task { await Recorder.shared.start(self) }
         case "bookmark": addBookmark(page: cp, y: canvas?.visibleCenter(page: cp).y ?? 0); UIState.shared.say("Bookmarked page \(cp + 1)")
         case "fullscreen": set.t.fullScreen.toggle()
         case "dark": set.t.theme = set.dark ? "light" : "dark"

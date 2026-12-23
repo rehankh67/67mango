@@ -288,6 +288,7 @@ final class Library: ObservableObject {
     private func remap(_ old: String, to new: String) {
         Locks.moved(old, to: new)
         ShareStore.shared.moved(old, to: new)
+        Recorder.shared.moved(old, to: new)
         tabs = tabs.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 }
         if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
         if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }
