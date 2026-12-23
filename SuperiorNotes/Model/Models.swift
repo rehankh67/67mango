@@ -3,6 +3,77 @@ import CoreGraphics
 
 // MARK: - Ink data (same layout as the prototype's JSON)
 
+/// A value that's rarely there, kept to one side: 8 bytes in the struct instead of its full size. (A graph's geometry
+/// is 728 bytes, and every ordinary pen stroke carried that much room for it: three quarters of a stroke's size.)
+@propertyWrapper
+struct Boxed<T: Equatable>: Equatable {
+    private final class Box { let v: T; init(_ v: T) { self.v = v } }
+    private var b: Box?
+    init(wrappedValue: T?) { b = wrappedValue.map { Box($0) } }
+    var wrappedValue: T? {
+        get { b?.v }
+        set { b = newValue.map { Box($0) } }
+    }
+    static func == (x: Boxed, y: Boxed) -> Bool { x.b === y.b || x.wrappedValue == y.wrappedValue }
+}
+extension Boxed: Encodable where T: Encodable {
+    func encode(to e: Encoder) throws { var c = e.singleValueContainer(); if let v = wrappedValue { try c.encode(v) } else { try c.encodeNil() } }
+}
+extension KeyedEncodingContainer {
+    /// Left out when it's empty, like any other optional (so files look exactly as they did).
+    mutating func encode<T>(_ v: Boxed<T>, forKey k: Key) throws where T: Encodable { if let x = v.wrappedValue { try encode(x, forKey: k) } }
+}
+
+/// Points packed small: whole steps (1/`scale` of a page unit), each as the difference from the point before, in as few
+/// bytes as it needs. 2.5 times smaller than written out as text and about ten times faster to read, with the same values.
+/// This version reads them; it doesn't write them yet (`write`), so going back to an older build can't open empty pages.
+enum PackedPoints {
+    nonisolated(unsafe) static var write = false
+    static let flag = CodingUserInfoKey(rawValue: "sn.packed")!
+    static func pack(_ P: [Double], scale q: Double) -> String {
+        var o = Data(capacity: P.count * 2), last = [0, 0, 0]
+        for (i, v) in P.enumerated() {
+            let n = Int((v * q).rounded()), e = n - last[i % 3]
+            last[i % 3] = n
+            var z = UInt(bitPattern: (e << 1) ^ (e >> (Int.bitWidth - 1)))
+            while z > 127 { o.append(UInt8(truncatingIfNeeded: z & 127) | 128); z >>= 7 }
+            o.append(UInt8(z))
+        }
+        return "\(Int(q));" + o.base64EncodedString()
+    }
+    /// Nil for anything damaged (never a guess).
+    static func open(_ s: String) -> [Double]? {
+        guard let c = s.firstIndex(of: ";"), let q = Double(s[..<c]), q >= 1, let d = Data(base64Encoded: String(s[s.index(after: c)...])) else { return nil }
+        let b = [UInt8](d)
+        var out: [Double] = []; out.reserveCapacity(b.count)
+        var last = (0, 0, 0), i = 0, k = 0
+        while i < b.count {
+            var z: UInt = 0, sh: UInt = 0
+            while i < b.count, b[i] > 127 { guard sh < 63 else { return nil }; z |= UInt(b[i] & 127) << sh; sh += 7; i += 1 }
+            guard i < b.count, sh < 64 else { return nil }
+            z |= UInt(b[i]) << sh; i += 1
+            let e = Int(bitPattern: z >> 1) ^ -Int(bitPattern: z & 1)
+            switch k {
+            case 0: last.0 = last.0 &+ e; out.append(Double(last.0) / q); k = 1
+            case 1: last.1 = last.1 &+ e; out.append(Double(last.1) / q); k = 2
+            default: last.2 = last.2 &+ e; out.append(Double(last.2) / q); k = 0
+            }
+        }
+        return k == 0 ? out : nil
+    }
+    enum Key: String, CodingKey { case q }
+    /// A stroke with its points packed.
+    struct Out: Encodable {
+        let s: Stroke, scale: Double
+        func encode(to e: Encoder) throws {
+            var x = s; x.pts = []
+            try x.encode(to: e)
+            var c = e.container(keyedBy: Key.self)
+            try c.encode(PackedPoints.pack(s.pts, scale: scale), forKey: .q)
+        }
+    }
+}
+
 /// One stroke. `pts` is a flat list of x, y, pressure triples in page units (800 wide).
 /// A pressure < 0 means "move to" (pen lifted) for shapes.
 struct Stroke: Codable, Equatable {
@@ -20,7 +91,7 @@ struct Stroke: Codable, Equatable {
     var shape: Bool? = nil
     var closed: Bool? = nil
     var kind: String? = nil             // line ellipse rect sine axes plot poly ...
-    var geo: ShapeGeo? = nil
+    @Boxed var geo: ShapeGeo? = nil
     var raw: [Double]? = nil            // the freehand stroke a shape came from
     var orig: String? = nil             // what it first snapped to
     var cm: String? = nil               // comment id for comment-highlights
@@ -33,6 +104,8 @@ struct Stroke: Codable, Equatable {
     var lk: Bool? = nil                 // locked: can't be selected, moved or erased until unlocked
     var by: String? = nil               // shared notebooks: who wrote it (their device id)
     var pv: Bool? = nil                 // shared notebooks: on your private layer (never sent to anyone)
+    var at: Double? = nil               // written while recording sound: when (seconds since 1970)
+    var rl: Double? = nil               // chisel marker: the tip's angle (Pencil Pro barrel roll; nil = its usual one)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -61,6 +134,10 @@ struct Stroke: Codable, Equatable {
         tip = c.opt(String.self, .tip)
         seed = c.opt(Int.self, .seed)
         pts = (c.opt([Double].self, .pts)) ?? []
+        if pts.isEmpty, let k = try? d.container(keyedBy: PackedPoints.Key.self), let q = k.opt(String.self, .q) {
+            guard let p = PackedPoints.open(q) else { throw DecodingError.dataCorruptedError(forKey: .q, in: k, debugDescription: "points") }
+            pts = p
+        }
         tl = c.opt([Double].self, .tl)
         shape = c.opt(Bool.self, .shape)
         closed = c.opt(Bool.self, .closed)
@@ -78,6 +155,8 @@ struct Stroke: Codable, Equatable {
         lk = c.opt(Bool.self, .lk)
         by = c.opt(String.self, .by)
         pv = c.opt(Bool.self, .pv)
+        at = c.opt(Double.self, .at)
+        rl = c.opt(Double.self, .rl)
     }
 }
 
@@ -204,6 +283,20 @@ struct Page: Codable, Equatable {
         bk = c.opt(Bool.self, .bk)
         nm = c.opt(String.self, .nm)
     }
+    enum CodingKeys: String, CodingKey { case id, strokes, images, paper, pdf, h, bs, bk, nm }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        // packed only in the app's own files, never in what's sent to other people (their app may be older)
+        if e.userInfo[PackedPoints.flag] as? Bool == true {
+            let q = 100 * max(1, (bs ?? 1).rounded(.up))
+            try c.encode(strokes.map { PackedPoints.Out(s: $0, scale: q) }, forKey: .strokes)
+        } else { try c.encode(strokes, forKey: .strokes) }
+        try c.encode(images, forKey: .images)
+        try c.encodeIfPresent(paper, forKey: .paper); try c.encodeIfPresent(pdf, forKey: .pdf)
+        try c.encodeIfPresent(h, forKey: .h); try c.encodeIfPresent(bs, forKey: .bs)
+        try c.encodeIfPresent(bk, forKey: .bk); try c.encodeIfPresent(nm, forKey: .nm)
+    }
 }
 
 /// A page of a whiteboard's PDF export: a frame placed on the board (page units) and the paper it prints on.
@@ -316,6 +409,7 @@ struct Notebook: Codable {
     var tasks: [TaskItem]? = nil        // shared: who's doing what
     var timer: Double? = nil            // shared whiteboard: when the group's timer ends (seconds since 1970)
     var title: String? = nil            // shared: its name, for the people who join
+    var audio: [AudioClip]? = nil       // sound recorded while writing (files in the package's audio folder)
 
     /// A new page the way this notebook makes them (its size, booklet or not).
     func newPage() -> Page {
@@ -346,8 +440,19 @@ struct Notebook: Codable {
         tasks = c.opt([TaskItem].self, .tasks)
         timer = c.opt(Double.self, .timer)
         title = c.opt(String.self, .title)
+        audio = c.opt([AudioClip].self, .audio)
     }
     var isBoard: Bool { board == true }
+}
+
+/// One recording made in a notebook.
+struct AudioClip: Codable, Equatable, Identifiable {
+    var id = UID.make()
+    var file: String                    // in the package's audio folder
+    var start: Double                   // when it began (seconds since 1970): ink's `at` minus this is where it was written
+    var dur: Double = 0
+    var name: String
+    var text: String? = nil             // what was said (read on the iPad, when asked)
 }
 
 struct SmartRule: Codable, Equatable, Hashable {
@@ -410,7 +515,7 @@ struct AnyCodable: Codable, Equatable {
 }
 
 extension JSONEncoder {
-    static var sn: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
+    static var sn: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; if PackedPoints.write { e.userInfo[PackedPoints.flag] = true }; return e }
 }
 extension JSONDecoder {
     static var sn: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }

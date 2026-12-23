@@ -336,7 +336,7 @@ enum Backup {
     @MainActor static func make() {
         let root = Library.shared.root
         UIState.shared.say("Making a backup…")
-        let settings = (try? JSONEncoder().encode(Settings.shared.t)) ?? Data()
+        let settings = settingsData()
         Task.detached(priority: .userInitiated) {
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("Superior Notes backup \(df.string(from: Date())).snbackup")

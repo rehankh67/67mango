@@ -184,7 +184,35 @@ enum Exporter {
     static func writeSibling(_ nb: Notebook, pkg: URL) {
         let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
         let u = pkg.deletingPathExtension().appendingPathExtension("pdf")
-        pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u)
+        if !patch(nb, pkg: pkg, u) { pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u) }
+        guard !Vault.isSealed(pkg), let at = stamp(u) else { return }
+        lastLock.lock(); last = [u.path: (at, nb)]; lastLock.unlock()
+    }
+    /// The notebook as it was when its PDF copy was last made (only the newest one: its ink is shared with the editor's).
+    nonisolated(unsafe) private static var last: [String: (at: Date, nb: Notebook)] = [:]
+    private static let lastLock = NSLock()
+    static func forgetLast() { lastLock.lock(); last = [:]; lastLock.unlock() }
+    private static func stamp(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
+    /// Redoes only the pages that changed since the copy that's there. False: make it all again (a page was added or moved,
+    /// a lot changed, or the file isn't the one made last).
+    static func patch(_ nb: Notebook, pkg: URL, _ u: URL) -> Bool {
+        lastLock.lock(); let l = last[u.path]; lastLock.unlock()
+        let o = ExportOptions(), all = Array(nb.pages.indices)
+        guard let l, stamp(u) == l.at, nb.pages.count >= 4, l.nb.paper == nb.paper, l.nb.pages.map(\.id) == nb.pages.map(\.id), l.nb.index == nb.index, !splits(nb, all, o) else { return false }
+        let changed = all.filter { l.nb.pages[$0] != nb.pages[$0] }
+        if changed.isEmpty { return true }
+        guard changed.count * 3 <= nb.pages.count, let doc = PDFDocument(url: u), doc.pageCount == nb.pages.count, !doc.isEncrypted else { return false }
+        let d = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { ctx in render(nb, pkg: pkg, pages: changed, o: o, ctx) }
+        guard let part = PDFDocument(data: d), part.pageCount == changed.count else { return false }
+        for (k, i) in changed.enumerated() {
+            guard let p = part.page(at: k)?.copy() as? PDFPage else { return false }
+            doc.removePage(at: i); doc.insert(p, at: i)
+        }
+        if o.marks { _ = outline(doc, nb, pkg: pkg, pages: all) }      // bookmarks point at the new pages
+        let tmp = u.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard doc.write(to: tmp) else { return false }
+        return (try? FileManager.default.replaceItemAt(u, withItemAt: tmp)) != nil
     }
 }
 

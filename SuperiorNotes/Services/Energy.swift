@@ -100,7 +100,7 @@ final class Energy: ObservableObject {
         if !FileManager.default.fileExists(atPath: logURL.path) {
             try? "time,battery_pct,charging,app_cpu_pct,brightness,thermal,low_power\n".write(to: logURL, atomically: true, encoding: .utf8)
         }
-        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); try? h.write(contentsOf: Data(line.utf8)); try? h.close() }
     }
 }
 

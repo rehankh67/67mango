@@ -1,5 +1,6 @@
 import UIKit
 import Vision
+import CryptoKit
 
 struct SearchHit: Identifiable, Hashable {
     let id = UUID()
@@ -86,6 +87,10 @@ enum OCR {
             for u in urls {
                 let st = await MainActor.run { UIDevice.current.batteryState }
                 guard st == .charging || st == .full else { return }
+                // read since it last changed: nothing to do (it used to open every notebook to find that out)
+                let fm = FileManager.default
+                func date(_ n: String) -> Date? { (try? fm.attributesOfItem(atPath: u.appendingPathComponent(n).path))?[.modificationDate] as? Date }
+                if let o = date("ocr.json"), let m = date(NotebookFile.mainName), o > m { continue }
                 let nb = NotebookFile.load(u), idx = OCR.load(u)
                 if nb.pages.contains(where: { OCR.stale($0, idx) }) { await OCR.index(u, final: true) }
             }
@@ -133,26 +138,107 @@ actor IndexQueue {
 
 extension Notification.Name { static let snIndexed = Notification.Name("snIndexed") }
 
+/// What search needs from a notebook besides its handwriting: typed text, bookmarks, comments, AI answers. Worked out
+/// when the notebook is saved and kept in a small file of its own, so searching doesn't read every notebook's ink
+/// (a library of a few dozen notebooks took seconds for every pause in your typing). Never written for a locked one.
+struct SearchText: Codable {
+    struct Bit: Codable { var page: Int; var y: Double?; var text: String; var kind: String }
+    var at: Double                       // the notebook file's date it was made from
+    var pages: [String]                  // page ids, in order
+    var pdf: [Int: Int]                  // PDF page → page
+    var bits: [Bit]
+    var chat: [String]
+
+    init(_ nb: Notebook, at: Double) {
+        self.at = at
+        pages = nb.pages.map(\.id)
+        pdf = [:]; bits = []
+        for (i, p) in nb.pages.enumerated() {
+            if let k = p.pdf, pdf[k] == nil { pdf[k] = i }
+            for o in p.images where o.kind == "text" { if let t = o.text, !t.isEmpty { bits.append(Bit(page: i, y: o.y, text: t, kind: "Typed text")) } }
+        }
+        bits += nb.index.map { Bit(page: $0.page, y: $0.y, text: $0.label, kind: $0.kind == "bookmark" ? "Bookmark" : "Index") }
+        bits += nb.comments.filter { !$0.text.isEmpty }.map { Bit(page: $0.page, y: $0.y, text: $0.text, kind: "Comment") }
+        chat = nb.chat.filter { $0.role == "assistant" }.map(\.text)
+        bits += (nb.audio ?? []).compactMap { a in a.text.map { Bit(page: 0, y: nil, text: $0, kind: "Recording") } }
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var mem: [String: SearchText] = [:]
+    nonisolated(unsafe) private static var ink: [String: (at: Double, lines: [Ink])] = [:]
+    struct Ink { let page: String; let y: Double; let text: String; let low: String; let words: Set<String> }
+    private static let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("search", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private static func file(_ u: URL) -> URL {
+        let h = SHA256.hash(data: Data(LastPage.id(u).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent(h + ".json")
+    }
+    private static func stamp(_ f: URL) -> Double {
+        ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+    }
+    /// After a save (in the background).
+    static func saved(_ nb: Notebook, at u: URL) {
+        guard !Vault.isSealed(u) else { return }
+        put(SearchText(nb, at: stamp(u.appendingPathComponent(NotebookFile.mainName))), u)
+    }
+    private static func put(_ t: SearchText, _ u: URL) {
+        lock.lock(); mem[u.standardizedFileURL.path] = t; lock.unlock()
+        if let d = try? JSONEncoder().encode(t) { try? d.write(to: file(u), options: .atomic) }
+    }
+    static func forget(_ u: URL) {
+        lock.lock(); mem[u.standardizedFileURL.path] = nil; ink[u.standardizedFileURL.path] = nil; lock.unlock()
+        try? FileManager.default.removeItem(at: file(u))
+    }
+    static func purge() { lock.lock(); mem = [:]; ink = [:]; lock.unlock() }
+    static func get(_ u: URL) -> SearchText {
+        let now = stamp(u.appendingPathComponent(NotebookFile.mainName)), sealed = Vault.isSealed(u)
+        if !sealed {
+            lock.lock(); let m = mem[u.standardizedFileURL.path]; lock.unlock()
+            if let m, m.at == now { return m }
+            if let d = try? Data(contentsOf: file(u)), let t = try? JSONDecoder().decode(SearchText.self, from: d), t.at == now {
+                lock.lock(); mem[u.standardizedFileURL.path] = t; lock.unlock()
+                return t
+            }
+        }
+        let t = autoreleasepool { SearchText(NotebookFile.load(u), at: now) }
+        if !sealed { put(t, u) }
+        return t
+    }
+    /// The handwriting read on each page, with every word it might be (worked out once, not for every search).
+    static func lines(_ u: URL) -> [Ink] {
+        let now = stamp(u.appendingPathComponent("ocr.json")), k = u.standardizedFileURL.path
+        guard now > 0 else { return [] }
+        lock.lock(); let m = ink[k]; lock.unlock()
+        if let m, m.at == now { return m.lines }
+        let l = OCR.load(u).flatMap { id, p in p.lines.map { Ink(page: id, y: $0.box.count > 1 ? $0.box[1] : 0, text: $0.text, low: $0.text.lowercased(), words: $0.words) } }
+        lock.lock(); ink[k] = (now, l); lock.unlock()
+        return l
+    }
+}
+
 enum Search {
+    /// Off the main thread; stops as soon as a newer search replaces it.
+    nonisolated static func find(_ q: String, docs: [Item]) async -> [SearchHit] { run(q, docs: docs) }
     static func run(_ q: String, docs: [Item]) -> [SearchHit] {
-        let n = q.lowercased()
+        let n = q.lowercased(), qw = Words.split(n)
         var out: [SearchHit] = []
         for it in docs {
-            let u = it.url, nb = NotebookFile.load(u)
+            if Task.isCancelled { return [] }
+            let u = it.url, t = SearchText.get(u)
             let wh = it.id.split(separator: "/").dropLast().joined(separator: " › ")
             let w = wh.isEmpty ? "Library" : wh
             func add(_ page: Int?, _ y: Double?, _ kind: String, _ s: String) {
                 out.append(SearchHit(doc: it.id, name: it.name, type: it.type.rawValue, page: page, y: y, kind: kind, snippet: snip(s, n), where: w))
             }
-            let pid = Dictionary(nb.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let qw = Words.split(n)
-            for (k, p) in OCR.load(u) {
-                for l in p.lines where l.text.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) { add(pid[k], l.box[1], "Handwriting", l.text) }
-            }
+            let pid = Dictionary(t.pages.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            for l in SearchText.lines(u) where l.low.contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) { add(pid[l.page], l.y, "Handwriting", l.text) }
             if let d = Vault.read(u.appendingPathComponent("text.json"), in: u), let texts = try? JSONDecoder().decode([String].self, from: d) {
-                for (i, t) in texts.enumerated() where t.lowercased().contains(n) { add(nb.pages.firstIndex { $0.pdf == i } ?? i, nil, "PDF text", t) }
+                for (i, x) in texts.enumerated() where x.lowercased().contains(n) { add(t.pdf[i] ?? i, nil, "PDF text", x) }
             }
-            for (i, p) in nb.pages.enumerated() { for o in p.images where o.kind == "text" && (o.text ?? "").lowercased().contains(n) { add(i, o.y, "Typed text", o.text ?? "") } }
+            for b in t.bits where b.kind == "Typed text" && b.text.lowercased().contains(n) { add(b.page, b.y, b.kind, b.text) }
             if let a = Brain.load(u) {
                 let hay = ([a.title, a.summary] + a.tags).joined(separator: " ")
                 if hay.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: Set(Words.split(hay)))) { add(nil, nil, "Summary", a.summary.isEmpty ? a.title : a.summary) }
@@ -161,9 +247,8 @@ enum Search {
                     if h.lowercased().contains(n) || (!qw.isEmpty && Words.matches(qw, in: Set(Words.split(h)))) { add(pid[k], nil, pg.drawing == nil ? "Page title" : "Drawing", pg.drawing ?? pg.title) }
                 }
             }
-            for e in nb.index where e.label.lowercased().contains(n) { add(e.page, e.y, e.kind == "bookmark" ? "Bookmark" : "Index", e.label) }
-            for c in nb.comments where c.text.lowercased().contains(n) { add(c.page, c.y, "Comment", c.text) }
-            for m in nb.chat where m.role == "assistant" && m.text.lowercased().contains(n) { add(nil, nil, "AI", m.text) }
+            for b in t.bits where b.kind != "Typed text" && b.text.lowercased().contains(n) { add(b.page, b.y, b.kind, b.text) }
+            for m in t.chat where m.lowercased().contains(n) { add(nil, nil, "AI", m) }
             if out.count >= 300 { break }
         }
         // one result per page: several matching lines, its title and its drawing note all point at the same place

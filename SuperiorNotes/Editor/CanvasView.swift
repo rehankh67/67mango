@@ -15,7 +15,11 @@ import Combine
 /// scrolling, exist at all; everything else is let go at once. Memory is about one screenful of pixels.
 final class PageTiles: UIView {
     struct Snap { var page: Page; var nb: Notebook; var hideObj: String?; var hideStrokes: Set<String> = []; var hideObjs: Set<String> = []
-                  var open: Set<String> = []; var cover: Set<String> = [] }     // tape shown see-through; highlight colours covered by tape
+                  var open: Set<String> = []; var cover: Set<String> = []       // tape shown see-through; highlight colours covered by tape
+                  /// Draws exactly the same.
+                  func looks(like o: Snap) -> Bool {
+                      hideObj == o.hideObj && hideStrokes == o.hideStrokes && hideObjs == o.hideObjs && open == o.open && cover == o.cover && nb.paper == o.nb.paper && page == o.page
+                  } }
     private let lock = NSLock()
     private var _snap: Snap
     private var _version = 0
@@ -72,7 +76,8 @@ final class PageTiles: UIView {
     /// Bytes of bitmaps this page holds right now.
     var heldBytes: Int {
         let b = { (l: CALayer) -> Int in guard let c = l.contents else { return 0 }; let i = c as! CGImage; return i.bytesPerRow * i.height }
-        return tiles.values.reduce(0) { $0 + b($1.layer) } + stale.reduce(0) { $0 + b($1) }
+        // (a PDF page's tiles also keep the PDF's own picture)
+        return tiles.values.reduce(0) { $0 + b($1.layer) + ($1.paper.map { $0.img.bytesPerRow * $0.img.height } ?? 0) } + stale.reduce(0) { $0 + b($1) }
     }
 
     /// Drawing happens here: a few at a time, nearest the middle of the screen first.
@@ -227,6 +232,9 @@ final class PageTiles: UIView {
         CATransaction.commit()
         want = .null; scale = 0
     }
+
+    /// iOS is short of memory: the PDF pictures kept for quick redraws go (the tiles themselves stay).
+    func dropPaper() { for t in tiles.values { t.paper = nil } }
 
     /// The content changed in `r` (page-view points): those tiles redraw, keeping their old picture until then.
     override func setNeedsDisplay(_ r: CGRect) {
@@ -1578,7 +1586,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let vis = CGRect(origin: contentOffset, size: bounds.size).insetBy(dx: 0, dy: -bounds.height)
         for p in pages {
             let f = content.convert(p.frame, to: self)
-            if !f.intersects(vis) { p.tiles.purge() }
+            if !f.intersects(vis) { p.tiles.purge() } else { p.tiles.dropPaper() }
             if p.live.isEmpty { p.live.setNeedsDisplay() }
         }
     }
@@ -1652,9 +1660,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         cur = nil; fingerLasso = nil; loopCand = nil; snapped = nil
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
         c.shp = nil
+        // pages that look the same keep their drawn tiles (adding one page used to throw away and redraw every page)
+        let was = Dictionary(pages.map { ($0.tiles.snap.page.id, $0) }, uniquingKeysWith: { a, _ in a })
         pages.forEach { $0.removeFromSuperview() }
         pages = c.nb.pages.enumerated().map { i, p in
-            PageView(index: i, tiles: PageTiles(snap: .init(page: c.viewPage(i), nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover), pkg: c.pkg, pdf: c.pdf))
+            let snap = PageTiles.Snap(page: c.viewPage(i), nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover)
+            guard let o = was[p.id], o.tiles.pdf === c.pdf, o.tiles.snap.looks(like: snap) else { return PageView(index: i, tiles: PageTiles(snap: snap, pkg: c.pkg, pdf: c.pdf)) }
+            o.tiles.snap = snap
+            let v = PageView(index: i, tiles: o.tiles)
+            v.under.image = o.under.image; v.underKey = o.underKey
+            return v
         }
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
@@ -1865,13 +1880,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         showFrames()
     }
     // MARK: other people (shared notebooks)
-    private static var ghosts: [ObjectIdentifier: [String: (CAShapeLayer, UILabel)]] = [:]
+    private var ghosts: [String: (CAShapeLayer, UILabel)] = [:]
     /// Someone else's stroke as they write it, with their name at the pen.
     func ghost(by who: String, page: Int?, stroke: Stroke?, color: String, name: String) {
-        let me = ObjectIdentifier(self)
-        var g = Self.ghosts[me] ?? [:]
+        var g = ghosts
         guard let i = page, let s = stroke, i < pages.count, s.pts.count >= 3 else {
-            if let (l, t) = g[who] { l.removeFromSuperlayer(); t.removeFromSuperview(); g[who] = nil; Self.ghosts[me] = g }
+            if let (l, t) = g[who] { l.removeFromSuperlayer(); t.removeFromSuperview(); g[who] = nil; ghosts = g }
             return
         }
         let pv = pages[i], k = pv.bounds.width / Ink.PW
@@ -1891,7 +1905,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let s2 = 1 / max(zoomScale, 0.3)
         t.transform = CGAffineTransform(scaleX: s2, y: s2)
         t.center = CGPoint(x: P[P.count - 3] * k + t.bounds.width * s2 / 2 + 6 * s2, y: P[P.count - 2] * k - 12 * s2)
-        g[who] = (l, t); Self.ghosts[me] = g
+        g[who] = (l, t); ghosts = g
     }
     /// Following someone: their page, where they're looking, their zoom.
     func follow(page i: Int, x: Double?, y: Double?, zoom: Double?) {
@@ -1899,13 +1913,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if let z = zoom { let zz = min(maximumZoomScale, max(minimumZoomScale, CGFloat(z))); if abs(zz - zoomScale) > 0.01 { setZoomScale(zz, animated: false) } }
         if let x, let y { UIView.animate(withDuration: 0.2) { self.centre(page: i, x: x, y: y) } } else { jump(page: i, y: nil) }
     }
-    private static var outlines: [ObjectIdentifier: [CAShapeLayer]] = [:]
+    private var outlines: [CAShapeLayer] = []
     /// New ink from others: a dashed box in their colour until you've seen it.
     func refreshNewInk() {
-        let me = ObjectIdentifier(self)
-        (Self.outlines[me] ?? []).forEach { $0.removeFromSuperlayer() }
+        outlines.forEach { $0.removeFromSuperlayer() }
         var out: [CAShapeLayer] = []
-        guard let c = ctrl, !isMirror else { Self.outlines[me] = []; return }
+        guard let c = ctrl, !isMirror else { outlines = []; return }
         for (pid, boxes) in c.newInk {
             guard let i = c.nb.pages.firstIndex(where: { $0.id == pid }), i < pages.count else { continue }
             let pv = pages[i], k = pv.bounds.width / Ink.PW
@@ -1917,7 +1930,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                 pv.layer.addSublayer(l); out.append(l)
             }
         }
-        Self.outlines[me] = out
+        outlines = out
     }
     /// Presenting: the frame fills the screen.
     func show(frame f: BoardFrame) {
@@ -2081,7 +2094,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// you write at any zoom (it used to stop at 2×, 1× in Lighter mode, and looked soft until the tiles redrew).
     /// It only covers the part of each page on screen plus a margin, so its memory stays about one screenful
     /// whatever the zoom. It moves only when the screen leaves that area, not on every scroll frame.
-    func updateLiveScale(force: Bool = false) {
+    func updateLiveScale(force: Bool = false, writing: Bool = false) {
         // live ink always at full detail for the zoom (never softer than the finished ink)
         let s = (window?.screen.scale ?? UIScreen.main.scale) * zoomScale
         // a small margin: the live layer is a full-resolution bitmap, so every bit of margin is memory
@@ -2094,7 +2107,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if !on && p.liveArea == .zero && p.under.image == nil { continue }
             p.live.pageW = p.bounds.width
             let vis = on ? convert(bounds, to: p).intersection(p.reachLocal) : .null
-            underlay(p, visible: p.frame.intersects(inContent))
+            // not at pen-down: it redrew the whole page (PDF and all) in the background for every stroke written.
+            // The next scroll or zoom brings it up to date; until then the tiles cover it anyway.
+            if !writing || p.under.image == nil { underlay(p, visible: p.frame.intersects(inContent)) }
             var area = p.liveArea
             if vis.isNull || vis.isEmpty { if !p.live.isEmpty || area == .zero { continue }; area = .zero }
             else if force || area == .zero || !area.contains(vis) || abs(p.live.contentScaleFactor - s) > 0.01 {
@@ -2157,20 +2172,22 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// screen, let go when it isn't, so it costs a couple of MB per visible page and nothing for the rest.
     private static let underQ = DispatchQueue(label: "page-underlay", qos: .utility)
     private var underBusy = Set<String>()
+    /// Of their own, so they don't push the index's thumbnails out.
+    static let underCache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 16; c.totalCostLimit = 12 << 20; return c }()
     func underlay(_ pv: PageView, visible: Bool) {
         guard let c = ctrl, pv.index < c.nb.pages.count else { return }
         guard visible else { if pv.under.image != nil { pv.under.image = nil; pv.underKey = "" }; return }
         let pg = c.nb.pages[pv.index]
         let key = "u|\(c.pkg.path)|\(pg.id)|\(pg.strokes.count)|\(pg.strokes.last?.id ?? "")|\(pg.images.count)|\(pg.paper ?? c.nb.paper)"
         guard key != pv.underKey, !underBusy.contains(key) else { return }
-        if let img = PageThumb.cache.object(forKey: key as NSString) { pv.under.image = img; pv.underKey = key; return }
+        if let img = Self.underCache.object(forKey: key as NSString) { pv.under.image = img; pv.underKey = key; return }
         underBusy.insert(key)
         let nb = c.nb, u = c.pkg, w: CGFloat = Power.lite ? 240 : 360
         Self.underQ.async { [weak self, weak pv] in
             let img = PageRenderer.image(page: pg, nb: nb, pkg: u, width: w)
             DispatchQueue.main.async {
                 self?.underBusy.remove(key)
-                PageThumb.cache.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
+                Self.underCache.setObject(img, forKey: key as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
                 guard let pv, pv.window != nil else { return }
                 pv.under.image = img; pv.underKey = key
             }
@@ -2445,7 +2462,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
         }
         c.clearSel()
-        updateLiveScale()     // the live layer covers what's on screen now (cheap when it already does)
+        updateLiveScale(writing: true)     // the live layer covers what's on screen now (cheap when it already does)
         let tool = c.t.tool == "pencil" ? "pen" : c.t.tool      // the pencil tool was removed
         switch tool {
         case "text": c.beginText(i, x: Double(p.x), y: Double(p.y)); cur = nil

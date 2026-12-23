@@ -71,7 +71,9 @@ extension EditorController {
     /// Private things never leave this iPad (taking one off the private layer sends it).
     func shareable(_ d: PageDelta) -> PageDelta {
         var x = d
-        x.aS = d.aS?.filter { $0.pv != true && $0.ai == nil }.nilIfEmpty
+        // points to 0.01 of a page unit, like the app's files: less than half the size to send
+        let q = 100 * max(1, (nb.pages.first { $0.id == d.p }?.bs ?? 1).rounded(.up))
+        x.aS = d.aS?.filter { $0.pv != true && $0.ai == nil }.map { var s = $0; s.pts = s.pts.map { ($0 * q).rounded() / q }; return s }.nilIfEmpty
         x.aO = d.aO?.filter { $0.pv != true && $0.ai == nil }.nilIfEmpty
         return x
     }
@@ -91,8 +93,9 @@ extension EditorController {
             guard let self, self.collab != nil else { return }
             let m = self.metaNow
             guard m != self.lastMeta else { return }
+            let op = m.changes(since: self.lastMeta ?? MetaOp())
             self.lastMeta = m
-            self.collab?.send(CollabOp(by: Me.id, k: "m", m: m))
+            self.collab?.send(CollabOp(by: Me.id, k: "m", m: op))
         }
         metaWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
@@ -123,7 +126,7 @@ extension EditorController {
                 try? await Task.sleep(for: .seconds(Double(attempt + 1) * 2))
             }
         }
-        if got { ImageCache.clear(); for i in nb.pages.indices { canvas?.refresh(i) } }
+        if got { ImageCache.clear(); for i in nb.pages.indices where nb.pages[i].images.contains(where: { $0.blob.map(names.contains) ?? false }) { canvas?.refresh(i) } }
     }
 
     // MARK: coming in
@@ -163,6 +166,7 @@ extension EditorController {
             canvas?.refreshNewInk()
             remoteLive(LiveInk(by: op.by, page: "", s: nil), color: "", name: "")
             if needBlobs { Task { await fetchMissingBlobs() } }
+            touched(touchedPages)       // only pages changed: the quick journal holds them, no need to rewrite the whole notebook
         case "s":
             guard let s = op.s else { break }
             let have = Dictionary(nb.pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), add = Dictionary((s.add ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -180,12 +184,19 @@ extension EditorController {
         case "m":
             guard let m = op.m else { break }
             let oldComments = nb.comments, oldTasks = nb.tasks ?? []
-            if let v = m.comments { nb.comments = v }
-            if let v = m.index { nb.index = v }
-            if let v = m.frames { nb.frames = v }
-            nb.tasks = m.tasks
-            nb.timer = m.timer
-            lastMeta = metaNow
+            if m.v == 2 {
+                // only what they changed; something of yours that hasn't gone out yet still will
+                let n = metaNow.with(m)
+                nb.comments = n.comments ?? []; nb.index = n.index ?? []; nb.frames = n.frames; nb.tasks = n.tasks; nb.timer = n.timer
+                lastMeta = lastMeta?.with(m) ?? metaNow
+            } else {
+                if let v = m.comments { nb.comments = v }
+                if let v = m.index { nb.index = v }
+                if let v = m.frames { nb.frames = v }
+                nb.tasks = m.tasks
+                nb.timer = m.timer
+                lastMeta = metaNow
+            }
             canvas?.refreshPins(); canvas?.showFrames()
             // someone mentioned you, or got stuck
             let me = (Me.name ?? "").lowercased()

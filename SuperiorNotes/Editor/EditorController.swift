@@ -21,7 +21,10 @@ struct UndoOp {
     var delta: [UndoDelta]? = nil       // shared notebooks: exactly what this step changed (Undo takes back only that)
     /// Roughly how much ink this step keeps alive (points of the strokes it holds), worked out once.
     var cost = 0
-
+    /// One stroke added at the end (writing), kept on its own: undoing takes it away, redoing puts it back. Keeping the
+    /// page's whole list of strokes for every stroke written was over 100 MB on a full page.
+    var one: One? = nil
+    struct One { var page: Int; var stroke: Stroke; var at: Int; var put: Bool }
 }
 
 struct ShapeSel: Equatable { var page: Int; var id: String }
@@ -518,6 +521,7 @@ final class EditorController: ObservableObject {
         Self.saveQ.sync {}
         let r = NotebookFile.read(item.url)
         nb = r.nb
+        if r.state == .ok { NotebookFile.keep(r.nb, item.url) }      // coming back to this tab is instant
         pdf = NotebookFile.pdf(item.url)
         DispatchQueue.global(qos: .utility).async { relieveMemory() }      // what reading the file used
         // start reading PDF words so highlights can snap right away
@@ -636,9 +640,18 @@ final class EditorController: ObservableObject {
         savedRev = rev
         // everything so far is in this save: the journal and the timers start over
         firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
-        let snapshot = nb, u = pkg
-        Self.saveQ.async { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
+        let snapshot = nb, u = pkg, c = collab, seq = collab?.seq
+        Self.saveQ.async { [weak self] in
+            guard FileManager.default.fileExists(atPath: u.path) else { return }
+            let ok = NotebookFile.saveOrHold(snapshot, at: u)
+            DispatchQueue.main.async {
+                if ok, let seq { c?.saved(seq) }       // (even when the notebook has been closed since)
+                self?.landed(ok)
+            }
+        }
     }
+    /// A save finished. When it couldn't be written, the notebook still counts as changed, so the next save writes it.
+    private func landed(_ ok: Bool) { if !ok, !NotebookFile.isBroken(pkg) { savedRev = -1; metaPending = true } }
     /// Set when the notebook was renamed, moved or deleted from the library: this editor must never write again
     /// (saving would recreate the old folder — a ghost copy, or a deleted notebook coming back).
     var gone = false
@@ -653,8 +666,11 @@ final class EditorController: ObservableObject {
         saveTask?.cancel()
         guard !gone else { return }
         firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
-        let snapshot = nb, u = pkg
-        Self.saveQ.sync { if FileManager.default.fileExists(atPath: u.path) { NotebookFile.save(snapshot, at: u) } }
+        let snapshot = nb, u = pkg, r = rev, seq = collab?.seq
+        let ok = Self.saveQ.sync { FileManager.default.fileExists(atPath: u.path) ? NotebookFile.saveOrHold(snapshot, at: u) : true }
+        savedRev = r
+        if ok, let seq { collab?.saved(seq) }
+        landed(ok)
     }
     /// The app is going to the background with this notebook open: save, and bring the PDF copy in Files
     /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
@@ -722,6 +738,18 @@ final class EditorController: ObservableObject {
         undoN = undoS.count; redoN = 0
         changed()
     }
+    /// One stroke was just added at the end of page `i`.
+    private func pushAdded(_ i: Int, _ label: String) {
+        guard let s = nb.pages[i].strokes.last else { return }
+        let at = nb.pages[i].strokes.count - 1
+        if fixConnectors(i) { canvas?.refresh(i) }      // (they follow what they join: put right again on their own)
+        touched([i])
+        undoS.append(UndoOp(pages: [], label: label, t: Date(), one: .init(page: i, stroke: s, at: at, put: false)))
+        trimUndo()
+        redoS = []
+        undoN = undoS.count; redoN = 0
+        changed()
+    }
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil) {
         structural = true
@@ -747,7 +775,16 @@ final class EditorController: ObservableObject {
             return
         }
         var inv: UndoOp
-        if let st = op.structural {
+        if let o = op.one {
+            inv = UndoOp(pages: [], label: op.label, t: op.t, one: .init(page: o.page, stroke: o.stroke, at: o.at, put: !o.put))
+            if o.page < nb.pages.count {
+                if o.put { nb.pages[o.page].strokes.insert(o.stroke, at: min(o.at, nb.pages[o.page].strokes.count)) }
+                else if let k = nb.pages[o.page].strokes.lastIndex(where: { $0.id == o.stroke.id }) { nb.pages[o.page].strokes.remove(at: k); inv.one?.at = k }
+                touched([o.page])
+                let b = Geo.bb(o.stroke)
+                if o.stroke.kind == nil, b.allSatisfy(\.isFinite) { canvas?.refresh(o.page, rect: [b[0] - 20, b[1] - 20, b[2] + 20, b[3] + 20]) } else { canvas?.refresh(o.page) }
+            }
+        } else if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
             if op.hasFrames { inv.frames = nb.frames; inv.hasFrames = true; nb.frames = op.frames }
             nb.pages = st; structural = true
@@ -838,7 +875,7 @@ final class EditorController: ObservableObject {
     func commit(_ s: Stroke, page i: Int) {
         guard i < nb.pages.count else { return }
         defer { if magOn { magFollow(s, page: i) }; if nb.isBoard { growBoard(s, page: i) } }
-        let before = snap(i)
+        let before = collab != nil ? snap(i) : nil
         var st = s
         // highlighting a PDF snaps to the words underneath
         if st.tool == "hl", st.shape != true, t.hlText != false, let w = pdfWords(i), let snapped = PDFText.snap(st, w) { st = snapped }
@@ -846,8 +883,8 @@ final class EditorController: ObservableObject {
         if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
         if collab != nil { st.by = Me.id; if privateMode { st.pv = true } }
         nb.pages[i].strokes.append(st)
-        // adding a stroke: the page before it shares all its ink with the page now, so it costs nothing extra
-        push([before], st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen", cost: 0)
+        let label = st.tool == "hl" ? "Highlight" : st.tool == "pencil" ? "Pencil" : "Pen"
+        if let before { push([before], label, cost: 0) } else { pushAdded(i, label) }
         canvas?.refresh(i, rect: Geo.bb(st), added: st)
         if st.tool == "hl", st.cm != nil { cmNew(i, Geo.bb(st), st.color, sid: st.id) }
     }
@@ -942,31 +979,46 @@ final class EditorController: ObservableObject {
             if n > 0 { samples = (1...n).map { k in let f = Double(k) / Double(n + 1); return (lx + (x - lx) * f, ly + (y - ly) * f) } + samples }
         }
         eraseLast = (i, x, y)
-        var strokes = nb.pages[i].strokes, changed = false
+        var changed = false
         var dirty = [x - r, y - r, x + r, y + r]
         func grow(_ b: [Double]) { dirty = [min(dirty[0], b[0]), min(dirty[1], b[1]), max(dirty[2], b[2]), max(dirty[3], b[3])] }
-        for (sx, sy) in samples {
-            var out: [Stroke] = []; out.reserveCapacity(strokes.count)
-            for st in strokes {
-                if st.lk == true { out.append(st); continue }      // locked ink stays
-                let rr = r + st.w / 2
-                let b: [Double]
-                if let c = eraseBoxes[st.id] { b = c } else { b = Geo.bb(st); eraseBoxes[st.id] = b }
-                if sx < b[0] - rr || sx > b[2] + rr || sy < b[1] - rr || sy > b[3] + rr { out.append(st); continue }
-                if !Geo.hits(st, sx, sy, rr) { out.append(st); continue }
-                if !prec { changed = true; grow(b); continue }
-                // precision: exactly the ink under the ring goes (the circle reaches the ink's edge, not its middle),
-                // the rest of the stroke keeps its points
-                let left = Geo.cutCircle(st, sx, sy, rr)
-                if left.count == 1 && left[0].id == st.id { out.append(st); continue }
-                changed = true; grow(b)
-                out += left
+        // only the strokes whose box the ring's path crosses (a full page has thousands: copying them all for every
+        // step of a fast swipe took longer than a frame)
+        var x0 = x, y0 = y, x1 = x, y1 = y
+        for p in samples { x0 = min(x0, p.0); x1 = max(x1, p.0); y0 = min(y0, p.1); y1 = max(y1, p.1) }
+        var cut: [Int: [Stroke]] = [:]           // what's left of each stroke that lost something
+        for k in nb.pages[i].strokes.indices {
+            let id = nb.pages[i].strokes[k].id, rr = r + nb.pages[i].strokes[k].w / 2
+            let b: [Double]
+            if let c = eraseBoxes[id] { b = c } else { b = Geo.bb(nb.pages[i].strokes[k]); eraseBoxes[id] = b }
+            if x1 < b[0] - rr || x0 > b[2] + rr || y1 < b[1] - rr || y0 > b[3] + rr { continue }
+            let whole = nb.pages[i].strokes[k]
+            if whole.lk == true { continue }      // locked ink stays
+            var left = [whole], hit = false
+            for (sx, sy) in samples {
+                var out: [Stroke] = []
+                for st in left {
+                    let q: [Double]
+                    if let c = eraseBoxes[st.id] { q = c } else { q = Geo.bb(st); eraseBoxes[st.id] = q }
+                    if sx < q[0] - rr || sx > q[2] + rr || sy < q[1] - rr || sy > q[3] + rr || !Geo.hits(st, sx, sy, rr) { out.append(st); continue }
+                    if !prec { hit = true; grow(q); continue }
+                    // precision: exactly the ink under the ring goes (the circle reaches the ink's edge, not its middle),
+                    // the rest of the stroke keeps its points
+                    let bits = Geo.cutCircle(st, sx, sy, rr)
+                    if bits.count == 1 && bits[0].id == st.id { out.append(st); continue }
+                    hit = true; grow(q)
+                    out += bits
+                }
+                left = out
+                if left.isEmpty { break }
             }
-            strokes = out
+            if hit { cut[k] = left; changed = true }
         }
         if changed {
             if eraseBefores[i] == nil { eraseBefores[i] = snap(i) }
-            nb.pages[i].strokes = strokes
+            var out: [Stroke] = []; out.reserveCapacity(nb.pages[i].strokes.count)
+            for (k, st) in nb.pages[i].strokes.enumerated() { if let l = cut[k] { out += l } else { out.append(st) } }
+            nb.pages[i].strokes = out
             canvas?.refresh(i, rect: [dirty[0] - 20, dirty[1] - 20, dirty[2] + 20, dirty[3] + 20])
         }
     }
@@ -1017,7 +1069,10 @@ final class EditorController: ObservableObject {
             }
             if split { pg.strokes = out; nb.pages[i] = pg; push(i, before, "Cut for selection"); canvas?.refresh(i) }
         } else {
+            let lb = Geo.polyBox(poly)
             for s in pg.strokes {
+                let b = Geo.ptsBox(s.pts)
+                if b[2] < lb[0] || b[0] > lb[2] || b[3] < lb[1] || b[1] > lb[3] { continue }       // nowhere near the loop
                 var c = 0, j = 0
                 while j < s.pts.count { if inside(s.pts[j], s.pts[j + 1]) { c += 1 }; j += 3 }
                 if Double(c) / Double(max(1, s.count)) >= 0.5 { selIDs.insert(s.id) }

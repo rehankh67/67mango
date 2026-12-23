@@ -19,14 +19,14 @@ enum NotebookFile {
     static let queue = DispatchQueue(label: "notebook-save", qos: .utility)
     /// Read, change and save a notebook that isn't open, in order with every other write (waits for them).
     /// `f` returns false to save nothing. False when it couldn't be read or saved.
-    @discardableResult static func update(_ u: URL, _ f: (inout Notebook) -> Bool) -> Bool {
-        queue.sync {
-            let r = read(u)
-            guard r.state != .broken else { return false }
-            var nb = r.nb
-            guard f(&nb) else { return false }
-            return save(nb, at: u)
-        }
+    @discardableResult static func update(_ u: URL, _ f: (inout Notebook) -> Bool) -> Bool { queue.sync { updateNow(u, f) } }
+    /// The same, already on the queue.
+    @discardableResult static func updateNow(_ u: URL, _ f: (inout Notebook) -> Bool) -> Bool {
+        let r = read(u)
+        guard r.state != .broken else { return false }
+        var nb = r.nb
+        guard f(&nb) else { return false }
+        return save(nb, at: u)
     }
     /// Reads a notebook after any write still on its way.
     static func loadSettled(_ u: URL) -> Notebook { queue.sync {}; return load(u) }
@@ -40,6 +40,83 @@ enum NotebookFile {
     static func isBroken(_ u: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return brokenSet.contains(key(u)) }
     private static func mark(_ u: URL, broken: Bool) {
         lock.lock(); if broken { brokenSet.insert(key(u)) } else { brokenSet.remove(key(u)) }; lock.unlock()
+    }
+
+    // MARK: the last few notebooks, kept ready
+    // Switching tabs read and decoded the whole notebook again every time, on the main thread: the stutter. The ones
+    // you just had open stay in memory (their ink is shared with the editor's while it's open, so that costs nothing),
+    // and are used only while the file on disk is still the one they came from.
+    private struct Kept { var nb: Notebook; var at: Date; var used: Double }
+    nonisolated(unsafe) private static var kept: [String: Kept] = [:]
+    /// Notebooks whose last save failed (no room left on the iPad), exactly as they should be saved: tried again until
+    /// it works, and what opens if you go back to one meanwhile.
+    nonisolated(unsafe) private static var unsaved: [String: (u: URL, nb: Notebook)] = [:]
+    static let saveTrouble = Notification.Name("snSaveTrouble")
+    private static func stamp(_ u: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.modificationDate] as? Date
+    }
+    static func keep(_ nb: Notebook, _ u: URL) {
+        guard !Vault.isSealed(u), let at = stamp(u) else { return }      // a locked notebook never stays readable in memory
+        let strokes = nb.pages.reduce(0) { $0 + $1.strokes.count }
+        lock.lock(); defer { lock.unlock() }
+        guard strokes < 60_000 else { kept[key(u)] = nil; return }
+        kept[key(u)] = Kept(nb: nb, at: at, used: ProcessInfo.processInfo.systemUptime)
+        while kept.count > (Power.lite ? 1 : 3), let k = kept.min(by: { $0.value.used < $1.value.used })?.key { kept[k] = nil }
+    }
+    /// The copy in memory, when it's still what's on disk.
+    static func ready(_ u: URL) -> Notebook? {
+        lock.lock(); let k = kept[key(u)]; lock.unlock()
+        guard let k, stamp(u) == k.at, !Vault.isSealed(u), !FileManager.default.fileExists(atPath: u.appendingPathComponent(journalName).path) else { return nil }
+        lock.lock(); kept[key(u)]?.used = ProcessInfo.processInfo.systemUptime; lock.unlock()
+        return k.nb
+    }
+    static func forget(_ u: URL? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        if let u { kept[key(u)] = nil } else { kept = [:] }
+    }
+    /// The package was renamed or moved: what's kept in memory follows it.
+    static func moved(_ from: URL, _ to: URL) {
+        lock.lock(); defer { lock.unlock() }
+        let a = key(from), b = key(to)
+        for (k, v) in kept where k == a || k.hasPrefix(a + "/") { kept[k] = nil; kept[b + k.dropFirst(a.count)] = v }
+        for (k, v) in unsaved where k == a || k.hasPrefix(a + "/") {
+            unsaved[k] = nil
+            let n = b + k.dropFirst(a.count); unsaved[n] = (URL(fileURLWithPath: n, isDirectory: true), v.nb)
+        }
+    }
+    /// Opens without making you wait: it's in memory, or small. (Otherwise it's read in the background first.)
+    static func quick(_ u: URL) -> Bool {
+        if ready(u) != nil { return true }
+        let n = ((try? FileManager.default.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.size] as? Int) ?? 0
+        return n < 1_200_000
+    }
+    /// Reads a notebook into memory (off the main thread), so opening it is instant.
+    static func preload(_ u: URL) {
+        queue.sync {}
+        guard ready(u) == nil else { return }
+        let r = read(u)
+        if r.state == .ok { keep(r.nb, u) }
+    }
+    static var troubled: Int { lock.lock(); defer { lock.unlock() }; return unsaved.count }
+    static func isUnsaved(_ u: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return unsaved[key(u)] != nil }
+    /// An editor's save (on the queue): when it can't be written, the notebook is held in memory and tried again.
+    @discardableResult static func saveOrHold(_ nb: Notebook, at u: URL) -> Bool {
+        if save(nb, at: u) { return true }
+        guard !isBroken(u) else { return false }
+        lock.lock(); let first = unsaved.isEmpty; unsaved[key(u)] = (u, nb); lock.unlock()
+        NotificationCenter.default.post(name: saveTrouble, object: u)
+        if first { retrySoon() }
+        return false
+    }
+    private static func retrySoon() { queue.asyncAfter(deadline: .now() + 15) { retryUnsaved() } }
+    /// Tries the failed saves again (on the queue).
+    static func retryUnsaved() {
+        lock.lock(); let l = Array(unsaved.values); lock.unlock()
+        for x in l {
+            if !FileManager.default.fileExists(atPath: x.u.path) { lock.lock(); unsaved[key(x.u)] = nil; lock.unlock(); continue }
+            save(x.nb, at: x.u)
+        }
+        if troubled > 0 { retrySoon() } else if !l.isEmpty { NotificationCenter.default.post(name: saveTrouble, object: nil) }
     }
 
     /// (notebook, whether anything in it couldn't be read)
@@ -59,6 +136,10 @@ enum NotebookFile {
     }
 
     static func read(_ u: URL) -> (nb: Notebook, state: State) {
+        // a save that couldn't be written yet is newer than the file
+        lock.lock(); let held = unsaved[key(u)]?.nb; lock.unlock()
+        if let held { return (held, .ok) }
+        if let nb = ready(u) { mark(u, broken: false); return (nb, .ok) }
         let et = Energy.begin(); defer { Energy.end("Reading notebook file", et) }
         let fm = FileManager.default
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
@@ -109,6 +190,9 @@ enum NotebookFile {
         guard ok else { return false }
         // everything the journal held is in the file now
         try? fm.removeItem(at: u.appendingPathComponent(journalName))
+        lock.lock(); unsaved[key(u)] = nil; let had = kept[key(u)] != nil; lock.unlock()
+        if had { keep(nb, u) }
+        SearchText.saved(nb, at: u)
         snapshot(u, pages: nb.pages.count)
         let old = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
         let meta = DocMeta(pages: nb.pages.count, isPDF: nb.isPDF, created: old?.created ?? Date())

@@ -10,8 +10,9 @@
  * The key is a long random secret made by the app; anyone without it gets nothing.
  *
  * Files: POST bytes to /up/<key>?name=…&folder=… and they're imported into the app (the iPad fetches
- * them from /dl/<key>/<id>). The app uses the same store for exports, so an AI gets a link instead of
- * megabytes of base64 in a tool call. Files are deleted after an hour.
+ * them from /dl/<key>/<id>). Exports (?dir=out) get a link of their own, /f/<token>: it opens that one file and
+ * nothing else, so it's safe to pass on (the key in a link would hand over every notebook). Files are deleted
+ * after an hour.
  *
  * Problem reports (from any copy of the app, any tester): POST /report with JSON { text, state, shot (base64
  * JPEG) }. They're kept in one shared store (the newest 300). Only the owner reads them:
@@ -25,6 +26,7 @@ import { Room, roomRoute } from "./room"
 export { Room }
 export interface Env { HUB: DurableObjectNamespace; ROOM: DurableObjectNamespace }
 
+const FILE = /^\/f\/([A-Za-z0-9_-]{32,64})\/?$/
 const KEY = /^\/(mcp|ipad|up|dl)\/([A-Za-z0-9_-]{24,64})(?:\/([A-Za-z0-9-]{8,64}))?\/?$/
 
 export default {
@@ -34,6 +36,9 @@ export default {
     const r = roomRoute(req, env)
     if (r) return r
     if (url.pathname === "/report" || url.pathname.startsWith("/reports/")) return env.HUB.get(env.HUB.idFromName("__reports__")).fetch(req)
+    // one exported file, by its own link (each is kept in a store of its own)
+    const f = url.pathname.match(FILE)
+    if (f) return env.HUB.get(env.HUB.idFromName(`file:${f[1]}`)).fetch(new Request(`${url.origin}/_file`, { method: req.method === "OPTIONS" ? "OPTIONS" : "GET" }))
     const m = url.pathname.match(KEY)
     if (!m) return new Response("Superior Notes connector. Add /mcp/<your key> in Claude.", { status: 404 })
     return env.HUB.get(env.HUB.idFromName(m[2])).fetch(req)
@@ -45,11 +50,19 @@ const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 
 export class Hub {
   private pending = new Map<string, Pending>()
-  constructor(private state: DurableObjectState, _env: Env) {}
+  private sent = new Map<string, number[]>()       // reports per address in the last hour
+  constructor(private state: DurableObjectState, private env: Env) {}
+  /** The iPad's live connection: the newest one still open. (Right after a reconnect the old one can still be listed
+   *  while it closes, and sending to it fails.) */
+  private live(): WebSocket | undefined {
+    const at = (w: WebSocket) => { try { return Number((w.deserializeAttachment() as any)?.at) || 0 } catch { return 0 } }
+    return this.state.getWebSockets().filter(w => w.readyState === 1).sort((a, b) => at(b) - at(a))[0]
+  }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === "/report" || url.pathname.startsWith("/reports/")) return this.reports(req, url)
+    if (url.pathname === "/_file") return this.file(req, url)       // only this worker can ask for this path
     const [, kind, key, fid] = url.pathname.match(KEY) ?? []
     if (kind === "ipad") return this.ipad(req)
     if (kind === "up") return this.upload(req, url, key)
@@ -104,14 +117,17 @@ export class Hub {
   }
 
   private async call(name: string, args: unknown): Promise<unknown> {
-    const ws = this.state.getWebSockets()[0]
+    const ws = this.live()
     if (!ws) return { isError: true, content: [{ type: "text", text: "Superior Notes isn't open on the iPad right now (it connects while the app is on screen). Ask the user to open it, then try again. Nothing was changed." }] }
     const id = crypto.randomUUID()
     const answer = new Promise(resolve => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve({ isError: true, content: [{ type: "text", text: "The iPad didn't answer in time (is the app still on screen?). The change may or may not have happened: check with get_state or read_page before trying again." }] }) }, 55_000)
       this.pending.set(id, { resolve, timer })
     })
-    ws.send(JSON.stringify({ id, name, args }))
+    try { ws.send(JSON.stringify({ id, name, args })) } catch {
+      const p = this.pending.get(id); this.pending.delete(id)
+      if (p) { clearTimeout(p.timer); p.resolve({ isError: true, content: [{ type: "text", text: "The iPad is reconnecting. Nothing was changed: try again in a few seconds." }] }) }
+    }
     return answer
   }
 
@@ -123,6 +139,12 @@ export class Hub {
     const st = this.state.storage
     if (url.pathname === "/report") {
       if (req.method !== "POST") return new Response("POST a report here", { status: 405, headers: CORS })
+      // anyone can send one, and only the newest 300 are kept: a flood from one place mustn't push the real ones out
+      const who = req.headers.get("cf-connecting-ip") ?? "?", now = Date.now()
+      const sent = (this.sent.get(who) ?? []).filter(t => now - t < 3600_000)
+      if (sent.length >= 20) return new Response("Too many reports. Try again later.", { status: 429, headers: CORS })
+      if (this.sent.size > 5000) this.sent.clear()
+      this.sent.set(who, [...sent, now])
       const raw = await req.text()
       if (raw.length > 4 * 1024 * 1024) return new Response("Too big", { status: 413, headers: CORS })
       let b: any
@@ -200,6 +222,24 @@ export class Hub {
     return this.json(list)
   }
 
+  // MARK: one exported file (its own store, named by its link)
+  private async file(req: Request, url: URL): Promise<Response> {
+    if (req.method === "PUT") {
+      const body = new Uint8Array(await req.arrayBuffer())
+      await this.store("one", body, { name: url.searchParams.get("name") || "Export", type: req.headers.get("Content-Type") || "", dir: "out" })
+      return new Response("ok")
+    }
+    return this.download(req, "one")
+  }
+  private async store(id: string, buf: Uint8Array, m: { name: string; type: string; dir: string }) {
+    const n = Math.ceil(buf.length / Hub.CH)
+    const puts: Record<string, unknown> = { [`m:${id}`]: { ...m, n, size: buf.length, at: Date.now() } }
+    for (let i = 0; i < n; i++) puts[`f:${id}:${i}`] = buf.slice(i * Hub.CH, (i + 1) * Hub.CH)
+    const keys = Object.keys(puts)
+    for (let i = 0; i < keys.length; i += 100) await this.state.storage.put(Object.fromEntries(keys.slice(i, i + 100).map(k => [k, puts[k]])))
+    if (!(await this.state.storage.getAlarm())) await this.state.storage.setAlarm(Date.now() + 3600_000)
+  }
+
   // MARK: files
   private static CH = 512 * 1024
   private async upload(req: Request, url: URL, key: string): Promise<Response> {
@@ -210,15 +250,16 @@ export class Hub {
     if (buf.length > 40 * 1024 * 1024) return new Response("Too big (40 MB max)", { status: 413, headers: CORS })
     const q = url.searchParams, id = crypto.randomUUID()
     const name = q.get("name") || "Imported", folder = q.get("folder") || "", dir = q.get("dir") === "out" ? "out" : "in"
-    const n = Math.ceil(buf.length / Hub.CH)
-    const puts: Record<string, unknown> = { [`m:${id}`]: { name, type: req.headers.get("Content-Type") || "", n, size: buf.length, at: Date.now(), dir } }
-    for (let i = 0; i < n; i++) puts[`f:${id}:${i}`] = buf.slice(i * Hub.CH, (i + 1) * Hub.CH)
-    const keys = Object.keys(puts)
-    for (let i = 0; i < keys.length; i += 100) await this.state.storage.put(Object.fromEntries(keys.slice(i, i + 100).map(k => [k, puts[k]])))
-    if (!(await this.state.storage.getAlarm())) await this.state.storage.setAlarm(Date.now() + 3600_000)
+    const type = req.headers.get("Content-Type") || ""
+    if (dir === "out") {
+      const tok = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, "0")).join("")
+      await this.env.HUB.get(this.env.HUB.idFromName(`file:${tok}`)).fetch(new Request(`${url.origin}/_file?name=${encodeURIComponent(name)}`, { method: "PUT", body: buf, headers: { "Content-Type": type } }))
+      return this.json({ link: `${url.origin}/f/${tok}`, size: buf.length })
+    }
+    await this.store(id, buf, { name, type, dir })
     const link = `${url.origin}/dl/${key}/${id}`
-    if (dir === "in" && q.get("import") !== "0") {
-      if (!this.state.getWebSockets()[0]) return this.json({ link, imported: false, note: "Superior Notes isn't open on the iPad; call import_file with this url once it is." })
+    if (q.get("import") !== "0") {
+      if (!this.live()) return this.json({ link, imported: false, note: "Superior Notes isn't open on the iPad; call import_file with this url once it is." })
       const r: any = await this.call("import_file", { name, url: link, ...(folder ? { folder } : {}), ...(q.get("open") === "1" ? { open: true } : {}) })
       return this.json({ link, imported: !r?.isError, result: r?.content?.[0]?.text ?? "" })
     }
@@ -253,6 +294,7 @@ export class Hub {
     for (const old of this.state.getWebSockets()) { try { old.close(1000, "Replaced by a new connection") } catch {} }
     const pair = new WebSocketPair()
     this.state.acceptWebSocket(pair[1])
+    pair[1].serializeAttachment({ at: Date.now() })
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
 

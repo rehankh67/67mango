@@ -115,8 +115,48 @@ extension Array { var nilIfEmpty: [Element]? { isEmpty ? nil : self } }
 
 struct PageProps: Codable, Equatable { var h: Double?, bs: Double?, paper: String?, nm: String?, pdf: Int?, bk: Bool? }
 struct Structure: Codable { var order: [String]; var props: [String: PageProps]; var add: [Page]? }
+/// What changed in a list: items added or edited, and the ids of those removed. (The whole list used to be sent, so two
+/// people commenting at the same moment, or one of them offline, wiped each other's comments.)
+struct ListDelta<T: Codable & Equatable & Identifiable>: Codable, Equatable where T.ID == String {
+    var put: [T]? = nil, cut: [String]? = nil
+    init?(_ old: [T], _ new: [T]) {
+        let was = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), ids = Set(new.map(\.id))
+        put = new.filter { was[$0.id] != $0 }.nilIfEmpty
+        cut = old.map(\.id).filter { !ids.contains($0) }.nilIfEmpty
+        if put == nil && cut == nil { return nil }
+    }
+    func applied(to l: [T]) -> [T] {
+        let gone = Set(cut ?? []), new = Dictionary((put ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+        var seen = Set<String>()
+        let kept = l.compactMap { x -> T? in if let n = new[x.id] { seen.insert(x.id); return n }; return gone.contains(x.id) ? nil : x }
+        return kept + (put ?? []).filter { seen.insert($0.id).inserted }
+    }
+}
 struct MetaOp: Codable, Equatable {
-    var comments: [Comment]?, index: [IndexEntry]?, frames: [BoardFrame]?, tasks: [TaskItem]?, timer: Double?
+    // whole lists: what app versions before the lists below read
+    var comments: [Comment]? = nil, index: [IndexEntry]? = nil, frames: [BoardFrame]? = nil, tasks: [TaskItem]? = nil, timer: Double? = nil
+    var v: Int? = nil                   // 2: the changes are below, use those
+    var dc: ListDelta<Comment>? = nil, di: ListDelta<IndexEntry>? = nil, df: ListDelta<BoardFrame>? = nil, dt: ListDelta<TaskItem>? = nil
+    var tm: Bool? = nil                 // the timer was started or stopped
+    /// This (the notes as they are now), with what changed since `old`.
+    func changes(since old: MetaOp) -> MetaOp {
+        var m = self
+        m.v = 2
+        m.dc = ListDelta(old.comments ?? [], comments ?? []); m.di = ListDelta(old.index ?? [], index ?? [])
+        m.df = ListDelta(old.frames ?? [], frames ?? []); m.dt = ListDelta(old.tasks ?? [], tasks ?? [])
+        m.tm = old.timer != timer ? true : nil
+        return m
+    }
+    /// Someone else's changes put into these notes.
+    func with(_ m: MetaOp) -> MetaOp {
+        var o = self
+        if let d = m.dc { o.comments = d.applied(to: comments ?? []) }
+        if let d = m.di { o.index = d.applied(to: index ?? []) }
+        if let d = m.df { o.frames = d.applied(to: frames ?? []) }
+        if let d = m.dt { o.tasks = d.applied(to: tasks ?? []) }
+        if m.tm == true { o.timer = m.timer }
+        return o
+    }
 }
 /// One change sent to a room: page changes, the page list, or notes about the notebook.
 struct CollabOp: Codable {
@@ -125,6 +165,40 @@ struct CollabOp: Codable {
     var d: [PageDelta]? = nil
     var s: Structure? = nil
     var m: MetaOp? = nil
+}
+extension CollabOp {
+    /// The same change in pieces small enough for the server (it takes up to 900 KB at a time; a big paste or a PDF's
+    /// worth of written pages is more). Every piece stands on its own, and older app versions read them too.
+    static let limit = 300_000
+    static func size(_ s: Stroke) -> Int { 260 + s.pts.count * 8 + (s.raw?.count ?? 0) * 8 + (s.geo?.data?.count ?? 0) * 18 }
+    static func size(_ o: PageObject) -> Int { 400 + (o.text?.utf8.count ?? 0) + (o.src?.utf8.count ?? 0) + (o.sheet.map { $0.cells.reduce(0) { $0 + $1.count * 60 } } ?? 0) }
+    func pieces(_ max: Int = CollabOp.limit) -> [CollabOp] {
+        func total(_ p: PageDelta) -> Int { (p.aS ?? []).reduce(0) { $0 + Self.size($1) } + (p.aO ?? []).reduce(0) { $0 + Self.size($1) } + ((p.dS?.count ?? 0) + (p.dO?.count ?? 0)) * 16 }
+        func cutUp(_ ds: [PageDelta]) -> [CollabOp] {
+            var out: [CollabOp] = [], cur: [PageDelta] = [], n = 0
+            func flush() { if !cur.isEmpty { out.append(CollabOp(by: by, k: "d", d: cur)); cur = []; n = 0 } }
+            for d in ds {
+                if n + total(d) <= max { cur.append(d); n += total(d); continue }
+                flush()
+                var x = PageDelta(p: d.p, dS: d.dS, dO: d.dO), m = 0
+                func next() { if !x.isEmpty { out.append(CollabOp(by: by, k: "d", d: [x])) }; x = PageDelta(p: d.p); m = 0 }
+                for s in d.aS ?? [] { if m > 0, m + Self.size(s) > max { next() }; x.aS = (x.aS ?? []) + [s]; m += Self.size(s) }
+                for o in d.aO ?? [] { if m > 0, m + Self.size(o) > max { next() }; x.aO = (x.aO ?? []) + [o]; m += Self.size(o) }
+                next()
+            }
+            flush()
+            return out
+        }
+        if k == "d", let d, d.reduce(0, { $0 + total($1) }) > max { return cutUp(d) }
+        if k == "s", var s, let add = s.add {
+            let ds = add.map { PageDelta(p: $0.id, aS: $0.strokes.nilIfEmpty, aO: $0.images.nilIfEmpty) }.filter { !$0.isEmpty }
+            guard ds.reduce(0, { $0 + total($1) }) > max else { return [self] }
+            // the pages first, empty, then what's on them
+            s.add = add.map { var p = $0; p.strokes = []; p.images = []; return p }
+            return [CollabOp(by: by, k: "s", s: s)] + cutUp(ds)
+        }
+        return [self]
+    }
 }
 struct Presence: Codable, Equatable {
     var by: String, n: String, c: String
@@ -164,11 +238,17 @@ final class CollabClient: ObservableObject {
     private var closed = false
     private var lastPres = 0.0, lastLive = 0.0
     private var opsSinceSnap = 0
+    /// The last change this notebook has (in memory). `ShareRec.lastSeq` follows only once the notebook is saved: noted
+    /// before that, a crash in between lost other people's ink for good (the server thought this iPad had it).
+    private(set) var seq = 0
+    private var waiting: [[String: Any]]?            // changes that arrive while catching up, in order
+    private var pinger: Timer?
+    private var heard = Date()
 
     var rec: ShareRec? { ShareStore.shared.rec(room) }
     init?(room: String) {
         guard let r = ShareStore.shared.rec(room), let k = Seal.key(r.key) else { return nil }
-        self.room = room; key = k; role = r.role
+        self.room = room; key = k; role = r.role; seq = r.lastSeq
         pending = (try? JSONDecoder().decode([[String: String]].self, from: Data(contentsOf: pendingURL))) ?? []
         activity = (try? JSONDecoder().decode([Activity].self, from: Data(contentsOf: activityURL))) ?? []
     }
@@ -188,20 +268,32 @@ final class CollabClient: ObservableObject {
         var c = URLComponents(url: CollabWire.base.appendingPathComponent("room/\(room)/ws"), resolvingAgainstBaseURL: false)!
         c.scheme = "wss"
         c.queryItems = [.init(name: "t", value: r.token), .init(name: "d", value: Me.id), .init(name: "n", value: Me.name ?? "Someone"),
-                        .init(name: "c", value: Me.color), .init(name: "s", value: String(r.lastSeq))]
+                        .init(name: "c", value: Me.color), .init(name: "s", value: String(seq))]
         guard let u = c.url else { return }
         syncing = true
         let t = URLSession.shared.webSocketTask(with: u)
-        task = t; t.resume()
+        t.maximumMessageSize = 32 << 20      // catching up can be a big message (over 1 MB it failed, and tried again forever)
+        task = t; waiting = []; t.resume()
         receive(t)
+        // a link that went quiet can look open but be dead: connect again if nothing comes back for over a minute
+        heard = Date(); pinger?.invalidate()
+        pinger = Timer.scheduledTimer(withTimeInterval: 25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let t = self.task else { return }
+                if Date().timeIntervalSince(self.heard) > 70 { t.cancel(with: .goingAway, reason: nil); self.dropped(); return }
+                t.send(.string(#"{"t":"ping"}"#)) { _ in }
+            }
+        }
     }
     func close() {
         closed = true
+        pinger?.invalidate(); pinger = nil
         task?.cancel(with: .goingAway, reason: nil); task = nil; connected = false
         if opsSinceSnap > 0 { Task { await uploadSnapshot() } }
     }
     private func dropped() {
         task = nil; connected = false
+        pinger?.invalidate(); pinger = nil
         guard !closed else { return }
         let wait = backoff; backoff = min(30, backoff * 2)
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.connect() }
@@ -212,13 +304,23 @@ final class CollabClient: ObservableObject {
                 guard let self, self.task === t else { return }
                 switch result {
                 case .failure:
-                    self.dropped()
+                    let code = t.closeCode.rawValue, http = (t.response as? HTTPURLResponse)?.statusCode
+                    if self.role != "owner", http == 403 || [4003, 4004, 4005].contains(code) { self.ended(code) } else { self.dropped() }
                 case .success(let m):
+                    self.heard = Date()
                     if case .string(let s) = m, let d = s.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(j) }
                     self.receive(t)
                 }
             }
         }
+    }
+    /// You were removed, or sharing was turned off: stop trying. Your copy stays, as an ordinary notebook.
+    private func ended(_ code: Int) {
+        close()
+        let e = editor
+        ShareStore.shared.remove(room)
+        if let e, e.nb.share == room { e.nb.share = nil; e.detachCollab(); e.changed() }
+        UIState.shared.say(code == 4004 ? "You were removed from this shared notebook. Your copy stays here." : "Sharing was turned off. Your copy stays here.")
     }
     private func sendRaw(_ j: [String: Any]) {
         guard let t = task, let d = try? JSONSerialization.data(withJSONObject: j), let s = String(data: d, encoding: .utf8) else { return }
@@ -231,17 +333,29 @@ final class CollabClient: ObservableObject {
             role = j["role"] as? String ?? role
             members = ((j["members"] as? [[String: Any]]) ?? []).compactMap(Self.member)
             let ops = (j["ops"] as? [[String: Any]]) ?? []
+            let link = task
             Task {
                 // fallen too far behind the room's history: start again from its latest full copy
                 if (j["snap"] as? Int ?? 0) > 0 { await self.catchUpFromSnapshot() }
+                guard self.task === link else { return }       // reconnected meanwhile: that link catches up
                 for o in ops { self.apply(o, live: false) }
+                // what came in meanwhile goes on top, in order
+                let w = self.waiting ?? []; self.waiting = nil
+                for o in w { self.apply(o, live: o["late"] as? Bool != true) }
                 self.syncing = false
+                self.splitPending()
                 for p in self.pending { self.sendRaw(p) }
             }
         case "ack":
             if let id = j["id"] as? String { pending.removeAll { $0["id"] == id }; savePending() }
             if let seq = j["seq"] as? Int { bump(seq) }
-        case "op": apply(j, live: true)
+        case "nack":
+            // too big for the server, or you can only view: it would be sent again forever
+            if let id = j["id"] as? String, pending.contains(where: { $0["id"] == id }) {
+                pending.removeAll { $0["id"] == id }; savePending()
+                if j["why"] as? String == "big" { UIState.shared.say("One change is too big to share. It's still in your copy.") }
+            }
+        case "op": if waiting != nil { waiting?.append(j) } else { apply(j, live: j["late"] as? Bool != true) }
         case "pres":
             guard let b = j["body"] as? String, let p: Presence = open(b) else { return }
             presence[p.by] = p
@@ -263,7 +377,9 @@ final class CollabClient: ObservableObject {
         return Member(d: d, n: j["n"] as? String ?? "Someone", c: j["c"] as? String ?? "#007aff", role: j["role"] as? String ?? "edit", online: j["online"] as? Bool)
     }
     func member(_ d: String) -> Member? { members.first { $0.d == d } }
-    private func bump(_ seq: Int) { if seq > (rec?.lastSeq ?? 0) { ShareStore.shared.update(room) { $0.lastSeq = seq } } }
+    private func bump(_ n: Int) { if n > seq { seq = n } }
+    /// The notebook is saved with every change up to `n` in it.
+    func saved(_ n: Int) { if n > (rec?.lastSeq ?? 0) { ShareStore.shared.update(room) { $0.lastSeq = n } } }
     private func apply(_ j: [String: Any], live: Bool) {
         if let seq = j["seq"] as? Int { bump(seq) }
         guard let b = j["body"] as? String, let op: CollabOp = open(b) else { return }
@@ -275,6 +391,7 @@ final class CollabClient: ObservableObject {
         if opsSinceSnap >= 150, role != "view" { opsSinceSnap = 0; Task { await uploadSnapshot() } }
     }
     func note(_ a: Activity) {
+        if activity.contains(where: { $0.at == a.at && $0.by == a.by && $0.text == a.text }) { return }      // caught up on twice
         activity.insert(a, at: 0)
         if activity.count > 120 { activity.removeLast(activity.count - 120) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -283,11 +400,24 @@ final class CollabClient: ObservableObject {
 
     // MARK: sending
     func send(_ op: CollabOp) {
-        guard role != "view", let body = seal(op) else { return }
-        let m: [String: String] = ["t": "op", "id": UUID().uuidString, "body": body]
-        pending.append(m); savePending()
-        opsSinceSnap += 1
-        if connected { sendRaw(m) }
+        guard role != "view" else { return }
+        for o in op.pieces() {
+            guard let body = seal(o) else { continue }
+            let m: [String: String] = ["t": "op", "id": UUID().uuidString, "body": body]
+            pending.append(m)
+            opsSinceSnap += 1
+            if connected, !syncing { sendRaw(m) }      // (still catching up: they go when that's done)
+        }
+        savePending()
+    }
+    /// Changes kept from before that are too big for the server: in pieces now.
+    private func splitPending() {
+        guard pending.contains(where: { ($0["body"]?.utf8.count ?? 0) > 800_000 }) else { return }
+        pending = pending.flatMap { p -> [[String: String]] in
+            guard let b = p["body"], b.utf8.count > 800_000, let op: CollabOp = open(b) else { return [p] }
+            return op.pieces().compactMap { o in seal(o).map { ["t": "op", "id": UUID().uuidString, "body": $0] } }
+        }
+        savePending()
     }
     func sendPresence(_ p: Presence, force: Bool = false) {
         let now = CACurrentMediaTime()
@@ -309,13 +439,15 @@ final class CollabClient: ObservableObject {
     func uploadSnapshot() async {
         guard let r = rec, role != "view", let e = editor else { return }
         e.flush()
+        let at = seq
         guard let d = try? JSONEncoder().encode(e.sharedCopy()), let sealed = Seal.seal(d, key) else { return }
-        _ = await Self.http("PUT", "room/\(room)/snap?seq=\(r.lastSeq)", token: r.token, body: sealed)
+        _ = await Self.http("PUT", "room/\(room)/snap?seq=\(at)", token: r.token, body: sealed)
     }
     func catchUpFromSnapshot() async {
-        guard let r = rec, let (d, _) = await Self.http("GET", "room/\(room)/snap", token: r.token), let o = Seal.open(d, key),
+        guard let r = rec, let (d, h) = await Self.http("GET", "room/\(room)/snap", token: r.token), let o = Seal.open(d, key),
               let nb = try? JSONDecoder().decode(Notebook.self, from: o) else { return }
         await editor?.replaceShared(nb, client: self)
+        bump(Int(h.value(forHTTPHeaderField: "X-Seq") ?? "0") ?? 0)
     }
     /// A picture or PDF for the room: sealed, in parts of up to a megabyte.
     static func putBlob(room: String, token: String, key: SymmetricKey, name: String, data: Data) async -> Bool {

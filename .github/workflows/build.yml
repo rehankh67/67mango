@@ -2,7 +2,7 @@ name: Build iPad app
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fixes-**']     # a fixes-… branch: checked before it's merged
   workflow_dispatch:
     inputs:
       ship:
@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build
+  group: build-${{ github.ref == 'refs/heads/main' && 'main' || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

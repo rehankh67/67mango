@@ -229,11 +229,12 @@ final class Library: ObservableObject {
         let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
         do {
             try fm.moveItem(at: it.url, to: dest)
-            LastPage.move(it.url, dest)
+            LastPage.move(it.url, dest); NotebookFile.moved(it.url, dest)
             retire(id)
             let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
             if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
-            if ext == "snote" { NotebookFile.update(dest) { nb in if nb.named == true { return false }; nb.named = true; return true } }
+            // in the background, in order with every other write (it read and rewrote the whole notebook while you waited)
+            if ext == "snote" { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in if nb.named == true { return false }; nb.named = true; return true } } }
             let nid = rel(dest)
             remap(id, to: nid)
             scan(); return nid
@@ -247,7 +248,7 @@ final class Library: ObservableObject {
         release(id)
         let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
         let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
-        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; LastPage.move(it.url, dest)
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; LastPage.move(it.url, dest); NotebookFile.moved(it.url, dest)
         retire(id)
         let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
@@ -281,7 +282,7 @@ final class Library: ObservableObject {
         try? fm.copyItem(at: it.url, to: dest)
         try? fm.removeItem(at: dest.appendingPathComponent(NotebookFile.versionsName))     // the copy starts its own history
         // a copy of a shared notebook is your own: it doesn't join the share
-        if it.type == .notebook { var nb = NotebookFile.load(dest); if nb.share != nil { nb.share = nil; nb.uid = nil; nb.tasks = nil; _ = NotebookFile.save(nb, at: dest) } }
+        if it.type == .notebook { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in guard nb.share != nil else { return false }; nb.share = nil; nb.uid = nil; nb.tasks = nil; return true } } }
         scan()
     }
     private func remap(_ old: String, to new: String) {
@@ -323,7 +324,7 @@ final class Library: ObservableObject {
     }
     private func saveTrash(_ l: [Trashed]) {
         try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
-        if let d = try? JSONEncoder.sn.encode(l) { try? d.write(to: trashIndexURL) }
+        if let d = try? JSONEncoder.sn.encode(l) { try? d.write(to: trashIndexURL, options: .atomic) }
     }
     /// Moves to Recently Deleted (kept 30 days). Returns the entry so it can be undone.
     @discardableResult

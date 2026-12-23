@@ -13,6 +13,12 @@ enum Geo {
         return [a - h, c - h, d + h, e + h]
     }
 
+    /// The box around a loop of x, y pairs.
+    static func polyBox(_ P: [Double]) -> [Double] {
+        var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
+        while i + 1 < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 2 }
+        return [a, c, d, e]
+    }
     static func ptsBox(_ P: [Double]) -> [Double] {
         var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
         while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }

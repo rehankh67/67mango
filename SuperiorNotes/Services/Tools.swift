@@ -53,6 +53,10 @@ struct ToolDef {
     }
     static func editor(_ id: String) -> EditorController? { UIState.shared.editors.allObjects.first { $0.itemID == id && !$0.gone } }
 
+    static func found(_ q: String, _ hits: [SearchHit]) -> ToolResult {
+        if hits.isEmpty { return ToolResult(text: "Nothing found for “\(q)”.") }
+        return ToolResult(text: hits.prefix(40).map { "- \($0.doc), page \(($0.page ?? 0) + 1) [\($0.kind)]: \($0.snippet)" }.joined(separator: "\n"))
+    }
     /// Read a notebook (live copy if it's open).
     static func notebook(_ it: Item) -> Notebook { editor(it.id)?.nb ?? NotebookFile.loadSettled(it.url) }
     /// Change one page, with undo when the notebook is open, saved either way.
@@ -172,11 +176,14 @@ struct ToolDef {
             return ToolResult(text: lines.isEmpty ? "No notebooks." : lines.joined(separator: "\n"))
         },
         ToolDef(name: "search", about: "Search all notes: handwriting (read on the iPad), typed text, PDF text, titles, comments.",
-                params: ["query": ["type": "string"]], required: ["query"]) { a in
+                params: ["query": ["type": "string"]], required: ["query"],
+                later: { a in
+            // off the main thread: the app stays usable while it looks
             guard let q = str(a, "query") else { return .fail("Give a query.") }
-            let hits = Search.run(q, docs: lib.allDocs.filter { !Locks.blocked($0.id) })
-            if hits.isEmpty { return ToolResult(text: "Nothing found for “\(q)”.") }
-            return ToolResult(text: hits.prefix(40).map { "- \($0.doc), page \(($0.page ?? 0) + 1) [\($0.kind)]: \($0.snippet)" }.joined(separator: "\n"))
+            return found(q, await Search.find(q, docs: lib.allDocs.filter { !Locks.blocked($0.id) }))
+        }) { a in
+            guard let q = str(a, "query") else { return .fail("Give a query.") }
+            return found(q, Search.run(q, docs: lib.allDocs.filter { !Locks.blocked($0.id) }))
         },
         ToolDef(name: "read_page", about: "Read one page: its recognized handwriting with positions, typed text, free space, and a picture of the page.",
                 params: ["notebook": ["type": "string", "description": "Name or id; omit for the one on screen"], "page": ["type": "integer", "description": "1-based"]], required: []) { a in
@@ -209,7 +216,8 @@ struct ToolDef {
             guard let it = doc(a) else { return .fail("Notebook not found.") }
             lib.openDoc(it.id)
             if let p = int(a, "page") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { editor(it.id)?.canvas?.jump(page: max(0, p - 1), y: nil) }
+                Jump.pending = (it.id, max(0, p - 1), nil)          // opening it now; or it's already open:
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if let c = editor(it.id)?.canvas { c.jump(page: max(0, p - 1), y: nil); if Jump.pending?.0 == it.id { Jump.pending = nil } } }
             }
             return ToolResult(text: "Opened \(it.id).")
         },

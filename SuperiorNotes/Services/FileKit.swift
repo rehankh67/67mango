@@ -88,6 +88,9 @@ struct ZipFile {
 /// Writes a zip, one file at a time, straight to disk (stored or deflated; zip64 when it gets big).
 final class ZipWriter {
     private let fh: FileHandle
+    /// A write failed (no room left): the archive isn't whole.
+    private(set) var failed = false
+    private func put(_ d: Data) { guard !failed else { return }; do { try fh.write(contentsOf: d) } catch { failed = true } }     // (`fh.write` crashes the app on a full disk)
     private var central = Data()
     private var count = 0
     private var offset: UInt64 = 0
@@ -120,8 +123,8 @@ final class ZipWriter {
         h.le16(UInt16(nm.count)); h.le16(big ? 20 : 0); h.append(nm)
         if big { h.le16(1); h.le16(16); h.le64(size); h.le64(size) }
         let at = offset
-        fh.write(h); offset += UInt64(h.count)
-        while let c = try? rh.read(upToCount: 1 << 20), !c.isEmpty { autoreleasepool { fh.write(c) }; offset += UInt64(c.count) }
+        put(h); offset += UInt64(h.count)
+        while let c = try? rh.read(upToCount: 1 << 20), !c.isEmpty { autoreleasepool { put(c) }; offset += UInt64(c.count) }
         addCentral(nm, method: 0, crc: crc.value, csize: size, size: size, at: at)
         return true
     }
@@ -135,7 +138,7 @@ final class ZipWriter {
         h.le16(UInt16(nm.count)); h.le16(big ? 20 : 0); h.append(nm)
         if big { h.le16(1); h.le16(16); h.le64(size); h.le64(csize) }
         let at = offset
-        fh.write(h); fh.write(body); offset += UInt64(h.count) + csize
+        put(h); put(body); offset += UInt64(h.count) + csize
         addCentral(nm, method: method, crc: crc, csize: csize, size: size, at: at)
     }
     private func addCentral(_ nm: Data, method: UInt16, crc: UInt32, csize: UInt64, size: UInt64, at: UInt64) {
@@ -150,7 +153,7 @@ final class ZipWriter {
     }
     @discardableResult func close() -> Bool {
         let cdAt = offset
-        fh.write(central); offset += UInt64(central.count)
+        put(central); offset += UInt64(central.count)
         let big = count >= 0xFFFF || cdAt >= 0xFFFF_FFFF
         if big {
             let z64 = offset
@@ -158,14 +161,14 @@ final class ZipWriter {
             e.le32(0x06064b50); e.le64(44); e.le16(45); e.le16(45); e.le32(0); e.le32(0)
             e.le64(UInt64(count)); e.le64(UInt64(count)); e.le64(UInt64(central.count)); e.le64(cdAt)
             e.le32(0x07064b50); e.le32(0); e.le64(z64); e.le32(1)
-            fh.write(e); offset += UInt64(e.count)
+            put(e); offset += UInt64(e.count)
         }
         var e = Data()
         e.le32(0x06054b50); e.le16(0); e.le16(0)
         e.le16(big ? 0xFFFF : UInt16(count)); e.le16(big ? 0xFFFF : UInt16(count))
         e.le32(big ? 0xFFFF_FFFF : UInt32(central.count)); e.le32(big ? 0xFFFF_FFFF : UInt32(cdAt)); e.le16(0)
-        fh.write(e)
-        return (try? fh.close()) != nil
+        put(e)
+        return (try? fh.close()) != nil && !failed
     }
     /// Raw DEFLATE (what zip wants; Apple's ZLIB is raw deflate).
     static func deflate(_ d: Data) -> Data? {

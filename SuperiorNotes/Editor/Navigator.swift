@@ -373,7 +373,7 @@ struct Navigator: View {
         if Task.isCancelled { return }
         // (no save first: that blocked the screen on every keystroke; search reads what's saved, at most a few seconds old)
         let docs = everywhere ? lib.allDocs.filter { !Locks.blocked($0.id) } : lib.items[ed.itemID].map { [$0] } ?? []
-        let r = await Task.detached(priority: .userInitiated) { Search.run(n, docs: docs) }.value
+        let r = await Search.find(n, docs: docs)
         if Task.isCancelled { return }
         hits = r; searching = false
     }

@@ -317,7 +317,11 @@ struct ShareSheet: View {
                                     Text(m.d == Me.id ? "\(m.n) (you)" : m.n)
                                     Spacer()
                                     Text(m.role == "owner" ? "Owner" : m.role == "view" ? "View only" : "Can edit").font(.caption).foregroundStyle(.secondary)
-                                    if r.role == "owner", m.d != Me.id { Button("Remove", role: .destructive) { c.admin(["t": "kick", "d": m.d]) }.font(.caption) }
+                                    if r.role == "owner", m.d != Me.id { Button("Remove", role: .destructive) {
+                                        c.admin(["t": "kick", "d": m.d])
+                                        c.members.removeAll { $0.d == m.d }
+                                        ui.say("Removed. To stop them joining again with the link, turn it off below.")
+                                    }.font(.caption) }
                                 }
                             }
                         }

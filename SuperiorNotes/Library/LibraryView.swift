@@ -103,7 +103,8 @@ struct LibraryView: View {
             guard q.count >= 2 else { hits = []; return }
             try? await Task.sleep(for: .milliseconds(140))
             let docs = lib.allDocs.filter { !Locks.blocked($0.id) }      // locked notebooks stay out of search
-            hits = await Task.detached { Search.run(q, docs: docs) }.value
+            let r = await Search.find(q, docs: docs)
+            if !Task.isCancelled { hits = r }        // an older search never replaces a newer one's results
         }
     }
 

@@ -52,7 +52,7 @@ enum Vault {
     static func contentFiles(_ pkg: URL) -> [URL] {
         let fm = FileManager.default
         var out = ["notebook.json", "notebook.bak.json", "journal.json", "source.pdf", "text.json"].map { pkg.appendingPathComponent($0) }
-        for sub in ["images"] {
+        for sub in ["images", "audio"] {
             let d = pkg.appendingPathComponent(sub)
             out += ((try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [])
         }
@@ -67,6 +67,7 @@ enum Vault {
         let fm = FileManager.default
         fm.createFile(atPath: pkg.appendingPathComponent(marker).path, contents: Data())
         for n in tellTales { try? fm.removeItem(at: pkg.appendingPathComponent(n)) }
+        NotebookFile.forget(pkg); SearchText.forget(pkg)
         for f in contentFiles(pkg) {
             guard let d = try? Data(contentsOf: f) else { continue }
             let plain = open(d, sealed: true)            // already encrypted ones stay as they are

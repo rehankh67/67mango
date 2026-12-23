@@ -58,6 +58,8 @@ export class Room {
   private sql: SqlStorage
   constructor(private state: DurableObjectState, _env: RoomEnv) {
     this.sql = state.storage.sql
+    // keeps connections alive without waking the room
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'))
     this.sql.exec(`CREATE TABLE IF NOT EXISTS ops (seq INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, at INTEGER, body TEXT)`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS blobs (name TEXT, part INTEGER, parts INTEGER, data BLOB, PRIMARY KEY (name, part))`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS snap (part INTEGER PRIMARY KEY, parts INTEGER, seq INTEGER, data BLOB)`)
@@ -106,6 +108,8 @@ export class Room {
     const d = (url.searchParams.get("d") ?? "").slice(0, 64), n = (url.searchParams.get("n") ?? "Someone").slice(0, 40), c = (url.searchParams.get("c") ?? "#007aff").slice(0, 9)
     if (!ID.test(d)) return new Response("Bad device", { status: 400, headers: CORS })
     const since = Math.max(0, Number(url.searchParams.get("s") ?? "0") || 0)
+    // removed by the owner: this device stays out until the owner makes a new link
+    if (role !== "owner" && ((await this.state.storage.get<Record<string, number>>("banned")) ?? {})[d]) return new Response("The owner removed you.", { status: 403, headers: CORS })
     const pair = new WebSocketPair()
     this.state.acceptWebSocket(pair[1])
     pair[1].serializeAttachment({ d, n, c, role })
@@ -115,9 +119,19 @@ export class Room {
     // catch up: everything after what this device has (from the latest full copy when it's too far behind)
     const snapSeq = (this.sql.exec(`SELECT seq FROM snap WHERE part = 0`).toArray()[0]?.seq as number | undefined) ?? 0
     const from = since < snapSeq ? snapSeq : since
-    const rows = this.sql.exec(`SELECT seq, sender, at, body FROM ops WHERE seq > ? ORDER BY seq LIMIT 2000`, from).toArray()
-    pair[1].send(JSON.stringify({ t: "hello", role, you: d, seq: this.lastSeq(), snap: since < snapSeq ? snapSeq : 0, members: await this.members(),
-                                  ops: rows.map(r => ({ seq: r.seq, from: r.sender, at: r.at, body: r.body })) }))
+    const members = await this.members()
+    // everything missed, in order: what fits in the first message (older app versions can't read one over 1 MB), then
+    // the rest one at a time. It used to stop at 2000 changes without saying so, and the rest never came.
+    let size = 0, open = true
+    const first: unknown[] = []
+    const hello = () => pair[1].send(JSON.stringify({ t: "hello", role, you: d, seq: this.lastSeq(), snap: since < snapSeq ? snapSeq : 0, members, ops: first }))
+    for (const r of this.sql.exec(`SELECT seq, sender, at, body FROM ops WHERE seq > ? ORDER BY seq`, from)) {
+      const op = { seq: r.seq, from: r.sender, at: r.at, body: r.body }
+      if (open && size + (r.body as string).length < 600_000) { first.push(op); size += (r.body as string).length; continue }
+      if (open) { open = false; hello() }
+      pair[1].send(JSON.stringify({ t: "op", late: true, ...op }))
+    }
+    if (open) hello()
     this.broadcast(pair[1], { t: "join", d, n, c, role })
     return new Response(null, { status: 101, webSocket: pair[0] })
   }
@@ -128,7 +142,13 @@ export class Room {
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
-    if (typeof raw !== "string" || raw.length > 900_000) return
+    if (typeof raw !== "string") return
+    if (raw.length > 900_000) {
+      // say so, or it would be sent again at every connection and never arrive
+      const id = raw.match(/"id"\s*:\s*"([A-Za-z0-9-]{8,64})"/)?.[1]
+      if (id) ws.send(JSON.stringify({ t: "nack", id, why: "big" }))
+      return
+    }
     let m: any; try { m = JSON.parse(raw) } catch { return }
     const me = ws.deserializeAttachment() as { d: string; n: string; c: string; role: string }
     switch (m.t) {
@@ -155,9 +175,12 @@ export class Room {
     if (m.t === "revoke" && (m.which === "edit" || m.which === "view")) {
       const fresh = rnd(24); t[m.which] = await sha(fresh)
       await this.state.storage.put("tokens", t)
+      await this.state.storage.delete("banned")        // a new link is a fresh start: only people given it can join
       for (const w of this.state.getWebSockets()) { const a = w.deserializeAttachment() as any; if (a?.role === m.which) { try { w.close(4003, "Link turned off") } catch {} } }
       ws.send(JSON.stringify({ t: "token", which: m.which, token: fresh }))
     } else if (m.t === "kick" && typeof m.d === "string") {
+      const banned = (await this.state.storage.get<Record<string, number>>("banned")) ?? {}
+      banned[m.d] = Date.now(); await this.state.storage.put("banned", banned)
       for (const w of this.state.getWebSockets()) { const a = w.deserializeAttachment() as any; if (a?.d === m.d) { try { w.close(4004, "Removed") } catch {} } }
       const mem = (await this.state.storage.get<Record<string, any>>("members")) ?? {}; delete mem[m.d]; await this.state.storage.put("members", mem)
     } else if (m.t === "close") {
@@ -187,11 +210,21 @@ export class Room {
     return Response.json({ ok: true, seq }, { headers: CORS })
   }
   private getSnap(): Response {
-    const rows = this.sql.exec(`SELECT part, seq, data FROM snap ORDER BY part`).toArray()
-    if (!rows.length) return new Response("No copy yet", { status: 404, headers: CORS })
-    const parts = rows.map(r => new Uint8Array(r.data as ArrayBuffer)), len = parts.reduce((a, p) => a + p.length, 0)
-    const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length }
-    return new Response(out, { headers: { "Content-Type": "application/octet-stream", "X-Seq": String(rows[0].seq), ...CORS } })
+    const h = this.sql.exec(`SELECT parts, seq FROM snap WHERE part = 0`).toArray()[0]
+    if (!h) return new Response("No copy yet", { status: 404, headers: CORS })
+    // a part at a time: a big notebook twice in memory was more than the server has. A newer copy saved meanwhile
+    // would mix with this one, so then it's cut off (and asked for again).
+    const sql = this.sql, n = h.parts as number, seq = h.seq as number
+    let i = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (i >= n) { c.close(); return }
+        const r = sql.exec(`SELECT seq, parts, data FROM snap WHERE part = ?`, i).toArray()[0]
+        if (!r || r.seq !== seq || r.parts !== n) { c.error(new Error("changed")); return }
+        i++; c.enqueue(new Uint8Array(r.data as ArrayBuffer))
+      },
+    })
+    return new Response(body, { headers: { "Content-Type": "application/octet-stream", "X-Seq": String(seq), ...CORS } })
   }
   private async putBlob(req: Request, url: URL, role: string, name: string): Promise<Response> {
     if (role === "view") return new Response("View only", { status: 403, headers: CORS })

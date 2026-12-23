@@ -670,7 +670,8 @@ enum Zip {
                 var off = 0
                 while off < e.csize {
                     let n = min(chunk, e.csize - off)
-                    autoreleasepool { fh.write(Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base + off), count: n, deallocator: .none)) }
+                    // (a full disk makes `write` fail; the older call crashed the app)
+                    guard autoreleasepool(invoking: { (try? fh.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base + off), count: n, deallocator: .none))) != nil }) else { return false }
                     off += n
                 }
                 return true
@@ -687,7 +688,7 @@ enum Zip {
                 sp.pointee.dst_ptr = buf; sp.pointee.dst_size = chunk
                 let status = compression_stream_process(sp, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                 let n = chunk - sp.pointee.dst_size
-                if n > 0 { autoreleasepool { fh.write(Data(bytes: buf, count: n)) }; total += n }
+                if n > 0 { guard autoreleasepool(invoking: { (try? fh.write(contentsOf: Data(bytes: buf, count: n))) != nil }) else { return false }; total += n }
                 if status == COMPRESSION_STATUS_END { return e.size == 0 || total == e.size }
                 if status != COMPRESSION_STATUS_OK { return false }
                 if n == 0 && sp.pointee.src_size == 0 { return false }

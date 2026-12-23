@@ -36,7 +36,7 @@ struct SuperiorNotesApp: App {
                     Memory.start()
                     MarkerExport.on = Settings.shared.t.exportMarker
                     NotebookFile.keepDays = Settings.shared.t.keepDays
-                    Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); ImageCache.clear(); PDFText.clear() }
+                    Memory.onLow { DocThumb.cache.removeAllObjects(); PageThumb.cache.removeAllObjects(); CanvasView.underCache.removeAllObjects(); ImageCache.clear(); PDFText.clear(); NotebookFile.forget(); SearchText.purge(); Exporter.forgetLast() }
                 }
             }
         }
@@ -214,6 +214,13 @@ struct RootView: View {
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
+        // a save that couldn't be written (no room left): say so, and say when it's fine again
+        .onReceive(NotificationCenter.default.publisher(for: NotebookFile.saveTrouble).receive(on: DispatchQueue.main)) { n in
+            if let u = n.object as? URL {
+                ui.say("Couldn't save “\(u.deletingPathExtension().lastPathComponent)”. Free up space on this iPad and keep the app open.",
+                       action: ("Try again", { NotebookFile.queue.async { NotebookFile.retryUnsaved() } }))
+            } else { ui.say("Everything is saved again") }
+        }
         .foregroundStyle(Color.primary)
         .statusBarHidden(set.t.fullScreen)
         // an import running in the background shows its progress wherever you are
@@ -271,7 +278,7 @@ struct RootView: View {
             if let it = lib.items[id] {
                 ZStack(alignment: .trailing) {
                     HStack(spacing: 0) {
-                        DocHost(item: it).id(id)
+                        DocGate(item: it).id(id)
                         if let s = lib.split, lib.items[s] != nil {
                             Rectangle().fill(.separator).frame(width: 1)
                             SplitPane(left: id, right: s)
@@ -295,6 +302,31 @@ struct RootView: View {
                     }
                 }
             } else { LibraryView(folder: nil) }
+        }
+    }
+}
+
+/// A notebook opening: straight away when it's small or was open a moment ago; a big one is read in the background
+/// first, with the screen still working (reading it on the main thread was the stutter when switching tabs).
+struct DocGate: View {
+    let item: Item
+    @State private var ready: Bool
+    @State private var slow = false
+    init(item: Item) {
+        self.item = item
+        _ready = State(initialValue: item.type == .link || Locks.blocked(item.id) || NotebookFile.quick(item.url))
+    }
+    var body: some View {
+        if ready { DocHost(item: item) } else {
+            ZStack { Color.clear; if slow { ProgressView().controlSize(.large) } }
+                .task {
+                    let u = item.url
+                    async let read: Void = Task.detached(priority: .userInitiated) { NotebookFile.preload(u) }.value
+                    try? await Task.sleep(for: .milliseconds(180))
+                    slow = true
+                    await read
+                    ready = true
+                }
         }
     }
 }
