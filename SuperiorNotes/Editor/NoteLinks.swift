@@ -43,7 +43,7 @@ extension EditorController {
     func follow(_ l: String) {
         guard let t = Self.readLink(l) else { return }
         let lib = Library.shared
-        if let p = nb.pages.firstIndex(where: { $0.id == t.page }) { canvas?.jump(page: p, y: nil); return }
+        if let p = nb.pages.firstIndex(where: { $0.id == t.page }) { hop(to: p, y: nil); return }
         if t.id == itemID { UIState.shared.say("That page was deleted"); return }
         if lib.items[t.id] != nil, Locks.blocked(t.id) { lib.openDoc(t.id); return }
         func name(_ id: String) -> Substring? { id.split(separator: "/").last }

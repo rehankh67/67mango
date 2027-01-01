@@ -49,14 +49,19 @@ enum Power {
     nonisolated(unsafe) static var liteSetting = "auto"
     nonisolated(unsafe) static var aiOff = false
     nonisolated(unsafe) static var undoSteps = 150
-    static func sync(_ t: ToolState) { liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps); simpleUI = t.simpleUI; Diag.off = !t.diagnostics
+    static func sync(_ t: ToolState) { ToolState.sized(t.barSize); liteSetting = t.lite; aiOff = t.aiOff; undoSteps = max(10, t.undoSteps); simpleUI = t.simpleUI; liteBelow = t.liteBelow; drained(level: lastLevel.0, charging: lastLevel.1); Diag.off = !t.diagnostics
         Shapes.magnet = max(0.05, min(0.45, t.snapStrength)); PageTiles.setWorkers(t.tileWorkers); versionMins = max(1, t.versionMins) }
     nonisolated(unsafe) static var versionMins = 15
     /// Settings → Simple look: solid bars and panels, no glass (read by the few UIKit pieces; SwiftUI gets it from the environment)
     nonisolated(unsafe) static var simpleUI = false
     /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
-    /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode or when the iPad is hot.
-    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot)) }
+    /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode, when the iPad is hot, or when the battery runs low.
+    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot || under)) }
+    /// Automatic also turns on under this much battery (0 = never); `under` is kept by BatteryWatch.
+    nonisolated(unsafe) static var liteBelow = 0
+    nonisolated(unsafe) private static var under = false
+    nonisolated(unsafe) private static var lastLevel: (Float, Bool) = (1, true)
+    static func drained(level: Float, charging: Bool) { lastLevel = (level, charging); under = !charging && level > 0 && Int((level * 100).rounded()) <= liteBelow }
     /// iPads older than the A14/M1 (iPad Pro 2018/2020 with A12X/A12Z, iPad 8th/9th gen, mini 5, Air 3…), shown in
     /// problem reports. Ink is never drawn at less detail for them: writing is full quality everywhere.
     static let slowChip: Bool = {

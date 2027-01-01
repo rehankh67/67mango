@@ -43,8 +43,8 @@ import UIKit
         if let ed = editor(it.id) { return open(ed) }
         return NotebookFile.update(it.url, closed)
     }
-    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "remoteKey", "awake",
-                                               "lockFree", "lockRatio", "quickItems", "toolbars", "presets", "cpen", "chl", "smart",
+    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "templates", "remoteKey", "awake",
+                                               "lockFree", "lockRatio", "quickItems", "toolbars", "tallBars", "lastInk", "presets", "cpen", "chl", "smart",
                                                "locked"]      // locks are only changed on the iPad, with Face ID
     static let lockedSettings: Set<String> = ["remoteOn", "remoteURL", "aiOff"]     // would cut this connection
 
@@ -535,6 +535,10 @@ enum SettingsDocs {
         "energy": "battery monitor in the corner of notebooks",
         "aiFloat": "AI writing floats above the page until the user keeps it",
         "aiNatural": "AI writes and draws like a hand, not a font",
+        "turn": "which ways the screen turns: all, landscape or portrait", "barSize": "toolbar button size: small, normal or large", "presetRoom": "places the presets take on a toolbar, 0 = as many as needed (2-10)",
+        "barHold": "seconds holding a toolbar before it can be moved (0.3, 0.45, 0.8)", "pillZoom": "zoom shown beside the page number", "tabName": "how much of a name a tab shows: short, normal or long", "libSize": "size of covers in the library: small, normal or large",
+        "hud": "the corner readout: time, date, h24, icon, percent, left (true or false each)", "liteBelow": "automatic Lighter mode also turns on at this battery percent, 0 = never",
+        "recRate": "recording quality in kbit/s: 32, 64 or 128", "recWords": "when recordings are written down as text: ask, charging or stop", "recSkip": "the player's skip buttons, seconds", "recLead": "tapping writing plays from this many seconds before it", "recFollow": "the page follows a recording as it plays",
         "resume": "the app starts in the notebook that was open", "fullScreen": "hide the status bar",
         "hwEngine": "handwriting reading: both (Google + Apple) | apple",
         "hwWhen": "when handwriting is read: idle | close | charging",

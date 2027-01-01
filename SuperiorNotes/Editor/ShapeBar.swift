@@ -154,7 +154,7 @@ struct NumberPad: View {
                 }
                 GridRow {
                     Button { fresh = false; if !t.isEmpty { t.removeLast() } } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, minHeight: 50) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.panel)
                     Button { if let v = Double(t), v.isFinite { done(v) } } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 50) }
                         .buttonStyle(.borderedProminent).gridCellColumns(2).disabled(Double(t) == nil)
                 }
@@ -172,7 +172,7 @@ struct NumberPad: View {
             default: t = (t == "0" ? "" : t == "-0" ? "-" : t) + k
             }
         } label: { Text(k).font(.title2.weight(.medium)).frame(maxWidth: .infinity, minHeight: 50) }
-        .buttonStyle(.bordered)
+        .buttonStyle(.panel)
     }
 }
 
@@ -307,8 +307,8 @@ struct AxisPanel: View {
                 }
                 Button { addEquation(g) } label: {
                     Text(polar ? "+ r =" : "+ y =").font(.system(size: 14, weight: .semibold, design: .serif)).italic()
-                        .foregroundStyle(Color.accentColor).padding(.horizontal, 13).frame(height: 34)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        .foregroundStyle(Color.primary).padding(.horizontal, 13).frame(height: 34)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -858,7 +858,7 @@ struct FitPanel: View {
                         Text("Resize the graph to x \(NumField.fmt(r.xmin))–\(NumField.fmt(r.xmax)), y \(NumField.fmt(r.ymin))–\(NumField.fmt(r.ymax))?").font(.footnote).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 6)
-                    Button("Keep size") { ed.fitResize = false; ed.fitImported = nil }.buttonStyle(.bordered)
+                    Button("Keep size") { ed.fitResize = false; ed.fitImported = nil }.buttonStyle(.panel)
                     Button("Resize") { ed.resizeToPoints(); ed.fitImported = nil }.buttonStyle(.borderedProminent)
                 }
                 .padding(10).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -892,7 +892,7 @@ struct FitPanel: View {
                         let lx = n > 0 ? d[(n - 1) * 2] + 1 : 0, ly = n > 0 ? d[(n - 1) * 2 + 1] : 0
                         ed.addPoint(lx, ly)
                     } label: { Label("Row", systemImage: "plus").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 34) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panel)
                     Text("Tap the graph with the Pencil to add a point. Drag a point to move it.").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(width: 230)
@@ -946,7 +946,7 @@ struct FitPanel: View {
                             Text(ed.predict(px).map { NumField.fmt(($0 * 1000).rounded() / 1000) } ?? "–").font(.body.weight(.semibold).monospacedDigit()).foregroundStyle(.orange)
                         }
                         HStack(spacing: 8) {
-                            Button { ed.copyFitEquation() } label: { Text("Copy equation").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                            Button { ed.copyFitEquation() } label: { Text("Copy equation").frame(maxWidth: .infinity) }.buttonStyle(.panel)
                             Button { ed.keepFit() } label: { Text("Keep as curve").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
                         }
                     } else {

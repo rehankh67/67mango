@@ -19,6 +19,20 @@ enum Paper {
         return nil
     }
 
+    /// A notebook's cover: "cover:style:#colour".
+    private static func cover(_ type: String, ctx: CGContext, W: CGFloat, H: CGFloat) {
+        let bits = type.split(separator: ":").map(String.init), style = bits.count > 1 ? bits[1] : "plain"
+        ctx.setFillColor(UIColor(hex: bits.count > 2 ? bits[2] : "#3d8eef").cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        func shade(_ dark: Bool, _ a: CGFloat) { ctx.setFillColor(UIColor(white: dark ? 0 : 1, alpha: a).cgColor) }
+        switch style {
+        case "band": shade(true, 0.22); ctx.fill(CGRect(x: 0, y: H * 0.33 - 90, width: W, height: 180))
+        case "spine": shade(true, 0.2); ctx.fill(CGRect(x: 0, y: 0, width: 72, height: H)); shade(false, 0.25); ctx.fill(CGRect(x: 72, y: 0, width: 3, height: H))
+        case "lines": shade(false, 0.14); var y = H * 0.55; while y < H { ctx.fill(CGRect(x: 0, y: y, width: W, height: 10)); y += 34 }
+        case "dots": shade(false, 0.16); var y = H * 0.55; while y < H { var x: CGFloat = 25; while x < W { ctx.fillEllipse(in: CGRect(x: x - 7, y: y, width: 14, height: 14)); x += 50 }; y += 50 }
+        default: break
+        }
+    }
+
     /// `unit`: a whiteboard's scale (its squares and dots stay the same size on screen at its zoom).
     static func draw(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, unit: CGFloat = 1) {
         let W = Ink.PW
@@ -32,6 +46,7 @@ enum Paper {
             img.draw(in: CGRect(x: (W - w) / 2, y: (H - h) / 2, width: w, height: h))
             ctx.restoreGState(); return
         }
+        if type.hasPrefix("cover:") { cover(type, ctx: ctx, W: W, H: H); ctx.restoreGState(); return }
         let G: CGFloat = 32 / max(1, unit)
         let U = max(1, unit)
         /// A line width: `a` page units on a normal page (scaled down on a whiteboard), never thinner than `b` pixels.

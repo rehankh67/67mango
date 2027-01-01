@@ -146,26 +146,6 @@ final class ImportExportTests: XCTestCase {
         XCTAssertEqual(info[1].notes, "Remember the units")
     }
 
-    // MARK: Notability
-    func testNotabilityStrokes() throws {
-        func f32(_ a: [Float]) -> Data { var d = Data(); for v in a { d.le32(v.bitPattern) }; return d }
-        func i32(_ a: [Int32]) -> Data { var d = Data(); for v in a { d.le32(UInt32(bitPattern: v)) }; return d }
-        let curves: [String: Any] = ["curvespoints": f32([10, 10, 50, 60, 100, 900, 120, 950]), "curvesnumpoints": i32([2, 2]),
-                                     "curveswidth": f32([2, 3]), "curvescolors": Data([255, 0, 0, 255, 255, 255, 0, 80])]
-        let plist = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", curves]], format: .binary, options: 0)
-        let ink = try XCTUnwrap(NotabilityImport.ink(plist))
-        XCTAssertEqual(ink.strokes.count, 2)
-        XCTAssertEqual(ink.strokes[1].pts[1].1, 950)
-        // as a .note zip, made into a notebook
-        let note = dir.appendingPathComponent("n.note")
-        let w = try XCTUnwrap(ZipWriter(note)); w.add("My Note/Session.plist", plist); XCTAssertTrue(w.close())
-        let pkg = try XCTUnwrap(NotabilityImport.one(try Data(contentsOf: note), name: "My Note", in: dir))
-        let nb = NotebookFile.load(pkg)
-        XCTAssertEqual(nb.pages.count, 2, "576 wide, letter pages: y 950 is on page 2")
-        XCTAssertEqual(nb.pages[0].strokes.first?.color, "#ff0000")
-        XCTAssertEqual(nb.pages[1].strokes.first?.tool, "hl", "see-through ink is highlighter")
-    }
-
     // MARK: zips
     func testZipWriterRoundTrip() throws {
         let u = dir.appendingPathComponent("t.zip")
@@ -242,7 +222,7 @@ final class ImportExportTests: XCTestCase {
     func testFileKinds() {
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.PPTX")), .slides)
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.numbers")), .sheet)
-        XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.note")), .notability)
+        XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.note")), .foreign)
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.heic")), .image)
         XCTAssertTrue(Convert.isTable(URL(fileURLWithPath: "a.xlsx")))
     }

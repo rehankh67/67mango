@@ -84,9 +84,9 @@ struct SettingsDialog: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.pal) var pal
     @State private var key = ""
-    @State private var sec: String? = "look"
+    static var first = "look"                // the section it opens on
+    @State private var sec: String? = Self.first
     @State private var query = ""
-    @State private var gnPick = false
     @State private var ntPick = false
     @State private var folderPick = false
     @State private var restorePick = false
@@ -111,9 +111,9 @@ struct SettingsDialog: View {
         ("system", "Same as the iPad setting"), ("quick", "Quick menu at the Pencil"), ("eraser", "Eraser"), ("last", "Switch to the last tool"),
          ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Select"), ("opts", "Tool options"), ("undo", "Undo"), ("redo", "Redo"),
          ("zoomio", "Zoom in / zoom back out"), ("none", "Nothing")]
-    static let secs: [(String, String, String)] = [("look", "Look", "paintbrush"), ("pages", "Pages & Zoom", "doc.on.doc"), ("writing", "Pencil & Writing", "pencil.tip"),
+    static let secs: [(String, String, String)] = [("look", "Look", "paintbrush"), ("bars", "Toolbars & Corner", "rectangle.3.group"), ("pages", "Pages & Zoom", "doc.on.doc"), ("writing", "Pencil & Writing", "pencil.tip"),
                                                     ("select", "Select & Snap", "lasso"), ("shapes", "Shapes & Graphs", "triangle"),
-                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library, Saving & Files", "folder"), ("storage", "Storage", "internaldrive"),
+                                                    ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("rec", "Recordings", "waveform"), ("files", "Library, Saving & Files", "folder"), ("storage", "Storage", "internaldrive"),
                                                     ("perf", "Performance & Battery", "gauge.with.dots.needle.33percent"),
                                                     ("ai", "AI & Handwriting", "sparkle"), ("stats", "Stats", "chart.bar.xaxis")]
 
@@ -153,9 +153,6 @@ struct SettingsDialog: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
         }
         .onAppear { key = set.apiKey }
-        .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
-        }
         // two importers on one view fight: the Notability one lives on the section's own button below
     }
 
@@ -164,18 +161,52 @@ struct SettingsDialog: View {
         case "look":
             Section {
                 Pk("Appearance", "Dark or light screens and panels", $set.t.theme) { Text("Dark").tag("dark"); Text("Light").tag("light") }
+                Pk("Screen turns", "Whether the app follows the iPad into portrait and landscape", $set.t.turn) { Text("Both ways").tag("all"); Text("Landscape only").tag("landscape"); Text("Portrait only").tag("portrait") }
                 Pk("Notebook tabs", "Where your open notebooks sit", $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
+                Pk("Tab names", "How much of a notebook's name its tab shows", $set.t.tabName) { Text("Short").tag("short"); Text("Normal").tag("normal"); Text("Long").tag("long") }
+                Pk("Library covers", "How big notebooks are in the library", $set.t.libSize) { Text("Small").tag("small"); Text("Normal").tag("normal"); Text("Large").tag("large") }
                 Pk("I write with my", "Panels open on the other side, so your hand doesn't cover them", $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
                 Sw("Page shadow", "A soft shadow under each page", $set.t.pageShadow)
                 Sw("Page numbers", "A small number under each page", $set.t.pageNums)
                 Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
                 Sw("Haptics", "Small taps you feel when a shape snaps or a gesture works", $set.t.haptics)
-                Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
                 Sw("Simple look", "Solid bars and panels instead of glass: less work for older iPads", $set.t.simpleUI)
             } header: { Text("Look") }
+        case "bars":
+            Section {
+                Pk("Button size", "Smaller buttons leave more of the page free; larger ones are easier to hit", $set.t.barSize) { Text("Small").tag("small"); Text("Normal").tag("normal"); Text("Large").tag("large") }
+                Pk("Room for presets", "How many places your presets take on a toolbar. It stays the same whichever pen you pick, so the buttons after them never move", $set.t.presetRoom) {
+                    Text("As many as needed").tag(0); ForEach(Array(2...10), id: \.self) { Text("\($0)").tag($0) }
+                }
+                Sw("Different buttons in portrait", "Portrait gets its own toolbars; change them while holding the iPad that way", Binding(get: { set.t.tallBars != nil }, set: { set.t.tallBars = $0 ? set.t.barList : nil }))
+                Pk("Hold to arrange", "How long to hold a toolbar before you can move it", $set.t.barHold) { Text("Short").tag(0.3); Text("Normal").tag(0.45); Text("Long").tag(0.8) }
+                Sw("Zoom beside the page number", "Shows how far you're zoomed in, like 3 / 12 · 150%", $set.t.pillZoom)
+            } header: { Text("Toolbars") } footer: { Text("Hold any toolbar in a notebook to move it, resize it or change its buttons.") }
+            Section {
+                Sw("Full screen", "Hide the status bar; the time and battery move to the corner", $set.t.fullScreen)
+                if set.t.fullScreen {
+                    Sw("Time", "The clock in the corner", $set.t.hud.time)
+                    if set.t.hud.time { Sw("24-hour clock", "14:30 instead of 2:30", $set.t.hud.h24); Sw("Date", "The day beside the time", $set.t.hud.date) }
+                }
+                Sw("Battery symbol", "The battery's picture", $set.t.hud.icon)
+                Sw("Battery percent", "How full the battery is", $set.t.hud.percent)
+                Sw("Battery time left", "About how long it lasts at the rate you're using it", $set.t.hud.left)
+            } header: { Text("Corner") } footer: { Text("Hold the corner for brightness and battery controls.") }
+        case "rec":
+            Section {
+                Pk("Sound quality", "Smaller files, or clearer sound in a big room", $set.t.recRate) { Text("Small (14 MB an hour)").tag(32); Text("Normal (29 MB an hour)").tag(64); Text("High (58 MB an hour)").tag(128) }
+            } header: { Text("Recording") }
+            Section {
+                Pk("Write down what's said", "Done on this iPad and kept as text, so it takes almost no space", $set.t.recWords) { Text("When I ask").tag("ask"); Text("While charging").tag("charging"); Text("When I stop recording").tag("stop") }
+            } header: { Text("Words") } footer: { Text("Ask for the words of one recording first: the iPad gets its speech model then and asks for permission. While charging costs no battery.") }
+            Section {
+                Sw("Page follows along", "While it plays, the page moves to what you were writing", $set.t.recFollow)
+                Pk("Skip buttons", "How far back and forward they jump", $set.t.recSkip) { Text("5 seconds").tag(5); Text("10 seconds").tag(10); Text("15 seconds").tag(15); Text("30 seconds").tag(30) }
+                Pk("Tapping writing plays from", "A little before you wrote it, so you hear what led to it", $set.t.recLead) { Text("Right then").tag(0.0); Text("2 seconds before").tag(2.0); Text("4 seconds before").tag(4.0); Text("8 seconds before").tag(8.0) }
+            } header: { Text("Playing") }
         case "pages":
             Section {
-                Pk("Pages on screen", "One page at a time, or two side by side", Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
+                Pk("Pages on screen", "One page at a time, or two side by side in landscape", Binding(get: { set.t.cols }, set: { set.t.cols = $0 })) { Text("One at a time").tag(1); Text("Two side by side").tag(2) }
                 Pk("Space between pages", "How far apart pages sit as you scroll", $set.t.pageGap) { Text("Tight").tag("tight"); Text("Normal").tag("normal"); Text("Roomy").tag("roomy") }
                 Sw("Move pages freely", "Drag a page past its edges at any zoom, to write near an edge in the middle of the screen", $set.t.freePan)
                 Pk("Keep the screen on", "Stops the iPad dimming while you work", $set.t.awakeMode) { Text("While I'm using the Pencil").tag("pencil"); Text("Whenever a notebook is open").tag("always"); Text("No, use the iPad setting").tag("off") }
@@ -201,6 +232,7 @@ struct SettingsDialog: View {
                 Pk("Tapping the eraser again", "Shows its size and mode, or goes back to the last pen", $set.t.eraserAgain) { Text("Shows eraser size and mode").tag("options"); Text("Goes back to the last pen").tag("back") }
             } header: { Text("Apple Pencil") } footer: { Text("With \"Goes back to the last pen\", touch and hold the eraser for its size and mode.") }
             Section {
+                Pk("Page size", "The size new notebooks start with", $set.t.lastSize) { ForEach(PaperSize.all) { Text($0.name).tag($0.id) } }
                 Pk("Paper", "The paper new notebooks start with; any page can change later", $set.t.lastPaper) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }
             } header: { Text("New notebooks") }
         case "select":
@@ -248,6 +280,9 @@ struct SettingsDialog: View {
                 Sw("Arrows", "Arrowheads at the ends of the axes", gp(\.arrows, true))
                 Sw("Ticks", "Small marks at each step", gp(\.ticks, true))
                 Sw("Grid lines", "Faint lines across the graph at each step", gp(\.grid, false))
+                Sw("x in π", "Steps along x go in multiples of π", gp(\.pix, false))
+                Sw("Angles on polar graphs", "Degrees or radians written around the circle", gp(\.angles, true))
+                Sw("Polar angles in π", "π/2 instead of 90°", gp(\.pia, false))
                 Sw("Axis names", "x and y at the ends of the axes", gp(\.names, false))
                 Pk("Number size", "How big the values along the axes are", Binding(get: { set.t.graph.fs ?? 11 }, set: { set.t.graph.fs = $0 })) { Text("Small").tag(9.0); Text("Medium").tag(11.0); Text("Large").tag(14.0) }
             } header: { Text("New graphs") } footer: { Text("Changing a graph also changes how the next one starts.") }
@@ -312,15 +347,14 @@ struct SettingsDialog: View {
                 }
             } header: { Text("Library") }
             Section {
-                Button { gnPick = true } label: { Label("Import from GoodNotes…", systemImage: "square.and.arrow.down.on.square") }
-                Button { ntPick = true } label: { Label("Import from Notability…", systemImage: "square.and.arrow.down.on.square") }
-                    .fileImporter(isPresented: $ntPick, allowedContentTypes: Convert.types + [.folder], allowsMultipleSelection: true) { r in
-                        if case .success(let urls) = r, !urls.isEmpty { NotabilityImport.run(urls, into: nil) }
+                Button { ntPick = true } label: { Label("Import from another app…", systemImage: "square.and.arrow.down.on.square") }
+                    .fileImporter(isPresented: $ntPick, allowedContentTypes: Convert.types + [.data, .folder], allowsMultipleSelection: true) { r in
+                        if case .success(let urls) = r, !urls.isEmpty { ImportAny.run(urls, into: nil, open: false) }
                     }
                     .disabled(importing.active)
                 ImportBar()
             } header: { Text("Import") } footer: {
-                Text("Choose a GoodNotes backup (.zip) or .goodnotes files. Notebooks keep their pages, PDFs, pictures and folders, and the handwriting stays editable ink. They go in a new GoodNotes folder in your library.")
+                Text("GoodNotes, Notability, OneNote, Noteful, Samsung Notes, CollaNote, Flexcil, Nebo, reMarkable, Xournal++, Excalidraw, tldraw, Rnote and Saber. Pick notes, a backup .zip or a whole folder, or share a note here from its app. Handwriting stays editable ink, with its pages, PDFs and pictures.")
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
             Section {
@@ -333,6 +367,7 @@ struct SettingsDialog: View {
         case "perf":
             Section {
                 Pk("Lighter mode", "Easier on older iPads and the battery", $set.t.lite) { Text("Off").tag("off"); Text("Automatic").tag("auto"); Text("On").tag("on") }
+                Pk("Turns on at low battery", "With Automatic, also under this much battery", $set.t.liteBelow) { Text("Never").tag(0); Text("10%").tag(10); Text("20%").tag(20); Text("30%").tag(30); Text("50%").tag(50) }
                 HStack { Text("Right now"); Spacer(); Text(liteNow).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
             } header: { Text("Lighter mode") } footer: {
                 Text("Ink stays full sharpness. Saves memory and background work. Automatic: in Low Power Mode or when the iPad is hot.")

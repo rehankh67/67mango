@@ -252,7 +252,7 @@ struct DocTab: View {
             Button { if !on { lib.openAny(item.id) } } label: {
                 HStack(spacing: 7) {
                     Ic(name: item.type.rawValue, size: 15)
-                    Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail).frame(maxWidth: ["short": 90, "long": 260][Settings.shared.t.tabName] ?? 160, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(on ? Color.primary : Color.secondary)
                 .padding(.leading, 14).padding(.trailing, 2).frame(height: 40)

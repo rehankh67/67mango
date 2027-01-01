@@ -141,7 +141,7 @@ struct LibraryView: View {
     // MARK: header: crumbs, search, sort, settings, new
     func header(width: CGFloat) -> some View {
         // narrower (explorer open, side by side with another app): labels become icons so nothing crowds
-        let compact = width < 900
+        let compact = width < 900, small = width < 800        // small: a mini held upright
         return HStack(spacing: 10) {
             // the folder explorer (its own icon: the notebook's side-window button uses a sidebar)
             Button { tree.toggle() } label: {
@@ -158,13 +158,13 @@ struct LibraryView: View {
                     }
                 }
             }
-            .frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: small ? 100 : compact ? 160 : 260, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Color.secondary)
                 TextField("Search", text: $lib.query).font(.system(size: 16)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if !lib.query.isEmpty { Button { lib.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary) }.buttonStyle(.plain) }
             }
-            .padding(.horizontal, 12).frame(width: compact ? min(180, width * 0.24) : min(240, width * 0.3), height: 40)
+            .padding(.horizontal, 12).frame(width: small ? 130 : compact ? min(180, width * 0.24) : min(240, width * 0.3), height: 40)
             .glass(Capsule())
             // one toolbar capsule: each control its own clear spot, nothing blends into its neighbour
             HStack(spacing: 0) {
@@ -189,13 +189,17 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 bar
                 Button { withAnimation(.snappy) { ui.picking.toggle(); if !ui.picking { ui.picked = [] } } } label: {
-                    Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).foregroundStyle(ui.picking ? Color.accentColor : Color.primary)
-                        .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+                    Group {
+                        if small && !ui.picking { Image(systemName: "checkmark.circle").font(.system(size: 17, weight: .medium)) }
+                        else { Text(ui.picking ? "Done" : "Select").font(.system(size: 15, weight: .semibold)).fixedSize() }
+                    }
+                        .foregroundStyle(ui.picking ? Color.accentColor : Color.primary).accessibilityLabel(ui.picking ? "Done" : "Select")
+                        .padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 bar
                 ReportButton(size: 40)
-                headIcon("puzzlepiece.extension", "Add-ons") { showStore = true }
+                if !small { headIcon("puzzlepiece.extension", "Add-ons") { showStore = true } }
                 if !compact { headIcon("folder", "Show in Files") { lib.showInFiles(folder) } }
                 Button { ui.modal = .settings } label: {
                     Ic(name: "gear", size: 19).frame(width: 44, height: 40).contentShape(Rectangle()).accessibilityLabel("Settings")
@@ -231,6 +235,7 @@ struct LibraryView: View {
                     linking = true
                 }
                 Button("Add link", systemImage: Icon.sf("link")) { ui.modal = .link(parent: folder) }
+                if small { Divider(); Button("Add-ons", systemImage: "puzzlepiece.extension") { showStore = true } }
                 if compact { Divider(); Button("Show in Files", systemImage: "folder") { lib.showInFiles(folder) } }
             } label: {
                 Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).frame(width: 30, height: 30).accessibilityLabel("New")
@@ -357,7 +362,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 22)], spacing: 34) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: ["small": 140, "large": 250][set.t.libSize] ?? 190), spacing: 22)], spacing: 34) {
                 ForEach(l) { it in Card(item: it, searching: !lib.query.isEmpty) }
             }
         }
@@ -547,6 +552,10 @@ struct ItemMenu: View {
         if item.type == .notebook || item.type == .pdf {
             Button("Add PDF pages…", systemImage: "doc.badge.plus") { ui.pdfInto = item.id }
             Button("Print or export…", systemImage: Icon.sf("share")) { ui.modal = .export(item.id, page: nil) }
+        }
+        if item.type == .notebook || item.type == .pdf {
+            Button("New notebook from this", systemImage: "doc.badge.plus") { NewNotebookDialog.from = item.id; ui.modal = .newNotebook(parent: item.parent) }
+            Button(lib.isTemplate(item.id) ? "Remove from templates" : "Use as a template", systemImage: lib.isTemplate(item.id) ? "square.dashed" : "doc.on.doc.fill") { lib.toggleTemplate(item.id) }
         }
         if item.type == .notebook {
             Button("Name with AI", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }

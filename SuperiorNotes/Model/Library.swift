@@ -80,7 +80,7 @@ final class Library: ObservableObject {
         Locks.shared.reconcile()      // notebooks made in, moved into or out of a locked folder catch up
     }
 
-    private func rel(_ u: URL) -> String {
+    func rel(_ u: URL) -> String {
         let r = root.standardizedFileURL.path, p = u.standardizedFileURL.path
         return p.hasPrefix(r) ? String(p.dropFirst(r.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/")) : p
     }
@@ -249,8 +249,9 @@ final class Library: ObservableObject {
             followed(it.url, dest)
             retire(id)
             moveCopy(it.url, dest)
+            let old = it.name, shown = dest.deletingPathExtension().lastPathComponent
             // in the background, in order with every other write (it read and rewrote the whole notebook while you waited)
-            if ext == "snote" { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in if nb.named == true { return false }; nb.named = true; return true } } }
+            if ext == "snote" { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in let c = Starter.renamed(&nb, from: old, to: shown); if nb.named == true { return c }; nb.named = true; return true } } }
             let nid = rel(dest)
             remap(id, to: nid)
             scan(); return nid
@@ -314,6 +315,33 @@ final class Library: ObservableObject {
         let st = Settings.shared.t.starred
         let ns = st.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + String($0.dropFirst(old.count)) : $0 }
         if ns != st { Settings.shared.t.starred = ns }
+        let tp = Settings.shared.t.templates, nt = tp.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + String($0.dropFirst(old.count)) : $0 }
+        if nt != tp { Settings.shared.t.templates = nt }
+    }
+
+    // MARK: templates
+    func isTemplate(_ id: String) -> Bool { Settings.shared.t.templates.contains(id) }
+    func toggleTemplate(_ id: String) { if isTemplate(id) { Settings.shared.t.templates.removeAll { $0 == id } } else { Settings.shared.t.templates.append(id) } }
+    /// A new notebook that starts as a copy of another: its pages, without its history, recordings or comments.
+    func newFrom(_ id: String, _ name: String, in pid: String?) -> String? {
+        guard let it = items[id], it.type == .notebook || it.type == .pdf, !Locks.blocked(id) else { return nil }
+        let u = unique(name, ext: "snote", in: dir(for: pid))
+        NotebookFile.queue.sync {}      // a save still on its way goes into the copy
+        guard (try? fm.copyItem(at: it.url, to: u)) != nil else { return nil }
+        for f in [NotebookFile.versionsName, "audio"] { try? fm.removeItem(at: u.appendingPathComponent(f)) }
+        let old = it.name, shown = u.deletingPathExtension().lastPathComponent
+        // opening it waits for this
+        NotebookFile.queue.async { NotebookFile.updateNow(u) { nb in
+            nb.share = nil; nb.uid = nil; nb.tasks = nil; nb.audio = nil; nb.chat = []; nb.comments = []; nb.named = true
+            _ = Starter.renamed(&nb, from: old, to: shown); return true
+        } }
+        scan(); return rel(u)
+    }
+    /// A new notebook from a starter.
+    func newNotebook(_ name: String, in pid: String?, _ k: Starter, paper: String?, size: PaperSize? = nil, count: Int? = nil, cover: String? = nil) -> String? {
+        let u = unique(name, ext: "snote", in: dir(for: pid))
+        let nb = k.make(name: name, paper: paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper, h: size?.h ?? Double(Ink.PH), booklet: size?.booklet ?? false, count: count ?? k.count ?? 1, cover: cover)
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
     }
 
     // MARK: stars

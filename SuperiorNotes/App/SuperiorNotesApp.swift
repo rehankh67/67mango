@@ -9,7 +9,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        .landscape   // landscape-only app
+        Self.allowed
+    }
+    /// Settings → Look → Screen turns.
+    @MainActor static var allowed: UIInterfaceOrientationMask {
+        switch Settings.shared.t.turn { case "landscape": return .landscape; case "portrait": return [.portrait, .portraitUpsideDown]; default: return .all }
+    }
+    /// The setting changed: turn now if the screen is a way it isn't allowed to be.
+    @MainActor static func turn() {
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes {
+            s.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            s.requestGeometryUpdate(.iOS(interfaceOrientations: allowed)) { _ in }
+        }
     }
 }
 
@@ -79,6 +90,7 @@ final class UIState: ObservableObject {
     @Published var picked: Set<String> = []
     @Published var renaming: String?
     var groupPick: Set<String> = []                      // items to put in the group being made
+    @Published var demo: String?                        // screenshots: a menu to open by itself
     @Published var arranging = false                     // moving and resizing bars on the grid
     @Published var aiOpen = false
     @Published var barFrames: [CGRect] = []               // where the bars are (screen coordinates): the page keeps clear
@@ -214,6 +226,7 @@ struct RootView: View {
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp(); AutoBackup.catchUp() }
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
+        .onChange(of: set.t.turn) { AppDelegate.turn() }
         // a save that couldn't be written (no room left): say so, and say when it's fine again
         .onReceive(NotificationCenter.default.publisher(for: NotebookFile.saveTrouble).receive(on: DispatchQueue.main)) { n in
             if let u = n.object as? URL {
@@ -263,10 +276,9 @@ struct RootView: View {
                     ui.modal = .place(id)
                 }
             }
-            else if url.pathExtension.lowercased() == "goodnotes" { GoodNotesImport.run([url], into: lib.currentFolder) }   // shared from GoodNotes
             else if url.pathExtension.lowercased() == "snbackup" { Backup.askRestore(url) }
-            // Word, PowerPoint, Excel, text, Notability, ZIPs… shared from another app
-            else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
+            // Word, PowerPoint, Excel, text, another app's notes, ZIPs… shared from another app
+            else if url.isFileURL { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() }; LiveProfile.sendPending(); Recorder.addWaiting(); Spotlight.soon(); AutoBackup.catchUp() }

@@ -59,6 +59,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false   # one window: opening a file from another app reuses it instead of making another
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UTExportedTypeDeclarations:
@@ -87,6 +89,32 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - note
+                - ntb
+          - UTTypeIdentifier: com.rehankh67.superiornotes.othernotes
+            UTTypeDescription: Notes from another app
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - noteful
+                - rmdoc
+                - rm
+                - sdocx
+                - one
+                - onepkg
+                - cnote
+                - flx
+                - nebo
+                - xopp
+                - xoj
+                - excalidraw
+                - tldr
+                - rnote
+                - inkml
+                - sba
+                - sbn2
+                - sbn
+                - pkdrawing
           - UTTypeIdentifier: com.goodnotesapp.goodnotes.v5
             UTTypeDescription: GoodNotes document
             UTTypeConformsTo:
@@ -122,6 +150,11 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - com.gingerlabs.notability.note
+          - CFBundleTypeName: Notes from another app
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.rehankh67.superiornotes.othernotes
           - CFBundleTypeName: Superior Notes backup
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner

@@ -464,6 +464,22 @@ struct AudioClip: Codable, Equatable, Identifiable {
         let x = t - start - skip
         return x >= -1 && x <= dur + 2 ? max(0, x) : nil
     }
+    var marks: [Double]? = nil          // places you marked, in the sound
+    var peaks: [Int]? = nil             // how loud it is along the way (0...100), for the picture of it
+    /// What was said, line by line with when.
+    var lines: [(s: Double, t: String)] {
+        (text ?? "").split(separator: "\n").compactMap { l in
+            guard let cut = l.range(of: "  ") else { return nil }
+            let bits = l[..<cut.lowerBound].split(separator: ":").compactMap { Double($0) }
+            guard !bits.isEmpty else { return nil }
+            return (bits.reduce(0) { $0 * 60 + $1 }, String(l[cut.upperBound...]))
+        }
+    }
+    /// Loudness squeezed into at most `n` bars (the loudest in each).
+    static func squeeze(_ p: [Int], to n: Int) -> [Int] {
+        guard p.count > n, n > 0 else { return p }
+        return (0..<n).map { k in p[(k * p.count / n)..<max(k * p.count / n + 1, (k + 1) * p.count / n)].max() ?? 0 }
+    }
 }
 
 struct SmartRule: Codable, Equatable, Hashable {

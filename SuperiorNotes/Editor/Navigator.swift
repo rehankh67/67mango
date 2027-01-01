@@ -33,7 +33,7 @@ struct Navigator: View {
             HStack(spacing: 8) {
                 Text(lib.items[ed.itemID]?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(ed.nb.pages.count) pages").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondary)
+                Text("\(ed.nb.pages.count) page\(ed.nb.pages.count == 1 ? "" : "s")").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondary)
                 Button { withAnimation(Motion.panel) { ed.fly = nil } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                 }
@@ -79,9 +79,9 @@ struct Navigator: View {
                     .pickerStyle(.segmented).frame(width: 96)
                 Spacer(minLength: 4)
                 Button { withAnimation(.snappy) { arrange.toggle(); dragID = nil } } label: {
-                    Label(arrange ? "Done" : "Move pages", systemImage: arrange ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right")
+                    Label(arrange ? "Done" : "Move", systemImage: arrange ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right")
                 }
-                .buttonStyle(.bordered).tint(arrange ? .accentColor : .secondary)
+                .buttonStyle(.panel).fixedSize()
                 .font(.system(size: 14, weight: .semibold))
                 if !arrange { Menu {
                     Button("Blank page", systemImage: "doc.badge.plus") { ed.addPage(after: ed.nb.pages.count - 1) }
@@ -256,7 +256,7 @@ struct Navigator: View {
         let marked = ed.nb.index.contains { $0.page == j && $0.kind == "bookmark" }
         return Button {
             if picking { if picked { chosen.remove(p.id) } else { chosen.insert(p.id) } }
-            else { ed.canvas?.jump(page: j, y: nil) }
+            else { ed.hop(to: j, y: nil) }
         } label: {
             VStack(spacing: 3) {
                 PageThumb(pkg: ed.pkg, nb: ed.nb, page: p, rev: ed.rev)
@@ -380,7 +380,7 @@ struct Navigator: View {
 
     func open(_ h: SearchHit) {
         if h.doc == ed.itemID {
-            if let p = h.page { ed.canvas?.jump(page: p, y: h.y.map { max(0, $0 - 60) }) }
+            if let p = h.page { ed.hop(to: p, y: h.y.map { max(0, $0 - 60) }) }
         } else {
             if let p = h.page { Jump.pending = (h.doc, p, h.y) }
             ed.fly = nil

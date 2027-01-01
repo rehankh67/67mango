@@ -14,6 +14,7 @@ struct DocHost: View {
     @ObservedObject private var adds = Addons.shared
     @ObservedObject private var locks = Locks.shared
     @State private var opened = Date()
+    @State private var audioH: CGFloat = 54
 
     init(item: Item, showsRail: Bool = true, peek: Bool = false) {
         self.item = item
@@ -47,6 +48,9 @@ struct DocHost: View {
         if ui.peek, ui.peekWidth > 0 { r = max(r, ui.peekWidth + 12) }
         return EdgeInsets(top: 0, leading: l, bottom: b, trailing: r)
     }
+
+    /// How far up the bars at the bottom sit: on a narrow screen they'd reach the clock and battery in the corner.
+    func low(_ w: CGFloat) -> CGFloat { (w < 900 ? 72 : 24) + ui.tabBottom }
 
     var selKey: String {
         guard let s = ed.sel else { return "" }
@@ -99,7 +103,7 @@ struct DocHost: View {
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
                     OnView(pulse: ed.vp) { moving, tick in
-                        TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
+                        TextBar(ed: ed, room: geo.size.width).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
                             .modifier(StepAside(hidden: moving))
                     }.transition(.opacity.combined(with: .scale(0.96)))
                 }
@@ -126,12 +130,13 @@ struct DocHost: View {
                 if let c = ed.collab { SyncLine(c: c).padding(.top, ui.tabTop + 2) }
                 // sound: recording it, or playing it back
                 if ed.audioOpen {
-                    AudioBar(ed: ed, player: ed.player).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 24 + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                    AudioBar(ed: ed, player: ed.player).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { audioH = $0 }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, low(geo.size.width)).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let u = ed.units {
                     UnitCard(ed: ed, text: u.text).id(u.id).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, (ed.audioOpen ? 88 : 24) + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                        .padding(.bottom, (ed.audioOpen ? audioH + 12 : 0) + low(geo.size.width)).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 // a copied picture: share it, save it, or put it on the page
                 if let cp = ed.copied {
@@ -311,10 +316,12 @@ struct CopiedCard: View {
 struct SelPlace: ViewModifier {
     let rect: CGRect
     let size: CGSize
+    /// Where the toolbars standing on the left end.
+    var left: CGFloat { max(8, UIState.shared.barFrames.filter { $0.height > $0.width && $0.midX < size.width / 2 }.map { $0.maxX + 8 }.max() ?? 8) }
     func body(content: Content) -> some View {
         // above the selection (below if no room), always fully on screen — never pushes or clips
         content.fixedSize()
-            .alignmentGuide(.leading) { d in -max(8, min(rect.midX - d.width / 2, size.width - d.width - 8)) }
+            .alignmentGuide(.leading) { d in -max(min(left, size.width - d.width - 8), min(rect.midX - d.width / 2, size.width - d.width - 8)) }
             .alignmentGuide(.top) { d in let top = rect.minY - d.height - 10; return -(top < 8 ? min(rect.maxY + 10, size.height - d.height - 8) : top) }
     }
 }
@@ -338,6 +345,7 @@ struct Rail: View {
     var barID = "rail0"
     var cols = 1, rows = 8                            // its size on the screen grid
     var arrow: Edge = .leading                         // which way its panels open
+    var tall = false                                   // portrait: may have buttons of its own
     var vertical: Bool { rows >= cols }
 
     @EnvironmentObject var set: Settings
@@ -414,47 +422,51 @@ struct Rail: View {
     func cells(_ list: [String], all items: [String]) -> some View {
         var views: [AnyView] = []
         for k in list {
-            if k == "presets" { views += presetViews } else { views.append(AnyView(item(k, items))) }
+            if k == "presets" { views += presetViews(t.presetSlots(others: list.count - 1, cells: cols * rows)) } else { views.append(AnyView(item(k, items))) }
         }
         return BarCells(views: views, cols: cols, rows: rows, arrow: arrow)
             .accessibilityHint("Hold to move, resize or change this toolbar")
     }
 
-    /// The presets of the pen or highlighter in use (with the eraser, select or text: of the last ink tool;
-    /// tapping one switches back). Tap a preset to use it, tap it again to edit it, hold it for more.
-    var presetViews: [AnyView] {
-        var v: [AnyView] = []
-        let kind = inkTool ? t.tool : (ToolState.isInk(ed.prevTool) ? ed.prevTool : "pen")
-        let live = inkTool
-        if kind != "pen" {
-            // highlighter or marker (same settings shape)
-            let list = t[keyPath: ToolState.hlList(kind)], cur = t[keyPath: ToolState.hlCur(kind)], isHL = kind == "hl"
-            let noun = isHL ? "Highlighter preset" : "Marker preset"
-            if live, !list.contains(where: { BrushMatch.hl($0, cur) }) { v.append(AnyView(current { save(kind) })) }
-            for (i, p) in list.enumerated() {
-                let on = live && BrushMatch.hl(p, cur)
-                v.append(AnyView(InkPreset(color: p.color, w: isHL ? p.w : p.w * 0.6, hl: isHL, dash: "solid", flat: p.cap == "flat", cm: isHL && p.cm == true, on: on, badge: isHL ? HLRole.badge(p, ed) : nil) { tapPreset(kind, i, on) }
-                    .contextMenu { presetMenu(kind, i, name: p.name ?? "\(noun) \(i + 1)", count: list.count) }
-                    // hold and drag to move it along the toolbar
-                    .onDrag { PresetDrag.provider(kind, i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: kind, to: i))
-                    .popover(isPresented: editBinding("\(kind):\(i)"), arrowEdge: arrow) { PresetEditor(kind: kind, index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover).popSurface() }
-                    .accessibilityLabel(p.name ?? "\(noun) \(i + 1)")))
-            }
-        } else {
-            if live, !t.presets.pen.contains(where: { BrushMatch.pen($0, t.pen) }) { v.append(AnyView(current { save("pen") })) }
-            for (i, p) in t.presets.pen.enumerated() {
-                let on = live && BrushMatch.pen(p, t.pen)
-                v.append(AnyView(InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on) { tapPreset("pen", i, on) }
-                    .contextMenu { presetMenu("pen", i, name: p.name ?? "Pen preset \(i + 1)", count: t.presets.pen.count) }
-                    // hold and drag to move it along the toolbar
-                    .onDrag { PresetDrag.provider("pen", i) }
-                    .onDrop(of: [.plainText], delegate: PresetDrop(kind: "pen", to: i))
-                    .popover(isPresented: editBinding("pen:\(i)"), arrowEdge: arrow) { PresetEditor(kind: "pen", index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover).popSurface() }
-                    .accessibilityLabel(p.name ?? "Pen preset \(i + 1)")))
-            }
-        }
-        return v
+    /// The presets of the pen, highlighter or marker in use (with the eraser, select or text: of the last one you used;
+    /// tapping one switches back), in the same number of cells whichever it is, so nothing after them moves. What
+    /// doesn't fit is behind the last one, which shows the preset in use when it's in there. Tap a preset to use it,
+    /// tap it again to edit it, hold it for more.
+    func presetViews(_ room: Int) -> [AnyView] {
+        let kind = inkTool ? t.tool : t.lastInk, pen = kind == "pen"
+        let n = pen ? t.presets.pen.count : t[keyPath: ToolState.hlList(kind)].count
+        let on = inkTool ? (0..<n).first { matches(kind, $0) } : nil
+        let unsaved = inkTool && on == nil
+        var v = (0..<n).map { AnyView(preset(kind, $0, on: $0 == on)) }
+        if unsaved { v.append(AnyView(current { save(kind) })) }
+        guard v.count > room else { return v + Array(repeating: AnyView(Color.clear.accessibilityHidden(true)), count: room - v.count) }
+        let front = Array(v.prefix(room - 1)), rest = Array(v.dropFirst(room - 1))
+        // the one in use is behind it: its swatch is the button
+        let face: AnyView? = unsaved ? AnyView(optionsGlyph) : on.flatMap { $0 >= room - 1 ? AnyView(swatch(kind, $0, on: true) {}.allowsHitTesting(false)) : nil }
+        return front + [AnyView(MoreCell(rest: rest, arrow: arrow, face: face))]
+    }
+    func matches(_ kind: String, _ i: Int) -> Bool {
+        if kind == "pen" { return BrushMatch.pen(t.presets.pen[i], t.pen) }
+        return BrushMatch.hl(t[keyPath: ToolState.hlList(kind)][i], t[keyPath: ToolState.hlCur(kind)])
+    }
+    func presetName(_ kind: String, _ i: Int) -> String {
+        if kind == "pen" { return t.presets.pen[i].name ?? "Pen preset \(i + 1)" }
+        return t[keyPath: ToolState.hlList(kind)][i].name ?? (kind == "hl" ? "Highlighter preset \(i + 1)" : "Marker preset \(i + 1)")
+    }
+    func swatch(_ kind: String, _ i: Int, on: Bool, _ act: @escaping () -> Void) -> InkPreset {
+        if kind == "pen" { let p = t.presets.pen[i]; return InkPreset(color: p.color, w: p.w, hl: false, dash: p.dash, flat: false, cm: false, on: on, action: act) }
+        let p = t[keyPath: ToolState.hlList(kind)][i], hl = kind == "hl"
+        return InkPreset(color: p.color, w: hl ? p.w : p.w * 0.6, hl: hl, dash: "solid", flat: p.cap == "flat", cm: hl && p.cm == true, on: on, badge: hl ? HLRole.badge(p, ed) : nil, action: act)
+    }
+    func preset(_ kind: String, _ i: Int, on: Bool) -> some View {
+        let n = kind == "pen" ? t.presets.pen.count : t[keyPath: ToolState.hlList(kind)].count
+        return swatch(kind, i, on: on) { tapPreset(kind, i, on) }
+            .contextMenu { presetMenu(kind, i, name: presetName(kind, i), count: n) }
+            // hold and drag to move it along the toolbar
+            .onDrag { PresetDrag.provider(kind, i) }
+            .onDrop(of: [.plainText], delegate: PresetDrop(kind: kind, to: i))
+            .popover(isPresented: editBinding("\(kind):\(i)"), arrowEdge: arrow) { PresetEditor(kind: kind, index: i) { editing = nil }.environmentObject(Settings.shared).presentationCompactAdaptation(.popover).popSurface() }
+            .accessibilityLabel(presetName(kind, i))
     }
     func editBinding(_ key: String) -> Binding<Bool> { Binding(get: { editing == key }, set: { if !$0, editing == key { editing = nil } }) }
     func use(_ k: String) { if t.tool != k { ed.prevTool = t.tool; set.t.tool = k } }
@@ -566,7 +578,7 @@ struct Rail: View {
             RailButton(on: false) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) } action: { ed.flush(); ui.modal = .export(ed.itemID, page: nil) }.accessibilityLabel("Export")
         case "more":
             let others = Set(["clip", "addons"]).subtracting(items)
-            moreMenu.accessibilityLabel("More")
+            MoreButton(ed: ed, arrow: arrow)
                 .modifier(FlyPopover(ed: ed, kinds: others, active: !others.isEmpty, edge: arrow))
         default: EmptyView()
         }
@@ -585,7 +597,7 @@ struct Rail: View {
         }
         if ed.oneShot != nil && k != t.tool { ed.oneShot = nil }      // picked another tool by hand: no going back
         // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
-        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = ToolState.isInk(ed.prevTool) ? ed.prevTool : "pen"; ed.fly = nil; return }
+        if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = t.lastInk; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
         ed.prevTool = t.tool
         set.t.tool = k
@@ -606,66 +618,6 @@ struct Rail: View {
         }
     }
 
-    var moreMenu: some View {
-        let i = ed.curPage
-        let pg = i < ed.nb.pages.count ? ed.nb.pages[i] : Page()
-        return Menu {
-            Button("Index", systemImage: Icon.sf("index")) { withAnimation(Motion.panel) { ed.fly = "index" } }
-            Button("Clipboard", systemImage: Icon.sf("clip")) { ed.fly = "clip" }
-            // one way in to add-ons: the panel has all their buttons
-            if !t.railList.contains("addons") { Button("Add-ons", systemImage: "puzzlepiece.extension") { ed.fly = "addons" } }
-            Button("History", systemImage: Icon.sf("history")) { ed.fly = "hist" }
-            Button("Versions", systemImage: "clock.badge.checkmark") { ed.saveNow(); ui.modal = .versions(ed.itemID) }
-            Button(ed.isShared ? "Sharing…" : "Share…", systemImage: "person.2") { ui.shareItem = ed.itemID }
-            Button("Reveal step by step", systemImage: "rectangle.bottomhalf.filled") { ed.startReveal() }
-            if ed.nb.isBoard { Button("Export pages", systemImage: "rectangle.portrait.on.rectangle.portrait") { ed.framing = true; if (ed.nb.frames ?? []).isEmpty { ed.addFrame() } else { ed.canvas?.showFrames() } } }
-            Button(ed.magOn ? "Close magnifier" : "Magnifier", systemImage: "plus.magnifyingglass") { withAnimation(.snappy) { ed.toggleMag() } }
-            Button(ed.rulerOn ? "Put the ruler away" : "Ruler", systemImage: "ruler") { ed.rulerOn.toggle() }
-            Button("Units calculator", systemImage: "function") { ed.openUnits() }
-            Button(Recorder.shared.item != nil ? "Stop recording" : "Record sound", systemImage: "mic") { Task { await Recorder.shared.start(ed) } }
-            if !(ed.nb.audio ?? []).isEmpty { Button("Recordings", systemImage: "waveform") { withAnimation(.snappy) { ed.audioOpen = true } } }
-            if !Locks.isLocked(ed.itemID) { Button("Lock with Face ID", systemImage: "lock") { Task { await Locks.shared.lock(ed.itemID) } } }
-            Button("Timer", systemImage: "timer") { ed.study.shown = true; if !ed.study.running { ed.study.toggle() } }
-            Button("Edit toolbars", systemImage: "slider.horizontal.3") { ed.fly = nil; withAnimation(.snappy) { ui.arranging = true } }
-            Button(t.cols == 2 ? "One page at a time" : "Two pages side by side", systemImage: t.cols == 2 ? "rectangle.portrait" : "rectangle.split.2x1") { ed.setCols() }
-            Divider()
-            Menu("Page \(i + 1)…", systemImage: Icon.sf("paper")) {
-                Button("Add page after \(i + 1)", systemImage: "plus") { ed.addPage(after: i) }
-                Button("Insert PDF after \(i + 1)…", systemImage: "doc.richtext") { ed.pdfAsk = i }
-                Button("Duplicate page \(i + 1)", systemImage: Icon.sf("dup")) { ed.dupPage(i) }
-                if ed.nb.pages.count > 1, i < ed.nb.pages.count {
-                    let pid = ed.nb.pages[i].id
-                    Menu("Move page \(i + 1)", systemImage: "arrow.up.arrow.down") {
-                        if i > 0 { Button("Up one", systemImage: "arrow.up") { ed.movePages([pid], before: i - 1) } }
-                        if i < ed.nb.pages.count - 1 { Button("Down one", systemImage: "arrow.down") { ed.movePages([pid], before: i + 2) } }
-                        Button("To start", systemImage: "arrow.up.to.line") { ed.movePages([pid], before: 0) }
-                        Button("To end", systemImage: "arrow.down.to.line") { ed.movePages([pid], before: ed.nb.pages.count) }
-                    }
-                }
-                Button("All pages…", systemImage: "square.grid.2x2") { withAnimation(Motion.panel) { ed.fly = "index" } }
-                if pg.pdf == nil {
-                    Menu("Paper for page \(i + 1)", systemImage: Icon.sf("paper")) {
-                        ForEach(Ink.papers, id: \.0) { p in Button(p.1) { ed.setPaper(p.0, page: i) } }
-                    }
-                }
-                Divider()
-                Button("Delete page \(i + 1)", systemImage: "trash", role: .destructive) { ed.deletePage(i) }.disabled(ed.nb.pages.count < 2)
-            }
-            Button("Bookmark this spot", systemImage: Icon.sf("bookmark")) {
-                let c = ed.canvas?.visibleCenter(page: i)
-                ed.addBookmark(page: i, y: max(0, (c?.y ?? 0) - 200))
-            }
-            Button("Print page \(i + 1)", systemImage: Icon.sf("print")) {
-                ed.flush(); Exporter.print(Exporter.pdf(ed.nb, pkg: ed.pkg, pages: [i], o: ExportOptions.load()), name: ed.itemID)
-            }
-            Button("Print or export…", systemImage: Icon.sf("share")) { ed.flush(); ui.modal = .export(ed.itemID, page: i) }
-            Divider()
-            Button("Notebook settings", systemImage: "gearshape") { ui.modal = .notebookSettings(ed.itemID) }
-        } label: {
-            Ic(name: "more", size: 21).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 /// The microphone on a toolbar: red while it records.
@@ -849,7 +801,7 @@ struct RailButton<L: View>: View {
     var body: some View {
         Button(action: action) {
             label.foregroundStyle(on ? Color.accentColor : Color.primary)
-                .frame(width: 46, height: 42)
+                .frame(width: BarGrid.cell - 8, height: BarGrid.cell - 12)
                 // a capsule, concentric with the bar's round ends (a rounded square poked out past them)
                 .background(on ? Color.accentColor.opacity(0.18) : .clear, in: Capsule())
                 // the whole cell is the button (the icon alone left dead gaps the Pencil kept landing in)
@@ -946,7 +898,7 @@ struct InkPreset: View {
                         .offset(x: 14, y: -13)
                 }
             }
-            .frame(width: 44, height: 38)
+            .frame(width: BarGrid.cell - 10, height: BarGrid.cell - 16)
             .frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2)     // the whole cell taps it
             .contentShape(Rectangle())
         }
@@ -1481,7 +1433,7 @@ struct IndexFly: View {
                 if f.isEmpty { Text("Not found").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
                 ForEach(f.prefix(60)) { h in
                     Button {
-                        if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: h.y) }
+                        if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.hop(to: h.page, y: h.y) }
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(h.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
@@ -1518,7 +1470,7 @@ struct IndexFly: View {
             if list.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
             ForEach(list) { e in
                 HStack(spacing: 2) {
-                    Button { ed.canvas?.jump(page: e.page, y: e.y); ed.fly = nil } label: {
+                    Button { ed.hop(to: e.page, y: e.y); ed.fly = nil } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 if let c = e.color {
@@ -1537,7 +1489,7 @@ struct IndexFly: View {
             if !ed.nb.comments.isEmpty {
                 Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6)
                 ForEach(ed.nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) }) { c in
-                    Button { ed.fly = nil; ed.canvas?.jump(page: c.page, y: c.y - 80); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
+                    Button { ed.fly = nil; ed.hop(to: c.page, y: c.y - 80); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 3).fill(Color(hex: c.color)).frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 2) {
@@ -1553,7 +1505,7 @@ struct IndexFly: View {
             if let o = ai?.outline, !o.isEmpty {
                 Text("Contents").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6)
                 ForEach(o, id: \.self) { h in
-                    Button { if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.canvas?.jump(page: h.page, y: max(0, h.y - 60)) } } label: {
+                    Button { if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.hop(to: h.page, y: max(0, h.y - 60)) } } label: {
                         HStack(spacing: 8) {
                             Text(h.title).font(.system(size: h.level == 1 ? 15 : 14, weight: h.level == 1 ? .semibold : .regular))
                                 .foregroundStyle(h.level == 3 ? Color.secondary : Color.primary).lineLimit(1)
@@ -1575,7 +1527,7 @@ struct IndexFly: View {
             }
             if (0..<ed.nb.pages.count).contains(where: { title($0) != nil }) {
                 ForEach(0..<ed.nb.pages.count, id: \.self) { j in
-                    Button { ed.canvas?.jump(page: j, y: nil) } label: {
+                    Button { ed.hop(to: j, y: nil) } label: {
                         HStack(spacing: 10) {
                             Text("\(j + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 28, height: 28)
                                 .foregroundStyle(j == ed.curPage ? .white : Color.primary)
@@ -1603,7 +1555,7 @@ struct IndexFly: View {
             } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 4)], spacing: 4) {
                 ForEach(0..<ed.nb.pages.count, id: \.self) { j in
-                    Button { ed.canvas?.jump(page: j, y: nil) } label: {
+                    Button { ed.hop(to: j, y: nil) } label: {
                         Text("\(j + 1)").font(.system(size: 14, weight: .semibold)).monospacedDigit().frame(maxWidth: .infinity).frame(height: 38)
                             .foregroundStyle(j == ed.curPage ? .white : Color.primary)
                             .background(j == ed.curPage ? Color.accentColor : pal.field, in: RoundedRectangle(cornerRadius: 10))

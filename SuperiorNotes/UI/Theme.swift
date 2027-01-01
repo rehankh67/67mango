@@ -162,7 +162,7 @@ enum UIK {
     /// Simple look's one fill: the colour the glass shows (its backing), so both looks match.
     static func solid(_ dark: Bool) -> Color { dark ? Color(white: 0.1) : Color.white }
     static func edge(_ dark: Bool) -> Color { dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08) }
-    static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
+    static var bar: CGFloat { ToolState.cell / 2 - 2 }      // toolbars on the screen grid: half their width (25), so one-column bars have round ends
     static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
     static let field: CGFloat = 12    // fields, chips and bubbles inside panels
 }
@@ -175,6 +175,16 @@ struct FieldBG: ViewModifier {
         else { content.background(.fill.tertiary, in: RoundedRectangle(cornerRadius: UIK.field, style: .continuous)) }
     }
 }
+/// A quiet button inside a glass panel: plain text on the field colour. (The system's tinted one is blue on blue-grey there.)
+struct PanelButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.lineLimit(1).foregroundStyle(c.role == .destructive ? Color.red : Color.primary).padding(.horizontal, 14).frame(minHeight: 36)
+            .background(.fill.tertiary, in: Capsule()).opacity(enabled ? c.isPressed ? 0.6 : 1 : 0.4).contentShape(Capsule())
+    }
+}
+extension ButtonStyle where Self == PanelButton { static var panel: PanelButton { PanelButton() } }
+
 extension View {
     func fieldBG(capsule: Bool = false) -> some View { modifier(FieldBG(capsule: capsule)) }
 }
@@ -291,7 +301,7 @@ struct Ic: View {
 
 enum Folder {
     static let colors: [(String, String)] = [("blue", "#3d8eef"), ("red", "#ff5a4f"), ("orange", "#ff9f0a"), ("yellow", "#f5c400"), ("green", "#30c85e"), ("teal", "#36c3dd"), ("indigo", "#5e5ce6"), ("purple", "#bf5af2"), ("pink", "#ff6ba8"), ("gray", "#8e8e93")]
-    static func hex(_ key: String?) -> String { colors.first { $0.0 == key }?.1 ?? "#3d8eef" }
+    static func hex(_ key: String?) -> String { key?.hasPrefix("#") == true ? key! : colors.first { $0.0 == key }?.1 ?? "#3d8eef" }
     static let symbols = ["none", "book", "books.vertical", "graduationcap", "pencil.and.ruler", "flask", "testtube.2", "atom", "fx", "sigma", "x.squareroot", "percent",
                           "calc", "chart.xyaxis.line", "chart.bar", "ruler", "cube", "gear", "gearshape.2", "wrench.and.screwdriver", "hammer", "bolt", "cpu", "memorychip",
                           "antenna.radiowaves.left.and.right", "waveform", "code", "brain.head.profile", "lightbulb", "globe", "map", "building.columns", "plane", "car",
