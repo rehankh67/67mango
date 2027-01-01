@@ -30,7 +30,7 @@ struct AddonStore: View {
                         }
                         .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
                     }
-                } header: { Text("Yours") } footer: { Text("In a notebook they're under the puzzle piece in the toolbar. Tap one here for its settings.") }
+                } header: { Text("Yours") } footer: { Text("In a notebook, tap the puzzle piece.") }
                 if !more.isEmpty {
                     Section("More") {
                         ForEach(more) { a in
@@ -52,7 +52,7 @@ struct AddonStore: View {
                     Text(AI.ready ? "Uses your AI service. You see what it made before it's added." : "Paste the request into an AI app that has your Superior Notes connector. You see what it made before it's added.")
                 }
                 Section("Safe by design") {
-                    Text("An add-on only gets what you allow on the page you're on, and can only hand back a drawing, which one Undo takes off.").font(.subheadline)
+                    Text("An add-on can only draw on the page you're on. None can:").font(.subheadline)
                     ForEach(AddonCan.never, id: \.self) { Label($0, systemImage: "xmark").font(.subheadline).foregroundStyle(.secondary) }.accessibilityHint("No add-on can do this")
                 }
             }
@@ -141,7 +141,7 @@ struct AddonReview: View {
                 Section {
                     if a.needs.isEmpty { Label("Only draws on the page", systemImage: "checkmark.circle") }
                     AddonAllow(needs: a.needs, allowed: $allowed)
-                } header: { Text("What it can do") } footer: { Text("You can change these later. No add-on can use the internet, open your other notebooks, or change settings.") }
+                } header: { Text("What it can do") } footer: { Text("No add-on can use the internet, open your other notebooks, or change settings.") }
                 Section {
                     Button(showScript ? "Hide the code" : "Show the code") { showScript.toggle() }
                     if showScript { Text(a.script).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }

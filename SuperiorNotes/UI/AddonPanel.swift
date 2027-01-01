@@ -222,12 +222,18 @@ struct AddonForm: View {
                     .autocorrectionDisabled().textInputAutocapitalization(.never).padding(10).fieldBG()
                 if let h = f.hint { Text(h).font(.system(size: 11)).foregroundStyle(.secondary) }
             }
+        case "number":
+            HStack(spacing: 10) {
+                Text(f.name).font(.system(size: 14)).lineLimit(2)
+                Spacer(minLength: 4)
+                AddonNumber(name: f.name, text: Binding(get: { vals[f.key] ?? "" }, set: { vals[f.key] = $0; draw() }))
+            }
         default:
             HStack(spacing: 10) {
                 Text(f.name).font(.system(size: 14)).lineLimit(2)
                 Spacer(minLength: 4)
                 TextField(f.hint ?? "", text: bind(f.key)).font(.system(size: 14, weight: .medium)).multilineTextAlignment(.trailing).focused($focus, equals: f.key)
-                    .keyboardType(f.kind == "number" ? .numbersAndPunctuation : .default).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done)
                     .padding(.horizontal, 12).frame(width: 150, height: 36).fieldBG(capsule: true)
             }
         }
@@ -249,6 +255,24 @@ struct AddonForm: View {
             guard d.error == nil else { made = d; return }
             Addons.shared.change(a.id) { var f = $0.forms ?? [:]; f[b.function] = vals; $0.forms = f }
             Addons.shared.add(d, of: a, b, editor: ed)
+        }
+    }
+}
+
+/// A number in a form: tap it for the app's number pad (no keyboard over the page).
+private struct AddonNumber: View {
+    let name: String
+    @Binding var text: String
+    @State private var open = false
+    var body: some View {
+        Button { open = true } label: {
+            Text(text.isEmpty ? "0" : text).font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(Color.primary).lineLimit(1)
+                .padding(.horizontal, 14).frame(minWidth: 72, minHeight: 36).fieldBG(capsule: true).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityLabel(name).accessibilityValue(text)
+        .popover(isPresented: $open) {
+            NumberPad(start: text) { v in text = v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(v); open = false }
+                .presentationCompactAdaptation(.popover).popSurface()
         }
     }
 }
