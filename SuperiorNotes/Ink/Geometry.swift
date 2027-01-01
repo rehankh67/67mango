@@ -9,7 +9,9 @@ enum Geo {
         let P = s.pts
         var a = 1e9, c = 1e9, d = -1e9, e = -1e9, i = 0
         while i < P.count { a = min(a, P[i]); c = min(c, P[i + 1]); d = max(d, P[i]); e = max(e, P[i + 1]); i += 3 }
-        let h = s.w / 2 + (s.kind == "axes" && s.geo?.labels == true ? (s.geo?.polar == true ? 40 : 18) : 0)
+        let h = s.w / 2
+        // a graph's numbers and a curve's equation reach past the lines
+        if s.kind == "axes" || s.kind == "plot", let l = Shapes.labelBox(s) { return [min(a - h, l[0]), min(c - h, l[1]), max(d + h, l[2]), max(e + h, l[3])] }
         return [a - h, c - h, d + h, e + h]
     }
 

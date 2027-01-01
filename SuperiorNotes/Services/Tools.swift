@@ -346,6 +346,7 @@ struct ToolDef {
                 p.strokes.removeAll { Tools.inside(Geo.ptsBox($0.pts), r) }
                 p.images.removeAll { Tools.inside([$0.x, $0.y, $0.x + $0.w, $0.y + $0.h], r) }
                 n = before - p.strokes.count - p.images.count
+                replot(&p)
             }
             return ToolResult(text: "Erased \(n) item\(n == 1 ? "" : "s") (undo on the iPad brings them back).")
         },

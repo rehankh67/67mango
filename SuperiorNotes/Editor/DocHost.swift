@@ -111,11 +111,13 @@ struct DocHost: View {
                 if ed.shp != nil, let kind = ed.shpStroke?.kind, ["axes", "plot", "pts"].contains(kind), let gr = ed.graphRect ?? ed.shpRect {
                     OnView(pulse: ed.vp) { moving, tick in
                         Group {
+                            // (not StickyPlace: the graph grows under the card when its ranges change, and the card has to get out of its way)
                             if kind == "axes" {
-                                AxisPanel(ed: ed).modifier(StickyPlace(key: (ed.shp?.id ?? "") + "a", rect: gr, size: geo.size, tick: tick))
+                                AxisPanel(ed: ed, room: geo.size.width - 16).modifier(GraphRoom(id: ed.shp?.id) { ed.canvas?.roomAboveGraph($0) })
+                                    .modifier(SelPlace(rect: gr, size: geo.size))
                             } else {
-                                Group { if kind == "pts" { FitPanel(ed: ed) } else { CurvePanel(ed: ed) } }
-                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in ed.canvas?.roomBelowGraph(h) }
+                                Group { if kind == "pts" { FitPanel(ed: ed, room: geo.size.width - 16) } else { CurvePanel(ed: ed, room: geo.size.width - 16) } }
+                                    .modifier(GraphRoom(id: ed.shp?.id) { ed.canvas?.roomBelowGraph($0) })
                                     .modifier(DockPlace(rect: gr, size: geo.size))
                             }
                         }
@@ -257,6 +259,18 @@ struct StickyPlace: ViewModifier {
         content.modifier(SelPlace(rect: anchor ?? rect, size: size))
             .onAppear { anchor = rect; at = "\(key)|\(tick)" }
             .onChange(of: "\(key)|\(tick)") { _, n in if n != at { anchor = rect; at = n } }
+    }
+}
+
+/// Tells the page how tall a graph's card is, so it can make room: when the card's size changes, and when it's for another
+/// graph or curve (two cards of the same height in a row used to leave the second one on top of its graph).
+struct GraphRoom: ViewModifier {
+    let id: String?
+    let make: (CGFloat) -> Void
+    @State private var h: CGFloat = 0
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h = $0; make($0) }
+            .onChange(of: id) { if h > 0 { make(h) } }
     }
 }
 

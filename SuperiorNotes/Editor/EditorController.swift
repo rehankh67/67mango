@@ -190,6 +190,7 @@ final class EditorController: ObservableObject {
             let a = mv(b[0], b[1]), c = mv(b[2], b[3]); return [a.0, a.1, c.0, c.1]
         }
         p.strokes = p.strokes.map { Geo.xf($0, mv, sc: f, scaleWidth: true) }
+        if f != 1 { p.strokes = Plots.sized(p.strokes, unit: u / f) }
         p.images = p.images.map { Geo.xf($0, mv, sc: f) }
         p.h = H * f + up + down
         if f != 1 { p.bs = u / f }
@@ -693,6 +694,7 @@ final class EditorController: ObservableObject {
         // the page you're on, in case the app is closed from here (it only noted it when you left the notebook)
         if !inPeek || hasRail { LastPage.set(pkg, cp) }
         keepTyping()
+        finishShape()
         // iOS gives the app time to finish: the save first, then the thumbnail and the PDF copy
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
@@ -719,6 +721,7 @@ final class EditorController: ObservableObject {
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
         canvas?.endTextEditing()       // a text box still open is kept (it was written back after the last save, and lost)
+        finishShape()
         if !inPeek || hasRail, FileManager.default.fileExists(atPath: pkg.path) { LastPage.set(pkg, cp) }      // (renamed or deleted: its old place remembers nothing)
         saveNow()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
@@ -994,6 +997,7 @@ final class EditorController: ObservableObject {
     private func settleEdits() {
         canvas?.endTextEditing()
         canvas?.cutOffDrag(); mirror?.cutOffDrag()
+        finishShape()
         closeEdits { _ in true }
     }
     /// A drag, an erase or a live shape edit that was never finished gets its Undo step now. `same`: whether page `i` is
@@ -1002,7 +1006,7 @@ final class EditorController: ObservableObject {
         guard moveBefore != nil || shapeBefore != nil || !eraseBefores.isEmpty else { return }
         var open: [(list: [(Int, [Stroke], [PageObject])], label: String)] = []
         if let b = moveBefore { open.append((list: [b], label: "Moved")) }
-        if let b = shapeBefore { open.append((list: [b], label: "Shape edited")) }
+        if let b = shapeBefore { open.append((list: [b], label: shapeLabel)) }
         if !eraseBefores.isEmpty { open.append((list: Array(eraseBefores.values), label: "Erased")) }
         moveBefore = nil; shapeBefore = nil; eraseBefores = [:]
         for o in open {
@@ -1122,6 +1126,7 @@ final class EditorController: ObservableObject {
         guard cutOK || cut.remove.count > partial.count else { return false }
         nb.pages[i].strokes.removeAll { cut.remove.contains($0.id) && (cutOK || !partial.contains($0.id)) }
         if cutOK { nb.pages[i].strokes += cut.add }
+        settleGraphs(i)
         push(i, before, "Scribble erase")
         canvas?.refresh(i)
         return true
@@ -1170,7 +1175,8 @@ final class EditorController: ObservableObject {
                     let bits = Geo.cutCircle(st, sx, sy, rr)
                     if bits.count == 1 && bits[0].id == st.id { out.append(st); continue }
                     hit = true; grow(q)
-                    out += bits
+                    // a curve that's partly erased is still that curve, over what's left of it
+                    out += st.kind == "plot" ? Plots.keep(bits, of: st, on: axesByID(i, st.geo?.gid)?.geo) : bits
                 }
                 left = out
                 if left.isEmpty { break }
@@ -1186,6 +1192,12 @@ final class EditorController: ObservableObject {
         }
     }
     func eraseEnd() {
+        for (i, b) in eraseBefores where i < nb.pages.count {
+            // only when the eraser took something of a graph
+            let was = b.1.filter(Plots.inGraph)
+            guard !was.isEmpty, was != nb.pages[i].strokes.filter(Plots.inGraph) else { continue }
+            syncPlots(i); settleGraphs(i); canvas?.refresh(i)
+        }
         if !eraseBefores.isEmpty { push(Array(eraseBefores.values), "Erased") }
         eraseBefores = [:]
     }
@@ -1227,6 +1239,8 @@ final class EditorController: ObservableObject {
                 let n = s.count
                 if c == 0 || s.lk == true { out.append(s); continue }       // (locked ink isn't cut either)
                 if c == n { out.append(s); selIDs.insert(s.id); continue }
+                // graphs are taken whole or not at all: a piece of an axis isn't a graph any more
+                if s.kind == "axes" || Plots.isPart(s) { out.append(s); if c * 2 >= n { selIDs.insert(s.id) }; continue }
                 let r = Geo.splitBy(s, inside)
                 out += r.outs + r.ins; r.ins.forEach { selIDs.insert($0.id) }; split = true
             }
@@ -1518,6 +1532,7 @@ final class EditorController: ObservableObject {
         let before = snap(s.page)
         nb.pages[s.page].strokes.removeAll { s.strokes.contains($0.id) }
         nb.pages[s.page].images.removeAll { s.objects.contains($0.id) }
+        settleGraphs(s.page)
         push(s.page, before, "Deleted")
         dropSel()
         canvas?.refresh(s.page)
@@ -1590,9 +1605,13 @@ final class EditorController: ObservableObject {
         // pasted axes get a new identity, and pasted curves follow their pasted axes
         var gids: [String: String] = [:]
         for s in data.ss where s.kind == "axes" { if let g = s.geo?.gid { gids[g] = UID.make() } }
+        // (a curve copied without its graph joins the graph it's pasted onto; away from any graph it's plain ink)
+        let here = Set(nb.pages[i].strokes.filter { $0.kind == "axes" }.compactMap { $0.geo?.gid })
+        let onto = axesAt(i, (b[0] + b[2]) / 2 + dx, (b[1] + b[3]) / 2 + dy)?.geo
         let ss = new.0.map { s -> Stroke in
             var n = Geo.xf(s, f, sc: sc, scaleWidth: sc != 1)
             if let g = n.geo?.gid, let ng = gids[g] { n.geo?.gid = ng }
+            else if n.kind == "plot", let g = n.geo?.gid, !here.contains(g) || spot != nil, let o = onto, let og = o.gid, (o.polar == true) == (n.geo?.polar == true) { n.geo?.gid = og }
             return n
         }
         // pictures from another notebook or a snippet: bring their files into this notebook
@@ -1604,7 +1623,7 @@ final class EditorController: ObservableObject {
         }
         let ims = new.1.map { Geo.xf($0, f, sc: sc) }
         nb.pages[i].strokes += ss; nb.pages[i].images += ims
-        syncPlots(i)
+        syncPlots(i); settleGraphs(i)
         push(i, before, "Pasted")
         tempLasso()
         select(i, Set(ss.map(\.id)), Set(ims.map(\.id)))
@@ -1750,14 +1769,17 @@ final class EditorController: ObservableObject {
         return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs, unit: unit(i))
     }
     func axesAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
-        nb.pages[i].strokes.last { s in
-            guard s.kind == "axes", let g = s.geo else { return false }
+        let m = 14 / unit(i)
+        return nb.pages[i].strokes.last { s in
+            guard s.kind == "axes", var g = s.geo else { return false }
+            Shapes.normAxes(&g)
             let b = Shapes.box("axes", g)
-            return x >= b[0] - 14 && x <= b[2] + 14 && y >= b[1] - 14 && y <= b[3] + 14
+            return x >= b[0] - m && x <= b[2] + m && y >= b[1] - m && y <= b[3] + m
         }
     }
     func gridFor(_ i: Int, _ s: Stroke) -> Shapes.Grid? {
         guard t.gridsnap, s.geo?.free != true, let k = s.kind, let g = s.geo else { return nil }
+        if k == "pts" { return axesByID(i, g.gid)?.geo.map(Shapes.axisGrid) }
         let b = Shapes.box(k, g)
         if k != "axes", let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), let ag = ax.geo { return Shapes.axisGrid(ag) }
         return pgrid(i, x: (b[0] + b[2]) / 2)
@@ -1773,12 +1795,20 @@ final class EditorController: ObservableObject {
     }
     /// Re-plots every curve on a page from its axes (after moves, pastes, axis edits).
     func syncPlots(_ i: Int) {
-        guard i < nb.pages.count, nb.pages[i].strokes.contains(where: { $0.kind == "plot" || $0.kind == "fill" }) else { return }
-        nb.pages[i].strokes = nb.pages[i].strokes.map { s in
-            guard s.kind == "plot", let g = s.geo, let A = axesByID(i, g.gid)?.geo else { return s }
-            _ = g; return Plots.place(s, on: A)
+        guard i < nb.pages.count, Plots.hasGraph(nb.pages[i].strokes) else { return }
+        let ss = Plots.sized(nb.pages[i].strokes, unit: unit(i))
+        let axes = Dictionary(ss.filter { $0.kind == "axes" }.compactMap { s in s.geo?.gid.map { ($0, s.geo!) } }, uniquingKeysWith: { a, _ in a })
+        let out = ss.map { s -> Stroke in
+            guard s.kind == "plot", let A = axes[s.geo?.gid ?? ""] else { return s }
+            return Plots.place(s, on: A)
         }
-        nb.pages[i].strokes = Plots.refit(Plots.refillAll(nb.pages[i].strokes), gid: nil)
+        nb.pages[i].strokes = Plots.refit(Plots.refillAll(out), gid: nil)
+    }
+    /// After something was erased, deleted or pasted: no curves, points or shading left without their graph.
+    func settleGraphs(_ i: Int) {
+        guard i < nb.pages.count, Plots.hasGraph(nb.pages[i].strokes) else { return }
+        let out = Plots.settle(nb.pages[i].strokes)
+        nb.pages[i].strokes = out
     }
     /// Turns cartesian axes into polar axes (same as the Polar chip).
     func makePolar(_ s: Stroke) -> Stroke {
@@ -1798,35 +1828,40 @@ final class EditorController: ObservableObject {
         // with the ratio locked, a new shape comes out as a circle or square right away (it used to only light the
         // lock and stay oval until you tapped it off and on again)
         if let r = t.lockRatio[k], k == "rect" || k == "ellipse" { g.ratio = r; if r { Shapes.square(k, &g) } }
-        if k == "axes" { t.graph.apply(&g, polar: g.polar == true) }     // graphs start the way you last set one up
+        if k == "axes" {
+            t.graph.apply(&g, polar: g.polar == true)      // graphs start the way you last set one up
+            Shapes.suitSteps(&g)                           // (with steps that suit this one)
+            g.u = unit(i) > 1 ? unit(i) : nil
+        }
         if k == "plot" { t.graph.applyCurve(&g) }                         // curves: equation shown, points marked, as set
         return k == "plot" ? plotStroke(base, g, i) : Shapes.make(base, k, g)
     }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
-    func closeShape() {
-        // a change still open gets its Undo step (writing with the Pencil while an equation was half typed closed it without one)
-        endShapeEdit()
-        shp = nil; eqOpen = false; canvas?.refreshShape()
-    }
-    /// The live copy goes back onto the page (left behind, it stayed on screen after the shape was erased or deleted).
-    private func endShapeEdit() {
+    func closeShape() { finishShape(); shp = nil; eqOpen = false; canvas?.refreshShape() }
+    /// A change that's still open (an equation being typed) gets its Undo step, so it's saved and can be taken back,
+    /// and the next change doesn't get mixed up with it. Points opened and closed again with none added leave nothing.
+    func finishShape() {
         guard let b = shapeBefore else { return }
         shapeBefore = nil
         guard b.0 < nb.pages.count else { return }
+        if let p = shpStroke, p.kind == "pts", p.geo?.data?.isEmpty != false, !b.1.contains(where: { $0.id == p.id }) {
+            nb.pages[b.0].strokes.removeAll { $0.id == p.id }
+        }
         canvas?.endLiveShape(b.0)
-        push(b.0, b, "Shape edited")
+        if nb.pages[b.0].strokes != b.1 || nb.pages[b.0].images != b.2 { push(b.0, b, shapeLabel) }
     }
     /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
     func openShape(_ id: String) {
         guard let sh = shp else { return }
-        if let b = shapeBefore { push(sh.page, b, "Shape edited"); shapeBefore = nil }     // a change still open gets its Undo step
+        finishShape()
         shp = ShapeSel(page: sh.page, id: id); eqOpen = true
         canvas?.refreshShape()
     }
     /// A typed equation added to a graph (one Undo step), opened with the keypad up.
     func addCurve(_ s: Stroke, page i: Int) {
         guard i < nb.pages.count else { return }
+        finishShape()
         let before = snap(i)
         nb.pages[i].strokes.append(s)
         push(i, before, "Equation added")
@@ -1839,12 +1874,13 @@ final class EditorController: ObservableObject {
     func graphTap(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
         guard i < nb.pages.count else { return nil }
         let tol = 12 / max(1, unit(i))
-        if let c = nb.pages[i].strokes.last(where: { $0.kind == "plot" && Geo.hits($0, x, y, tol + $0.w / 2) }) { return c }
+        // (a curve with nothing inside the graph is a single point in its corner: not something to tap)
+        for k in ["pts", "plot"] { if let c = nb.pages[i].strokes.last(where: { $0.kind == k && $0.count > 1 && Geo.hits($0, x, y, tol + $0.w / 2) }) { return c } }
         return axesAt(i, x, y)
     }
     /// Opens a graph's or curve's menu.
     func openGraph(_ i: Int, _ s: Stroke) {
-        if let sh = shp, let b = shapeBefore { push(sh.page, b, "Shape edited"); shapeBefore = nil }
+        finishShape()
         clearSel()
         shp = ShapeSel(page: i, id: s.id); eqOpen = true
         canvas?.refreshShape()
@@ -1858,13 +1894,14 @@ final class EditorController: ObservableObject {
             closeShape(); select(i, [], [o.id]); return true
         }
         let tol = 16 / unit(i)
-        let hit = nb.pages[i].strokes.last(where: { $0.lk != true && (anyInk || $0.kind != nil) && Geo.hits($0, x, y, tol + $0.w / 2) }) ?? axesAt(i, x, y)
+        let hit = nb.pages[i].strokes.last(where: { $0.lk != true && (anyInk || $0.kind != nil) && Geo.hits($0, x, y, tol + $0.w / 2) })
+            ?? nb.pages[i].strokes.last(where: { $0.lk != true && Plots.shades($0, x, y) }) ?? axesAt(i, x, y)
         guard let st = hit, st.lk != true else { return false }
         // shapes, graphs and curves reopen their own menu
         if st.kind != nil {
-            clearSel()
+            clearSel(); finishShape()
             shp = ShapeSel(page: i, id: st.id)
-            if st.kind == "axes" || st.kind == "plot" { eqOpen = true }
+            eqOpen = st.kind == "axes" || st.kind == "plot" || st.kind == "pts"
             canvas?.refreshShape()
             return true
         }
@@ -1880,7 +1917,10 @@ final class EditorController: ObservableObject {
             guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
             var A = A0; Shapes.normAxes(&A)
             let m = Shapes.AxMap(g: A), d = g.data ?? []
-            return stride(from: 0, to: d.count - 1, by: 2).map { j in ("d\(j / 2)", m.X(d[j]), m.Y(d[j + 1]), 0, 0) }
+            return stride(from: 0, to: d.count - 1, by: 2).compactMap { j -> (String, Double, Double, Double, Double)? in
+                guard d[j] >= A.xmin!, d[j] <= A.xmax!, d[j + 1] >= A.ymin!, d[j + 1] <= A.ymax! else { return nil }
+                return ("d\(j / 2)", m.X(d[j]), m.Y(d[j + 1]), 0, 0)
+            }
         }
         if k == "plot" && g.polar == true {
             guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
@@ -1894,10 +1934,13 @@ final class EditorController: ObservableObject {
         if k == "plot" {
             guard let A0 = axesByID(i, g.gid)?.geo else { return [] }
             var A = A0; Shapes.normAxes(&A)
+            guard g.fit == nil else { return [] }          // a fit's ends are its points'
             let m = Shapes.AxMap(g: A), f = Plots.fn(g)
             func cy(_ v: Double) -> Double { m.Y(Geo.clamp(v.isFinite ? v : A.ymin!, A.ymin!, A.ymax!)) }
             let d: Double = m.sx >= 0 ? 1 : -1
-            return [("p0", m.X(g.x0 ?? A.xmin!), cy(f(g.x0 ?? A.xmin!)), -d, 0), ("p1", m.X(g.x1 ?? A.xmax!), cy(f(g.x1 ?? A.xmax!)), d, 0)]
+            // (on the graph, even when the curve goes on past its ranges)
+            let x0 = Geo.clamp(g.x0 ?? A.xmin!, A.xmin!, A.xmax!), x1 = Geo.clamp(g.x1 ?? A.xmax!, A.xmin!, A.xmax!)
+            return [("p0", m.X(x0), cy(f(x0)), -d, 0), ("p1", m.X(x1), cy(f(x1)), d, 0)]
         }
         return Shapes.handles(k, g)
     }
@@ -1953,11 +1996,14 @@ final class EditorController: ObservableObject {
         }
         if s.kind == "plot", var g = s.geo, let A0 = axesByID(i, g.gid)?.geo {
             var A = A0; Shapes.normAxes(&A)
-            let m = Shapes.AxMap(g: A), st = A.xstep ?? 1
+            let m = Shapes.AxMap(g: A), st = Shapes.xStep(A)
+            guard m.sx != 0 else { return s }
             var X = A.xmin! + (x - A.ox!) / m.sx
-            if g.free != true && t.gridsnap && abs(X - (X / st).rounded() * st) < st * 0.35 { X = (X / st).rounded() * st }
+            if g.free != true && t.gridsnap && st > 0 && abs(X - (X / st).rounded() * st) < st * 0.35 { X = (X / st).rounded() * st }
             X = Geo.clamp(X, A.xmin!, A.xmax!)
-            if key == "p0" { g.x0 = X } else { g.x1 = X }
+            // the ends don't pass each other or meet (a curve of no length can't be picked up again)
+            let least = (A.xmax! - A.xmin!) * 0.01
+            if key == "p0" { g.x0 = min(X, (g.x1 ?? A.xmax!) - least) } else { g.x1 = max(X, (g.x0 ?? A.xmin!) + least) }
             return plotStroke(s, g, i)
         }
         return Shapes.withGeo(s, Shapes.moveHandle(s, key, x, y, gr: gridFor(i, s)))
@@ -1965,12 +2011,16 @@ final class EditorController: ObservableObject {
 
     /// Replaces a shape (live while dragging a handle; `commit` records undo).
     var shapeBefore: (Int, [Stroke], [PageObject])?
+    private var shapeLabel = "Shape edited"
     func applyShape(_ nw: Stroke, commit: Bool, label: String = "Shape edited") {
         guard let sh = shp, sh.page < nb.pages.count, nw.pts.count >= 3, nw.pts.allSatisfy({ $0.isFinite }) else { return }
         if commit || eqOpen { objectWillChange.send() }   // panels show live values; plain drags don't need SwiftUI at all
         let i = sh.page
+        if let b = shapeBefore, b.0 != i { finishShape() }
         if shapeBefore == nil { shapeBefore = snap(i) }
+        shapeLabel = label
         var touched: [Stroke] = []
+        let wasFit = nb.pages[i].strokes.first { $0.id == nw.id }?.geo?.fit != nil       // (its points' residual lines go when it stops being one)
         nb.pages[i].strokes = nb.pages[i].strokes.map { s in
             if s.id == nw.id { touched.append(nw); return nw }
             // curves follow their axes when the axes change
@@ -1978,8 +2028,8 @@ final class EditorController: ObservableObject {
             return s
         }
         // points and fits follow their graph (and a fit follows its points)
-        if let gid = nw.geo?.gid, nw.kind == "axes" || nw.kind == "pts" || nw.geo?.fit != nil, nb.pages[i].strokes.contains(where: { $0.kind == "pts" && $0.geo?.gid == gid }) {
-            nb.pages[i].strokes = Plots.refit(nb.pages[i].strokes, gid: gid)
+        if let gid = nw.geo?.gid, nw.kind == "axes" || nw.kind == "pts" || nw.geo?.fit != nil || wasFit, nb.pages[i].strokes.contains(where: { $0.kind == "pts" && $0.geo?.gid == gid }) {
+            nb.pages[i].strokes = Plots.refit(nb.pages[i].strokes, gid: gid, solve: nw.kind != "axes")
             touched = nb.pages[i].strokes.filter { $0.geo?.gid == gid && $0.kind != "axes" || $0.id == nw.id }
         }
         // shaded areas follow their graph and its curves
@@ -1996,10 +2046,12 @@ final class EditorController: ObservableObject {
         switch a {
         case "x": closeShape()
         case "del":
-            endShapeEdit()
+            finishShape()
             let before = snap(sh.page)
-            nb.pages[sh.page].strokes.removeAll { $0.id == s.id }
-            if let gid = s.geo?.gid, s.kind == "axes" || s.kind == "plot" { nb.pages[sh.page].strokes = Plots.refill(nb.pages[sh.page].strokes, gid: gid) }
+            // a graph goes with everything on it, points go with the fit drawn through them
+            let gid = s.kind == "axes" ? s.geo?.gid : nil
+            nb.pages[sh.page].strokes.removeAll { $0.id == s.id || (gid != nil && Plots.isPart($0) && $0.geo?.gid == gid) || (s.kind == "pts" && $0.geo?.fit != nil && $0.geo?.src == s.id) }
+            settleGraphs(sh.page)
             push(sh.page, before, "Deleted shape"); closeShape(); canvas?.refresh(sh.page)
         case "lockg":
             var g = s.geo ?? ShapeGeo(); g.free = !(g.free == true)
@@ -2172,9 +2224,12 @@ final class EditorController: ObservableObject {
         L.h = H; R.h = H; L.paper = p.paper; R.paper = p.paper
         let toL: (Double, Double) -> (Double, Double) = { ($0 * 2, $1 * 2) }
         let toR: (Double, Double) -> (Double, Double) = { (($0 - half) * 2, $1 * 2) }
+        // a graph goes to its side whole, its curves and points with it (its numbers and equations may reach over the fold)
+        var side: [String: Bool] = [:]
+        for s in all.strokes where s.kind == "axes" { if let g = s.geo, let id = g.gid { var n = g; Shapes.normAxes(&n); let b = Shapes.box("axes", n); side[id] = (b[0] + b[2]) / 2 < half } }
         for s in all.strokes {
-            let b = Geo.bb(s), whole = ["axes", "plot", "pts"].contains(s.kind ?? "")       // (never cut: they'd turn into loose lines)
-            let left = whole ? (b[0] + b[2]) / 2 < half : b[2] <= half
+            let b = Geo.bb(s), whole = ["axes", "plot", "pts"].contains(s.kind ?? "") || s.geo?.gid.flatMap { side[$0] } != nil
+            let left = whole ? s.geo?.gid.flatMap { side[$0] } ?? ((b[0] + b[2]) / 2 < half) : b[2] <= half
             if left { L.strokes.append(Geo.xf(s, toL, sc: 2, scaleWidth: true)) }
             else if whole || b[0] >= half { R.strokes.append(Geo.xf(s, toR, sc: 2, scaleWidth: true)) }
             else {
@@ -2186,6 +2241,7 @@ final class EditorController: ObservableObject {
         for o in all.images {
             if o.x + o.w / 2 < half { L.images.append(Geo.xf(o, toL, sc: 2)) } else { R.images.append(Geo.xf(o, toR, sc: 2)) }
         }
+        L.strokes = Plots.settle(Plots.sized(L.strokes, unit: 1)); R.strokes = Plots.settle(Plots.sized(R.strokes, unit: 1))
         return (L, R)
     }
     /// Graphs (with their curves and points), pictures and text boxes across the fold, slid onto the side they're mostly on:
@@ -2215,7 +2271,8 @@ final class EditorController: ObservableObject {
         var p = Page.booklet(max(a.height, b.height)); p.paper = a.paper
         let fromL: (Double, Double) -> (Double, Double) = { ($0 / 2, $1 / 2) }
         let fromR: (Double, Double) -> (Double, Double) = { ($0 / 2 + half, $1 / 2) }
-        p.strokes = a.strokes.map { Geo.xf($0, fromL, sc: 0.5, scaleWidth: true) } + b.strokes.map { Geo.xf($0, fromR, sc: 0.5, scaleWidth: true) }
+        p.strokes = a.strokes.map { Geo.xf($0, fromL, sc: 0.5, scaleWidth: true) } + Plots.apart(b.strokes, from: a.strokes).map { Geo.xf($0, fromR, sc: 0.5, scaleWidth: true) }
+        p.strokes = Plots.sized(p.strokes, unit: 2)
         p.images = a.images.map { Geo.xf($0, fromL, sc: 0.5) } + b.images.map { Geo.xf($0, fromR, sc: 0.5) }
         return p
     }

@@ -299,7 +299,7 @@ extension EditorController {
         nb.pages[i].images.removeAll { s.objects.contains($0.id) }
         nb.pages[j].strokes += ss
         nb.pages[j].images += os
-        syncPlots(i); syncPlots(j)
+        syncPlots(i); syncPlots(j); settleGraphs(i); settleGraphs(j)
         canvas?.endLiveShape(i)
         canvas?.refresh(i); canvas?.refresh(j)
         push([b0, b1], "Moved to page \(j + 1)")

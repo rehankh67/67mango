@@ -18,18 +18,18 @@ enum Fits {
         case "lin", "quad", "cubic":
             let d = kind == "lin" ? 1 : kind == "quad" ? 2 : 3
             guard n >= d + 1, let c = poly(X, Y, d) else { return nil }
-            return Result(kind: kind, expr: polyExpr(c), r2: r2(Y, X.map { x in c.enumerated().reduce(0) { $0 + $1.element * pow(x, Double($1.offset)) } }), params: d + 1)
+            return Result(kind: kind, expr: short(X) { polyExpr(c, $0) }, r2: r2(Y, X.map { x in c.enumerated().reduce(0) { $0 + $1.element * pow(x, Double($1.offset)) } }), params: d + 1)
         case "exp":
             guard n >= 2, Y.allSatisfy({ $0 > 0 }), let c = poly(X, Y.map { log($0) }, 1) else { return nil }
             let a = exp(c[0]), b = c[1]
-            return Result(kind: kind, expr: "\(num(a))*exp(\(num(b))*x)", r2: r2(Y, X.map { a * exp(b * $0) }), params: 2)
+            return Result(kind: kind, expr: short(X) { "\(num(a, $0))*exp(\(num(b, $0))*x)" }, r2: r2(Y, X.map { a * exp(b * $0) }), params: 2)
         case "pow":
             guard n >= 2, X.allSatisfy({ $0 > 0 }), Y.allSatisfy({ $0 > 0 }), let c = poly(X.map { log($0) }, Y.map { log($0) }, 1) else { return nil }
             let a = exp(c[0]), b = c[1]
-            return Result(kind: kind, expr: "\(num(a))*x^(\(num(b)))", r2: r2(Y, X.map { a * pow($0, b) }), params: 2)
+            return Result(kind: kind, expr: short(X) { "\(num(a, $0))*x^(\(num(b, $0)))" }, r2: r2(Y, X.map { a * pow($0, b) }), params: 2)
         case "log":
             guard n >= 2, X.allSatisfy({ $0 > 0 }), let c = poly(X.map { log($0) }, Y, 1) else { return nil }
-            return Result(kind: kind, expr: "\(num(c[0]))\(signed(c[1]))*ln(x)", r2: r2(Y, X.map { c[0] + c[1] * log($0) }), params: 2)
+            return Result(kind: kind, expr: short(X) { "\(num(c[0], $0))\(signed(c[1], $0))*ln(x)" }, r2: r2(Y, X.map { c[0] + c[1] * log($0) }), params: 2)
         case "sin": return sine(X, Y)
         default: return nil
         }
@@ -47,36 +47,85 @@ enum Fits {
         return top?.0
     }
 
+    /// The equation with as few figures as it takes to draw the same line: 4 usually, more when x is far from 0 (years:
+    /// 0.3x² − 1206x + … needs them all, or the curve misses its points).
+    static func short(_ X: [Double], _ make: (Int) -> String) -> String {
+        guard let full = Plots.parse(make(14)) else { return make(4) }
+        let want = X.map(full), lo = want.min() ?? 0, hi = want.max() ?? 0
+        let close = max((hi - lo) * 0.002, max(abs(lo), abs(hi)) * 1e-9, 1e-12)
+        for n in 4..<14 {
+            let e = make(n)
+            guard let f = Plots.parse(e) else { continue }
+            if zip(X, want).allSatisfy({ abs(f($0) - $1) <= close }) { return e }
+        }
+        return make(14)
+    }
+
     /// y = a sin(bx + c) + d: for each frequency in a sweep, the best a, c, d come straight from a linear fit of
-    /// y on sin bx, cos bx and 1; the frequency with the smallest error wins.
+    /// y on sin bx, cos bx and 1; the frequency with the smallest error wins, then it's narrowed down.
     static func sine(_ X: [Double], _ Y: [Double]) -> Result? {
         let n = X.count
         guard n >= 4, let lo = X.min(), let hi = X.max(), hi > lo else { return nil }
-        let span = hi - lo
-        let xs = X.sorted()
+        let span = hi - lo, mid = (lo + hi) / 2, xs = X.sorted()
         var gap = span
         for i in 1..<xs.count where xs[i] - xs[i - 1] > 1e-12 { gap = min(gap, xs[i] - xs[i - 1]) }
-        let pMin = max(2 * gap, span / 50), pMax = span * 2
-        guard pMax > pMin else { return nil }
-        var best: (b: Double, A: Double, B: Double, d: Double, e: Double)?
-        let steps = 160
-        for k in 0...steps {
-            let period = pMin * pow(pMax / pMin, Double(k) / Double(steps)), b = 2 * .pi / period
-            let rows = X.map { [sin(b * $0), cos(b * $0), 1.0] }
-            guard let c = lsq(rows, Y) else { continue }
-            var e = 0.0
-            for (i, r) in rows.enumerated() { let f = c[0] * r[0] + c[1] * r[1] + c[2]; e += (Y[i] - f) * (Y[i] - f) }
-            if best == nil || e < best!.e { best = (b, c[0], c[1], c[2], e) }
+        let fMax = 1 / max(2 * gap, span / 50), fMin = 1 / (span * 2)
+        guard fMax > fMin else { return nil }
+        typealias Try = (b: Double, A: Double, B: Double, d: Double, e: Double)
+        func at(_ fr: Double) -> Try? {
+            let b = 2 * .pi * fr
+            var M = [[Double]](repeating: [0, 0, 0], count: 3), v = [0.0, 0, 0], yy = 0.0
+            for i in 0..<n {
+                let t = b * (X[i] - mid), s = sin(t), c = cos(t), y = Y[i]
+                M[0][0] += s * s; M[0][1] += s * c; M[0][2] += s; M[1][1] += c * c; M[1][2] += c
+                v[0] += s * y; v[1] += c * y; v[2] += y; yy += y * y
+            }
+            M[1][0] = M[0][1]; M[2][0] = M[0][2]; M[2][1] = M[1][2]; M[2][2] = Double(n)
+            guard let c = solve(M, v) else { return nil }
+            return (b, c[0], c[1], c[2], yy - c[0] * v[0] - c[1] * v[1] - c[2] * v[2])
         }
-        guard let s = best else { return nil }
-        let a = hypot(s.A, s.B), c = atan2(s.B, s.A)
-        let pred = X.map { a * sin(s.b * $0 + c) + s.d }
-        return Result(kind: "sin", expr: "\(num(a))*sin(\(num(s.b))*x\(signed(c)))\(signed(s.d))", r2: r2(Y, pred), params: 4)
+        // steps small enough that the sweep can't step over the right one (a quarter of a wave across the points)
+        let df = 0.25 / span
+        var best: Try?, fr = fMin
+        while fr <= fMax + df / 2 { let f = min(fr, fMax); if let q = at(f), best == nil || q.e < best!.e { best = q }; fr += df }
+        guard var s = best else { return nil }
+        var a = max(fMin / 2, s.b / (2 * .pi) - df), b = min(fMax, s.b / (2 * .pi) + df)
+        for _ in 0..<30 {
+            let p = a + (b - a) * 0.382, q = a + (b - a) * 0.618
+            guard let ep = at(p), let eq = at(q) else { break }
+            if ep.e < eq.e { b = q; if ep.e < s.e { s = ep } } else { a = p; if eq.e < s.e { s = eq } }
+        }
+        let amp = hypot(s.A, s.B)
+        var c = atan2(s.B, s.A) - s.b * mid
+        c -= (c / (2 * .pi)).rounded() * 2 * .pi
+        let pred = X.map { amp * sin(s.b * $0 + c) + s.d }
+        // (a phase or shift of 0 isn't written)
+        if abs(c) < 1e-5 { c = 0 }
+        let d = abs(s.d) < 1e-7 * amp ? 0 : s.d
+        return Result(kind: "sin", expr: short(X) { "\(num(amp, $0))*sin(\(num(s.b, $0))*x\(c == 0 ? "" : signed(c, $0)))\(d == 0 ? "" : signed(d, $0))" }, r2: r2(Y, pred), params: 4)
     }
 
-    /// Polynomial coefficients c0 + c1 x + … + cd x^d.
+    /// Polynomial coefficients c0 + c1 x + … + cd x^d. Worked out around the middle of the x's and then moved back:
+    /// with x in the thousands the sums for x⁴ and x⁶ lose every digit that matters.
     static func poly(_ X: [Double], _ Y: [Double], _ d: Int) -> [Double]? {
-        lsq(X.map { x in (0...d).map { pow(x, Double($0)) } }, Y)
+        guard let lo = X.min(), let hi = X.max() else { return nil }
+        let mid = (lo + hi) / 2, h = hi > lo ? (hi - lo) / 2 : 1
+        guard let q = lsq(X.map { x in (0...d).map { pow((x - mid) / h, Double($0)) } }, Y) else { return nil }
+        // q(t) with t = (x − mid) / h, multiplied out
+        var out = [0.0], base = [1.0]
+        for k in 0...d {
+            if k > 0 {
+                var nb = [Double](repeating: 0, count: base.count + 1)
+                for (i, v) in base.enumerated() { nb[i] -= v * mid / h; nb[i + 1] += v / h }
+                base = nb
+            }
+            while out.count < base.count { out.append(0) }
+            for (i, v) in base.enumerated() { out[i] += q[k] * v }
+        }
+        // what's left of a power that isn't there (1e-16 x³) is rounding, not part of the curve
+        let big = max(abs(lo), abs(hi), 1e-300), size = Y.map(abs).max() ?? 1
+        for i in out.indices where abs(out[i]) * pow(big, Double(i)) < 1e-11 * max(size, 1e-300) { out[i] = 0 }
+        return out
     }
     /// Least squares through the normal equations.
     static func lsq(_ rows: [[Double]], _ y: [Double]) -> [Double]? {
@@ -115,23 +164,23 @@ enum Fits {
         return st < 1e-15 ? (ss < 1e-15 ? 1 : 0) : 1 - ss / st
     }
 
-    /// A number for an equation: about 4 significant figures, never in e-notation.
-    static func num(_ v: Double) -> String {
+    /// A number for an equation: about 4 significant figures (or `sig`), never in e-notation.
+    static func num(_ v: Double, _ sig: Int = 4) -> String {
         guard v.isFinite else { return "0" }
         if v == 0 { return "0" }
-        let d = max(0, min(8, 3 - Int(floor(log10(abs(v))))))
+        let d = max(0, min(sig + 4, sig - 1 - Int(floor(log10(abs(v))))))
         var s = String(format: "%.\(d)f", v)
         if s.contains(".") { while s.hasSuffix("0") { s.removeLast() }; if s.hasSuffix(".") { s.removeLast() } }
         return s == "-0" ? "0" : s
     }
     /// "+3" or "-3".
-    static func signed(_ v: Double) -> String { let t = num(abs(v)); return (v < 0 && t != "0" ? "-" : "+") + t }
-    static func polyExpr(_ c: [Double]) -> String {
+    static func signed(_ v: Double, _ sig: Int = 4) -> String { let t = num(abs(v), sig); return (v < 0 && t != "0" ? "-" : "+") + t }
+    static func polyExpr(_ c: [Double], _ sig: Int = 4) -> String {
         var out = ""
         for p in stride(from: c.count - 1, through: 0, by: -1) {
             let v = c[p]
-            if num(abs(v)) == "0" && !(p == 0 && out.isEmpty) { continue }
-            let body = p == 0 ? num(abs(v)) : (num(abs(v)) == "1" ? "" : num(abs(v)) + "*") + (p == 1 ? "x" : "x^(\(p))")
+            if num(abs(v), sig) == "0" && !(p == 0 && out.isEmpty) { continue }
+            let body = p == 0 ? num(abs(v), sig) : (num(abs(v), sig) == "1" ? "" : num(abs(v), sig) + "*") + (p == 1 ? "x" : "x^(\(p))")
             out += out.isEmpty ? (v < 0 ? "-" : "") + body : (v < 0 ? "-" : "+") + body
         }
         return out.isEmpty ? "0" : out
