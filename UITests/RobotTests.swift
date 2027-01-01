@@ -162,7 +162,7 @@ final class RobotTests: XCTestCase {
             tap(s); flipSwitches(); dragSliders(1)
             for seg in ["Light", "Dark", "Bottom", "Top", "2 pages", "1 page", "Short", "Normal", "Grid", "Engineering"] where app.buttons[seg].exists { tap(seg, wait: 0) }
         }
-        tap("Highlighter"); tap("Add rule"); tap("Add rule")
+        tap("Highlighter"); tap("Add category"); tap("Add category")
         let x = app.buttons.matching(identifier: "xmark")
         if x.count > 0 { x.firstMatch.tap(); alive("remove rule") }
         tap("Done")

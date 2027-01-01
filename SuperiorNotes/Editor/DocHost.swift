@@ -334,7 +334,7 @@ enum BrushMatch {
         a.color.lowercased() == b.color.lowercased() && abs(a.w - b.w) < 0.05 && a.dash == b.dash && a.sens == b.sens && a.smooth == b.smooth && a.op == b.op && a.taper == b.taper
     }
     static func hl(_ a: HLCfg, _ b: HLCfg) -> Bool {
-        a.color.lowercased() == b.color.lowercased() && abs(a.w - b.w) < 0.05 && a.cap == b.cap && (a.cm == true) == (b.cm == true) && a.sym == b.sym
+        a.color.lowercased() == b.color.lowercased() && abs(a.w - b.w) < 0.05 && a.cap == b.cap && (a.cm == true) == (b.cm == true) && a.sym == b.sym && (a.ix == false) == (b.ix == false)
     }
     static let maxPresets = 12
 }
@@ -725,7 +725,7 @@ struct PresetEditor: View {
                     h4("Colour")
                     let cur = hl ? set.t[keyPath: L][index].color : set.t.presets.pen[index].color
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
-                        ForEach(kind == "hl" ? Ink.hlColors + set.t.chl : Ink.penColors + set.t.cpen, id: \.self) { c in
+                        ForEach(kind == "hl" ? set.t.hlSwatches() : Ink.penColors + set.t.cpen, id: \.self) { c in
                             Button { if hl { edit(hl: { $0.color = c }) } else { edit(pen: { $0.color = c }) } } label: {
                                 Swatch(hex: c, on: c.lowercased() == cur.lowercased(), size: 20).frame(maxWidth: .infinity).frame(height: 30)
                             }.buttonStyle(.plain)
@@ -817,38 +817,49 @@ enum HLRole {
     static let symbols = ["star.fill", "flag.fill", "questionmark", "exclamationmark", "checkmark", "xmark", "lightbulb.fill", "bookmark.fill", "pin.fill", "bolt.fill",
                           "heart.fill", "target", "sparkles", "flame.fill", "eye.fill", "hand.raised.fill", "exclamationmark.triangle.fill", "number", "function",
                           "book.fill", "pencil", "clock.fill", "circle.fill", "square.fill"]
-    @MainActor static func role(_ p: HLCfg, _ ed: EditorController) -> String { p.cm == true ? "comment" : ed.smartRule(p.color) != nil ? "index" : "none" }
+    @MainActor static func role(_ p: HLCfg, _ ed: EditorController) -> String { p.cm == true ? "comment" : p.ix != false && ed.smartRule(p.color) != nil ? "index" : "none" }
     @MainActor static func badge(_ p: HLCfg, _ ed: EditorController) -> String? {
         switch role(p, ed) {
         case "comment": return p.sym ?? "text.bubble.fill"
-        case "index": return p.sym ?? ed.smartRule(p.color)?.sym ?? "list.bullet"
+        case "index": return ed.smartRule(p.color)?.sym ?? "list.bullet"
         default: return nil
         }
     }
 }
 
+/// The highlighter's categories: pick one and the brush takes its colour; what you highlight then goes in the index
+/// under its name. Its name and symbol are changed right here.
 struct HLRoleEditor: View {
     @ObservedObject var ed: EditorController
     @EnvironmentObject var set: Settings
-    @Environment(\.pal) var pal
     var body: some View {
-        let t = set.t, role = HLRole.role(t.hl, ed)
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Also").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
-            Picker("Also", selection: Binding(get: { role }, set: { setRole($0) })) {
-                Text("Nothing").tag("none"); Text("Comment").tag("comment"); Text("Index").tag("index")
+        let t = set.t, role = HLRole.role(t.hl, ed), rules = ed.rules
+        let cur: SmartRule? = role == "index" ? ed.smartRule(t.hl.color) : nil
+        let at: Int? = cur.flatMap { c in rules.firstIndex { $0.color.lowercased() == c.color.lowercased() } }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Category").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
+            FlowRow(spacing: 2) {
+                chip("None", on: role == "none") { none() }
+                chip("Comment", icon: "text.bubble", on: role == "comment") { comment() }
+                ForEach(Array(rules.enumerated()), id: \.offset) { i, r in
+                    chip(r.name, dot: r.color, on: i == at) { use(r) }
+                }
+                chip("New", icon: "plus", on: false) { add() }
             }
-            .pickerStyle(.segmented)
-            if role == "index", let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == t.hl.color.lowercased() }) {
-                TextField("Name in index", text: Binding(get: { set.t.smart[i].label }, set: { set.t.smart[i].label = $0 }))
-                    .padding(.horizontal, 12).frame(height: 36)
-                    .fieldBG(capsule: true)
+            if let c = cur, let i = at {
+                HStack(spacing: 4) {
+                    TextField("Name", text: nameOf(i))
+                        .padding(.horizontal, 12).frame(height: 38)
+                        .fieldBG(capsule: true)
+                    Button { delete(i, c) } label: { Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(Color.red).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).accessibilityLabel("Delete category")
+                }
             }
             if role != "none" {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 6) {
                     ForEach(HLRole.symbols, id: \.self) { sy in
                         let on = (HLRole.badge(t.hl, ed) ?? "") == sy
-                        Button { setSym(sy) } label: {
+                        Button { setSym(sy, at) } label: {
                             Image(systemName: sy).font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 36)
                                 .foregroundStyle(on ? Color.white : Color.primary)
                                 .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: Capsule())
@@ -858,17 +869,51 @@ struct HLRoleEditor: View {
             }
         }
     }
-    func setRole(_ r: String) {
-        let c = set.t.hl.color
-        set.t.hl.cm = r == "comment" ? true : nil
-        if r == "index" {
-            set.t.smartOn = true
-            if !set.t.smart.contains(where: { $0.color.lowercased() == c.lowercased() }) { set.t.smart.append(SmartRule(color: c, label: "Highlight", sym: set.t.hl.sym)) }
-        } else { set.t.smart.removeAll { $0.color.lowercased() == c.lowercased() } }
+    func chip(_ name: String, icon: String? = nil, dot: String? = nil, on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            HStack(spacing: 6) {
+                if let dot { Circle().fill(Color(hex: dot)).frame(width: 12, height: 12).overlay(Circle().stroke(Color.white.opacity(on ? 0.9 : 0.25), lineWidth: 1)) }
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            }
+            .frame(maxWidth: 220).fixedSize()
+            .padding(.horizontal, 12).frame(height: 34)
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+            .frame(height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
-    func setSym(_ sy: String) {
-        set.t.hl.sym = sy
-        if let i = set.t.smart.firstIndex(where: { $0.color.lowercased() == set.t.hl.color.lowercased() }) { set.t.smart[i].sym = sy }
+    func nameOf(_ i: Int) -> Binding<String> {
+        Binding(get: { i < ed.rules.count ? ed.rules[i].label : "" },
+                set: { v in ed.setRules { l in if i < l.count { l[i].label = v } } })
+    }
+    func none() { set.t.hl.cm = nil; set.t.hl.ix = ed.smartRule(set.t.hl.color) == nil ? nil : false }
+    func comment() { set.t.hl.cm = true; set.t.hl.ix = nil }
+    func use(_ r: SmartRule) {
+        var h = set.t.hl
+        h.color = r.color; h.cm = nil; h.ix = nil; h.sym = nil
+        set.t.hl = h
+        if ed.nb.smart == nil, !set.t.smartOn { set.t.smartOn = true }
+    }
+    /// A new category in this colour, or in a free one when this colour has one already.
+    func add() {
+        guard let c = SmartRule.freeColor(ed.rules, from: set.t.hlSwatches(), want: set.t.hl.color) else { UIState.shared.say("Pick another colour first"); return }
+        let n = SmartRule(color: c, label: freeName(), id: UID.make())
+        ed.setRules { l in l.append(n) }
+        use(n)
+    }
+    func freeName() -> String {
+        let have = Set(ed.rules.map(\.name))
+        return (1...99).map { $0 == 1 ? "Highlight" : "Highlight \($0)" }.first { !have.contains($0) } ?? "Highlight"
+    }
+    /// What's already highlighted keeps its entries, under the old name.
+    func delete(_ i: Int, _ r: SmartRule) {
+        ed.setRules { l in if i < l.count { l.remove(at: i) } }
+        UIState.shared.say("\(r.name) deleted", action: ("Undo", { [weak e = ed] in e?.setRules { l in l.insert(r, at: min(i, l.count)) } }))
+    }
+    func setSym(_ sy: String, _ i: Int?) {
+        if let i { ed.setRules { l in if i < l.count { l[i].sym = sy } } } else { set.t.hl.sym = sy }
     }
 }
 
@@ -931,6 +976,13 @@ struct FlyPanel: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    /// Another highlighter colour: filed under that colour's category, if it has one.
+    func pickHL(_ c: String) {
+        var h = set.t.hl
+        if h.color.lowercased() != c.lowercased() { h.ix = nil }
+        h.color = c
+        set.t.hl = h
+    }
     func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
             ForEach(cols, id: \.self) { c in
@@ -942,7 +994,7 @@ struct FlyPanel: View {
                     let hex = UIColor(c).hexString, hl = set.t.tool == "hl", mk = set.t.tool == "marker"
                     var list = hl ? set.t.chl : set.t.cpen
                     if let last = CustomColor.last, last.hl == hl, Date().timeIntervalSince(last.t) < 2, let k = list.firstIndex(of: last.hex) { list[k] = hex }
-                    else if !list.contains(hex) { list.append(hex) }
+                    else if !list.contains(hex), !hl || !Ink.hlColors.contains(hex) { list.append(hex) }
                     if list.count > 24 { list.removeFirst(list.count - 24) }
                     CustomColor.last = (hex, hl, Date())
                     if hl { set.t.chl = list; set.t.hl.color = hex } else if mk { set.t.cpen = list; set.t.mk.color = hex } else { set.t.cpen = list; set.t.pen.color = hex }
@@ -977,7 +1029,7 @@ struct FlyPanel: View {
             HStack(alignment: .top, spacing: 22) {
                 VStack(alignment: .leading, spacing: 0) {
                     h4("Colour", first: true)
-                    colorGrid(hl ? Ink.hlColors + t.chl : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { set.t.hl.color = c } else { set.t.pen.color = c } }
+                    colorGrid(hl ? t.hlSwatches(ed.rules) : Ink.penColors + t.cpen, hl ? t.hl.color : t.pen.color, add: true) { c in if hl { pickHL(c) } else { set.t.pen.color = c } }
                     if hl {
                         slider("Size", $set.t.hl.w, 6...48, 1, curve: 1.6, sample: .hl(t.hl.color, flat: t.hl.cap == "flat"))
                         Seg(options: [("round", "Round tip"), ("flat", "Flat tip")], value: $set.t.hl.cap)
@@ -1370,8 +1422,10 @@ struct IndexFly: View {
     @State private var q = ""
     @State private var ocr: [String: PageOCR] = [:]
     @State private var ai: AINote?
+    @State private var texts: [String: String] = [:]     // what's under each highlight, by its entry's id
     struct Found: Identifiable { let id = UUID(); let page: Int; let box: [Double]?; let y: Double?; let text: String; let kind: String }
-    func load() { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg) }
+    func load() { ocr = OCR.load(ed.pkg); ai = Brain.load(ed.pkg); readMarks() }
+    func readMarks() { let t = IndexText.all(ed.nb, pkg: ed.pkg, ocr: ocr); if t != texts { texts = t } }
     var found: [Found] {
         let n = q.lowercased().trimmingCharacters(in: .whitespaces)
         guard n.count >= 2 else { return [] }
@@ -1388,6 +1442,11 @@ struct IndexFly: View {
                 out.append(Found(page: i, box: nil, y: nil, text: pg.drawing ?? pg.title, kind: pg.drawing == nil ? "Page title" : "Drawing"))
             }
         }
+        // the index itself: bookmarks, categories and comments
+        for e in ed.nb.index where (e.label + " " + (texts[e.id] ?? "")).lowercased().contains(n) {
+            out.append(Found(page: e.page, box: e.box, y: e.y, text: e.label, kind: "Index"))
+        }
+        for c in ed.nb.comments where c.text.lowercased().contains(n) { out.append(Found(page: c.page, box: c.box, y: c.y, text: c.text, kind: "Comment")) }
         // one row per page (the first match); the page's other matches are counted on it
         var seen = Set<Int>(), first: [Found] = []
         for f in out where seen.insert(f.page).inserted { first.append(f) }
@@ -1433,7 +1492,7 @@ struct IndexFly: View {
                 if f.isEmpty { Text("Not found").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
                 ForEach(f.prefix(60)) { h in
                     Button {
-                        if let b = h.box { ed.canvas?.show(page: h.page, box: b) } else { ed.hop(to: h.page, y: h.y) }
+                        ed.goTo(page: h.page, y: h.y ?? 0, box: h.box)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(h.text).font(.system(size: 14, weight: .semibold)).lineLimit(2)
@@ -1447,49 +1506,71 @@ struct IndexFly: View {
             }
         }
         .onAppear(perform: load)
+        .onChange(of: ed.nb.index) { readMarks() }
         .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { n in if (n.object as? URL)?.standardizedFileURL == ed.pkg.standardizedFileURL { load() } }
         }
     }
-    @ViewBuilder var indexBody: some View {
-        let kinds = ["all"] + Array(Set(ed.nb.index.map { $0.kind == "smart" ? ($0.label.components(separatedBy: " ").dropLast().joined(separator: " ")) : $0.kind })).sorted()
-        let list = ed.nb.index.filter { e in filter == "all" || (e.kind == "smart" ? e.label.hasPrefix(filter) : e.kind == filter) }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Index").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10)
-            if kinds.count > 2 {
-                FlowRow {
-                    ForEach(kinds, id: \.self) { k in
-                        Button { filter = k } label: {
-                            Text(k == "all" ? "All" : k == "bookmark" ? "Bookmarks" : k == "manual" ? "Added" : k).font(.system(size: 13, weight: .semibold))
-                                .padding(.horizontal, 11).frame(height: 30).foregroundStyle(filter == k ? .white : Color.primary)
-                                .background(filter == k ? Color.accentColor : pal.field, in: Capsule())
-                        }.buttonStyle(.plain)
-                    }
-                }
-                .padding(.bottom, 10)
-            }
-            if list.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.bottom, 10) }
-            ForEach(list) { e in
-                HStack(spacing: 2) {
-                    Button { ed.hop(to: e.page, y: e.y); ed.fly = nil } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                if let c = e.color {
-                                    if let sy = e.sym { Image(systemName: sy).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: c)).frame(width: 14) }
-                                    else { RoundedRectangle(cornerRadius: 3).fill(Color(hex: c)).frame(width: 10, height: 10) }
-                                }
-                                Text(e.label).font(.system(size: 14, weight: .semibold))
-                            }
-                            Text("Page \(e.page + 1)").font(.system(size: 12)).foregroundStyle(Color.secondary)
+    /// What the index can be narrowed to: your categories in their own order, then bookmarks, things added and comments.
+    var groups: [String] {
+        let have = Set(ed.nb.index.map(\.group))
+        var out: [String] = ["all"]
+        for n in ed.rules.map(\.name) where have.contains(n) && !out.contains(n) { out.append(n) }
+        let old = have.subtracting(out).subtracting(["bookmark", "manual"]).sorted()      // categories since deleted
+        out += old
+        for k in ["bookmark", "manual"] where have.contains(k) { out.append(k) }
+        if !ed.nb.comments.isEmpty { out.append("comments") }
+        return out
+    }
+    func groupName(_ k: String) -> String { ["all": "All", "bookmark": "Bookmarks", "manual": "Added", "comments": "Comments"][k] ?? k }
+    func filterChip(_ k: String, on: Bool) -> some View {
+        Button { filter = k } label: {
+            Text(groupName(k)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 32).foregroundStyle(on ? Color.white : Color.primary)
+                .background(on ? Color.accentColor : pal.field, in: Capsule())
+                .frame(height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    func entryRow(_ e: IndexEntry) -> some View {
+        let read = texts[e.id], page = "Page \(e.page + 1)"
+        return HStack(spacing: 2) {
+            Button { ed.goTo(page: e.page, y: e.y, box: e.box); ed.fly = nil } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if let c = e.color {
+                            if let sy = e.sym { Image(systemName: sy).font(.system(size: 11, weight: .bold)).foregroundStyle(Color(hex: c)).frame(width: 14) }
+                            else { RoundedRectangle(cornerRadius: 3).fill(Color(hex: c)).frame(width: 10, height: 10) }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Button { ed.nb.index.removeAll { $0.id == e.id }; ed.changed() } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Color.secondary).frame(width: 28, height: 28) }.buttonStyle(.plain)
+                        Text(read ?? e.label).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    }
+                    Text(read == nil ? page : e.label + " · " + page).font(.system(size: 12)).foregroundStyle(Color.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button {
+                let undo = e.sid != nil
+                ed.removeIndex(e.id)
+                if undo { UIState.shared.say("Removed from index", action: ("Undo", { [weak e = ed] in e?.undo() })) }
+            } label: { Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(Color.secondary).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Remove from index")
+        }
+    }
+    @ViewBuilder var indexBody: some View {
+        let kinds = groups, pick = kinds.contains(filter) ? filter : "all"       // (the last entry of a kind may be gone)
+        let list = ed.nb.index.filter { pick == "all" || $0.group == pick }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
+        let comments = pick == "all" || pick == "comments" ? ed.nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) } : []
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Index").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 4)
+            if kinds.count > 2 {
+                FlowRow(spacing: 4) { ForEach(kinds, id: \.self) { k in filterChip(k, on: pick == k) } }
+                    .padding(.bottom, 6)
             }
-            if !ed.nb.comments.isEmpty {
-                Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6)
-                ForEach(ed.nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) }) { c in
-                    Button { ed.fly = nil; ed.hop(to: c.page, y: c.y - 80); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
+            if list.isEmpty && comments.isEmpty { Text("None yet").font(.system(size: 13)).foregroundStyle(Color.secondary).padding(.vertical, 6) }
+            ForEach(list) { e in entryRow(e) }
+            if !comments.isEmpty {
+                if pick == "all" { Text("Comments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.top, 14).padding(.bottom, 6) }
+                ForEach(comments) { c in
+                    Button { ed.fly = nil; ed.goTo(page: c.page, y: max(0, c.y - 80)); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { ed.cmOpen = c.id } } label: {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 3).fill(Color(hex: c.color)).frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 2) {
