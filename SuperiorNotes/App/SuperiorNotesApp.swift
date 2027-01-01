@@ -88,6 +88,7 @@ final class UIState: ObservableObject {
 
     var toastAction: (String, () -> Void)?
     var renameText = ""
+    @Published var recordAsk = false                     // a link asked to record
     @Published var renameAsk: String?                    // rename through Apple's own alert
     // sharing
     @Published var shareItem: String?                    // the share sheet for this notebook or folder
@@ -208,7 +209,7 @@ struct RootView: View {
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Remote.shared.start(); SeasonIcon.apply() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in Remote.shared.stop(); Locks.shared.relock() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in lib.resumed(); Remote.shared.stop(); Locks.shared.relock() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp(); AutoBackup.catchUp() }
         }
@@ -231,6 +232,10 @@ struct RootView: View {
             Button("Restore") { if let u = ui.restoreAsk { Backup.restore(u) }; ui.restoreAsk = nil }
             Button("Cancel", role: .cancel) { ui.restoreAsk = nil }
         } message: { Text("Its notebooks go into a new folder. Nothing you have now is replaced.") }
+        .alert("Record a new note?", isPresented: $ui.recordAsk) {
+            Button("Record") { Quick.newNote(record: true) }
+            Button("Cancel", role: .cancel) {}
+        }
         .alert("Rename", isPresented: Binding(get: { ui.renameAsk != nil }, set: { if !$0 { ui.renameAsk = nil } })) {
             TextField("Name", text: Binding(get: { ui.renameText }, set: { ui.renameText = $0 }))
             Button("Cancel", role: .cancel) { ui.renameAsk = nil }

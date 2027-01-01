@@ -9,7 +9,11 @@ extension EditorController {
     func attachCollab() {
         guard collab == nil, let room = nb.share, let rec = ShareStore.shared.rec(room) else { return }
         // a copy of the shared notebook (duplicated with its folder, restored from a backup or a version) is your own
-        if let at = rec.item, at != itemID, Library.shared.items[at] != nil { nb.share = nil; nb.uid = nil; nb.tasks = nil; changed(); return }
+        if let at = rec.item, at != itemID, let it = Library.shared.items[at] {
+            guard !Locks.blocked(at) else { return }                // can't tell which is which until it's unlocked
+            let other = UIState.shared.editors.allObjects.first { $0.itemID == at && !$0.gone }?.nb ?? NotebookFile.loadSettled(it.url)
+            if other.share == room { nb.share = nil; nb.uid = nil; nb.tasks = nil; changed(); return }
+        }
         guard let c = CollabClient(room: room) else { return }
         // steps from before it was shared would put back whole pages over other people's work
         undoS = []; redoS = []; undoN = 0; redoN = 0
@@ -86,6 +90,7 @@ extension EditorController {
                           props: Dictionary(nb.pages.map { ($0.id, PageProps(h: $0.h, bs: $0.bs, paper: $0.paper, nm: $0.nm, pdf: $0.pdf, bk: $0.bk)) }, uniquingKeysWith: { a, _ in a }),
                           add: sharedCopy().pages.filter { !had.contains($0.id) }.nilIfEmpty, cut: before.map(\.id).filter { !now.contains($0) })
         collab?.send(CollabOp(by: Me.id, k: "s", s: s))
+        uploadNewBlobs((s.add ?? []).map { PageDelta(p: $0.id, aO: $0.images) })
         shareMetaSoon()
     }
     var metaNow: MetaOp { MetaOp(comments: nb.comments, index: nb.index, frames: nb.frames, tasks: nb.tasks, timer: nb.timer) }
@@ -96,7 +101,10 @@ extension EditorController {
             guard let self, self.collab != nil else { return }
             let m = self.metaNow
             guard m != self.lastMeta else { return }
-            let op = m.changes(since: self.lastMeta ?? MetaOp())
+            var op = m.changes(since: self.lastMeta ?? MetaOp())
+            // which page, not only its number: someone may have added one before it
+            op.dc?.put = op.dc?.put?.map { var c = $0; c.pid = self.nb.pages[safe: c.page]?.id; return c }
+            op.di?.put = op.di?.put?.map { var e = $0; e.pid = self.nb.pages[safe: e.page]?.id; return e }
             self.lastMeta = m
             self.collab?.send(CollabOp(by: Me.id, k: "m", m: op))
         }
@@ -172,15 +180,19 @@ extension EditorController {
             touched(touchedPages)       // only pages changed: the quick journal holds them, no need to rewrite the whole notebook
         case "s":
             guard let s = op.s else { break }
-            let before = nb.pages.count
+            let before = nb.pages.count, was = nb.pages.map(\.id)
             nb.pages = s.merged(with: nb.pages)
+            notesFollow(was)
             if nb.pages.isEmpty { nb.pages = [Page()] }
             curPage = min(curPage, nb.pages.count - 1)
             sel = nil; shp = nil
             canvas?.rebuild()
             if nb.pages.count != before { collab?.note(Activity(by: op.by, name: name, color: color, text: nb.pages.count > before ? "\(name) added pages" : "\(name) removed pages", at: at)) }
         case "m":
-            guard let m = op.m else { break }
+            guard var m = op.m else { break }
+            func here(_ pid: String?, _ n: Int) -> Int { pid.flatMap { p in nb.pages.firstIndex { $0.id == p } } ?? n }
+            m.dc?.put = m.dc?.put?.map { var c = $0; c.page = here(c.pid, c.page); c.pid = nil; return c }
+            m.di?.put = m.di?.put?.map { var e = $0; e.page = here(e.pid, e.page); e.pid = nil; return e }
             let oldComments = nb.comments, oldTasks = nb.tasks ?? []
             if m.v == 2 {
                 // only what they changed; something of yours that hasn't gone out yet still will
@@ -209,6 +221,48 @@ extension EditorController {
         default: break
         }
         changed()
+    }
+    /// Comments and bookmarks (and what was last sent of them) stay with their pages after the page list changed.
+    private func notesFollow(_ was: [String]) {
+        nb.comments = withPages(nb.comments, \.page, was); nb.index = withPages(nb.index, \.page, was)
+        if let m = lastMeta { lastMeta?.comments = m.comments.map { withPages($0, \.page, was) }; lastMeta?.index = m.index.map { withPages($0, \.page, was) } }
+    }
+    /// Undo or redo of a step that added, removed or moved pages: the pages and ink that step changed go back, and what
+    /// others wrote or added since stays. (Putting the whole old page list back wiped it, here and then for everyone.)
+    func undoSharedPages(_ op: UndoOp) -> UndoOp {
+        let was = nb.pages, notes = (nb.index, nb.comments), now = Set(was.map(\.id))
+        let st = op.structural ?? [], old = Set(st.map(\.id)), after = Set(op.after ?? was.map(\.id))
+        let back = st.filter { !now.contains($0.id) && !after.contains($0.id) }          // this step removed them
+        let s = Structure(order: st.map(\.id).filter { now.contains($0) || !after.contains($0) },      // (gone since: someone else removed it)
+                          props: Dictionary(st.map { ($0.id, PageProps(h: $0.h, bs: $0.bs, paper: $0.paper, nm: $0.nm, pdf: $0.pdf, bk: $0.bk)) }, uniquingKeysWith: { a, _ in a }),
+                          add: back, cut: was.map(\.id).filter { after.contains($0) && !old.contains($0) })
+        let pages = s.merged(with: was)
+        guard !pages.isEmpty else { return op }
+        let ids = was.map(\.id)
+        nb.pages = pages
+        // notes stay with their pages, and the ones on a page that came back come back too
+        nb.comments = withPages(nb.comments, \.page, ids); nb.index = withPages(nb.index, \.page, ids)
+        if let m = op.meta {
+            let again = Set(back.map(\.id)), had = st.map(\.id), haveC = Set(nb.comments.map(\.id)), haveI = Set(nb.index.map(\.id))
+            func returned(_ n: Int) -> Bool { had[safe: n].map(again.contains) ?? false }
+            nb.index += withPages(m.0.filter { returned($0.page) && !haveI.contains($0.id) }, \.page, had)
+            nb.comments += withPages(m.1.filter { returned($0.page) && !haveC.contains($0.id) }, \.page, had)
+        }
+        let frames = nb.frames
+        if op.hasFrames { nb.frames = op.frames }
+        curPage = min(curPage, pages.count - 1)
+        shp = nil; cmOpen = nil
+        canvas?.rebuild()
+        let ds = (op.delta ?? []).map(\.inverted)
+        for d in ds { applyUndoDelta(d) }
+        canvas?.refreshPins()
+        shareStructure(was)
+        let wire = ds.map { shareable($0.wire) }.filter { !$0.isEmpty }
+        if !wire.isEmpty { collab?.send(CollabOp(by: Me.id, k: "d", d: wire)) }
+        var inv = UndoOp(pages: [], label: op.label, t: op.t, structural: was, meta: notes)
+        inv.delta = ds; inv.after = nb.pages.map(\.id)
+        if op.hasFrames { inv.frames = frames; inv.hasFrames = true }
+        return inv
     }
     private func syncPlotsTouched(_ pages: [Int]) { for i in Set(pages) { syncPlots(i) } }
     /// Your own Undo/Redo on a shared notebook: only the things that step touched.

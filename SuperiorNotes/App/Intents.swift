@@ -14,7 +14,7 @@ import SwiftUI
         case "board": if let id = Library.shared.newBoard("Untitled whiteboard", in: nil) { open(id) }
         case "record":
             // any web page or app can open a link, so the microphone waits for a tap here
-            UIState.shared.say("Record a new note?", action: ("Start", { newNote(record: true) }))
+            UIState.shared.recordAsk = true
         case "search": Library.shared.go(.library(nil))
         case "open": if let id = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value { open(id) }
         default: return false
@@ -132,8 +132,8 @@ struct KeyCommands: Commands {
     /// What ⌘⌫ does in any text field.
     @MainActor private static func deleteToLineStart(_ f: UIResponder) {
         guard let t = f as? UITextInput, let r = t.selectedTextRange else { return }
-        if r.isEmpty, let a = t.tokenizer.position(from: r.start, toBoundary: .line, inDirection: .storage(.backward)), let x = t.textRange(from: a, to: r.start), !x.isEmpty { t.replace(x, withText: "") }
-        else { t.deleteBackward() }
+        if r.isEmpty, let a = t.tokenizer.position(from: r.start, toBoundary: .line, inDirection: .storage(.backward)), let x = t.textRange(from: a, to: r.start), !x.isEmpty { t.selectedTextRange = x }
+        t.deleteBackward()
     }
     @MainActor private func edit(_ s: Selector, _ f: (EditorController) -> Void) {
         if let t = Self.field { if t.canPerformAction(s, withSender: nil) { t.perform(s, with: nil) } } else if let e = Self.ed { f(e) }

@@ -325,6 +325,7 @@ struct IndexEntry: Codable, Equatable, Identifiable {
     var kind: String = "bookmark"       // bookmark | smart | manual
     var color: String? = nil
     var sym: String? = nil
+    var pid: String? = nil              // only while being sent: the page's id
 }
 
 struct Comment: Codable, Equatable, Identifiable {
@@ -337,6 +338,7 @@ struct Comment: Codable, Equatable, Identifiable {
     var text: String = ""
     var ink: [Stroke] = []
     var created: Date = Date()
+    var pid: String? = nil              // only while being sent: the page's id
 }
 
 struct TutorMark: Codable, Equatable, Identifiable {

@@ -426,6 +426,8 @@ final class CollabClient: ObservableObject {
         guard from != Me.id || !live else { return }
         let at = (j["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
         editor?.applyRemote(op, at: at, quiet: !live)
+        // everyone else gets their page list first and then yours: the same here, so the order comes out the same
+        if op.k == "s", from != Me.id { for p in pending { if let b = p["body"], let mine: CollabOp = open(b), mine.k == "s" { editor?.applyRemote(mine, at: at, quiet: true) } } }
         opsSinceSnap += 1
         if opsSinceSnap >= 150, role != "view" { opsSinceSnap = 0; Task { await uploadSnapshot() } }
     }

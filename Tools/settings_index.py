@@ -43,7 +43,7 @@ for name, sec in others.items():
     m = re.search(r'struct ' + name + r'\b.*?\n\}\n', src + "\n" + "".join(p.read_text() for p in sorted((root / "SuperiorNotes").rglob("*.swift"))), re.S)
     if m:
         rows += items(m.group(0), sec)
-rows.append(("Storage", "What takes up space on this iPad: notebooks, recordings, versions, caches", "storage", "Storage"))
+rows.append(("Storage", "What takes up space on this iPad: notebooks, recordings, versions, PDF copies", "storage", "Storage"))
 seen, uniq = set(), []
 for r in rows:
     k = (r[0], r[2])

@@ -65,10 +65,10 @@ jobs:
     # (signing the archive made a new development certificate on every run until Apple's limit was hit).
     # Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
-    # Only on purpose: every upload emails the testers. Commit message with [ship], or run by hand with "ship".
+    # Only on purpose: every upload emails the testers. By hand, on main: gh workflow run build.yml --ref main -f ship=true
     # Never with a failing test.
     needs: logic
-    if: inputs.ship || contains(github.event.head_commit.message, '[ship]')
+    if: inputs.ship && github.ref == 'refs/heads/main'
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -314,7 +314,7 @@ jobs:
 
   logic:
     # rules + speed budgets: every push to a fixes-… branch, before every upload, and on request
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'fixes-') || contains(github.event.head_commit.message, '[tests]') || contains(github.event.head_commit.message, '[ship]')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'fixes-') || contains(github.event.head_commit.message, '[tests]')
     runs-on: xcode-27
     timeout-minutes: 40
     steps:

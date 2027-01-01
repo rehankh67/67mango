@@ -76,7 +76,7 @@ enum Units {
                 }
                 guard let v = Double(n) else { throw Fail(why: "“\(n)” isn't a number") }
                 // 3/8 in, 1 1/2 in: a fraction as it's written for inches, not a division by 8 in
-                if v == v.rounded(), i < c.count, c[i] == "/", digit(i + 1), out.last != .op("^") {
+                if v == v.rounded(), i < c.count, c[i] == "/", digit(i + 1), out.last != .op("^"), out.last != .op("/") {
                     var j = i + 1, b = ""; while digit(j) { b.append(c[j]); j += 1 }
                     var k = j; while k < c.count, c[k].isWhitespace { k += 1 }
                     var whole: Double?
@@ -101,7 +101,14 @@ enum Units {
                 }
                 out.append(.word(w))
                 // mm2, m/s2: a digit right after a unit is its power
-                if digit(i), !digit(i + 1), !(i + 1 < c.count && c[i + 1] == "."), unit(w) != nil { out += [.op("^"), .num(Double(c[i].wholeNumberValue ?? 1))]; i += 1 }
+                // (5ft3in: the 3 belongs to the inches)
+                func smaller() -> Bool {
+                    var k = i + 1; while k < c.count, c[k].isWhitespace { k += 1 }
+                    let n = k < c.count ? String(c[k...].prefix { $0.isLetter }) : ""
+                    guard let a = unit(w), let b = unit(n) else { return false }
+                    return a.d.same(b.d) && b.f < a.f && [L, M, S].contains { $0.same(a.d) }
+                }
+                if digit(i), !digit(i + 1), !(i + 1 < c.count && c[i + 1] == "."), unit(w) != nil, !smaller() { out += [.op("^"), .num(Double(c[i].wholeNumberValue ?? 1))]; i += 1 }
                 continue
             }
             if "+-*/^()=".contains(ch) { out.append(.op(ch)); i += 1; continue }
@@ -156,7 +163,7 @@ enum Units {
                 if case .num(let v)? = peek { e = v; i += 1 } else if peek == .op("(") { let q = try atom(); guard q.d.same(.none) else { throw Fail(why: "A power can't have units") }; e = q.v } else { throw Fail(why: "A power is missing") }
                 if neg { e = -e }
                 a = Quantity(v: pow(a.v, e), d: a.d * e)
-                guard a.v.isFinite, abs(e) <= 30 else { throw Fail(why: "That power has no answer") }
+                guard a.v.isFinite, abs(e) <= 30 || a.d == .none else { throw Fail(why: "That power has no answer") }
             }
             return a
         }
@@ -244,6 +251,9 @@ enum Units {
         var parts = text.components(separatedBy: "=")
         func digits(_ p: String) -> Bool { p.contains { $0.isNumber } }
         func named(_ p: String) -> Bool {
+            // F1, σ_max: one word is a name even when it could be a unit
+            let n = p.trimmingCharacters(in: .whitespaces)
+            if n.first?.isLetter == true, n.allSatisfy({ $0.isLetter || $0.isNumber || "_'′,".contains($0) }), parts.dropFirst().contains(where: digits) { return true }
             guard let w = p.split(whereSeparator: \.isWhitespace).first, w.first?.isLetter == true, !funcs.contains(String(w.prefix { $0.isLetter })), case .failure = sum(p) else { return false }
             return true
         }

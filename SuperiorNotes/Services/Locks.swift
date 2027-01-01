@@ -85,6 +85,7 @@ import LocalAuthentication
         guard !unlocked.isEmpty || Vault.key != nil else { return }
         flush(Library.shared.allDocs.filter { Self.isLocked($0.id) })
         NotebookFile.queue.sync {}
+        for d in Library.shared.allDocs where Self.isLocked(d.id) { NotebookFile.forget(d.url) }
         Vault.key = nil
         ImageCache.clear()          // decoded pictures of locked notebooks don't stay in memory
         unlocked = []
@@ -102,6 +103,7 @@ import LocalAuthentication
             for d in seal { _ = Vault.sealPackage(d.url) }
             for d in open { _ = Vault.unsealPackage(d.url) }
         }
+        if !seal.isEmpty { Spotlight.forget(seal.map(\.id)) }
     }
     /// A rename or move: the lock follows the item.
     static func moved(_ old: String, to new: String) {

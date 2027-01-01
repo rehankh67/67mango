@@ -351,7 +351,7 @@ final class Library: ObservableObject {
         let dest = trashDir.appendingPathComponent(fname)
         release(id); retire(id)       // open editors save first, then stop writing
         guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return nil }
-        followed(it.url, dest)
+        followed(it.url, dest); ShareStore.shared.moved(id, to: rel(dest))
         moveCopy(it.url, dest)
         var l = trashed()
         let entry = Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue)
@@ -375,7 +375,7 @@ final class Library: ObservableObject {
         let dest = unique(base, ext: ext, in: parentURL)
         NotebookFile.queue.sync {}
         guard (try? fm.moveItem(at: src, to: dest)) != nil else { return }
-        followed(src, dest)
+        followed(src, dest); ShareStore.shared.moved(rel(src), to: rel(dest))
         moveCopy(src, dest)
         saveTrash(trashed().filter { $0.id != t.id }); scan()
     }
@@ -402,13 +402,16 @@ final class Library: ObservableObject {
     func resume() {
         let d = UserDefaults.standard, stuck = d.bool(forKey: Self.resumingKey)
         d.removeObject(forKey: Self.resumingKey)
-        guard !stuck, Settings.shared.t.resume, view == .library(nil), d.string(forKey: "SNSnap") == nil,
+        if stuck { d.removeObject(forKey: Self.openKey); return }
+        guard Settings.shared.t.resume, view == .library(nil), d.string(forKey: "SNSnap") == nil,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               let id = d.string(forKey: Self.openKey), let it = items[id], it.type == .notebook || it.type == .pdf, !Locks.blocked(id) else { return }
         d.set(true, forKey: Self.resumingKey)
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { d.removeObject(forKey: Self.resumingKey) }
         openDoc(id)
     }
+    /// The app went to the background by itself: the notebook that was reopened is fine.
+    func resumed() { UserDefaults.standard.removeObject(forKey: Self.resumingKey) }
     /// Open notebooks for the library's row: the one you were just in first, the rest in tab order.
     var openDocs: [Item] {
         let l = tabs.compactMap { items[$0] }

@@ -183,10 +183,10 @@ enum Exporter {
     /// Keeps "Name.pdf" next to the notebook in Files so it's ready to upload anywhere.
     static func writeSibling(_ nb: Notebook, pkg: URL) {
         let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
-        let u = pkg.pdfCopy
+        let u = pkg.pdfCopy, read = readings(pkg)       // (taken first: what's read while it's drawn isn't in it)
         if !patch(nb, pkg: pkg, u) { pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u) }
         guard !Vault.isSealed(pkg), let at = u.changedAt else { return }
-        lastLock.lock(); last = [u.path: (at, nb, readings(pkg))]; lastLock.unlock()
+        lastLock.lock(); last = [u.path: (at, nb, read)]; lastLock.unlock()
     }
     /// The notebook as it was when its PDF copy was last made (only the newest one: its ink is shared with the editor's).
     nonisolated(unsafe) private static var last: [String: (at: Date, nb: Notebook, read: [String: String])] = [:]

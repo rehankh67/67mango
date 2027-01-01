@@ -50,12 +50,13 @@ extension EditorController {
         let docs = lib.allDocs.filter { ($0.type == .notebook || $0.type == .pdf) && $0.id != itemID && !Locks.blocked($0.id) }
         // where it was, then the same name, then everything else
         let order = docs.filter { $0.id == t.id } + docs.filter { $0.id != t.id && name($0.id) == name(t.id) } + docs.filter { $0.id != t.id && name($0.id) != name(t.id) }
+        let from = lib.view
         Task { @MainActor in
             let hit = await Task.detached(priority: .userInitiated) { () -> (String, Int)? in
                 for it in order { if let p = SearchText.get(it.url).pages.firstIndex(of: t.page) { return (it.id, p) } }
                 return nil
             }.value
-            guard !self.gone else { return }
+            guard !self.gone, lib.view == from else { return }       // (you went somewhere else meanwhile)
             if let (id, p) = hit { Jump.pending = (id, p, nil); lib.openDoc(id) }
             else if let it = lib.items[t.id] ?? docs.first(where: { name($0.id) == name(t.id) }) { lib.openDoc(it.id); UIState.shared.say("That page was deleted") }
             else { UIState.shared.say("That notebook isn't in your library any more") }

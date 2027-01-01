@@ -29,8 +29,9 @@ XcodeGen (`project.yml`), CocoaPods for Google ML Kit handwriting, a Cloudflare 
    missing a new case, long expressions in a view body.
 4. Merge to `main`. That also **deploys the worker** if `cloud/**` changed, before anyone has the new app: the server must keep
    working with the app version people have. `cloud/test.mjs` runs first.
-5. Ship only when he wants it: every upload emails all testers. `[ship]` in the commit message, or
-   `gh workflow run build.yml --ref main -f ship=true`. It runs the logic tests first and doesn't upload if one fails.
+5. Ship only when he wants it: every upload emails all testers. By hand, on main only:
+   `gh workflow run build.yml --ref main -f ship=true`. It runs the logic tests first and doesn't upload if one fails (a speed budget can fail
+   on a busy Mac: look, then `gh run rerun <id> --failed`).
 - Other jobs by tag in the newest commit's message: `[mem]` memory and CPU profile (after any change to drawing or caching), `[m1]` heavy
   use, `[robot]` UI robot, `[screens]` every screen in dark and light. `feedback.yml` by hand: TestFlight crash logs.
 - Version stays **1.1** (1.0.134 would sort above 1.0); the build number is the run number.
@@ -78,6 +79,7 @@ roll, two iPads editing the same pages offline, opening where you left off, Nota
 
 ## Known, not done
 - Your own iPads don't sync by themselves (share the notebook with yourself meanwhile). Needs a design of its own.
+- PDF pages added to a notebook after it was shared: the others get the pages but not the PDF under them (`source.pdf` only goes up when sharing).
 - No Share extension (needs an App Group); "Open in Superior Notes" works.
 - Split view code (`lib.split`, `SplitPane`) is only reached by the screenshot test; the side window replaced it.
 - His signature was removed from `Tools/hwr-eval` but is still in the git history.

@@ -145,7 +145,8 @@ final class FeatureTests: XCTestCase {
         for (q, want) in [("60 Hz to rpm", "3600 rpm"), ("3600 rpm to Hz", "60 Hz"), ("2*pi*60 Hz to rad/s", "376.99 rad/s"), ("1800 rpm", "188.5 rad/s"), ("60 Hz", "60 Hz"),
                           ("4.5 kN / 12 mm2", "375 MPa"), ("9.81 m/s2", "9.81 m/s²"), ("5 ft 3 in", "1.6002 m"), ("2 * 5 ft 3 in to in", "126 in"), ("3 m 4 m", "12 m²"), ("1 1/2 in to mm", "38.1 mm"),
                           ("1/2 in to mm", "12.7 mm"), ("1/2 * 3 kg * (4 m/s)^2", "24 J"), ("sin(30°)", "0.5"), ("10 Nm", "10 J"), ("5 kNm", "5 kJ"), ("P = 5 kN / 2 m²", "2.5 kPa"),
-                          ("σ = F/A = 4.5 kN / 12 mm²", "375 MPa"), ("4.5 kN / 12 mm² = ", "375 MPa")] {
+                          ("σ = F/A = 4.5 kN / 12 mm²", "375 MPa"), ("4.5 kN / 12 mm² = ", "375 MPa"),
+                          ("F1 = 5 kN + 3 kN", "8 kN"), ("m1 = 5 kg * 2", "10 kg"), ("σ_max = 5 MPa * 2", "10 MPa"), ("5ft3in", "1.6002 m"), ("3 ft2 to in2", "432 in²"), ("(1 + 0.05)^40", "7.04"), ("12 N/3/4 m", "1 N/m")] {
             XCTAssertEqual((try? Units.solve(q).get())?.main, want, q)
         }
         XCTAssertNotNil((try? Units.solve("sin(30)").get())?.note, "says it's radians")

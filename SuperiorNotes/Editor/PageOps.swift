@@ -10,16 +10,22 @@ extension EditorController {
         guard !newPages.isEmpty else { return }
         endTextEditingIfAny()
         let before = nb.pages, meta = (nb.index, nb.comments)
-        var newIndex: [String: Int] = [:]
-        for (i, p) in newPages.enumerated() where newIndex[p.id] == nil { newIndex[p.id] = i }
-        func remap(_ old: Int) -> Int? { old < before.count ? newIndex[before[old].id] : nil }
-        nb.index = nb.index.compactMap { e in var e = e; guard let n = remap(e.page) else { return nil }; e.page = n; return e }
-        nb.comments = nb.comments.compactMap { c in var c = c; guard let n = remap(c.page) else { return nil }; c.page = n; return c }
         nb.pages = newPages
+        nb.index = withPages(nb.index, \.page, before.map(\.id)); nb.comments = withPages(nb.comments, \.page, before.map(\.id))
         pushStructural(before, label, meta: meta)
         sel = nil; shp = nil; cmOpen = nil
         canvas?.refreshPins()
         canvas?.rebuild()
+    }
+    /// Things that note a page by its number, renumbered for the pages as they are now (`was`: the page ids their numbers
+    /// mean). What was on a page that's gone is left out.
+    func withPages<T>(_ l: [T], _ k: WritableKeyPath<T, Int>, _ was: [String]) -> [T] {
+        let now = Dictionary(nb.pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return l.compactMap { x in
+            guard let id = was[safe: x[keyPath: k]], let n = now[id] else { return nil }
+            var y = x; y[keyPath: k] = n
+            return y
+        }
     }
     private func endTextEditingIfAny() { canvas?.endTextEditing() }
 

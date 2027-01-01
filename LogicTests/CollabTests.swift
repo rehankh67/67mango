@@ -136,4 +136,53 @@ final class CollabTests: XCTestCase {
         XCTAssertEqual(me.nb.pages[0].strokes.count, 2); XCTAssertEqual(me.nb.pages[0].id, id)
         me.applyRemote(mine, at: Date(), quiet: true); XCTAssertEqual(me.nb.pages[0].strokes.count, 2, "twice is the same as once")
     }
+
+    /// An editor joined to a room that's never connected to: what it would send waits.
+    private func joined(_ nb: Notebook) -> EditorController {
+        let room = "TEST\(UID.make())"
+        ShareStore.shared.put(ShareRec(room: room, kind: "n", role: "owner", token: "t", key: Seal.newKey(), name: "T"))
+        let e = editor(nb), c = CollabClient(room: room)
+        c?.editor = e; e.collab = c; e.lastMeta = e.metaNow
+        addTeardownBlock { @MainActor in e.collab = nil; ShareStore.shared.remove(room) }
+        return e
+    }
+    /// Undoing a page you added takes back that page and nothing anyone else did. (It put the old pages back whole.)
+    func testUndoOfAPageStepKeepsOthersWork() {
+        var nb = Notebook(); nb.pages = [Page(), Page()]
+        nb.comments = [Comment(page: 1, y: 10, text: "second")]
+        let e = joined(nb), ids = nb.pages.map(\.id)
+        XCTAssertNotNil(e.collab)
+        let added = Page()
+        e.rearrange([e.nb.pages[0], added, e.nb.pages[1]], "Added page")
+        XCTAssertEqual(e.nb.comments[0].page, 2)
+        // a friend writes on page 1, adds a page at the end and comments on it
+        let theirs = Page()
+        e.applyRemote(CollabOp(by: "them", k: "d", d: [PageDelta(p: ids[0], aS: [line(300)])]), at: Date(), quiet: true)
+        e.applyRemote(CollabOp(by: "them", k: "s", s: Structure(order: [ids[0], added.id, ids[1], theirs.id], props: [:], add: [theirs], cut: [])), at: Date(), quiet: true)
+        var c = Comment(page: 9, y: 5, text: "theirs"); c.pid = theirs.id
+        var m = MetaOp(); m.v = 2; m.dc = ListDelta([], [c])
+        e.applyRemote(CollabOp(by: "them", k: "m", m: m), at: Date(), quiet: true)
+        e.undo()
+        XCTAssertEqual(e.nb.pages.map(\.id), [ids[0], ids[1], theirs.id]); XCTAssertEqual(e.nb.pages[0].strokes.count, 1, "their ink stays")
+        XCTAssertEqual(e.nb.comments.map(\.page), [1, 2], "comments stay with their pages"); XCTAssertNil(e.nb.comments[1].pid)
+        e.redo()
+        XCTAssertEqual(e.nb.pages.map(\.id), [ids[0], added.id, ids[1], theirs.id]); XCTAssertEqual(e.nb.pages[0].strokes.count, 1)
+        // deleting a page and taking that back brings it back with its ink and comment
+        e.nb.pages[2].strokes = [line(50)]
+        e.deletePages([ids[1]]); XCTAssertEqual(e.nb.comments.map(\.text), ["theirs"])
+        e.undo()
+        XCTAssertEqual(e.nb.pages.map(\.id), [ids[0], added.id, ids[1], theirs.id]); XCTAssertEqual(e.nb.pages[2].strokes.count, 1)
+        XCTAssertEqual(Set(e.nb.comments.map { "\($0.text) \($0.page)" }), ["second 2", "theirs 3"])
+    }
+    /// A step that changes what's on a page as well as the page list sends both.
+    func testPageStepSendsWhatChangedOnPages() {
+        var nb = Notebook(); nb.pages = [Page()]
+        let e = joined(nb), before = e.nb.pages
+        e.nb.pages[0].images = [PageObject(kind: "text", x: 1, y: 1, w: 50, h: 20, text: "placed")]; e.nb.pages.append(Page())
+        e.pushStructural(before, "Added picture")
+        e.applyRemote(CollabOp(by: "them", k: "d", d: [PageDelta(p: nb.pages[0].id, aS: [line(9)])]), at: Date(), quiet: true)
+        e.undo()
+        XCTAssertEqual(e.nb.pages.count, 1); XCTAssertTrue(e.nb.pages[0].images.isEmpty); XCTAssertEqual(e.nb.pages[0].strokes.count, 1)
+        e.redo(); XCTAssertEqual(e.nb.pages[0].images.count, 1); XCTAssertEqual(e.nb.pages.count, 2); XCTAssertEqual(e.nb.pages[0].strokes.count, 1)
+    }
 }

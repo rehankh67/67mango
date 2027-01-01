@@ -112,7 +112,7 @@ enum SettingsIndex {
         Hit(title: "Start benchmark", sub: "", sec: "perf", group: "Benchmark"),
         Hit(title: "Back up every night", sub: "", sec: "files", group: ""),
         Hit(title: "Stop backing up", sub: "", sec: "files", group: ""),
-        Hit(title: "Storage", sub: "What takes up space on this iPad: notebooks, recordings, versions, caches", sec: "storage", group: "Storage"),
+        Hit(title: "Storage", sub: "What takes up space on this iPad: notebooks, recordings, versions, PDF copies", sec: "storage", group: "Storage"),
     ]
     /// Settings whose name, description or group has every word typed (any order), names first.
     static func search(_ q: String) -> [Hit] {
