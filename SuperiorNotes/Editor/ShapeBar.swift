@@ -284,7 +284,7 @@ struct GraphCard: ViewModifier {
     }
 }
 /// From a graph's card to the panel at the side.
-struct PanelButton: View {
+struct ToSideButton: View {
     @ObservedObject var ed: EditorController
     var body: some View { if ed.hasRail, !ed.inPeek { CardIcon(sf: "sidebar.right", label: "Open the graph panel") { ed.openGraphPanel() } } }
 }
@@ -349,7 +349,7 @@ struct AxisPanel: View {
                 HStack(spacing: 0) {
                     StyleDot(ed: ed)
                     more(g, polar: polar)
-                    PanelButton(ed: ed)
+                    ToSideButton(ed: ed)
                     CardIcon(sf: "checkmark", label: "Done") { ed.closeShape() }
                 }
             }
@@ -664,7 +664,7 @@ struct CurvePanel: View {
                     Button("Delete curve", systemImage: "trash", role: .destructive) { ed.shapeAction("del") }
                 } label: { CardIcon.face("ellipsis") }
                 .accessibilityLabel("More")
-                if !bare { PanelButton(ed: ed) }
+                if !bare { ToSideButton(ed: ed) }
                 CardIcon(sf: "checkmark", label: "Done") { if typing { finishTyping() } else { ed.closeShape() } }
             }
         }
@@ -1112,7 +1112,7 @@ struct FitPanel: View {
                 Text("Fit").font(.headline)
                 Spacer()
                 StyleDot(ed: ed)
-                if !bare { PanelButton(ed: ed) }
+                if !bare { ToSideButton(ed: ed) }
                 if !bare { CardIcon(sf: "chart.xyaxis.line", label: "Graph settings") { if let gid = ed.openGid, let sh = ed.shp, let ax = ed.axesByID(sh.page, gid) { ed.openShape(ax.id) } } }
                 CardIcon(sf: "checkmark", label: "Done") { ed.closeShape() }
             }
