@@ -183,23 +183,25 @@ enum Exporter {
     /// Keeps "Name.pdf" next to the notebook in Files so it's ready to upload anywhere.
     static func writeSibling(_ nb: Notebook, pkg: URL) {
         let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
-        let u = pkg.deletingPathExtension().appendingPathExtension("pdf")
+        let u = pkg.pdfCopy
         if !patch(nb, pkg: pkg, u) { pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u) }
-        guard !Vault.isSealed(pkg), let at = stamp(u) else { return }
-        lastLock.lock(); last = [u.path: (at, nb)]; lastLock.unlock()
+        guard !Vault.isSealed(pkg), let at = u.changedAt else { return }
+        lastLock.lock(); last = [u.path: (at, nb, readings(pkg))]; lastLock.unlock()
     }
     /// The notebook as it was when its PDF copy was last made (only the newest one: its ink is shared with the editor's).
-    nonisolated(unsafe) private static var last: [String: (at: Date, nb: Notebook)] = [:]
+    nonisolated(unsafe) private static var last: [String: (at: Date, nb: Notebook, read: [String: String])] = [:]
+    /// Which ink each page's handwriting was read from.
+    private static func readings(_ pkg: URL) -> [String: String] { OCR.load(pkg).mapValues { "\($0.sig)/\($0.lines.count)" } }
     private static let lastLock = NSLock()
     static func forgetLast() { lastLock.lock(); last = [:]; lastLock.unlock() }
-    private static func stamp(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
     /// Redoes only the pages that changed since the copy that's there. False: make it all again (a page was added or moved,
     /// a lot changed, or the file isn't the one made last).
     static func patch(_ nb: Notebook, pkg: URL, _ u: URL) -> Bool {
         lastLock.lock(); let l = last[u.path]; lastLock.unlock()
         let o = ExportOptions(), all = Array(nb.pages.indices)
-        guard let l, stamp(u) == l.at, nb.pages.count >= 4, l.nb.paper == nb.paper, l.nb.pages.map(\.id) == nb.pages.map(\.id), l.nb.index == nb.index, !splits(nb, all, o) else { return false }
-        let changed = all.filter { l.nb.pages[$0] != nb.pages[$0] }
+        guard let l, u.changedAt == l.at, nb.pages.count >= 4, l.nb.paper == nb.paper, l.nb.pages.map(\.id) == nb.pages.map(\.id), l.nb.index == nb.index, !splits(nb, all, o) else { return false }
+        let read = readings(pkg)
+        let changed = all.filter { l.nb.pages[$0] != nb.pages[$0] || l.read[nb.pages[$0].id] != read[nb.pages[$0].id] }
         if changed.isEmpty { return true }
         guard changed.count * 3 <= nb.pages.count, let doc = PDFDocument(url: u), doc.pageCount == nb.pages.count, !doc.isEncrypted else { return false }
         let d = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792)).pdfData { ctx in render(nb, pkg: pkg, pages: changed, o: o, ctx) }

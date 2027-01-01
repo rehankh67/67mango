@@ -96,7 +96,7 @@ final class Library: ObservableObject {
             let id = rel(u)
             if u.pathExtension == "snote" {
                 let m = (try? Data(contentsOf: u.appendingPathComponent("meta.json"))).flatMap { try? JSONDecoder.sn.decode(DocMeta.self, from: $0) }
-                let dmod = (try? fm.attributesOfItem(atPath: u.appendingPathComponent("notebook.json").path))?[.modificationDate] as? Date ?? mod
+                let dmod = u.appendingPathComponent(NotebookFile.mainName).changedAt ?? mod
                 out[id] = Item(id: id, type: (m?.isPDF ?? false) ? .pdf : .notebook, name: u.deletingPathExtension().lastPathComponent, parent: parent, url: u, created: m?.created ?? cre, modified: dmod, pages: m?.pages ?? 1)
             } else if u.pathExtension == "snlink" {
                 let m = (try? Data(contentsOf: u)).flatMap { try? JSONDecoder.sn.decode(LinkMeta.self, from: $0) }
@@ -222,7 +222,15 @@ final class Library: ObservableObject {
     private func openEditors(_ id: String) -> [EditorController] {
         UIState.shared.editors.allObjects.filter { $0.itemID == id || $0.itemID.hasPrefix(id + "/") }
     }
-    private func release(_ id: String) { openEditors(id).forEach { $0.flush() } }
+    /// Before a package moves: open editors save, and every write on its way finishes (one that lands afterwards would
+    /// make the old folder again).
+    private func release(_ id: String) { openEditors(id).forEach { $0.flush() }; NotebookFile.queue.sync {} }
+    /// The PDF next to a notebook goes where the notebook went.
+    private func moveCopy(_ from: URL, _ to: URL) {
+        if from.pathExtension == "snote", fm.fileExists(atPath: from.pdfCopy.path) { try? fm.moveItem(at: from.pdfCopy, to: to.pdfCopy) }
+    }
+    /// What's remembered by a package's place follows it.
+    private func followed(_ from: URL, _ to: URL) { LastPage.move(from, to); NotebookFile.moved(from, to); SearchText.forget(from) }
     private func retire(_ id: String) { openEditors(id).forEach { $0.gone = true } }
     /// Shows a notebook in the side window (split view is retired: one place for a second notebook).
     func openSplit(_ id: String) {
@@ -238,10 +246,9 @@ final class Library: ObservableObject {
         let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
         do {
             try fm.moveItem(at: it.url, to: dest)
-            LastPage.move(it.url, dest); NotebookFile.moved(it.url, dest)
+            followed(it.url, dest)
             retire(id)
-            let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
-            if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+            moveCopy(it.url, dest)
             // in the background, in order with every other write (it read and rewrote the whole notebook while you waited)
             if ext == "snote" { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in if nb.named == true { return false }; nb.named = true; return true } } }
             let nid = rel(dest)
@@ -257,17 +264,16 @@ final class Library: ObservableObject {
         release(id)
         let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
         let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
-        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; LastPage.move(it.url, dest); NotebookFile.moved(it.url, dest)
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; followed(it.url, dest)
         retire(id)
-        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
-        if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        moveCopy(it.url, dest)
         remap(id, to: rel(dest)); scan()
     }
     func delete(_ id: String) {
         guard let it = items[id] else { return }
-        retire(id)
+        retire(id); NotebookFile.queue.sync {}
         if fm.fileExists(atPath: it.url.path) { try? fm.removeItem(at: it.url) }
-        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
+        let side = it.url.pdfCopy
         if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.removeItem(at: side) }
         Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
         tabs.removeAll { $0 == id || $0.hasPrefix(id + "/") }
@@ -343,10 +349,10 @@ final class Library: ObservableObject {
         try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
         let fname = UID.make() + "-" + it.url.lastPathComponent
         let dest = trashDir.appendingPathComponent(fname)
-        let side = it.url.deletingPathExtension().appendingPathExtension("pdf")
         release(id); retire(id)       // open editors save first, then stop writing
         guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return nil }
-        if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        followed(it.url, dest)
+        moveCopy(it.url, dest)
         var l = trashed()
         let entry = Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue)
         l.append(entry)
@@ -367,15 +373,16 @@ final class Library: ObservableObject {
         let ext = src.pathExtension.isEmpty ? nil : src.pathExtension
         let base = ext == nil ? t.name : t.name
         let dest = unique(base, ext: ext, in: parentURL)
+        NotebookFile.queue.sync {}
         guard (try? fm.moveItem(at: src, to: dest)) != nil else { return }
-        let side = src.deletingPathExtension().appendingPathExtension("pdf")
-        if ext == "snote", fm.fileExists(atPath: side.path) { try? fm.moveItem(at: side, to: dest.deletingPathExtension().appendingPathExtension("pdf")) }
+        followed(src, dest)
+        moveCopy(src, dest)
         saveTrash(trashed().filter { $0.id != t.id }); scan()
     }
     func purge(_ t: Trashed) {
         let src = trashDir.appendingPathComponent(t.id)
         try? fm.removeItem(at: src)
-        if src.pathExtension == "snote" { try? fm.removeItem(at: src.deletingPathExtension().appendingPathExtension("pdf")) }
+        if src.pathExtension == "snote" { try? fm.removeItem(at: src.pdfCopy) }
         saveTrash(trashed().filter { $0.id != t.id }); rev += 1
     }
     func emptyTrash() { for t in trashed() { purge(t) } }

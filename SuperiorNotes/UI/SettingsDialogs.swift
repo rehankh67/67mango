@@ -107,11 +107,10 @@ struct SettingsDialog: View {
         if ai { l.insert(("claude", "AI panel"), at: l.firstIndex { $0.0 == "clip" } ?? l.count) }
         return l
     }
-    static func pact(ai: Bool) -> [(String, String)] {
-        [("system", "Same as the iPad setting"), ("quick", "Quick menu at the Pencil"), ("eraser", "Eraser"), ("last", "Switch to the last tool"),
+    static let pact: [(String, String)] = [
+        ("system", "Same as the iPad setting"), ("quick", "Quick menu at the Pencil"), ("eraser", "Eraser"), ("last", "Switch to the last tool"),
          ("pen", "Pen"), ("hl", "Highlighter"), ("lasso", "Select"), ("opts", "Tool options"), ("undo", "Undo"), ("redo", "Redo"),
          ("zoomio", "Zoom in / zoom back out"), ("none", "Nothing")]
-    }
     static let secs: [(String, String, String)] = [("look", "Look", "paintbrush"), ("pages", "Pages & Zoom", "doc.on.doc"), ("writing", "Pencil & Writing", "pencil.tip"),
                                                     ("select", "Select & Snap", "lasso"), ("shapes", "Shapes & Graphs", "triangle"),
                                                     ("hl", "Highlighter", "highlighter"), ("gestures", "Gestures", "hand.tap"), ("files", "Library, Saving & Files", "folder"), ("storage", "Storage", "internaldrive"),
@@ -278,8 +277,8 @@ struct SettingsDialog: View {
                 PickRow(label: "Touch and hold", options: acts, value: opt(\.hold3))
             } header: { Text("Three fingers") } footer: { Text("The iPad also uses three-finger swipes for its own undo and redo. Taps and holds here work alongside them.") }
             Section {
-                PickRow(label: "Double tap", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
-                PickRow(label: "Squeeze", options: Self.pact(ai: !set.t.aiOff), value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
+                PickRow(label: "Double tap", options: Self.pact, value: Binding(get: { set.t.g.ptap ?? "system" }, set: { set.t.g.ptap = $0 }))
+                PickRow(label: "Squeeze", options: Self.pact, value: Binding(get: { set.t.g.psq ?? "quick" }, set: { set.t.g.psq = $0 }))
             } header: { Text("Apple Pencil") } footer: { Text("Squeeze needs Apple Pencil Pro.") }
         case "files":
             Section {

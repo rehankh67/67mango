@@ -741,6 +741,16 @@ struct PresetDrop: DropDelegate {
     }
 }
 
+/// The rows brush panels are made of.
+private extension View {
+    func h4(_ s: String, first: Bool = false) -> some View {
+        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10).padding(.top, first ? 0 : 14)
+    }
+    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
+        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve, sample: sample).padding(.bottom, 12)
+    }
+}
+
 /// Edits one preset right where it sits: name, colour, size and style. If that preset is the brush in use,
 /// the brush changes with it.
 struct PresetEditor: View {
@@ -750,12 +760,6 @@ struct PresetEditor: View {
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
     // laid out like the brush's own panel: what the ink looks like | how it behaves
-    func h4(_ s: String, first: Bool = false) -> some View {
-        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10).padding(.top, first ? 0 : 14)
-    }
-    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
-        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve, sample: sample).padding(.bottom, 12)
-    }
     var body: some View {
         let hl = kind != "pen", L = ToolState.hlList(kind), mk = kind == "marker"
         let ok = hl ? index < set.t[keyPath: L].count : index < set.t.presets.pen.count
@@ -973,14 +977,6 @@ struct FlyPanel: View {
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
-    }
-
-    func h4(_ s: String, first: Bool = false) -> some View {
-        Text(s).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).padding(.bottom, 10).padding(.top, first ? 0 : 14)
-    }
-
-    func slider(_ label: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double, curve: Double = 1, sample: BrushSample.Kind? = nil) -> some View {
-        ToolSlider(label: label, value: v, lo: r.lowerBound, hi: r.upperBound, step: step, curve: curve, sample: sample).padding(.bottom, 12)
     }
 
     func colorGrid(_ cols: [String], _ sel: String, add: Bool, pick: @escaping (String) -> Void) -> some View {

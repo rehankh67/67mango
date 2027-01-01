@@ -82,6 +82,7 @@ export class Room {
     const role = await this.role(url.searchParams.get("t") ?? req.headers.get("x-token"))
     if (!role) return new Response("This share link has been turned off or isn't right.", { status: 403, headers: CORS })
     if (part === "ws") return this.join(req, url, role)
+    if (part === "info" && role !== "owner" && await this.isBanned(url.searchParams.get("d") ?? "")) return this.removed()
     if (part === "info") return Response.json({ role, seq: this.lastSeq(), members: await this.members() }, { headers: CORS })
     if (part === "snap") return req.method === "PUT" ? this.putSnap(req, url, role) : this.getSnap()
     if (part === "blob" && name) return req.method === "PUT" ? this.putBlob(req, url, role, name) : this.getBlob(name, url)
@@ -103,13 +104,16 @@ export class Room {
     return Object.values(m).map(x => ({ ...x, online: online.has(x.d) } as any))
   }
 
+  private async isBanned(d: string): Promise<boolean> { return !!((await this.state.storage.get<Record<string, string>>("banned")) ?? {})[d] }
+  private removed(): Response { return new Response("The owner removed you.", { status: 403, headers: CORS }) }
+
   private async join(req: Request, url: URL, role: string): Promise<Response> {
     if (req.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426, headers: CORS })
     const d = (url.searchParams.get("d") ?? "").slice(0, 64), n = (url.searchParams.get("n") ?? "Someone").slice(0, 40), c = (url.searchParams.get("c") ?? "#007aff").slice(0, 9)
     if (!ID.test(d)) return new Response("Bad device", { status: 400, headers: CORS })
     const since = Math.max(0, Number(url.searchParams.get("s") ?? "0") || 0)
     // removed by the owner: this device stays out until the owner makes a new link
-    if (role !== "owner" && ((await this.state.storage.get<Record<string, number>>("banned")) ?? {})[d]) return new Response("The owner removed you.", { status: 403, headers: CORS })
+    if (role !== "owner" && await this.isBanned(d)) return this.removed()
     const pair = new WebSocketPair()
     this.state.acceptWebSocket(pair[1])
     pair[1].serializeAttachment({ d, n, c, role })
@@ -122,12 +126,15 @@ export class Room {
     const members = await this.members()
     // everything missed, in order: what fits in the first message (older app versions can't read one over 1 MB), then
     // the rest one at a time. It used to stop at 2000 changes without saying so, and the rest never came.
+    // An older app that needs the full copy puts it over anything that came after the first message, so it gets
+    // everything in that message, as it always did (v: the app's side of this, 2 waits for the copy).
+    const whole = since < snapSeq && Number(url.searchParams.get("v") ?? "1") < 2
     let size = 0, open = true
     const first: unknown[] = []
     const hello = () => pair[1].send(JSON.stringify({ t: "hello", role, you: d, seq: this.lastSeq(), snap: since < snapSeq ? snapSeq : 0, members, ops: first }))
     for (const r of this.sql.exec(`SELECT seq, sender, at, body FROM ops WHERE seq > ? ORDER BY seq`, from)) {
       const op = { seq: r.seq, from: r.sender, at: r.at, body: r.body }
-      if (open && size + (r.body as string).length < 600_000) { first.push(op); size += (r.body as string).length; continue }
+      if (open && (whole || size + (r.body as string).length < 600_000)) { first.push(op); size += (r.body as string).length; continue }
       if (open) { open = false; hello() }
       pair[1].send(JSON.stringify({ t: "op", late: true, ...op }))
     }
@@ -175,14 +182,18 @@ export class Room {
     if (m.t === "revoke" && (m.which === "edit" || m.which === "view")) {
       const fresh = rnd(24); t[m.which] = await sha(fresh)
       await this.state.storage.put("tokens", t)
-      await this.state.storage.delete("banned")        // a new link is a fresh start: only people given it can join
+      // a new link is a fresh start for the people who had the old one: only those given it can join
+      const banned = (await this.state.storage.get<Record<string, string>>("banned")) ?? {}
+      for (const d of Object.keys(banned)) if (banned[d] === m.which) delete banned[d]
+      await this.state.storage.put("banned", banned)
       for (const w of this.state.getWebSockets()) { const a = w.deserializeAttachment() as any; if (a?.role === m.which) { try { w.close(4003, "Link turned off") } catch {} } }
       ws.send(JSON.stringify({ t: "token", which: m.which, token: fresh }))
     } else if (m.t === "kick" && typeof m.d === "string") {
-      const banned = (await this.state.storage.get<Record<string, number>>("banned")) ?? {}
-      banned[m.d] = Date.now(); await this.state.storage.put("banned", banned)
+      const mem = (await this.state.storage.get<Record<string, any>>("members")) ?? {}
+      const banned = (await this.state.storage.get<Record<string, string>>("banned")) ?? {}
+      banned[m.d] = mem[m.d]?.role ?? "edit"; await this.state.storage.put("banned", banned)
       for (const w of this.state.getWebSockets()) { const a = w.deserializeAttachment() as any; if (a?.d === m.d) { try { w.close(4004, "Removed") } catch {} } }
-      const mem = (await this.state.storage.get<Record<string, any>>("members")) ?? {}; delete mem[m.d]; await this.state.storage.put("members", mem)
+      delete mem[m.d]; await this.state.storage.put("members", mem)
     } else if (m.t === "close") {
       for (const w of this.state.getWebSockets()) { try { w.close(4005, "Sharing stopped") } catch {} }
       await this.state.storage.deleteAll()

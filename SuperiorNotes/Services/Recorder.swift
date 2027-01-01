@@ -29,7 +29,17 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     private func interrupted(_ ended: Bool) {
         guard let rec else { return }
-        if ended { try? AVAudioSession.sharedInstance().setActive(true); paused = !rec.record() } else { paused = true }
+        if ended {
+            try? AVAudioSession.sharedInstance().setActive(true); paused = !rec.record()
+            if !paused, let p = pausedAt { pausedAt = nil; note { $0.clip.gaps = ($0.clip.gaps ?? []) + [p, Date().timeIntervalSince1970 - p] } }
+        } else { paused = true; pausedAt = pausedAt ?? Date().timeIntervalSince1970 }
+    }
+    private var pausedAt: Double?
+    /// Changes the note kept next to the sound being recorded.
+    private func note(_ f: (inout Waiting) -> Void) {
+        guard let u = rec?.url.appendingPathExtension("json"), let d = try? Data(contentsOf: u), var w = try? JSONDecoder().decode(Waiting.self, from: d) else { return }
+        f(&w)
+        if let e = try? JSONEncoder().encode(w) { try? e.write(to: u, options: .atomic) }
     }
     func recording(_ id: String) -> Bool { item == id }
 
@@ -54,7 +64,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         } catch {
             UIState.shared.say("Couldn't start recording"); return
         }
-        began = Date(timeIntervalSince1970: clip.start); paused = false
+        began = Date(timeIntervalSince1970: clip.start); paused = false; pausedAt = nil
         if let d = try? JSONEncoder().encode(Waiting(item: ed.itemID, clip: clip)) { try? d.write(to: u.appendingPathExtension("json"), options: .atomic) }
         withAnimation(.snappy) { item = ed.itemID; ed.audioOpen = true }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -69,10 +79,9 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// The notebook was renamed or moved while recording.
     func moved(_ old: String, to new: String) {
         guard let i = item, i == old || i.hasPrefix(old + "/") else { return }
-        item = new + i.dropFirst(old.count)
-        guard let u = rec?.url.appendingPathExtension("json"), let d = try? Data(contentsOf: u), var w = try? JSONDecoder().decode(Waiting.self, from: d) else { return }
-        w.item = item!
-        if let e = try? JSONEncoder().encode(w) { try? e.write(to: u, options: .atomic) }
+        let now = new + i.dropFirst(old.count)
+        item = now
+        note { $0.item = now }
     }
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
         Task { @MainActor in Recorder.shared.stop(); UIState.shared.say("Recording stopped: the iPad may be out of space") }
@@ -86,8 +95,11 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             guard sound.lastPathComponent != busy, let d = try? Data(contentsOf: f), let w = try? JSONDecoder().decode(Waiting.self, from: d) else { continue }
             guard let it = Library.shared.items[w.item] else { continue }          // (its notebook is gone, or in Recently Deleted: kept)
             guard !Vault.isSealed(it.url) || Vault.key != nil else { continue }
-            guard let p = try? AVAudioPlayer(contentsOf: sound), p.duration > 0.5, let data = try? Data(contentsOf: sound, options: .alwaysMapped) else {
-                try? fm.removeItem(at: sound); try? fm.removeItem(at: f); continue     // nothing in it
+            guard let data = try? Data(contentsOf: sound, options: .alwaysMapped), let p = try? AVAudioPlayer(contentsOf: sound), p.duration > 0.5 else {
+                // thrown away only when there's nothing in it. One that can't be opened right now is tried again later.
+                let size = (try? fm.attributesOfItem(atPath: sound.path))?[.size] as? Int
+                if (size ?? 0) < 2_000 { try? fm.removeItem(at: sound); try? fm.removeItem(at: f) }
+                continue
             }
             var c = w.clip; c.dur = p.duration
             let folder = it.url.appendingPathComponent("audio", isDirectory: true)
@@ -97,6 +109,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 ed.nb.audio = (ed.nb.audio ?? []).filter { $0.id != c.id } + [c]
                 ed.changed(); ed.objectWillChange.send()
                 ed.player.pick(c, ed)
+                ed.flush()
+                if NotebookFile.isUnsaved(it.url) { continue }       // not written yet: the waiting copy stays until it is
             } else if !NotebookFile.update(it.url, { nb in nb.audio = (nb.audio ?? []).filter { $0.id != c.id } + [c]; return true }) { continue }
             try? fm.removeItem(at: sound); try? fm.removeItem(at: f)
         }
@@ -134,13 +148,17 @@ final class ClipPlayer: ObservableObject {
         }
     }
     func pause() { p?.pause(); playing = false; tick?.invalidate(); tick = nil }
-    func stop() { pause(); p = nil; clip = nil }
+    func stop() {
+        pause()
+        if p != nil, Recorder.shared.item == nil { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }      // music that was playing goes on
+        p = nil; clip = nil
+    }
     func seek(_ t: Double) { guard let p else { return }; p.currentTime = max(0, min(p.duration - 0.05, t)); time = p.currentTime }
     /// From a little before this was written.
     func hear(_ at: Double, _ ed: EditorController) -> Bool {
-        guard let c = (ed.nb.audio ?? []).first(where: { at >= $0.start - 1 && at <= $0.start + $0.dur + 2 }) else { return false }
+        guard let c = (ed.nb.audio ?? []).first(where: { $0.at(at) != nil }), let t = c.at(at) else { return false }
         if clip?.id != c.id || p == nil { pick(c, ed) }
-        seek(at - c.start - 4); play()
+        seek(t - 4); play()
         return true
     }
     /// What was said, read on the iPad and kept with the recording (search finds it).

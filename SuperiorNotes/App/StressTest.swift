@@ -66,7 +66,7 @@ enum StressTest {
                 if let res = Shapes.recognize(s.pts, force: true, ctx: ed.shapeCtx(i, s.pts, free: false), xshapes: false) {
                     var ax = ed.shapeFrom(s, res.0, res.1, page: i)
                     if ax.kind == "axes" && Bool.random() {
-                        ax = ed.makePolar(ax, page: i); ed.commit(ax, page: i)
+                        ax = ed.makePolar(ax); ed.commit(ax, page: i)
                         if var A = ax.geo {
                             Shapes.normAxes(&A); let m = Shapes.AxMap(g: A), rr = r(0.2, 1.2) * A.xmax!, turns = r(0.3, 2.5)
                             var pc = Stroke(); pc.pts = (0...60).flatMap { k -> [Double] in let t = Double(k) / 60 * 2 * .pi * turns, q = rr * (Bool.random() ? 1 : 1 + cos(t)) * r(0.95, 1.05); return [m.X(q * cos(t)), m.Y(q * sin(t)), 0.5] }

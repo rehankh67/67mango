@@ -71,7 +71,7 @@ struct StorageView: View {
                 NotebookFile.queue.sync {
                     for u in docs {
                         if a == "versions" { for v in NotebookFile.versions(u).dropFirst() { try? FileManager.default.removeItem(at: v.url) } }
-                        else { try? FileManager.default.removeItem(at: u.deletingPathExtension().appendingPathExtension("pdf")) }
+                        else { try? FileManager.default.removeItem(at: u.pdfCopy) }
                     }
                 }
             }.value

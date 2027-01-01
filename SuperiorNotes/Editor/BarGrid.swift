@@ -162,7 +162,7 @@ struct BarGrid: View {
                         .frame(width: f.width, height: f.height).offset(x: f.minX, y: f.minY).allowsHitTesting(false)
                 }
                 if ui.arranging {
-                    ArrangeTray(done: { withAnimation(.snappy) { finishArranging(m) } }, reset: { resetBars() })
+                    ArrangeTray(done: { withAnimation(.snappy) { finishArranging() } }, reset: { resetBars() })
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, m.oy + 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -278,7 +278,7 @@ struct BarGrid: View {
         withAnimation(.snappy(duration: 0.22)) { set.t.bars[key(id)] = GridRect(x: r ? m.cols - cur.x - cur.w : cur.x, y: b ? m.rows - cur.y - cur.h : cur.y, w: cur.w, h: cur.h, r: r, b: b) }
     }
     /// Done: toolbars left empty go away.
-    func finishArranging(_ m: M) {
+    func finishArranging() {
         let list = set.t.barList
         let keep = list.filter { !$0.items.isEmpty }
         if keep.count < list.count, !keep.isEmpty {

@@ -52,9 +52,7 @@ enum NotebookFile {
     /// it works, and what opens if you go back to one meanwhile.
     nonisolated(unsafe) private static var unsaved: [String: (u: URL, nb: Notebook)] = [:]
     static let saveTrouble = Notification.Name("snSaveTrouble")
-    private static func stamp(_ u: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.modificationDate] as? Date
-    }
+    private static func stamp(_ u: URL) -> Date? { u.appendingPathComponent(mainName).changedAt }
     static func keep(_ nb: Notebook, _ u: URL) {
         guard !Vault.isSealed(u), let at = stamp(u) else { return }      // a locked notebook never stays readable in memory
         let strokes = nb.pages.reduce(0) { $0 + $1.strokes.count }
@@ -72,7 +70,15 @@ enum NotebookFile {
     }
     static func forget(_ u: URL? = nil) {
         lock.lock(); defer { lock.unlock() }
-        if let u { kept[key(u)] = nil } else { kept = [:] }
+        if let u { kept[key(u)] = nil; handed[key(u)] = nil } else { kept = [:]; handed = [:] }
+    }
+    /// A notebook read in the background for the editor about to open it: handed over once, whatever its size. (The
+    /// biggest aren't kept, so they were read a second time on the main thread.)
+    nonisolated(unsafe) private static var handed: [String: (nb: Notebook, state: State, at: Date?)] = [:]
+    private static func take(_ u: URL) -> (nb: Notebook, state: State)? {
+        lock.lock(); let h = handed.removeValue(forKey: key(u)); lock.unlock()
+        guard let h, h.at == stamp(u) else { return nil }
+        return (h.nb, h.state)
     }
     /// The package was renamed or moved: what's kept in memory follows it.
     static func moved(_ from: URL, _ to: URL) {
@@ -95,7 +101,9 @@ enum NotebookFile {
         queue.sync {}
         guard ready(u) == nil else { return }
         let r = read(u)
+        guard r.state != .broken else { return }
         if r.state == .ok { keep(r.nb, u) }
+        if ready(u) == nil { lock.lock(); handed = [key(u): (r.nb, r.state, stamp(u))]; lock.unlock() }
     }
     static var troubled: Int { lock.lock(); defer { lock.unlock() }; return unsaved.count }
     static func isUnsaved(_ u: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return unsaved[key(u)] != nil }
@@ -140,6 +148,7 @@ enum NotebookFile {
         lock.lock(); let held = unsaved[key(u)]?.nb; lock.unlock()
         if let held { return (held, .ok) }
         if let nb = ready(u) { mark(u, broken: false); return (nb, .ok) }
+        if let h = take(u) { return h }
         let et = Energy.begin(); defer { Energy.end("Reading notebook file", et) }
         let fm = FileManager.default
         let mainURL = u.appendingPathComponent(mainName), bakURL = u.appendingPathComponent(backupName)
@@ -190,7 +199,7 @@ enum NotebookFile {
         guard ok else { return false }
         // everything the journal held is in the file now
         try? fm.removeItem(at: u.appendingPathComponent(journalName))
-        lock.lock(); unsaved[key(u)] = nil; let had = kept[key(u)] != nil; lock.unlock()
+        lock.lock(); unsaved[key(u)] = nil; handed[key(u)] = nil; let had = kept[key(u)] != nil; lock.unlock()
         if had { keep(nb, u) }
         SearchText.saved(nb, at: u)
         snapshot(u, pages: nb.pages.count)
@@ -296,7 +305,7 @@ enum NotebookFile {
     static func applyJournal(_ nb: inout Notebook, at u: URL) -> Bool {
         let fm = FileManager.default, jURL = u.appendingPathComponent(journalName)
         guard let d = Vault.read(jURL, in: u), let j = try? JSONDecoder.sn.decode(Journal.self, from: d) else { return false }
-        let saved = ((try? fm.attributesOfItem(atPath: u.appendingPathComponent(mainName).path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        let saved = stamp(u)?.timeIntervalSinceReferenceDate ?? 0
         guard j.t > saved else { try? fm.removeItem(at: jURL); return false }
         var any = false
         for p in j.pages { if let i = nb.pages.firstIndex(where: { $0.id == p.id }) { nb.pages[i] = p; any = true } }
@@ -426,6 +435,10 @@ enum LastPage {
     }
     static func move(_ from: URL, _ to: URL) {
         var d = UserDefaults.standard.dictionary(forKey: key) ?? [:]
-        if let v = d.removeValue(forKey: id(from)) { d[id(to)] = v; UserDefaults.standard.set(d, forKey: key) }
+        let a = id(from), b = id(to)
+        let l = d.filter { $0.key == a || $0.key.hasPrefix(a + "/") }      // (a folder: everything in it)
+        guard !l.isEmpty else { return }
+        for (k, v) in l { d[k] = nil; d[b + k.dropFirst(a.count)] = v }
+        UserDefaults.standard.set(d, forKey: key)
     }
 }

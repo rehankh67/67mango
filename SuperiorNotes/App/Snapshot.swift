@@ -65,7 +65,7 @@ enum Snapshot {
                             var st = Stroke(); st.pts = [300, 480, 0.5, 300, 600, 0.5, 300, 720, 0.5, 450, 720, 0.5, 600, 720, 0.5]
                             if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
                                 var ax = ed.shapeFrom(st, r.0, r.1, page: 0)
-                                if s == "polaraxes" { ax = ed.makePolar(ax, page: 0) }
+                                if s == "polaraxes" { ax = ed.makePolar(ax) }
                                 ed.commit(ax, page: 0); ed.shp = ShapeSel(page: 0, id: ax.id); ed.eqOpen = true; ed.canvas?.refreshShape()
                             }
                         case "comment":
@@ -77,7 +77,7 @@ enum Snapshot {
                             ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
                             var st = Stroke(); st.pts = [400, 520, 0.5, 400, 610, 0.5, 400, 700, 0.5, 480, 700, 0.5, 560, 700, 0.5]
                             if let r = Shapes.recognize(st.pts, force: true, ctx: ed.shapeCtx(0, st.pts, free: false), xshapes: false) {
-                                let ax = ed.makePolar(ed.shapeFrom(st, r.0, r.1, page: 0), page: 0); ed.commit(ax, page: 0)
+                                let ax = ed.makePolar(ed.shapeFrom(st, r.0, r.1, page: 0)); ed.commit(ax, page: 0)
                                 if ax.kind == "axes", var A = ax.geo {
                                     Shapes.normAxes(&A); let m = Shapes.AxMap(g: A), a = A.xmax! * 0.45
                                     var pc = Stroke(); pc.color = "#2f6fe0"; pc.w = 2.6

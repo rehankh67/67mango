@@ -533,12 +533,7 @@ final class EditorController: ObservableObject {
         exportedPage = start
         // a PDF copy missing or older than the notebook (made before this version, or the app was closed early):
         // the first close or trip to the background makes it
-        do {
-            let fm = FileManager.default
-            let pdfU = item.url.deletingPathExtension().appendingPathExtension("pdf")
-            func date(_ u: URL) -> Date? { (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
-            if let nd = date(item.url.appendingPathComponent(NotebookFile.mainName)), (date(pdfU) ?? .distantPast) < nd { exportedRev = -1 }
-        }
+        if let nd = item.url.appendingPathComponent(NotebookFile.mainName).changedAt, (item.url.pdfCopy.changedAt ?? .distantPast) < nd { exportedRev = -1 }
         for p in nb.pages[max(0, start - 3)..<min(nb.pages.count, start + 6)].compactMap(\.pdf) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
         // pages not read yet (or read by an older version): read them in the background now, not later
         if Settings.shared.t.localOcr && Settings.shared.t.hwWhen != "charging" && OCR.unread(item.url, nb) > 0 {
@@ -1553,7 +1548,7 @@ final class EditorController: ObservableObject {
         nb.pages[i].strokes = Plots.refit(Plots.refillAll(nb.pages[i].strokes), gid: nil)
     }
     /// Turns cartesian axes into polar axes (same as the Polar chip).
-    func makePolar(_ s: Stroke, page i: Int) -> Stroke {
+    func makePolar(_ s: Stroke) -> Stroke {
         guard var g = s.geo, s.kind == "axes" else { return s }
         Shapes.normAxes(&g)
         let r = max(abs(g.xmin!), abs(g.xmax!), abs(g.ymin!), abs(g.ymax!), 1)
@@ -1691,9 +1686,8 @@ final class EditorController: ObservableObject {
             var A = A0; Shapes.normAxes(&A)
             let m = Shapes.AxMap(g: A)
             guard m.sx != 0, m.sy != 0 else { return s }
-            func near(_ v: Double, _ st: Double) -> Double { let h = st / 2, r = (v / h).rounded() * h; return abs(r - v) < h * 0.2 ? r : (v * 1000).rounded() / 1000 }
-            d[j * 2] = Geo.clamp(near(A.xmin! + (x - A.ox!) / m.sx, Shapes.xStep(A)), A.xmin!, A.xmax!)
-            d[j * 2 + 1] = Geo.clamp(near(A.ymin! + (y - A.oy!) / m.sy, A.ystep ?? 1), A.ymin!, A.ymax!)
+            d[j * 2] = Geo.clamp(Plots.nearTick(A.xmin! + (x - A.ox!) / m.sx, Shapes.xStep(A)), A.xmin!, A.xmax!)
+            d[j * 2 + 1] = Geo.clamp(Plots.nearTick(A.ymin! + (y - A.oy!) / m.sy, A.ystep ?? 1), A.ymin!, A.ymax!)
             g.data = d
             var n = s; n.geo = g
             return Plots.placePoints(n, on: A, fit: nil)

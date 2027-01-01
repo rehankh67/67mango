@@ -324,11 +324,9 @@ struct DocGate: View {
             ZStack { Color.clear; if slow { ProgressView().controlSize(.large) } }
                 .task {
                     let u = item.url
-                    async let read: Void = Task.detached(priority: .userInitiated) { NotebookFile.preload(u) }.value
-                    try? await Task.sleep(for: .milliseconds(180))
-                    slow = true
-                    await read
-                    ready = true
+                    let wait = Task { try? await Task.sleep(for: .milliseconds(180)); if !Task.isCancelled { slow = true } }
+                    await Task.detached(priority: .userInitiated) { NotebookFile.preload(u) }.value
+                    wait.cancel(); ready = true
                 }
         }
     }

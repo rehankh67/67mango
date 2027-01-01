@@ -89,11 +89,11 @@ enum Convert {
             data = paginate(UISimpleTextPrintFormatter(attributedText: s))
         case .markdown:
             let raw = (try? String(contentsOf: copy, encoding: .utf8)) ?? ""
-            data = try await Web.pdf(html: Markdown.html(raw, title: name), base: local, slides: false)
+            data = try await Web.pdf(html: Markdown.html(raw, title: name), base: local)
         case .csv:
             let raw = (try? String(contentsOf: copy, encoding: .utf8)) ?? (try? String(contentsOf: copy, encoding: .isoLatin1)) ?? ""
             let t = SheetData.csv(raw, name: name, tabs: src.pathExtension.lowercased() == "tsv")
-            data = try await Web.pdf(html: t.html, base: local, slides: false, landscape: t.cols > 6)
+            data = try await Web.pdf(html: t.html, base: local, landscape: t.cols > 6)
         case .html:
             data = try await Web.pdf(file: copy, base: local, slides: false)
         case .slides:
@@ -195,7 +195,7 @@ enum Convert {
         if slides, let d = try await w.slidePDF() { return d }
         return Convert.paginate(w.web.viewPrintFormatter(), landscape: landscape)
     }
-    static func pdf(html: String, base: URL, slides: Bool, landscape: Bool = false) async throws -> Data {
+    static func pdf(html: String, base: URL, landscape: Bool = false) async throws -> Data {
         let w = Web(width: landscape ? 1000 : 816)
         defer { w.finish() }
         try await w.wait { w.web.loadHTMLString(html, baseURL: base) }

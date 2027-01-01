@@ -448,13 +448,13 @@ final class LogicTests: XCTestCase {
         var sc: [(Double, Double)] = []
         for k in 0..<9 { sc.append((k % 2 == 0 ? 290 : 385, 405 + Double(k) * 2.5)) }
         let S = line(dense(sc)).pts
-        XCTAssertTrue(Geo.isScribble(S, duration: 0.6), "quick back-and-forth is a scratch-out")
+        XCTAssertTrue(Geo.isScribble(S), "quick back-and-forth is a scratch-out")
         XCTAssertTrue(ed.scribbleErase(S, page: 0))
         XCTAssertTrue(ed.nb.pages[0].strokes.isEmpty, "the word is gone")
         // diagonal scratch-out
         var dg: [(Double, Double)] = []
         for k in 0..<9 { let f = k % 2 == 0 ? 0.0 : 1.0; dg.append((300 + f * 80 + Double(k), 300 + f * 60 - Double(k))) }
-        XCTAssertTrue(Geo.isScribble(line(dense(dg)).pts, duration: 0.6))
+        XCTAssertTrue(Geo.isScribble(line(dense(dg)).pts))
         // handwriting that zig-zags: "www"
         var w: [(Double, Double)] = []
         for k in 0..<13 { w.append((100 + Double(k) * 12, k % 2 == 0 ? 500 : 530)) }

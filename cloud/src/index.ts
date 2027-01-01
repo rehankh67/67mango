@@ -142,7 +142,7 @@ export class Hub {
       // anyone can send one, and only the newest 300 are kept: a flood from one place mustn't push the real ones out
       const who = req.headers.get("cf-connecting-ip") ?? "?", now = Date.now()
       const sent = (this.sent.get(who) ?? []).filter(t => now - t < 3600_000)
-      if (sent.length >= 20) return new Response("Too many reports. Try again later.", { status: 429, headers: CORS })
+      if (sent.length >= 60) return new Response("Too many reports. Try again later.", { status: 429, headers: CORS })
       if (this.sent.size > 5000) this.sent.clear()
       this.sent.set(who, [...sent, now])
       const raw = await req.text()

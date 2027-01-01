@@ -27,6 +27,7 @@ enum Units {
         "N": Unit(f: 1, d: N), "Pa": Unit(f: 1, d: Pa), "J": Unit(f: 1, d: J), "W": Unit(f: 1, d: W), "V": Unit(f: 1, d: V), "C": Unit(f: 1, d: C),
         "Ω": Unit(f: 1, d: ohm), "ohm": Unit(f: 1, d: ohm), "F": Unit(f: 1, d: F), "H": Unit(f: 1, d: H), "Hz": Unit(f: 1, d: per), "T": Unit(f: 1, d: T), "Wb": Unit(f: 1, d: Wb),
         "L": Unit(f: 1e-3, d: vol), "l": Unit(f: 1e-3, d: vol), "eV": Unit(f: 1.602176634e-19, d: J), "rad": Unit(f: 1, d: .none), "bar": Unit(f: 1e5, d: Pa),
+        "Nm": Unit(f: 1, d: J), "Wh": Unit(f: 3600, d: J), "Ah": Unit(f: 3600, d: C), "Ns": Unit(f: 1, d: Dim(m: 1, kg: 1, s: -1)),
     ]
     static let plain: [String: Unit] = [
         "min": Unit(f: 60, d: S), "h": Unit(f: 3600, d: S), "hr": Unit(f: 3600, d: S), "hrs": Unit(f: 3600, d: S), "sec": Unit(f: 1, d: S), "day": Unit(f: 86400, d: S), "days": Unit(f: 86400, d: S), "yr": Unit(f: 31_557_600, d: S),
@@ -58,7 +59,7 @@ enum Units {
         for c in s0 {
             if let d = supers[c] { if !up { s += "^"; up = true }; s.append(d) } else { up = false; s.append(c) }
         }
-        for (a, b) in [("×", "*"), ("·", "*"), ("⋅", "*"), ("•", "*"), ("∙", "*"), ("÷", "/"), ("−", "-"), ("–", "-"), ("º", "°"), ("**", "^"), ("√", "sqrt"), ("Ω", "Ω"), ("→", " to "), ("->", " to "), ("=?", ""), ("° ", "° ")] { s = s.replacingOccurrences(of: a, with: b) }
+        for (a, b) in [("×", "*"), ("·", "*"), ("⋅", "*"), ("•", "*"), ("∙", "*"), ("÷", "/"), ("−", "-"), ("–", "-"), ("º", "°"), ("**", "^"), ("√", "sqrt"), ("Ω", "Ω"), ("→", " to "), ("->", " to "), ("=?", ""), ("½", " 1/2"), ("¼", " 1/4"), ("¾", " 3/4")] { s = s.replacingOccurrences(of: a, with: b) }
         s = s.replacingOccurrences(of: "° C", with: "°C").replacingOccurrences(of: "° F", with: "°F")
         let c = Array(s); var i = 0, out: [Tok] = []
         func digit(_ k: Int) -> Bool { k < c.count && c[k].isASCII && c[k].isNumber }
@@ -74,6 +75,18 @@ enum Units {
                     while digit(i) { n.append(c[i]); i += 1 }
                 }
                 guard let v = Double(n) else { throw Fail(why: "“\(n)” isn't a number") }
+                // 3/8 in, 1 1/2 in: a fraction as it's written for inches, not a division by 8 in
+                if v == v.rounded(), i < c.count, c[i] == "/", digit(i + 1), out.last != .op("^") {
+                    var j = i + 1, b = ""; while digit(j) { b.append(c[j]); j += 1 }
+                    var k = j; while k < c.count, c[k].isWhitespace { k += 1 }
+                    var whole: Double?
+                    if case .num(let w)? = out.last, w == w.rounded(), !(out.count > 1 && out[out.count - 2] == .op("^")) { whole = w }
+                    if let d = Double(b), [2, 3, 4, 8, 16, 32, 64].contains(d), v < d, whole != nil || k < c.count && c[k].isLetter && unit(String(c[k...].prefix { $0.isLetter })) != nil {
+                        i = j
+                        if let whole { out[out.count - 1] = .num(whole + v / d) } else { out.append(.num(v / d)) }
+                        continue
+                    }
+                }
                 out.append(.num(v)); continue
             }
             if ch.isLetter || ch == "°" || ch == "%" {
@@ -86,7 +99,10 @@ enum Units {
                         if plain[t] != nil { w = t; i = j }
                     }
                 }
-                out.append(.word(w)); continue
+                out.append(.word(w))
+                // mm2, m/s2: a digit right after a unit is its power
+                if digit(i), !digit(i + 1), !(i + 1 < c.count && c[i + 1] == "."), unit(w) != nil { out += [.op("^"), .num(Double(c[i].wholeNumberValue ?? 1))]; i += 1 }
+                continue
             }
             if "+-*/^()=".contains(ch) { out.append(.op(ch)); i += 1; continue }
             throw Fail(why: "Can't read “\(ch)”")
@@ -99,6 +115,9 @@ enum Units {
         var t: [Tok]; var i = 0
         var temps = 0, terms = 0            // temperatures with a zero of their own, and how many numbers there are
         var off: Double?                    // the only number is a °C or °F: its zero
+        // what turns are counted in: Hz is turns a second, rpm and rad/s are angles a second (2π apart)
+        var hertz = false, angle = false, pi = false
+        var radians = false                 // sin(30): no ° or rad written
         var peek: Tok? { i < t.count ? t[i] : nil }
         mutating func eat(_ c: Character) -> Bool { if peek == .op(c) { i += 1; return true }; return false }
         mutating func sum() throws -> Quantity {
@@ -137,7 +156,7 @@ enum Units {
                 if case .num(let v)? = peek { e = v; i += 1 } else if peek == .op("(") { let q = try atom(); guard q.d.same(.none) else { throw Fail(why: "A power can't have units") }; e = q.v } else { throw Fail(why: "A power is missing") }
                 if neg { e = -e }
                 a = Quantity(v: pow(a.v, e), d: a.d * e)
-                guard a.v.isFinite else { throw Fail(why: "That power has no answer") }
+                guard a.v.isFinite, abs(e) <= 30 else { throw Fail(why: "That power has no answer") }
             }
             return a
         }
@@ -154,12 +173,16 @@ enum Units {
                 // 12^2 mm: the power is the number's
                 if peek == .op("^"), i + 1 < t.count, case .num(let e) = t[i + 1] { i += 2; x = pow(x, e) }
                 else if peek == .op("^"), i + 2 < t.count, t[i + 1] == .op("-"), case .num(let e) = t[i + 2] { i += 3; x = pow(x, -e) }
-                guard case .word(let w)? = peek, Units.unit(w) != nil else { return Quantity(v: x, d: .none) }
-                return try units(x)
+                guard case .word(let w)? = peek, let u = Units.unit(w) else { return Quantity(v: x, d: .none) }
+                var q = try units(x), last = u
+                // 5 ft 3 in, 1 h 30 min: one length or time in two units
+                while q.d.same(u.d), [Units.L, Units.M, Units.S].contains(where: { $0.same(u.d) }), case .num(let y)? = peek, i + 1 < t.count, case .word(let w2) = t[i + 1],
+                      let u2 = Units.unit(w2), u2.d.same(u.d), u2.f < last.f, !(i + 2 < t.count && t[i + 2] == .op("^")) { i += 2; q.v += y * u2.f; last = u2 }
+                return q
             case .word(let w)?:
                 if Units.funcs.contains(w) { i += 1; return try function(w) }
-                if w == "pi" || w == "π" { i += 1; terms += 1; return Quantity(v: .pi, d: .none) }
-                if w.hasPrefix("π") || w.hasPrefix("pi"), Units.unit(w) == nil { t[i] = .word(String(w.dropFirst(w.hasPrefix("π") ? 1 : 2))); return Quantity(v: .pi, d: .none) }
+                if w == "pi" || w == "π" { i += 1; terms += 1; pi = true; return Quantity(v: .pi, d: .none) }
+                if w.hasPrefix("π") || w.hasPrefix("pi"), Units.unit(w) == nil { pi = true; t[i] = .word(String(w.dropFirst(w.hasPrefix("π") ? 1 : 2))); return Quantity(v: .pi, d: .none) }
                 if Units.unit(w) != nil { return try units(1) }
                 throw Fail(why: "Don't know the unit “\(w)”")
             case .op(let c)?: throw Fail(why: "Something's missing before “\(c)”")
@@ -173,11 +196,13 @@ enum Units {
             while true {
                 guard case .word(let w)? = peek, let u = Units.unit(w) else { break }
                 i += 1; count += 1
+                if w.hasSuffix("Hz") { hertz = true } else if Units.turns.contains(w) { angle = true }
                 var e = 1.0
                 if peek == .op("^") {
                     if i + 1 < t.count, case .num(let v) = t[i + 1] { e = v; i += 2 }
                     else if i + 2 < t.count, t[i + 1] == .op("-"), case .num(let v) = t[i + 2] { e = -v; i += 3 }
                     else { break }
+                    guard abs(e) <= 30 else { throw Fail(why: "That power is too big") }
                 }
                 if first, u.off != 0, e == 1 { zero = u.off }
                 q.v *= pow(u.f, e * sign); q.d = q.d + u.d * (e * sign)
@@ -193,7 +218,10 @@ enum Units {
             return q
         }
         mutating func function(_ f: String) throws -> Quantity {
+            let had = (angle, pi); angle = false; pi = false
             let q = peek == .op("(") ? try atom() : try power()
+            if ["sin", "cos", "tan"].contains(f), !angle, !pi { radians = true }
+            angle = had.0; pi = had.1 || pi
             if f == "sqrt" { guard q.v >= 0 else { throw Fail(why: "Can't take the root of a negative number") }; return Quantity(v: q.v.squareRoot(), d: q.d * 0.5) }
             if f == "abs" { return Quantity(v: Swift.abs(q.v), d: q.d) }
             guard q.d.same(.none) else { throw Fail(why: "\(f) needs a plain number or an angle, not \(Units.kind(q.d))") }
@@ -212,17 +240,30 @@ enum Units {
     // MARK: answering
     /// "4.5 kN / 12 mm²", or with the units you want: "12 in to mm".
     static func solve(_ text: String) -> Result<Answer, Fail> {
+        // "P = 5 kN / 2 m²": the name isn't part of the sum
+        var parts = text.components(separatedBy: "=")
+        func digits(_ p: String) -> Bool { p.contains { $0.isNumber } }
+        func named(_ p: String) -> Bool {
+            guard let w = p.split(whereSeparator: \.isWhitespace).first, w.first?.isLetter == true, !funcs.contains(String(w.prefix { $0.isLetter })), case .failure = sum(p) else { return false }
+            return true
+        }
+        while parts.count > 1, named(parts[0]) || !digits(parts[0]) && parts.dropFirst().contains(where: digits) { parts.removeFirst() }
+        return sum(parts.joined(separator: "="))
+    }
+    private static let turns: Set<String> = ["rpm", "RPM", "rev", "rad", "deg", "°"]
+    private static func sum(_ text: String) -> Result<Answer, Fail> {
         do {
             // what's after "=" is an answer someone already wrote; the sum is before it
             var toks = try tokens(text)
             if let e = toks.firstIndex(of: .op("=")) { toks = Array(e == 0 ? toks.dropFirst() : toks[..<e]) }
             guard !toks.isEmpty else { return .failure(Fail(why: "Nothing to work out")) }
-            var want: (String, Unit)?
+            var want: (String, Unit)?, wantHz = false, wantAngle = false
             if let k = toks.lastIndex(where: { $0 == .word("to") || $0 == .word("as") }), k > 0 {
                 var p = Parser(t: Array(toks[(k + 1)...]))
                 guard !p.t.isEmpty else { return .failure(Fail(why: "To what unit?")) }
                 let q = try p.units(1)
                 guard p.i == p.t.count else { return .failure(Fail(why: "Don't know that unit")) }
+                wantHz = p.hertz; wantAngle = p.angle
                 want = (label(p.t), Unit(f: q.v, d: q.d, off: p.off ?? 0))
                 toks = Array(toks[..<k])
             }
@@ -233,10 +274,17 @@ enum Units {
             if p.temps == 1, p.terms == 1, let z = p.off { q.v += z }                  // one temperature: its real value
             else if p.temps > 0 { note = "Temperatures are counted as differences" }
             guard q.v.isFinite else { return .failure(Fail(why: "That has no answer")) }
+            if p.radians { note = "Angles without ° are counted as radians" }
+            let rate = q.d.same(per) && !p.pi
             if let (name, u) = want {
+                if rate, p.hertz != p.angle { if p.hertz, wantAngle { q.v *= 2 * .pi } else if p.angle, wantHz { q.v /= 2 * .pi } }
                 guard u.d.same(q.d) else { return .failure(Fail(why: "\(name) can't measure \(kind(q.d))")) }
                 // one temperature converts to where it sits on the other scale; a worked-out one is a difference
                 return .success(Answer(main: num((q.v - (p.terms == 1 ? u.off : 0)) / u.f) + " " + name, also: [], note: note))
+            }
+            if rate, p.hertz != p.angle {
+                let w = p.hertz ? q.v * 2 * .pi : q.v, hz = pre(w / (2 * .pi), "Hz", only: [("G", 1e9), ("M", 1e6), ("k", 1e3), ("", 1)]), rpm = num(w * 30 / .pi) + " rpm"
+                return .success(Answer(main: p.hertz ? hz : num(w) + " rad/s", also: p.hertz ? [rpm] : [rpm, hz], note: note))
             }
             let l = q.d.same(Dim(K: 1)) && p.terms > 1 ? [num(q.v) + " K (or °C)", num(q.v * 1.8) + " °F"] : shown(q)
             return .success(Answer(main: l[0], also: Array(l.dropFirst()), note: note))
@@ -246,7 +294,7 @@ enum Units {
         var s = ""
         for x in t {
             switch x {
-            case .num(let v): s += sup(Int(v))
+            case .num(let v): s += Int(exactly: v).map(sup) ?? "^" + num(v)
             case .word(let w): if let l = s.last, l.isLetter || "⁰¹²³⁴⁵⁶⁷⁸⁹".contains(l) { s += "·" }; s += w
             case .op("^"): break
             case .op("*"): s += "·"
@@ -261,6 +309,7 @@ enum Units {
     /// Five digits that matter, without a tail of zeros.
     static func num(_ v: Double) -> String {
         if v == 0 { return "0" }
+        guard v.isFinite else { return v.isNaN ? "–" : v > 0 ? "∞" : "-∞" }
         let a = abs(v)
         if a >= 1e7 || a < 1e-4 {
             let e = Int(floor(log10(a))), m = v / pow(10, Double(e))
@@ -312,7 +361,7 @@ enum Units {
         if d.same(Dim(m: -3, kg: 1)) { return [num(v) + " kg/m³", num(v / 1000) + " g/cm³"] }
         if d.same(Dim(kg: 1, s: -2)) { return [pre(v, "N/m"), num(v / 175.12683524647) + " lbf/in"] }
         if d.same(Dim(K: 1)) { return [num(v) + " K", num(v - 273.15) + " °C", num(v * 1.8 - 459.67) + " °F"] }
-        if d.same(per) { return [num(v) + " 1/s", num(v * 60 / (2 * .pi)) + " rpm"] }
+        if d.same(per) { return [num(v) + " 1/s"] }
         for (x, n) in [(V, "V"), (Dim(A: 1), "A"), (ohm, "Ω"), (C, "C"), (F, "F"), (H, "H"), (T, "T"), (Wb, "Wb")] where d.same(x) { return [pre(v, n)] }
         return [num(v) + " " + base(d)]
     }

@@ -114,7 +114,6 @@ struct ToolState: Codable, Equatable {
         let z = ToolState()
         func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decode(T.self, forKey: k)) ?? def }
         tool = v(.tool, z.tool); if tool == "review" || tool == "pencil" { tool = "pen" }   // Review and the pencil tool were removed
-        // (these used to sit after the comment on the line above, so the last brush was never read back: fixed)
         pen = v(.pen, z.pen); hl = v(.hl, z.hl); er = v(.er, z.er)
         mk = v(.mk, z.mk); exportMarker = v(.exportMarker, z.exportMarker); markerAdded = v(.markerAdded, z.markerAdded)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)

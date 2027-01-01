@@ -20,15 +20,11 @@ enum Paper {
     }
 
     /// `unit`: a whiteboard's scale (its squares and dots stay the same size on screen at its zoom).
-    static func draw(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, template: UIImage? = nil, unit: CGFloat = 1) {
+    static func draw(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, unit: CGFloat = 1) {
         let W = Ink.PW
         ctx.saveGState()
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        if type.hasPrefix("tpl:"), let template {
-            template.draw(in: CGRect(x: 0, y: 0, width: W, height: H))
-            ctx.restoreGState(); return
-        }
         // your own background picture: fills the page (cropped to fit, never stretched)
         if type.hasPrefix("bg:"), let img = Backgrounds.image(String(type.dropFirst(3))) {
             let s = max(W / img.size.width, H / img.size.height), w = img.size.width * s, h = img.size.height * s

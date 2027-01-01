@@ -7,7 +7,10 @@ extension EditorController {
 
     // MARK: opening and closing
     func attachCollab() {
-        guard collab == nil, let room = nb.share, ShareStore.shared.rec(room) != nil, let c = CollabClient(room: room) else { return }
+        guard collab == nil, let room = nb.share, let rec = ShareStore.shared.rec(room) else { return }
+        // a copy of the shared notebook (duplicated with its folder, restored from a backup or a version) is your own
+        if let at = rec.item, at != itemID, Library.shared.items[at] != nil { nb.share = nil; nb.uid = nil; nb.tasks = nil; changed(); return }
+        guard let c = CollabClient(room: room) else { return }
         // steps from before it was shared would put back whole pages over other people's work
         undoS = []; redoS = []; undoN = 0; redoN = 0
         c.editor = self
@@ -26,7 +29,7 @@ extension EditorController {
         return n
     }
     /// The room's full copy replaces this one (keeping your private layer).
-    func replaceShared(_ fresh: Notebook, client: CollabClient) async {
+    func replaceShared(_ fresh: Notebook) async {
         var n = fresh
         let mine = Dictionary(nb.pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         n.pages = n.pages.map { p in
@@ -78,10 +81,10 @@ extension EditorController {
         return x
     }
     func shareStructure(_ before: [Page]) {
-        let had = Set(before.map(\.id))
+        let had = Set(before.map(\.id)), now = Set(nb.pages.map(\.id))
         let s = Structure(order: nb.pages.map(\.id),
                           props: Dictionary(nb.pages.map { ($0.id, PageProps(h: $0.h, bs: $0.bs, paper: $0.paper, nm: $0.nm, pdf: $0.pdf, bk: $0.bk)) }, uniquingKeysWith: { a, _ in a }),
-                          add: sharedCopy().pages.filter { !had.contains($0.id) }.nilIfEmpty)
+                          add: sharedCopy().pages.filter { !had.contains($0.id) }.nilIfEmpty, cut: before.map(\.id).filter { !now.contains($0) })
         collab?.send(CollabOp(by: Me.id, k: "s", s: s))
         shareMetaSoon()
     }
@@ -169,13 +172,8 @@ extension EditorController {
             touched(touchedPages)       // only pages changed: the quick journal holds them, no need to rewrite the whole notebook
         case "s":
             guard let s = op.s else { break }
-            let have = Dictionary(nb.pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), add = Dictionary((s.add ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let before = nb.pages.count
-            nb.pages = s.order.compactMap { id in
-                guard var p = have[id] ?? add[id] else { return nil }
-                if let pr = s.props[id] { p.h = pr.h; p.bs = pr.bs; p.paper = pr.paper; p.nm = pr.nm; p.pdf = pr.pdf; p.bk = pr.bk }
-                return p
-            }
+            nb.pages = s.merged(with: nb.pages)
             if nb.pages.isEmpty { nb.pages = [Page()] }
             curPage = min(curPage, nb.pages.count - 1)
             sel = nil; shp = nil

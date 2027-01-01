@@ -12,7 +12,9 @@ import SwiftUI
         switch h {
         case "new": newNote()
         case "board": if let id = Library.shared.newBoard("Untitled whiteboard", in: nil) { open(id) }
-        case "record": newNote(record: true)
+        case "record":
+            // any web page or app can open a link, so the microphone waits for a tap here
+            UIState.shared.say("Record a new note?", action: ("Start", { newNote(record: true) }))
         case "search": Library.shared.go(.library(nil))
         case "open": if let id = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value { open(id) }
         default: return false
@@ -90,7 +92,7 @@ enum Spotlight {
         guard CSSearchableIndex.isIndexingAvailable() else { return }
         let ix = CSSearchableIndex(name: "notes")
         var was = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
-        func at(_ u: URL, _ n: String) -> Double { ((try? FileManager.default.attributesOfItem(atPath: u.appendingPathComponent(n).path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0 }
+        func at(_ u: URL, _ n: String) -> Double { u.appendingPathComponent(n).changedAt?.timeIntervalSinceReferenceDate ?? 0 }
         let have = Set(docs.map(\.id)), gone = was.keys.filter { !have.contains($0) }
         if !gone.isEmpty { try? await ix.deleteSearchableItems(withIdentifiers: gone); for g in gone { was[g] = nil } }
         for it in docs {
@@ -127,6 +129,12 @@ struct KeyCommands: Commands {
         guard let f = w.flatMap(find), f is UITextInput else { return nil }
         return f
     }
+    /// What ⌘⌫ does in any text field.
+    @MainActor private static func deleteToLineStart(_ f: UIResponder) {
+        guard let t = f as? UITextInput, let r = t.selectedTextRange else { return }
+        if r.isEmpty, let a = t.tokenizer.position(from: r.start, toBoundary: .line, inDirection: .storage(.backward)), let x = t.textRange(from: a, to: r.start), !x.isEmpty { t.replace(x, withText: "") }
+        else { t.deleteBackward() }
+    }
     @MainActor private func edit(_ s: Selector, _ f: (EditorController) -> Void) {
         if let t = Self.field { if t.canPerformAction(s, withSender: nil) { t.perform(s, with: nil) } } else if let e = Self.ed { f(e) }
     }
@@ -146,7 +154,7 @@ struct KeyCommands: Commands {
             Button("Paste") { edit(#selector(UIResponderStandardEditActions.paste(_:))) { $0.runGest("paste") } }.keyboardShortcut("v")
             Button("Select All") { edit(#selector(UIResponderStandardEditActions.selectAll(_:))) { $0.selectAllOnPage($0.curPage) } }.keyboardShortcut("a")
             Button("Duplicate") { if Self.field == nil { Self.ed?.dup() } }.keyboardShortcut("d")
-            Button("Delete Selection") { if Self.field == nil, let e = Self.ed, e.sel != nil { e.delSel() } }.keyboardShortcut(.delete, modifiers: .command)
+            Button("Delete Selection") { if let f = Self.field { Self.deleteToLineStart(f) } else if let e = Self.ed, e.sel != nil { e.delSel() } }.keyboardShortcut(.delete, modifiers: .command)
         }
         CommandGroup(after: .pasteboard) {
             Button("Find") { if let e = Self.ed { withAnimation(Motion.panel) { e.fly = "index" } } }.keyboardShortcut("f")

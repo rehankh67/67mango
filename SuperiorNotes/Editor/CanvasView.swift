@@ -293,7 +293,7 @@ final class PageTiles: UIView {
                 guard let self, !op.isCancelled, self.current(g) else { DispatchQueue.main.async { t.busy = false; if base != nil { t.dirty = true } }; return }
                 var newPaper: (key: String, img: CGImage)?
                 let img = sh != nil ? Self.renderOutside(snap, rect: r, pageW: w, scale: s, shift: sh!, dark: dk)
-                    : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w, scale: s) }
+                    : base.map { Self.renderAdding(add, over: $0, rect: r, pageW: w) }
                     ?? Self.render(snap, rect: r, pageW: w, scale: s, pkg: pkg, pdf: pdf, index: self.index(snap, v: v), paper: paper, paperOut: { newPaper = $0 })
                 Self.finish { [weak self] in
                     t.busy = false
@@ -384,7 +384,7 @@ final class PageTiles: UIView {
     }
 
     /// A tile's current picture with new strokes drawn over it.
-    nonisolated static func renderAdding(_ strokes: [Stroke], over base: CGImage, rect: CGRect, pageW w: CGFloat, scale: CGFloat) -> CGImage? {
+    nonisolated static func renderAdding(_ strokes: [Stroke], over base: CGImage, rect: CGRect, pageW w: CGFloat) -> CGImage? {
         let et = Energy.begin(); defer { Energy.end("Drawing pages (new ink only)", et) }
         let t0 = CFAbsoluteTimeGetCurrent()
         let pw = base.width, ph = base.height
@@ -1639,11 +1639,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
         c.shp = nil
         // pages that look the same keep their drawn tiles (adding one page used to throw away and redraw every page)
-        let was = Dictionary(pages.map { ($0.tiles.snap.page.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var was = Dictionary(pages.map { ($0.tiles.snap.page.id, $0) }, uniquingKeysWith: { a, _ in a })
         pages.forEach { $0.removeFromSuperview() }
         pages = c.nb.pages.enumerated().map { i, p in
             let snap = PageTiles.Snap(page: c.viewPage(i), nb: c.nb, hideObj: nil, open: c.tapeShown, cover: c.tapeCover)
-            guard let o = was[p.id], o.tiles.pdf === c.pdf, o.tiles.snap.looks(like: snap) else { return PageView(index: i, tiles: PageTiles(snap: snap, pkg: c.pkg, pdf: c.pdf)) }
+            guard let o = was.removeValue(forKey: p.id), o.tiles.pdf === c.pdf, o.tiles.snap.looks(like: snap) else { return PageView(index: i, tiles: PageTiles(snap: snap, pkg: c.pkg, pdf: c.pdf)) }
             o.tiles.snap = snap
             let v = PageView(index: i, tiles: o.tiles)
             v.under.image = o.under.image; v.underKey = o.underKey
@@ -2538,12 +2538,11 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             cur = .ink(page: i, stroke: s)
             anchor = p; holdPath = 0
             pages[i].live.stroke = s; pages[i].live.lastPred = .null; pages[i].live.setNeedsDisplay()
-            armHold(); strokeStart = Date()
+            armHold()
         }
     }
 
     // MARK: hold to snap a shape
-    private var strokeStart = Date()
     var addonHold: Addons.HoldResult?
     var placeStart: (Int, CGPoint)?
     func armHold() {
@@ -2770,7 +2769,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     }
                 }
             }
-            if !ruled, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, duration: Date().timeIntervalSince(strokeStart)), c.scribbleFill(s, page: i) {
+            if !ruled, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts), c.scribbleFill(s, page: i) {
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }

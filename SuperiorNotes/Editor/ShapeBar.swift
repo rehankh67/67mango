@@ -416,7 +416,7 @@ struct AxisPanel: View {
         guard let s = ed.shpStroke, s.geo != nil else { return }
         if q == "polar" {
             guard s.geo?.polar != true, let sh = ed.shp else { return }
-            ed.applyShape(ed.makePolar(s, page: sh.page), commit: true, label: "Axes: polar"); return
+            ed.applyShape(ed.makePolar(s), commit: true, label: "Axes: polar"); return
         }
         edit(true) { g in
             if g.polar == true { g.polar = false; g.arrows = true }

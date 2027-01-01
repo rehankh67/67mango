@@ -114,7 +114,29 @@ struct UndoDelta {
 extension Array { var nilIfEmpty: [Element]? { isEmpty ? nil : self } }
 
 struct PageProps: Codable, Equatable { var h: Double?, bs: Double?, paper: String?, nm: String?, pdf: Int?, bk: Bool? }
-struct Structure: Codable { var order: [String]; var props: [String: PageProps]; var add: [Page]? }
+struct Structure: Codable {
+    var order: [String]; var props: [String: PageProps]; var add: [Page]?
+    var cut: [String]? = nil            // pages this change removed (older app versions don't say)
+    /// The page list after someone's change. Pages they didn't know about yet stay, after the page they followed: taking
+    /// their list as it was deleted a page added at the same moment, with everything on it. Two added in the same place
+    /// come in the order of their ids, so every iPad ends up with the same list.
+    func merged(with pages: [Page]) -> [Page] {
+        let have = Dictionary(pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), new = Dictionary((add ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var out = order.compactMap { id -> Page? in
+            guard var p = have[id] ?? new[id] else { return nil }
+            if let pr = props[id] { p.h = pr.h; p.bs = pr.bs; p.paper = pr.paper; p.nm = pr.nm; p.pdf = pr.pdf; p.bk = pr.bk }
+            return p
+        }
+        guard let cut else { return out }
+        let gone = Set(cut), listed = Set(order)
+        for (k, p) in pages.enumerated() where !listed.contains(p.id) && !gone.contains(p.id) {
+            var at = pages[..<k].last { q in out.contains { $0.id == q.id } }.flatMap { q in out.firstIndex { $0.id == q.id } }.map { $0 + 1 } ?? 0
+            while at < out.count, have[out[at].id] == nil, out[at].id < p.id { at += 1 }
+            out.insert(p, at: at)
+        }
+        return out
+    }
+}
 /// What changed in a list: items added or edited, and the ids of those removed. (The whole list used to be sent, so two
 /// people commenting at the same moment, or one of them offline, wiped each other's comments.)
 struct ListDelta<T: Codable & Equatable & Identifiable>: Codable, Equatable where T.ID == String {
@@ -268,7 +290,7 @@ final class CollabClient: ObservableObject {
         var c = URLComponents(url: CollabWire.base.appendingPathComponent("room/\(room)/ws"), resolvingAgainstBaseURL: false)!
         c.scheme = "wss"
         c.queryItems = [.init(name: "t", value: r.token), .init(name: "d", value: Me.id), .init(name: "n", value: Me.name ?? "Someone"),
-                        .init(name: "c", value: Me.color), .init(name: "s", value: String(seq))]
+                        .init(name: "c", value: Me.color), .init(name: "s", value: String(seq)), .init(name: "v", value: "2")]
         guard let u = c.url else { return }
         syncing = true
         let t = URLSession.shared.webSocketTask(with: u)
@@ -305,7 +327,9 @@ final class CollabClient: ObservableObject {
                 switch result {
                 case .failure:
                     let code = t.closeCode.rawValue, http = (t.response as? HTTPURLResponse)?.statusCode
-                    if self.role != "owner", http == 403 || [4003, 4004, 4005].contains(code) { self.ended(code) } else { self.dropped() }
+                    if self.role != "owner", [4003, 4004, 4005].contains(code) { self.ended(code) }
+                    else if self.role != "owner", http == 403 { self.dropped(); Task { await self.checkEnded() } }
+                    else { self.dropped() }
                 case .success(let m):
                     self.heard = Date()
                     if case .string(let s) = m, let d = s.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { self.handle(j) }
@@ -313,6 +337,15 @@ final class CollabClient: ObservableObject {
                 }
             }
         }
+    }
+    /// Refused at the door. Ending throws away the key, so the room itself has to say so: a 403 can come from anything
+    /// between here and there (a school's network, the server's host).
+    private func checkEnded() async {
+        guard let r = rec, let u = URL(string: "room/\(room)/info?d=\(Me.id)", relativeTo: CollabWire.base) else { return }
+        var q = URLRequest(url: u); q.setValue(r.token, forHTTPHeaderField: "x-token"); q.timeoutInterval = 30
+        guard let (d, a) = try? await URLSession.shared.data(for: q), (a as? HTTPURLResponse)?.statusCode == 403, !closed else { return }
+        let why = String(data: d, encoding: .utf8) ?? ""
+        if why.hasPrefix("The owner removed you") { ended(4004) } else if why.hasPrefix("This share link") { ended(4003) }
     }
     /// You were removed, or sharing was turned off: stop trying. Your copy stays, as an ordinary notebook.
     private func ended(_ code: Int) {
@@ -329,21 +362,27 @@ final class CollabClient: ObservableObject {
     private func handle(_ j: [String: Any]) {
         switch j["t"] as? String {
         case "hello":
-            connected = true; backoff = 1
+            connected = true
             role = j["role"] as? String ?? role
             members = ((j["members"] as? [[String: Any]]) ?? []).compactMap(Self.member)
             let ops = (j["ops"] as? [[String: Any]]) ?? []
             let link = task
             Task {
                 // fallen too far behind the room's history: start again from its latest full copy
-                if (j["snap"] as? Int ?? 0) > 0 { await self.catchUpFromSnapshot() }
+                let behind = (j["snap"] as? Int ?? 0) > 0, got = behind ? await self.catchUpFromSnapshot() : true
                 guard self.task === link else { return }       // reconnected meanwhile: that link catches up
+                // without it there'd be a hole in the notebook that is never asked for again: start over
+                guard got else { link?.cancel(with: .goingAway, reason: nil); self.dropped(); return }
+                self.backoff = 1
                 for o in ops { self.apply(o, live: false) }
                 // what came in meanwhile goes on top, in order
                 let w = self.waiting ?? []; self.waiting = nil
                 for o in w { self.apply(o, live: o["late"] as? Bool != true) }
-                self.syncing = false
+                // your own changes that haven't gone out go back on top: the full copy doesn't have them, and the room
+                // never sends your own changes back to you
                 self.splitPending()
+                if behind || !ops.isEmpty || !w.isEmpty { self.putBackPending() }
+                self.syncing = false
                 for p in self.pending { self.sendRaw(p) }
             }
         case "ack":
@@ -391,7 +430,7 @@ final class CollabClient: ObservableObject {
         if opsSinceSnap >= 150, role != "view" { opsSinceSnap = 0; Task { await uploadSnapshot() } }
     }
     func note(_ a: Activity) {
-        if activity.contains(where: { $0.at == a.at && $0.by == a.by && $0.text == a.text }) { return }      // caught up on twice
+        if a.by == Me.id || activity.contains(where: { $0.at == a.at && $0.by == a.by && $0.text == a.text }) { return }      // caught up on twice
         activity.insert(a, at: 0)
         if activity.count > 120 { activity.removeLast(activity.count - 120) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -409,6 +448,9 @@ final class CollabClient: ObservableObject {
             if connected, !syncing { sendRaw(m) }      // (still catching up: they go when that's done)
         }
         savePending()
+    }
+    private func putBackPending() {
+        for p in pending { if let b = p["body"], let op: CollabOp = open(b) { editor?.applyRemote(op, at: Date(), quiet: true) } }
     }
     /// Changes kept from before that are too big for the server: in pieces now.
     private func splitPending() {
@@ -443,11 +485,13 @@ final class CollabClient: ObservableObject {
         guard let d = try? JSONEncoder().encode(e.sharedCopy()), let sealed = Seal.seal(d, key) else { return }
         _ = await Self.http("PUT", "room/\(room)/snap?seq=\(at)", token: r.token, body: sealed)
     }
-    func catchUpFromSnapshot() async {
+    /// False when it couldn't be fetched (or a newer one replaced it half-way through).
+    func catchUpFromSnapshot() async -> Bool {
         guard let r = rec, let (d, h) = await Self.http("GET", "room/\(room)/snap", token: r.token), let o = Seal.open(d, key),
-              let nb = try? JSONDecoder().decode(Notebook.self, from: o) else { return }
-        await editor?.replaceShared(nb, client: self)
+              let nb = try? JSONDecoder().decode(Notebook.self, from: o), let e = editor else { return false }
+        await e.replaceShared(nb)
         bump(Int(h.value(forHTTPHeaderField: "X-Seq") ?? "0") ?? 0)
+        return true
     }
     /// A picture or PDF for the room: sealed, in parts of up to a megabyte.
     static func putBlob(room: String, token: String, key: SymmetricKey, name: String, data: Data) async -> Bool {

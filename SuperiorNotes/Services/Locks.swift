@@ -63,7 +63,7 @@ import LocalAuthentication
         var ok = true
         NotebookFile.queue.sync { for d in ds where !Vault.sealPackage(d.url) { ok = false } }
         let fm = FileManager.default
-        for d in ds { try? fm.removeItem(at: d.url.deletingPathExtension().appendingPathExtension("pdf")) }
+        for d in ds { try? fm.removeItem(at: d.url.pdfCopy) }
         Settings.shared.t.locked.append(id)
         unlocked.insert(id)
         AICache.shared.reloadAll()

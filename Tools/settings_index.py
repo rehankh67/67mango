@@ -4,7 +4,7 @@ search box in Settings. Run after changing settings: python3 Tools/settings_inde
 import re, pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
 src = (root / "SuperiorNotes/UI/SettingsDialogs.swift").read_text()
-others = {"HandwritingSettings": "ai", "CloudSettings": "ai", "ConnectorSettings": "ai", "BenchmarkSettings": "perf"}
+others = {"HandwritingSettings": "ai", "CloudSettings": "ai", "ConnectorSettings": "ai", "BenchmarkSettings": "perf", "AutoBackupRow": "files"}
 
 PAT = [
     re.compile(r'\b(?:Sw|Pk)\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"'),
@@ -40,9 +40,10 @@ for n, m in enumerate(cases):
     chunk = body[m.end(): cases[n + 1].start() if n + 1 < len(cases) else len(body)]
     rows += items(chunk, sec)
 for name, sec in others.items():
-    m = re.search(r'struct ' + name + r'\b.*?\n\}\n', src + "\n" + "".join(p.read_text() for p in (root / "SuperiorNotes").rglob("*.swift")), re.S)
+    m = re.search(r'struct ' + name + r'\b.*?\n\}\n', src + "\n" + "".join(p.read_text() for p in sorted((root / "SuperiorNotes").rglob("*.swift"))), re.S)
     if m:
         rows += items(m.group(0), sec)
+rows.append(("Storage", "What takes up space on this iPad: notebooks, recordings, versions, caches", "storage", "Storage"))
 seen, uniq = set(), []
 for r in rows:
     k = (r[0], r[2])

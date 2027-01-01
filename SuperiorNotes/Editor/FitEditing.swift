@@ -61,8 +61,7 @@ extension EditorController {
         guard m.sx != 0, m.sy != 0 else { return false }
         var X = A.xmin! + (cx - A.ox!) / m.sx, Y = A.ymin! + (cy - A.oy!) / m.sy
         guard X >= A.xmin!, X <= A.xmax!, Y >= A.ymin!, Y <= A.ymax! else { return false }
-        func near(_ v: Double, _ st: Double) -> Double { let h = st / 2, r = (v / h).rounded() * h; return abs(r - v) < h * 0.2 ? r : (v * 1000).rounded() / 1000 }
-        X = near(X, Shapes.xStep(A)); Y = near(Y, A.ystep ?? 1)
+        X = Plots.nearTick(X, Shapes.xStep(A)); Y = Plots.nearTick(Y, A.ystep ?? 1)
         addPoint(X, Y)
         return true
     }

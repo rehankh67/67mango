@@ -1,4 +1,11 @@
 import Foundation
+
+extension URL {
+    /// The PDF copy kept next to a notebook in Files.
+    var pdfCopy: URL { deletingPathExtension().appendingPathExtension("pdf") }
+    /// When this file was last changed, asked of the disk each time (nil when it isn't there).
+    var changedAt: Date? { (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date }
+}
 import Compression
 
 /// A small XML tree (Office files are zips of XML).

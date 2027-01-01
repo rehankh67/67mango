@@ -2,6 +2,8 @@ import UIKit
 
 /// Curves inside graph axes: fitting a drawn curve to a function, plotting, and the equation parser.
 enum Plots {
+    /// A point close to a tick, or half-way between two, goes onto it.
+    static func nearTick(_ v: Double, _ step: Double) -> Double { let h = step / 2, r = (v / h).rounded() * h; return abs(r - v) < h * 0.2 ? r : (v * 1000).rounded() / 1000 }
     typealias F = (Double) -> Double
 
     /// A small expression parser: + − × ÷ ^, implicit multiplication, sin cos tan (and asin acos atan) exp ln log

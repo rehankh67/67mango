@@ -1,7 +1,7 @@
 name: Deploy the Claude connector (Cloudflare)
 on:
   push:
-    branches: [main]
+    branches: [main, 'fixes-**']        # a fixes-… branch: tested, not deployed
     paths: ["cloud/**", ".github/workflows/cloud.yml"]
   workflow_dispatch:
 jobs:
@@ -10,16 +10,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Type check, then the connector and the rooms against a local copy
+        run: |
+          cd cloud && npm install --no-audit --no-fund --legacy-peer-deps && npx tsc
+          npx wrangler dev --port 8799 > dev.log 2>&1 &
+          for i in $(seq 60); do curl -s localhost:8799 >/dev/null && break; sleep 1; done
+          timeout 120 node test.mjs || { tail -40 dev.log; exit 1; }
       - name: Check the Cloudflare token is set
         id: tok
+        if: github.ref_name == 'main'
         env: { T: "${{ secrets.CLOUDFLARE_API_TOKEN }}" }
         run: if [ -n "$T" ]; then echo "ok=1" >> $GITHUB_OUTPUT; else echo "::warning::Add the CLOUDFLARE_API_TOKEN secret to deploy the connector"; fi
-      - uses: actions/setup-node@v4
-        if: steps.tok.outputs.ok == '1'
-        with: { node-version: 22 }
-      - name: Type check
-        if: steps.tok.outputs.ok == '1'
-        run: cd cloud && npm install --no-audit --no-fund --legacy-peer-deps && npx tsc
       - name: Deploy
         if: steps.tok.outputs.ok == '1'
         env:

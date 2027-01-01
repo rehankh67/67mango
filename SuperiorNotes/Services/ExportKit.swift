@@ -10,7 +10,7 @@ enum ExportKit {
 
     /// The page's words top to bottom: bookmarks as headings, handwriting (as read), typed text, the PDF's own
     /// text, tables, and comments.
-    static func blocks(_ nb: Notebook, pkg: URL, page i: Int, ocr: [String: PageOCR], pdfText: [String]) -> [Block] {
+    static func blocks(_ nb: Notebook, page i: Int, ocr: [String: PageOCR], pdfText: [String]) -> [Block] {
         guard i < nb.pages.count else { return [] }
         let p = nb.pages[i]
         var out: [Block] = []
@@ -52,7 +52,7 @@ enum ExportKit {
         let ocr = OCR.load(pkg), pt = pdfText(pkg)
         var out: [String] = [markdown ? "# \(title)" : title, ""]
         for i in pages {
-            let bs = blocks(nb, pkg: pkg, page: i, ocr: ocr, pdfText: pt)
+            let bs = blocks(nb, page: i, ocr: ocr, pdfText: pt)
             if pages.count > 1 { out.append(markdown ? "---\n*Page \(i + 1)*" : "— Page \(i + 1) —"); out.append("") }
             for b in bs {
                 switch b.kind {
@@ -225,7 +225,7 @@ enum ExportKit {
         for (n, i) in pages.enumerated() {
             if n > 0 { body += "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>" }
             if pages.count > 1 { body += para("Page \(i + 1)", "Heading1") }
-            for b in blocks(nb, pkg: pkg, page: i, ocr: ocr, pdfText: pt) {
+            for b in blocks(nb, page: i, ocr: ocr, pdfText: pt) {
                 switch b.kind {
                 case .heading: body += para(b.text, b.level == 1 ? "Heading2" : "Heading2")
                 case .comment: body += para("💬 " + b.text, "Quote")
@@ -344,7 +344,7 @@ enum Backup {
         while let u = e?.nextObject() as? URL {
             guard (try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
             let rel = String(u.standardizedFileURL.path.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if rel.hasPrefix(".Trash") || rel.hasPrefix("Inbox/") { continue }
+            if rel.hasPrefix(".Trash") || rel.hasPrefix("Inbox/") || u.pathExtension == "snbackup" { continue }     // (a backup inside a backup doubles every night)
             if !f(u, rel) { return }
         }
     }

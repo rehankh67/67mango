@@ -332,12 +332,11 @@ struct ToolDef {
             let nb = notebook(it)
             guard let i = pageIndex(a, nb), let x1 = num(a, "x1"), let y1 = num(a, "y1"), let x2 = num(a, "x2"), let y2 = num(a, "y2") else { return .fail("Need page and box.") }
             let r = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
-            func inside(_ b: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
             var n = 0
             edit(it, page: i, "AI erased") { p in
                 let before = p.strokes.count + p.images.count
-                p.strokes.removeAll { inside(Geo.ptsBox($0.pts)) }
-                p.images.removeAll { inside([$0.x, $0.y, $0.x + $0.w, $0.y + $0.h]) }
+                p.strokes.removeAll { Tools.inside(Geo.ptsBox($0.pts), r) }
+                p.images.removeAll { Tools.inside([$0.x, $0.y, $0.x + $0.w, $0.y + $0.h], r) }
                 n = before - p.strokes.count - p.images.count
             }
             return ToolResult(text: "Erased \(n) item\(n == 1 ? "" : "s") (undo on the iPad brings them back).")

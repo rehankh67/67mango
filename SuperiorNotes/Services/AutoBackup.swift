@@ -90,7 +90,12 @@ struct AutoBackupRow: View {
                 Text(name == nil ? "To a folder you pick, while the iPad charges. The newest three are kept" : state).font(.caption).foregroundStyle(AutoBackup.error == nil || name == nil ? Color.secondary : Color.red)
             }
         }
-        .fileImporter(isPresented: $pick, allowedContentTypes: [.folder]) { r in if case .success(let u) = r { AutoBackup.set(u); name = AutoBackup.name } }
+        .fileImporter(isPresented: $pick, allowedContentTypes: [.folder]) { r in
+            guard case .success(let u) = r else { return }
+            let root = Library.shared.root.resolvingSymlinksInPath().path, p = u.resolvingSymlinksInPath().path
+            if p == root || p.hasPrefix(root + "/") { UIState.shared.say("Pick a folder outside Superior Notes"); return }
+            AutoBackup.set(u); name = AutoBackup.name
+        }
         if name != nil {
             Button(busy ? "Backing up…" : "Back up now", systemImage: "arrow.up.doc") {
                 busy = true

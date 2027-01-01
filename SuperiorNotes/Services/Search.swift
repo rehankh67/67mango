@@ -88,9 +88,7 @@ enum OCR {
                 let st = await MainActor.run { UIDevice.current.batteryState }
                 guard st == .charging || st == .full else { return }
                 // read since it last changed: nothing to do (it used to open every notebook to find that out)
-                let fm = FileManager.default
-                func date(_ n: String) -> Date? { (try? fm.attributesOfItem(atPath: u.appendingPathComponent(n).path))?[.modificationDate] as? Date }
-                if let o = date("ocr.json"), let m = date(NotebookFile.mainName), o > m { continue }
+                if let o = u.appendingPathComponent("ocr.json").changedAt, let m = u.appendingPathComponent(NotebookFile.mainName).changedAt, o > m { continue }
                 let nb = NotebookFile.load(u), idx = OCR.load(u)
                 if nb.pages.contains(where: { OCR.stale($0, idx) }) { await OCR.index(u, final: true) }
             }
@@ -177,7 +175,7 @@ struct SearchText: Codable {
         return dir.appendingPathComponent(h + ".json")
     }
     private static func stamp(_ f: URL) -> Double {
-        ((try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        f.changedAt?.timeIntervalSinceReferenceDate ?? 0
     }
     /// After a save (in the background).
     static func saved(_ nb: Notebook, at u: URL) {

@@ -67,7 +67,7 @@ enum Vault {
         let fm = FileManager.default
         fm.createFile(atPath: pkg.appendingPathComponent(marker).path, contents: Data())
         for n in tellTales { try? fm.removeItem(at: pkg.appendingPathComponent(n)) }
-        NotebookFile.forget(pkg); SearchText.forget(pkg)
+        NotebookFile.forget(pkg); SearchText.forget(pkg); Exporter.forgetLast()
         for f in contentFiles(pkg) {
             guard let d = try? Data(contentsOf: f) else { continue }
             let plain = open(d, sealed: true)            // already encrypted ones stay as they are

@@ -173,7 +173,7 @@ struct DocThumb: View {
             // read, decode and (if stale) redraw off the main thread, so the library scrolls smoothly
             let made = await Task.detached(priority: .utility) { () -> UIImage? in
                 let tu = NotebookFile.thumbURL(u)
-                let fresh = (try? FileManager.default.attributesOfItem(atPath: tu.path))?[.modificationDate] as? Date
+                let fresh = tu.changedAt
                 if !(fresh.map { $0 >= mod.addingTimeInterval(-1) } ?? false) { NotebookFile.writeThumb(NotebookFile.load(u), at: u) }
                 return UIImage(contentsOfFile: tu.path)?.preparingForDisplay()
             }.value

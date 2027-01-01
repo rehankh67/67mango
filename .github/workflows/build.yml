@@ -2,7 +2,7 @@ name: Build iPad app
 
 on:
   push:
-    branches: [main, 'fixes-**']     # a fixes-… branch: checked before it's merged
+    branches: [main, 'fixes-**']     # a fixes-… branch: built and tested before it's merged
     paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref_name }}-${{ inputs.ship && 'ship' || 'check' }}     # a later push never cancels an upload
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.ship }}       # (the upload makes its own)
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
@@ -65,6 +66,8 @@ jobs:
     # Turns itself on once these repository secrets exist:
     #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the .p8 file's text), APPLE_TEAM_ID
     # Only on purpose: every upload emails the testers. Commit message with [ship], or run by hand with "ship".
+    # Never with a failing test.
+    needs: logic
     if: inputs.ship || contains(github.event.head_commit.message, '[ship]')
     runs-on: xcode-27
     timeout-minutes: 45
@@ -310,8 +313,8 @@ jobs:
             robot.log
 
   logic:
-    # rules + speed budgets: only on request
-    if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[tests]')
+    # rules + speed budgets: every push to a fixes-… branch, before every upload, and on request
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'fixes-') || contains(github.event.head_commit.message, '[tests]') || contains(github.event.head_commit.message, '[ship]')
     runs-on: xcode-27
     timeout-minutes: 40
     steps:

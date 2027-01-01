@@ -160,7 +160,7 @@ enum Geo {
     /// Everything is relative to the stroke's own size (handwriting and scribbles come in every size).
     /// Tuned on real data (Tools/scribble-check): 83 scribbles, a page of handwriting that must never count,
     /// and ~48,500 strokes from the user's own notebooks (Dec 16).
-    static func isScribble(_ P: [Double], duration: Double = 0.5) -> Bool {
+    static func isScribble(_ P: [Double]) -> Bool {
         guard let s = scribbleShape(P) else { return false }
         return !s.loopy
     }

@@ -139,4 +139,28 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(SettingsDialog.gact(ai: true).contains { $0.0 == "lastpage" })
         XCTAssertTrue(SettingsDialog.gact(ai: true).contains { $0.0 == "claude" }); XCTAssertFalse(SettingsDialog.gact(ai: false).contains { $0.0 == "claude" })
     }
+
+    /// Wrong answers the calculator used to give without saying so, and sums that stopped the app.
+    func testUnitsReadWhatPeopleWrite() {
+        for (q, want) in [("60 Hz to rpm", "3600 rpm"), ("3600 rpm to Hz", "60 Hz"), ("2*pi*60 Hz to rad/s", "376.99 rad/s"), ("1800 rpm", "188.5 rad/s"), ("60 Hz", "60 Hz"),
+                          ("4.5 kN / 12 mm2", "375 MPa"), ("9.81 m/s2", "9.81 m/s²"), ("5 ft 3 in", "1.6002 m"), ("2 * 5 ft 3 in to in", "126 in"), ("3 m 4 m", "12 m²"), ("1 1/2 in to mm", "38.1 mm"),
+                          ("1/2 in to mm", "12.7 mm"), ("1/2 * 3 kg * (4 m/s)^2", "24 J"), ("sin(30°)", "0.5"), ("10 Nm", "10 J"), ("5 kNm", "5 kJ"), ("P = 5 kN / 2 m²", "2.5 kPa"),
+                          ("σ = F/A = 4.5 kN / 12 mm²", "375 MPa"), ("4.5 kN / 12 mm² = ", "375 MPa")] {
+            XCTAssertEqual((try? Units.solve(q).get())?.main, want, q)
+        }
+        XCTAssertNotNil((try? Units.solve("sin(30)").get())?.note, "says it's radians")
+        for q in ["1e308 K", "1e308 m²", "2 m^99999999999999999999", "5 kN + 3 m = 8", "9^999999"] { _ = Units.solve(q) }
+        if case .success = Units.solve("5 kN + 3 m = 8") { XCTFail("the error is hidden by what's after =") }
+    }
+
+    /// A phone call in the middle isn't in the sound: later writing still plays the right moment.
+    func testRecordingWithAGap() {
+        var c = AudioClip(file: "x.aac", start: 1000, dur: 100, name: "R"); c.gaps = [1030, 60]
+        XCTAssertEqual(c.at(1020), 20); XCTAssertEqual(c.at(1030), 30); XCTAssertEqual(c.at(1060), 30, "during the call"); XCTAssertEqual(c.at(1100), 40); XCTAssertEqual(c.at(1160), 100)
+        XCTAssertNil(c.at(1165)); XCTAssertNil(c.at(990)); c.gaps = nil; XCTAssertEqual(c.at(1100), 100)
+    }
+    func testBackupsDontHoldBackups() throws {
+        try Data(count: 5000).write(to: dir.appendingPathComponent("Superior Notes auto 1.snbackup")); try Data(count: 100).write(to: dir.appendingPathComponent("a.txt"))
+        XCTAssertEqual(Backup.size(dir), 100)
+    }
 }

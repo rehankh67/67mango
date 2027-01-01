@@ -38,19 +38,28 @@ extension EditorController {
         nb.pages[s.page].images.removeAll { $0.id == l.id }
         push(s.page, before, "Link removed"); clearSel(); canvas?.refresh(s.page)
     }
-    /// Opens what a note link points to. A notebook that was renamed or moved is found by its name.
+    /// Opens what a note link points to. A notebook that was renamed or moved is found by the page itself (another one
+    /// can have the same name); by its name only when that page is gone everywhere.
     func follow(_ l: String) {
         guard let t = Self.readLink(l) else { return }
         let lib = Library.shared
-        let it = lib.items[t.id] ?? lib.items.values.first { $0.isDoc && $0.id.split(separator: "/").last == t.id.split(separator: "/").last }
-            ?? lib.items.values.first { ($0.type == .notebook || $0.type == .pdf) && $0.id != itemID && SearchText.get($0.url).pages.contains(t.page) }
-        if t.id == itemID || it?.id == itemID || nb.pages.contains(where: { $0.id == t.page }) {
-            if let p = nb.pages.firstIndex(where: { $0.id == t.page }) { canvas?.jump(page: p, y: nil) } else { UIState.shared.say("That page was deleted") }
-            return
+        if let p = nb.pages.firstIndex(where: { $0.id == t.page }) { canvas?.jump(page: p, y: nil); return }
+        if t.id == itemID { UIState.shared.say("That page was deleted"); return }
+        if lib.items[t.id] != nil, Locks.blocked(t.id) { lib.openDoc(t.id); return }
+        func name(_ id: String) -> Substring? { id.split(separator: "/").last }
+        let docs = lib.allDocs.filter { ($0.type == .notebook || $0.type == .pdf) && $0.id != itemID && !Locks.blocked($0.id) }
+        // where it was, then the same name, then everything else
+        let order = docs.filter { $0.id == t.id } + docs.filter { $0.id != t.id && name($0.id) == name(t.id) } + docs.filter { $0.id != t.id && name($0.id) != name(t.id) }
+        Task { @MainActor in
+            let hit = await Task.detached(priority: .userInitiated) { () -> (String, Int)? in
+                for it in order { if let p = SearchText.get(it.url).pages.firstIndex(of: t.page) { return (it.id, p) } }
+                return nil
+            }.value
+            guard !self.gone else { return }
+            if let (id, p) = hit { Jump.pending = (id, p, nil); lib.openDoc(id) }
+            else if let it = lib.items[t.id] ?? docs.first(where: { name($0.id) == name(t.id) }) { lib.openDoc(it.id); UIState.shared.say("That page was deleted") }
+            else { UIState.shared.say("That notebook isn't in your library any more") }
         }
-        guard let it else { UIState.shared.say("That notebook isn't in your library any more"); return }
-        if let p = SearchText.get(it.url).pages.firstIndex(of: t.page) { Jump.pending = (it.id, p, nil) }
-        lib.openDoc(it.id)
     }
 
     // MARK: units

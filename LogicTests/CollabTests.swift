@@ -101,4 +101,39 @@ final class CollabTests: XCTestCase {
         XCTAssertEqual((b[0] + b[2]) / 2, 400, accuracy: 30, "near the middle")
         XCTAssertGreaterThanOrEqual(e.nb.pages[0].height, 600)
     }
+
+    /// Two people add a page at the same moment: both stay, in the same order on both iPads. (One was deleted, with its ink.)
+    func testPagesAddedAtTheSameTimeBothStay() {
+        var nb = Notebook(); nb.pages = [Page(), Page(), Page()]
+        let base = nb.pages
+        for (x, y) in [(1, 1), (1, 2), (3, 0), (0, 0)] {
+            let a = editor(nb), b = editor(nb)
+            var pa = Page(), pb = Page(); pa.strokes = [line(10)]; pb.strokes = [line(90)]
+            a.nb.pages.insert(pa, at: x); b.nb.pages.insert(pb, at: y)
+            func op(_ e: EditorController, _ add: Page) -> CollabOp { CollabOp(by: "x", k: "s", s: Structure(order: e.nb.pages.map(\.id), props: [:], add: [add], cut: [])) }
+            let fromA = op(a, pa), fromB = op(b, pb)
+            a.applyRemote(fromB, at: Date(), quiet: true); b.applyRemote(fromA, at: Date(), quiet: true)
+            XCTAssertEqual(a.nb.pages.map(\.id), b.nb.pages.map(\.id), "added at \(x) and \(y)")
+            XCTAssertEqual(Set(a.nb.pages.map(\.id)), Set(base.map(\.id) + [pa.id, pb.id])); XCTAssertEqual(a.nb.pages.reduce(0) { $0 + $1.strokes.count }, 2)
+        }
+        // a page that was removed goes, and an older app version's list still counts as the whole list
+        let c = editor(nb)
+        c.applyRemote(CollabOp(by: "x", k: "s", s: Structure(order: [base[0].id, base[2].id], props: [:], cut: [base[1].id])), at: Date(), quiet: true)
+        XCTAssertEqual(c.nb.pages.map(\.id), [base[0].id, base[2].id])
+        c.applyRemote(CollabOp(by: "old", k: "s", s: Structure(order: [base[2].id], props: [:])), at: Date(), quiet: true)
+        XCTAssertEqual(c.nb.pages.map(\.id), [base[2].id])
+    }
+    /// The room's full copy, then what you wrote offline put back on top.
+    func testOfflineInkSurvivesAFullCopy() async {
+        var nb = Notebook(); nb.pages = [Page()]
+        let me = editor(nb), id = nb.pages[0].id
+        let before = me.snap(0); me.nb.pages[0].strokes.append(line(100))
+        let mine = CollabOp(by: Me.id, k: "d", d: me.shareStep([before]).map(\.wire))
+        var theirs = nb; theirs.pages[0].strokes = [line(500)]
+        await me.replaceShared(theirs)
+        XCTAssertEqual(me.nb.pages[0].strokes.count, 1)
+        me.applyRemote(mine, at: Date(), quiet: true)
+        XCTAssertEqual(me.nb.pages[0].strokes.count, 2); XCTAssertEqual(me.nb.pages[0].id, id)
+        me.applyRemote(mine, at: Date(), quiet: true); XCTAssertEqual(me.nb.pages[0].strokes.count, 2, "twice is the same as once")
+    }
 }

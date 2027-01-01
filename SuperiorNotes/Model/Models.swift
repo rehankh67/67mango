@@ -453,6 +453,15 @@ struct AudioClip: Codable, Equatable, Identifiable {
     var dur: Double = 0
     var name: String
     var text: String? = nil             // what was said (read on the iPad, when asked)
+    var gaps: [Double]? = nil           // when something else took the microphone: began, lasted, began, lasted… (not in the sound)
+    /// Where in the sound a moment is. Nil when it's outside the recording.
+    func at(_ t: Double) -> Double? {
+        let g = gaps ?? []
+        var skip = 0.0
+        for k in stride(from: 0, to: g.count - 1, by: 2) where t > g[k] { skip += min(g[k + 1], t - g[k]) }
+        let x = t - start - skip
+        return x >= -1 && x <= dur + 2 ? max(0, x) : nil
+    }
 }
 
 struct SmartRule: Codable, Equatable, Hashable {

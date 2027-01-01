@@ -17,6 +17,7 @@ final class RulerView: UIView {
         label.frame = CGRect(x: Self.long / 2 - 45, y: Self.thick / 2 - 15, width: 90, height: 30)
         addSubview(label)
         turn(to: 0); restyle()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: RulerView, _) in v.restyle() }
     }
     required init?(coder: NSCoder) { fatalError() }
     func restyle() { label.textColor = Settings.shared.dark ? .white : .black; setNeedsDisplay() }

@@ -147,4 +147,23 @@ final class SafetyTests: XCTestCase {
         nb.pages.append(Page())
         XCTAssertFalse(Exporter.patch(nb, pkg: u, pdf), "a page added: the whole copy is made again")
     }
+
+    /// A big notebook read in the background is the one the editor opens, not read again, and never an old copy.
+    func testBigNotebookIsHandedOver() throws {
+        let u = dir.appendingPathComponent("Big.snote")
+        var nb = Notebook(); nb.pages = [Page()]
+        nb.pages[0].strokes = (0..<60_500).map { _ in var s = Stroke(); s.pts = [1, 2, 0.5]; return s }
+        try NotebookFile.create(at: u, nb)
+        NotebookFile.forget(); NotebookFile.preload(u)
+        XCTAssertNil(NotebookFile.ready(u), "too big to keep")
+        let t = Date(); XCTAssertEqual(NotebookFile.read(u).nb.pages[0].strokes.count, 60_500); XCTAssertLessThan(Date().timeIntervalSince(t), 0.05)
+        NotebookFile.preload(u); nb.pages[0].strokes = []; XCTAssertTrue(NotebookFile.save(nb, at: u))
+        XCTAssertEqual(NotebookFile.read(u).nb.pages[0].strokes.count, 0, "saved since: the newer one")
+    }
+    func testLastPageFollowsAFolder() {
+        let a = dir.appendingPathComponent("F"), b = dir.appendingPathComponent("G")
+        LastPage.set(a.appendingPathComponent("N.snote"), 4); LastPage.set(dir.appendingPathComponent("F2/N.snote"), 7)
+        LastPage.move(a, b)
+        XCTAssertEqual(LastPage.get(b.appendingPathComponent("N.snote")), 4); XCTAssertEqual(LastPage.get(a.appendingPathComponent("N.snote")), 0); XCTAssertEqual(LastPage.get(dir.appendingPathComponent("F2/N.snote")), 7)
+    }
 }
