@@ -277,3 +277,23 @@ name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact d
 - Importers rewritten and added: Notability (.note and the newer .ntb), OneNote .one, Noteful, Samsung Notes, CollaNote, Flexcil, Nebo, reMarkable, Xournal++,
   Excalidraw, tldraw, Rnote, InkML, Saber, PencilKit. Tested off the Mac on about 180 public sample files and on thousands of damaged ones. Not read: .onepkg
   (needs LZX), BOOX, Noteastic, Stylus Labs Write, pictures in Nebo, vector pictures in Rnote, equations in OneNote. White ink on dark paper turns black.
+
+## Second round of Jan 1 2027
+- Add-ons rebuilt. Before, any script could call every tool in the app (delete, settings, other notebooks), was installed by an AI without a look, and could
+  freeze the app. Now: a script gets a copy of what it's allowed and hands back a drawing, checked and put on the page as one Undo step
+  (`AddonRun`, `AddonDrawing`); anyone's but the app's own runs in a worker in a process of its own with no network and a time limit (`AddonBox`);
+  nothing from outside is added before the review screen. Forms with a live picture, parts shown under the pen while placing, a new panel and list.
+- The first Circuits is kept word for word as Circuits Legacy (off; turning it on turns the new one off). The new one uses its resistor and inductor
+  recognition unchanged (400 drawn parts compared), and adds wires that join, values, whole circuits. Toolbar, sliders and ring buttons move over.
+- New: Statics, Beams and stress, Differential equations, Thermo and fluids, Control systems, Tables and plots, Formulas and units, Logic gates, Page kit
+  (took over Date stamp and Box the title). Their answers are checked in `Tools/addons_answers.mjs`.
+- Presets from how you write (`Habits`): after an import, or Settings → Library. At most four per tool, needs enough strokes, never changes anything by itself.
+- Bug sweep by area, about 100 fixed. The ones that matter most when reading old code:
+  - New pages: one place decides what a page looks like (`Notebook.newPage(at:like:)`): like the page beside it. Twelve places each had their own idea.
+  - Highlighter categories: a category was only a colour, and the default ones used colours that weren't in the swatches, so nothing was filed. Highlights
+    now carry their category (`Stroke.ix`), entries their highlight (`IndexEntry.sid`), and the index follows the page (`HighlightIndex.swift`).
+  - Undo: an edit left half done (equation, drag) kept an old copy of the page and could wipe later writing (`closeEdits`, `finishShape`).
+  - Graphs: a graph is one thing (its curves, points and shading go with its axes); ranges always take; `sin(x)²`, |x|, sec… are read; numbers sized for
+    booklets and whiteboards (`ShapeGeo.u`).
+  - Files: names starting with a dot, endings like "Lab 1.2", a full iPad, restoring into a damaged notebook, backups that skipped names ending in a dot.
+  - With AI off, "Name with AI" still sent the page out. Blocked where requests are made now, not at each button.

@@ -12,6 +12,11 @@ XcodeGen (`project.yml`), CocoaPods for Google ML Kit handwriting, a Cloudflare 
 - Importing: everything goes through `ImportAny.run`/`item`. Other apps' notes: `Services/Foreign` (plain Foundation readers → `FNote` → `ForeignImport.build`);
   a file's kind is told by its insides (`ForeignKind.of`). Credits in THIRD-PARTY.md.
 - New notebooks: `Model/Starter` (layouts, covers, names), `UI/Create` (the sheets). A cover is a page whose paper is `cover:style:#colour`.
+- Add-ons: `Services/Addons` (list, placing, the AI's tools), `AddonRun` (how one runs and what's checked), `AddonMaker` (what an AI is told, trying one
+  out), `UI/AddonPanel`, `UI/AddonStore`. The app's own are `Addons/addon-*.js` with their description in the first comment; what a script can use is in
+  `addon-prelude.js`. After changing one: `node Tools/addons_test.mjs --shots DIR` draws everything. Keep `AddonRun.letters` and `textInk` in that file the
+  same. Never give a script a way to reach the app: it only returns a drawing.
+- Highlighter categories and the index: `Model/HighlightIndex`. New pages: always `Notebook.newPage(at:)`.
 - `Library/`, `UI/` (theme, settings, modals, tabs). `Services/` import/export, search, handwriting, AI, connector, backup.
 - `App/` start-up, shortcuts, and the test modes (`-SNSnap …`). `Widget/` the Home Screen widget.
 - `cloud/` `index.ts` the Claude connector (`/mcp/<key>`, `/up`, `/f/<token>` downloads, `/report`), `room.ts` shared notebooks.
@@ -79,7 +84,8 @@ and the `dsym-<build>` artifact.
 
 ## Not checked on a real iPad yet
 Recording sound (and a call in the middle), the widget and its signing on upload, nightly backup, ruler with fingers and Pencil, Pencil Pro
-roll, two iPads editing the same pages offline, opening where you left off, video transcripts, dragging in Arrange, turning the iPad while writing, recordings written down as words.
+roll, two iPads editing the same pages offline, opening where you left off, video transcripts, dragging in Arrange, turning the iPad while writing, recordings written down as words, drawing with a finger
+then scrolling with two, tapping points onto a graph with the Pencil, holding a circuit part with an add-on that isn't the app's own.
 
 ## Known, not done
 - Your own iPads don't sync by themselves (share the notebook with yourself meanwhile). Needs a design of its own.
