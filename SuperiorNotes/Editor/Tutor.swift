@@ -104,8 +104,11 @@ extension EditorController {
     /// Adds a worked sheet as a new typed page after the current one.
     func addSheetPage(_ m: TutorMsg) {
         guard let blocks = m.sheet else { return }
-        let before = nb.pages
-        var p = Page(); p.paper = "blank"
+        canvas?.endTextEditing()
+        let before = nb.pages, at = min(curPage + 1, before.count), made = nb.newPage(at: at)
+        // laid out on one whole page; in a booklet that's its left page, on a whiteboard it goes in the middle
+        let u = max(1, made.bs ?? 1)
+        var p = Page(); p.paper = "blank"; p.h = made.height * u
         var y = 60.0
         func add(_ s: String, size: Double, color: String = "#1d1d1f", indent: Double = 0) {
             var o = PageObject(kind: "text", x: 60 + indent, y: y, w: Double(Ink.PW) - 120 - indent, h: 0, text: s, size: size, color: color)
@@ -127,9 +130,13 @@ extension EditorController {
             case "check": add("Check: " + TeX.plain(b.text ?? ""), size: 15, color: "#6b6b70")
             default: add(TeX.plain(b.text ?? b.tex ?? ""), size: 16)
             }
-            if y > nb.pages[0].height - 80 { break }
+            if y > p.height - 80 { break }
         }
-        let at = min(curPage + 1, nb.pages.count)
+        if nb.isBoard {
+            let x0 = Double(Ink.PW) * (1 - 1 / u) / 2, y0 = made.height * 0.3
+            let all = p.images
+            p = made; p.images = all.map { Geo.xf($0, { (x0 + $0 / u, y0 + $1 / u) }, sc: 1 / u) }
+        } else if made.booklet { var r = Page(); r.h = p.h; p = EditorController.joinBooklet(p, r) ?? p }
         nb.pages.insert(p, at: at)
         pushStructural(before, "AI sheet")
         canvas?.rebuild()

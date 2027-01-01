@@ -18,6 +18,9 @@ struct UndoOp {
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
     var frames: [BoardFrame]? = nil, hasFrames = false   // a whiteboard's export frames (they move when it grows)
+    var ai: ([TutorMark], [AIDraw])? = nil      // the AI's marks, which follow page numbers too
+    var paper: String? = nil            // the notebook's paper before this step changed it
+    var aiDone: Set<String>? = nil      // and the ids of the ones there were once the step was done
     var delta: [UndoDelta]? = nil       // shared notebooks: exactly what this step changed (Undo takes back only that)
     var after: [String: PageProps]? = nil       // shared notebooks, page steps: the pages (by id) and frames once it was done
     var afterFrames: [BoardFrame]? = nil
@@ -166,7 +169,7 @@ final class EditorController: ObservableObject {
     nonisolated static func grown(_ n: Notebook, page i: Int, box b: [Double]) -> (nb: Notebook, f: Double, dx: Double, up: Double)? {
         guard i < n.pages.count else { return nil }
         var nb = n
-        let W = Double(Ink.PW), H = nb.pages[i].height, u = max(1, nb.pages[i].bs ?? 4)
+        let W = Double(Ink.PW), H = nb.pages[i].height, u = max(1, nb.pages[i].bs ?? 1)
         let m = min(W * 0.2, W * 1.5 / u)          // about a screen and a half, in page units
         let side = b[2] > W - m ? 1 : b[0] < m ? -1 : 0
         let wantUp = b[1] < m, wantDown = b[3] > H - m
@@ -196,28 +199,24 @@ final class EditorController: ObservableObject {
 
     // MARK: whiteboard boards (a whiteboard's pages)
     /// The board names, in order.
-    var boardNames: [String] { nb.pages.enumerated().map { i, p in p.nm ?? "Board \(i + 1)" } }
+    var boardNames: [String] { nb.boardNames }
     func showBoard(_ i: Int) {
         guard nb.isBoard, i >= 0, i < nb.pages.count, i != curPage else { return }
         canvas?.endTextEditing(); clearSel(); closeShape()
         curPage = i
         canvas?.showBoard()
     }
-    func addBoard() {
+    /// A new board at the end, or after board `i`.
+    func addBoard(after i: Int? = nil) {
         guard nb.isBoard else { return }
-        let before = nb.pages, meta = (nb.index, nb.comments)
-        var p = Page.board(uniqueBoardName("Board \(nb.pages.count + 1)"))
-        p.paper = nb.pages[safe: curPage]?.paper
-        nb.pages.append(p)
-        pushStructural(before, "New board", meta: meta)
-        canvas?.rebuild()
-        showBoard(nb.pages.count - 1)
+        canvas?.endTextEditing(); clearSel(); closeShape()
+        let before = nb.pages, at = min(max(0, (i ?? before.count - 1) + 1), before.count), p = nb.newPage(at: at, like: curPage)
+        nb.pages.insert(p, at: at)
+        pushStructural(before, "New board")
+        curPage = at
+        canvas?.rebuild(); canvas?.showBoard()
     }
-    func uniqueBoardName(_ base: String) -> String {
-        var n = base, k = 2
-        while boardNames.contains(n) { n = base + " \(k)"; k += 1 }
-        return n
-    }
+    func uniqueBoardName(_ base: String) -> String { nb.freeBoardName(base) }
     func renameBoard(_ i: Int, _ name: String) {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard nb.isBoard, i < nb.pages.count, !t.isEmpty, t != nb.pages[i].nm else { return }
@@ -228,6 +227,7 @@ final class EditorController: ObservableObject {
     }
     func duplicateBoard(_ i: Int) {
         guard nb.isBoard, i < nb.pages.count else { return }
+        canvas?.endTextEditing(); clearSel(); closeShape()
         let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         var p = nb.pages[i]; p.id = UID.make()
         p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
@@ -243,12 +243,14 @@ final class EditorController: ObservableObject {
     }
     func deleteBoard(_ i: Int) {
         guard nb.isBoard, nb.pages.count > 1, i < nb.pages.count else { return }
+        canvas?.endTextEditing(); clearSel(); closeShape()
         let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         nb.pages.remove(at: i)
         nb.frames = Self.shiftFrames(nb.frames?.filter { ($0.page ?? 0) != i }, from: i + 1, by: -1)
         nb.comments = nb.comments.filter { $0.page != i }.map { var c = $0; if c.page > i { c.page -= 1 }; return c }
         nb.index = nb.index.filter { $0.page != i }.map { var e = $0; if e.page > i { e.page -= 1 }; return e }
         pushStructural(before, "Deleted board", meta: meta, frames: .some(fr))
+        if curPage > i { curPage -= 1 }         // the board you were on, not the one after it
         curPage = min(curPage, nb.pages.count - 1)
         canvas?.rebuild(); canvas?.showBoard()
     }
@@ -256,6 +258,7 @@ final class EditorController: ObservableObject {
     func moveBoard(_ i: Int, _ d: Int) {
         let j = i + d
         guard nb.isBoard, i < nb.pages.count, j >= 0, j < nb.pages.count else { return }
+        canvas?.endTextEditing(); clearSel(); closeShape()
         let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         nb.pages.swapAt(i, j)
         func sw(_ p: Int) -> Int { p == i ? j : p == j ? i : p }
@@ -270,10 +273,13 @@ final class EditorController: ObservableObject {
         f?.map { var x = $0; if (x.page ?? 0) >= i { x.page = (x.page ?? 0) + d }; return x }
     }
     /// The paper's grid for snapping on page `i`: on a whiteboard it's sized like the dots you see.
-    func pgrid(_ i: Int) -> Shapes.Grid? {
+    /// `x`: where on the page; a booklet's right page has its own margin, so its squares start from the fold (on engineering
+    /// paper things there snapped half a square off).
+    func pgrid(_ i: Int, x: Double? = nil) -> Shapes.Grid? {
         guard i < nb.pages.count, var g = Shapes.grid(nb.pages[i].pdf != nil ? "blank" : (nb.pages[i].paper ?? nb.paper)) else { return nil }
         let u = unit(i)
         if u > 1 { g.gx /= u; g.gy /= u; g.ox /= u; g.oy /= u }
+        if nb.pages[i].booklet, let x, x >= Page.fold { g.ox += Page.fold }
         return g
     }
 
@@ -751,9 +757,27 @@ final class EditorController: ObservableObject {
         changed()
     }
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
-    func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil) {
+    /// One Undo step for a change to the page list (`before`: the pages as they were). Everything that knows a page by its
+    /// number is renumbered here when the step hasn't done it itself (by giving what there was as `meta`, `frames` or `ai`).
+    func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil, ai: ([TutorMark], [AIDraw])? = nil, paper: String? = nil) {
+        var meta = meta, frames = frames, ai = ai
+        let was = before.map(\.id)
+        if was != nb.pages.map(\.id) {
+            if meta == nil {
+                meta = (nb.index, nb.comments)
+                nb.index = withPages(nb.index, \.page, was); nb.comments = withPages(nb.comments, \.page, was)
+            }
+            if ai == nil {
+                ai = (nb.marks, nb.draw)
+                nb.marks = withPages(nb.marks, \.page, was); nb.draw = withPages(nb.draw, \.page, was)
+            }
+            if frames == nil, let f = nb.frames { frames = .some(f); nb.frames = withPages(f, \.board, was) }
+            pagesMoved(was)
+        }
         structural = true
         var op = UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta)
+        op.ai = ai; op.paper = paper
+        if ai != nil { op.aiDone = aiIDs }
         if collab != nil, !remoteApplying {
             shareStructure(before)
             // what the step changed on pages that were there already (a picture placed, a version restored)
@@ -801,10 +825,20 @@ final class EditorController: ObservableObject {
         } else if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
             if op.hasFrames { inv.frames = nb.frames; inv.hasFrames = true; nb.frames = op.frames }
+            if let a = op.paper { inv.paper = nb.paper; nb.paper = a }
+            let ids = nb.pages.map(\.id), shown = nb.pages[safe: curPage]
             nb.pages = st; structural = true
             if let m = op.meta { nb.index = m.0; nb.comments = m.1 }
+            if let a = op.ai {
+                let back = st.map(\.id), done = op.aiDone ?? []
+                inv.ai = (nb.marks, nb.draw)
+                nb.marks = Self.marksBack(nb.marks, a.0, done: done, \.page, was: ids, now: back) { (n: inout TutorMark, o: TutorMark) in n.box = o.box }
+                nb.draw = Self.marksBack(nb.draw, a.1, done: done, \.page, was: ids, now: back) { (n: inout AIDraw, o: AIDraw) in n.p = o.p; n.w = o.w }
+                inv.aiDone = aiIDs
+            }
+            pagesMoved(ids)
             shp = nil; cmOpen = nil; canvas?.refreshPins()
-            canvas?.rebuild()
+            if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }
         } else {
             var back: [(Int, [Stroke], [PageObject])] = []
             for (i, s, m) in op.pages where i < nb.pages.count {
@@ -820,6 +854,58 @@ final class EditorController: ObservableObject {
         changed()
     }
     func undo() { Counters.add("undo"); restore(redo: false) }
+    private var aiIDs: Set<String> { Set(nb.marks.map(\.id)).union(nb.draw.map(\.id)) }
+    /// The AI's marks after undoing a page step: the ones it moved go back where they were (`old`), the ones it took away come
+    /// back, and the ones made since stay with their page. `done`: what there was right after the step; anything in it that's
+    /// gone now was cleared since and stays gone. `was`, `now`: the page ids before and after undoing.
+    nonisolated static func marksBack<T: Identifiable>(_ l: [T], _ old: [T], done: Set<String>, _ k: WritableKeyPath<T, Int>, was: [String], now: [String],
+                                                       place: (inout T, T) -> Void) -> [T] where T.ID == String {
+        let cur = Dictionary(l.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), had = Set(old.map(\.id))
+        let at = Dictionary(now.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        var out: [T] = []
+        for o in old {
+            guard var n = cur[o.id] else { if !done.contains(o.id) { out.append(o) }; continue }
+            n[keyPath: k] = o[keyPath: k]; place(&n, o); out.append(n)
+        }
+        for n in l where !had.contains(n.id) && !done.contains(n.id) {
+            guard let id = was[safe: n[keyPath: k]], let p = at[id] else { continue }
+            var x = n; x[keyPath: k] = p; out.append(x)
+        }
+        return out
+    }
+    /// The page list changed: what's open on a page (the selection, the AI's question, the magnifier, the reveal card, where
+    /// Back goes) stays with that page. `was`: the page ids its numbers mean.
+    func pagesMoved(_ was: [String]) {
+        let at = Dictionary(nb.pages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        func to(_ i: Int) -> Int? { was[safe: i].flatMap { at[$0] } }
+        if let s = sel, to(s.page) != s.page { if let j = to(s.page) { sel?.page = j } else { sel = nil } }
+        if let a = aiScope, to(a.page) != a.page { if let j = to(a.page) { aiScope?.page = j } else { aiScope = nil } }
+        if let e = cellEdit, to(e.page) != e.page { if let j = to(e.page) { cellEdit?.page = j } else { cellEdit = nil } }
+        if let b = cameFrom { cameFrom = to(b) }
+        if let m = mag { if let j = to(m.page) { mag?.page = j } else { mag?.page = min(m.page, nb.pages.count - 1) } }
+        if let r = reveal { if let j = to(r.page) { reveal = (j, r.y) } else { reveal = nil } }
+    }
+    /// A whiteboard after Undo, Redo or someone else changed its boards: still on the board you were on, looking at the
+    /// same spot at the same size (growing changes the board's scale, so undoing it left you zoomed in somewhere else).
+    func boardBack(_ shown: Page?) {
+        if let s = shown, let i = nb.pages.firstIndex(where: { $0.id == s.id }) {
+            curPage = i
+            if let m = Self.regrown(s, nb.pages[i]) { canvas?.boardGrew(page: i, f: m.f, dx: m.dx, up: m.up) } else { canvas?.rebuild(); canvas?.showFrames() }
+        } else {
+            curPage = min(curPage, nb.pages.count - 1)
+            canvas?.rebuild(); canvas?.showBoard()
+        }
+    }
+    /// How everything on a board moved between two sizes of it (told by something that's on both), or nil when it's the same size.
+    nonisolated static func regrown(_ a: Page, _ b: Page) -> (f: Double, dx: Double, up: Double)? {
+        guard a.bs != b.bs || a.height != b.height else { return nil }
+        let f = max(1, a.bs ?? 1) / max(1, b.bs ?? 1)
+        for s in a.strokes where s.pts.count > 1 {
+            if let t = b.strokes.first(where: { $0.id == s.id }), t.pts.count > 1 { return (f, t.pts[0] - s.pts[0] * f, t.pts[1] - s.pts[1] * f) }
+        }
+        for o in a.images { if let t = b.images.first(where: { $0.id == o.id }) { return (f, t.x - o.x * f, t.y - o.y * f) } }
+        return (f, 0, 0)
+    }
     /// Points of ink only this undo step keeps alive: strokes the page no longer has, or whose points
     /// changed. Unchanged strokes share their memory with the page, so they cost nothing extra.
     private func undoCost(_ ps: [(Int, [Stroke], [PageObject])]) -> Int {
@@ -1223,7 +1309,7 @@ final class EditorController: ObservableObject {
     /// Pulled back off a line, it lets go for the rest of the drag (with "Pull away to place freely").
     private var selSnapState = (held: false, loose: false)
     func selSnapped(_ i: Int, _ box: [Double], _ dx: Double, _ dy: Double) -> (Double, Double) {
-        guard t.selSnap, box.count == 4, let g = pgrid(i), !selSnapState.loose else { return (dx, dy) }
+        guard t.selSnap, box.count == 4, let g = pgrid(i, x: (box[0] + box[2]) / 2 + dx), !selSnapState.loose else { return (dx, dy) }
         let k = Geo.clamp(t.selSnapStrength, 0.05, 0.45)
         func pull(_ a: Double, _ b: Double, _ d: Double, _ step: Double, _ o: Double) -> Double? {
             // the edge nearer to a line wins; returns the change to `d`
@@ -1538,7 +1624,7 @@ final class EditorController: ObservableObject {
     func shapeCtx(_ i: Int, _ P: [Double], free: Bool) -> Shapes.Ctx {
         let b = Geo.ptsBox(P)
         let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        let pg = pgrid(i)
+        let pg = pgrid(i, x: (b[0] + b[2]) / 2)
         let on = t.gridsnap && !free
         // drawn curves inside a graph become equations unless that's switched off
         return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs)
@@ -1554,7 +1640,7 @@ final class EditorController: ObservableObject {
         guard t.gridsnap, s.geo?.free != true, let k = s.kind, let g = s.geo else { return nil }
         let b = Shapes.box(k, g)
         if k != "axes", let ax = axesAt(i, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2), let ag = ax.geo { return Shapes.axisGrid(ag) }
-        return pgrid(i)
+        return pgrid(i, x: (b[0] + b[2]) / 2)
     }
     func axesByID(_ i: Int, _ gid: String?) -> Stroke? { guard let gid else { return nil }; return nb.pages[i].strokes.first { $0.kind == "axes" && $0.geo?.gid == gid } }
     /// Builds a plotted-curve stroke on its axes.
@@ -1829,52 +1915,70 @@ final class EditorController: ObservableObject {
     }
 
     // MARK: pages
-    func addPage(after i: Int? = nil) {
+    /// A new page after page `i` (-1: at the start; nil: at the end), like the pages around it (`Notebook.newPage(at:)`),
+    /// or like page `like`.
+    func addPage(after i: Int? = nil, like: Int? = nil) {
         Counters.add("pagesAdded")
-        let before = nb.pages
-        var p = nb.newPage()
-        // after a booklet page, another booklet page (same size); after a normal page, the notebook's kind
-        if let i, i >= 0, i < nb.pages.count, nb.pages[i].booklet { p.h = nb.pages[i].h; p.bs = 2; p.bk = true }
-        let at = max(0, (i ?? (nb.pages.count - 1)) + 1)
-        if let i, i >= 0, i < nb.pages.count, nb.pages[i].pdf == nil, nb.pages[i].paper?.hasPrefix("cover:") != true { p.paper = nb.pages[i].paper }
-        let meta = (nb.index, nb.comments)
-        nb.pages.insert(p, at: min(at, nb.pages.count))
-        for k in nb.index.indices where nb.index[k].page >= at { nb.index[k].page += 1 }
-        for k in nb.comments.indices where nb.comments[k].page >= at { nb.comments[k].page += 1 }
-        pushStructural(before, "Added page", meta: meta)
+        if nb.isBoard { addBoard(after: i); return }
+        canvas?.endTextEditing()        // onto its own page, before the numbers change
+        let before = nb.pages, at = min(max(0, (i ?? before.count - 1) + 1), before.count), p = nb.newPage(at: at, like: like)
+        nb.pages.insert(p, at: at)
+        pushStructural(before, "Added page")
         canvas?.refreshPins()
         lastAdd = Date()
         canvas?.rebuild()
-        DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil) }
+        // a new booklet opens on its left page, not on the side you were zoomed in on
+        DispatchQueue.main.async { self.canvas?.jump(page: at, y: nil, left: p.booklet) }
         UIState.shared.say("Page \(at + 1) added")
     }
     /// A booklet page as two normal pages (left, right). Everything keeps its place and size on its half: positions
     /// and sizes double, ink crossing the fold is cut onto both sides. Pure, for tests and closed notebooks.
     nonisolated static func splitBooklet(_ p: Page) -> (Page, Page)? {
-        guard p.booklet, p.pdf == nil else { return nil }
-        let half = Page.fold, H = p.height * 2
+        guard p.booklet, p.pdf == nil, !p.isCover else { return nil }
+        let half = Page.fold, H = p.height * 2, all = offFold(p)
         var L = Page(), R = Page()
         L.h = H; R.h = H; L.paper = p.paper; R.paper = p.paper
         let toL: (Double, Double) -> (Double, Double) = { ($0 * 2, $1 * 2) }
         let toR: (Double, Double) -> (Double, Double) = { (($0 - half) * 2, $1 * 2) }
-        for s in p.strokes {
-            let b = Geo.bb(s)
-            if b[2] <= half { L.strokes.append(Geo.xf(s, toL, sc: 2, scaleWidth: true)) }
-            else if b[0] >= half { R.strokes.append(Geo.xf(s, toR, sc: 2, scaleWidth: true)) }
+        for s in all.strokes {
+            let b = Geo.bb(s), whole = ["axes", "plot", "pts"].contains(s.kind ?? "")       // (never cut: they'd turn into loose lines)
+            let left = whole ? (b[0] + b[2]) / 2 < half : b[2] <= half
+            if left { L.strokes.append(Geo.xf(s, toL, sc: 2, scaleWidth: true)) }
+            else if whole || b[0] >= half { R.strokes.append(Geo.xf(s, toR, sc: 2, scaleWidth: true)) }
             else {
                 let c = Geo.splitBy(s) { x, _ in x < half }
                 L.strokes += c.ins.map { Geo.xf($0, toL, sc: 2, scaleWidth: true) }
                 R.strokes += c.outs.map { Geo.xf($0, toR, sc: 2, scaleWidth: true) }
             }
         }
-        for o in p.images {
+        for o in all.images {
             if o.x + o.w / 2 < half { L.images.append(Geo.xf(o, toL, sc: 2)) } else { R.images.append(Geo.xf(o, toR, sc: 2)) }
         }
         return (L, R)
     }
+    /// Graphs (with their curves and points), pictures and text boxes across the fold, slid onto the side they're mostly on:
+    /// cutting a graph in two left loose lines, and half a picture was off the page.
+    nonisolated static func offFold(_ p: Page) -> Page {
+        let half = Page.fold
+        var q = p
+        /// How far to slide something from x0 to x1 (as far as it fits).
+        func slide(_ x0: Double, _ x1: Double) -> Double {
+            guard x0 < half, x1 > half else { return 0 }
+            return (x0 + x1) / 2 < half ? -min(x1 - half, max(0, x0)) : min(half - x0, max(0, half * 2 - x1))
+        }
+        for k in q.images.indices { q.images[k].x += slide(q.images[k].x, q.images[k].x + q.images[k].w) }
+        for a in p.strokes where a.kind == "axes" {
+            let b = Geo.bb(a), dx = slide(b[0], b[2])
+            guard dx != 0 else { continue }
+            for k in q.strokes.indices where q.strokes[k].id == a.id || (a.geo?.gid != nil && q.strokes[k].geo?.gid == a.geo?.gid) {
+                q.strokes[k] = Geo.xf(q.strokes[k], { ($0 + dx, $1) }, sc: 1, scaleWidth: false)
+            }
+        }
+        return q
+    }
     /// Two normal pages as one booklet page (the inverse of splitting).
     nonisolated static func joinBooklet(_ a: Page, _ b: Page) -> Page? {
-        guard !a.booklet, !b.booklet, a.pdf == nil, b.pdf == nil else { return nil }
+        guard !a.booklet, !b.booklet, a.pdf == nil, b.pdf == nil, !a.isCover, !b.isCover else { return nil }
         let half = Page.fold
         var p = Page.booklet(max(a.height, b.height)); p.paper = a.paper
         let fromL: (Double, Double) -> (Double, Double) = { ($0 / 2, $1 / 2) }
@@ -1884,78 +1988,104 @@ final class EditorController: ObservableObject {
         return p
     }
     /// Index entries and comments follow their ink when a page splits or two join.
-    private func remapMarks(_ f: (Int, Double, [Double]?) -> (Int, Double, [Double]?)) {
+    /// (So do the AI's marks; `sc`: how much bigger everything gets.)
+    private func remapMarks(sc: Double, _ f: (Int, Double, [Double]?) -> (Int, Double, [Double]?)) {
+        for k in nb.marks.indices { let r = f(nb.marks[k].page, 0, nb.marks[k].box); nb.marks[k].page = r.0; nb.marks[k].box = r.2 ?? nb.marks[k].box }
+        for k in nb.draw.indices {
+            let d = nb.draw[k], ring = d.t == "circle" && d.p.count >= 3        // x, y and how big it is
+            let at: [Double] = ring ? Array(d.p.prefix(2)) : d.p
+            let r = f(d.page, 0, at)
+            nb.draw[k].page = r.0
+            guard let p = r.2, p != at else { continue }        // (on a later page: only its number changes)
+            nb.draw[k].p = ring ? p + [d.p[2] * sc] : p
+            nb.draw[k].w = d.w.map { $0 * sc }
+        }
         for k in nb.index.indices { let r = f(nb.index[k].page, nb.index[k].y, nb.index[k].box); nb.index[k].page = r.0; nb.index[k].y = r.1; nb.index[k].box = r.2 }
         for k in nb.comments.indices { let r = f(nb.comments[k].page, nb.comments[k].y, nb.comments[k].box); nb.comments[k].page = r.0; nb.comments[k].y = r.1; nb.comments[k].box = r.2 }
     }
+    /// Links to these pages from notes in here follow them to the pages they became (old page id → new one).
+    private func relink(_ became: [String: String]) {
+        for k in nb.pages.indices {
+            for j in nb.pages[k].images.indices {
+                guard let l = nb.pages[k].images[j].link, let t = Self.readLink(l), let id = became[t.page] else { continue }
+                nb.pages[k].images[j].link = Self.noteLink(t.id, page: id)
+            }
+        }
+    }
     func splitBooklet(_ i: Int) {
+        canvas?.endTextEditing()
         guard i < nb.pages.count, let (L, R) = Self.splitBooklet(nb.pages[i]) else { return }
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        let before = nb.pages, meta = (nb.index, nb.comments), ai = (nb.marks, nb.draw)
         nb.pages[i] = L; nb.pages.insert(R, at: i + 1)
+        relink([before[i].id: L.id])
         let half = Page.fold
-        remapMarks { pg, y, box in
+        remapMarks(sc: 2) { pg, y, box in
             if pg > i { return (pg + 1, y, box) }
             guard pg == i else { return (pg, y, box) }
             let right = (box?.first ?? 0) >= half
             let b = box.map { bx in bx.enumerated().map { j, v in j % 2 == 0 ? (right ? (v - half) * 2 : v * 2) : v * 2 } }
             return (right ? i + 1 : i, y * 2, b)
         }
-        pushStructural(before, "Split booklet", meta: meta)
+        pushStructural(before, "Split booklet", meta: meta, ai: ai)
         canvas?.refreshPins(); canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: i, y: nil) }
         UIState.shared.say("Split into two pages")
     }
     func joinBooklet(_ i: Int) {
+        canvas?.endTextEditing()
         guard i + 1 < nb.pages.count, let p = Self.joinBooklet(nb.pages[i], nb.pages[i + 1]) else { return }
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        let before = nb.pages, meta = (nb.index, nb.comments), ai = (nb.marks, nb.draw)
         nb.pages[i] = p; nb.pages.remove(at: i + 1)
+        relink([before[i].id: p.id, before[i + 1].id: p.id])
         let half = Page.fold
-        remapMarks { pg, y, box in
+        remapMarks(sc: 0.5) { pg, y, box in
             if pg > i + 1 { return (pg - 1, y, box) }
             guard pg == i || pg == i + 1 else { return (pg, y, box) }
             let right = pg == i + 1
             let b = box.map { bx in bx.enumerated().map { j, v in j % 2 == 0 ? v / 2 + (right ? half : 0) : v / 2 } }
             return (i, y / 2, b)
         }
-        pushStructural(before, "Made booklet", meta: meta)
+        pushStructural(before, "Made booklet", meta: meta, ai: ai)
         canvas?.refreshPins(); canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: i, y: nil) }
         UIState.shared.say("Made into a booklet page")
     }
     func dupPage(_ i: Int) {
         guard i < nb.pages.count else { return }
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        if nb.isBoard { duplicateBoard(i); return }
+        canvas?.endTextEditing()
+        let before = nb.pages
         var c = nb.pages[i]; c.id = UID.make()
         c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
         c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
         nb.pages.insert(c, at: i + 1)
-        for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page += 1 }
-        for k in nb.comments.indices where nb.comments[k].page > i { nb.comments[k].page += 1 }
-        pushStructural(before, "Duplicated page", meta: meta)
+        pushStructural(before, "Duplicated page")
         canvas?.refreshPins()
         canvas?.rebuild()
         DispatchQueue.main.async { self.canvas?.jump(page: i + 1, y: nil) }
         UIState.shared.say("Page duplicated")
     }
     func deletePage(_ i: Int) {
-        guard nb.pages.count > 1, i < nb.pages.count else { return }
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        guard i >= 0, i < nb.pages.count else { return }
+        guard nb.pages.count > 1 else { UIState.shared.say("A notebook keeps at least one page"); return }
+        if nb.isBoard { deleteBoard(i); return }
+        canvas?.endTextEditing()
+        let before = nb.pages
         nb.pages.remove(at: i)
-        nb.index.removeAll { $0.page == i }
-        for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page -= 1 }
-        nb.comments.removeAll { $0.page == i }
-        for k in nb.comments.indices where nb.comments[k].page > i { nb.comments[k].page -= 1 }
-        pushStructural(before, "Deleted page", meta: meta)
+        pushStructural(before, "Deleted page")
         sel = nil; shp = nil; cmOpen = nil
         canvas?.refreshPins()
         canvas?.rebuild()
         UIState.shared.say("Page \(i + 1) deleted")
     }
     func setPaper(_ p: String, page: Int?) {
-        if let page, page >= nb.pages.count { return }
-        if let page { nb.pages[page].paper = p == nb.paper ? nil : p }
-        else { nb.paper = p; for k in nb.pages.indices where nb.pages[k].pdf == nil { nb.pages[k].paper = nil } }
-        changed()
+        setPaper(p, at: page.map { [$0] })
+    }
+    /// Another paper for these pages, or for the whole notebook (nil): one Undo step, sent to the people it's shared with.
+    func setPaper(_ p: String, at pages: [Int]?) {
+        let before = nb.pages, was = nb.paper
+        guard nb.setPaper(p, pages: pages) else { return }
+        pushStructural(before, "Changed paper", paper: nb.paper == was ? nil : was)
         canvas?.rebuild()
     }
     func setCols() {
@@ -1977,7 +2107,7 @@ final class EditorController: ObservableObject {
         let cx = spot.map { Double($0.x) } ?? Double(Ink.PW) / 2
         let o = PageObject(kind: "image", x: Geo.clamp(cx - w / 2, 10, Double(Ink.PW) - w - 10), y: Geo.clamp(cy - h / 2, 10, H - h - 10), w: w, h: h, blob: name)
         let before = snap(i)
-        nb.pages[i].images.append(o)
+        nb.pages[i].images.append(onHalf(o, page: i, at: spot.map { Double($0.x) }))
         push(i, before, "Added image")
         tempLasso()
         select(i, [], [o.id])
@@ -2015,7 +2145,7 @@ final class EditorController: ObservableObject {
         if let o = textAt(i, x, y) { textEditing = (i, o); canvas?.editText(i, o); return }
         let size = t.text.size / unit(i)
         var px = x, py = y - size * 0.6
-        if t.text.grid, let g = pgrid(i) {
+        if t.text.grid, let g = pgrid(i, x: x) {
             px = g.ox + ((px - g.ox) / g.gx).rounded() * g.gx; py = g.oy + ((py - g.oy) / g.gy).rounded() * g.gy
         }
         var o = PageObject(kind: "text", x: px, y: py, w: 40, h: size * 1.3, text: "", size: size, color: t.text.color)

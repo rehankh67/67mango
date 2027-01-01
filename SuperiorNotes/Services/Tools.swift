@@ -344,13 +344,16 @@ struct ToolDef {
         ToolDef(name: "add_page", about: "Add a blank page (after the given page, or at the end).",
                 params: ["notebook": ["type": "string"], "after": ["type": "integer"]], required: []) { a in
             guard let it = doc(a) else { return .fail("Notebook not found.") }
-            if let ed = editor(it.id) { ed.addPage(after: int(a, "after").map { $0 - 1 }); return ToolResult(text: "Added page \(ed.nb.pages.count > 0 ? (int(a, "after") ?? ed.nb.pages.count - 1) + 1 : 1).") }
             var at = 0
-            let ok = NotebookFile.update(it.url) { nb in
-                let p = nb.newPage()
-                at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
-                nb.pages.insert(p, at: at); return true
-            }
+            let ok = structural(it, open: { ed in
+                at = min(max(0, int(a, "after") ?? ed.nb.pages.count), ed.nb.pages.count)
+                ed.addPage(after: at - 1); return true
+            }, closed: { nb in
+                at = min(max(0, int(a, "after") ?? nb.pages.count), nb.pages.count)
+                var ps = nb.pages
+                ps.insert(nb.newPage(at: at), at: at)
+                reorder(&nb, ps); return true
+            })
             return ok ? ToolResult(text: "Added page \(at + 1).") : .fail("Couldn't change that notebook.")
         },
         ToolDef(name: "create_notebook", about: "Make a new notebook (optionally in a folder).",
