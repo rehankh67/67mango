@@ -281,6 +281,7 @@ enum AddonRun {
     private static let page = URL(string: "addon://box/index.html")!
     private static let rules = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp|file)://"},"action":{"type":"block"}}]"#
 
+    /// Ready before it's needed (the first run otherwise waits for its process to start).
     func warm() { Task { _ = await open() } }
 
     private func open() async -> Bool {
