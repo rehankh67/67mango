@@ -82,6 +82,13 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(LastPage.get(now.url), 3)
         XCTAssertEqual(LastPage.get(it.url), 0, "nothing is left at the old name")
     }
+    func testLeavingTheAppRemembersThePage() throws {
+        let id = try XCTUnwrap(lib.newNotebook("Long", in: folder(), paper: nil)), it = try XCTUnwrap(lib.items[id])
+        let ed = EditorController(item: it); UIState.shared.editors.add(ed)
+        for _ in 0..<3 { ed.addPage() }
+        ed.curPage = 2; ed.backgrounded()
+        XCTAssertEqual(LastPage.get(it.url), 2)
+    }
     func testDeletedThingsComeBackLockedAndStarred() throws {
         let f = folder(), id = try XCTUnwrap(lib.newNotebook("Diary", in: f, paper: nil))
         Settings.shared.t.locked.append(id); lib.toggleStar(id)
