@@ -222,7 +222,7 @@ final class ImportExportTests: XCTestCase {
     func testFileKinds() {
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.PPTX")), .slides)
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.numbers")), .sheet)
-        XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.note")), .notability)
+        XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.note")), .foreign)
         XCTAssertEqual(Convert.kind(URL(fileURLWithPath: "a.heic")), .image)
         XCTAssertTrue(Convert.isTable(URL(fileURLWithPath: "a.xlsx")))
     }
