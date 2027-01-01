@@ -169,6 +169,7 @@ extension Addon.Button {
             new.bar = (Self.legacyCircuits.buttons ?? []).map(\.function); write(new)
             if var o = old { o.on = false; o.toolbar = false; write(o) }
             Self.rename("addon:circuits", to: "addon:circuits2")
+            load()          // (or the next step would put a fresh one over it)
         }
         // what these two did is in Page kit now
         for id in ["date_stamp", "box_it"] where list.contains(where: { $0.id == id && $0.edited != true }) { try? FileManager.default.removeItem(at: file(id)) }

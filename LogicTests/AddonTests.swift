@@ -122,7 +122,7 @@ import CryptoKit
         let d = await sealed(theirs("""
         function go(){
           var out=[];['fetch','XMLHttpRequest','WebSocket','EventSource','importScripts','indexedDB','caches','Worker','navigator','location','document','window','webkit'].forEach(function(n){ if (typeof self[n] !== 'undefined') out.push(n) });
-          for (var o=self;o;o=Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach(function(n){ if (/fetch|socket|request|import/i.test(n) && typeof self[n] === 'function') out.push(n) });
+          for (var o=self;o;o=Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach(function(n){ if (/^(fetch|importScripts|import|XMLHttpRequest|WebSocket\\w*|EventSource|WebTransport|sendBeacon|open\\w*)$/.test(n) && typeof self[n] === 'function') out.push(n) });
           try { new Function('return 1')(); out.push('eval') } catch (e) {}
           return out.join(',');
         }
