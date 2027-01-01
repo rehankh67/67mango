@@ -226,7 +226,7 @@ struct Navigator: View {
             } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 34, height: 30) }.accessibilityLabel("Move")
             Button { ed.duplicatePages(chosen) } label: { Image(systemName: Icon.sf("dup")).frame(width: 34, height: 30) }.accessibilityLabel("Duplicate")
             Menu {
-                ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy(picked, from: ed.pkg, to: it.id) } }
+                ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy(picked.map(ed.nb.toGo), from: ed.pkg, to: it.id) } }
             } label: { Image(systemName: "doc.on.doc").frame(width: 34, height: 30) }.accessibilityLabel("Copy to another notebook")
             if ed.nb.pages.contains(where: { chosen.contains($0.id) && $0.pdf == nil }) {
                 Menu { ForEach(Ink.papers, id: \.0) { pp in Button(pp.1) { ed.setPaper(pp.0, pages: chosen) } } } label: { Image(systemName: Icon.sf("paper")).frame(width: 34, height: 30) }.accessibilityLabel("Paper")
@@ -294,7 +294,7 @@ struct Navigator: View {
     func dragProvider(_ p: Page) -> NSItemProvider {
         let list = chosen.contains(p.id) ? picked : [p]
         let idx = ed.nb.pages.indices.filter { i in list.contains { $0.id == ed.nb.pages[i].id } }
-        PageDrag.start(list, from: ed.pkg)
+        PageDrag.start(list.map(ed.nb.toGo), from: ed.pkg)
         let pr = NSItemProvider()
         let s = PageDrag.prefix + list.map(\.id).joined(separator: ",")
         pr.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .ownProcess) { done in done(Data(s.utf8), nil); return nil }
@@ -311,12 +311,12 @@ struct Navigator: View {
     @ViewBuilder func pageMenu(_ j: Int, _ p: Page) -> some View {
         Text("Page \(j + 1)")
         Button(chosen.contains(p.id) ? "Unpick" : "Pick", systemImage: "checkmark.circle") { if chosen.contains(p.id) { chosen.remove(p.id) } else { chosen.insert(p.id) } }
-        Button("New page before", systemImage: "arrow.up.doc") { ed.addPage(after: j - 1) }
+        Button("New page before", systemImage: "arrow.up.doc") { ed.addPage(after: j - 1, like: j) }
         Button("New page after", systemImage: "arrow.down.doc") { ed.addPage(after: j) }
         Button("Insert PDF after…", systemImage: "doc.badge.plus") { ed.pdfAsk = j }
         Button("Duplicate", systemImage: Icon.sf("dup")) { ed.dupPage(j) }
         Menu("Copy to", systemImage: "doc.on.doc") {
-            ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy([p], from: ed.pkg, to: it.id) } }
+            ForEach(otherNotebooks) { it in Button(it.name, systemImage: Icon.sf(it.type.rawValue)) { PageTransfer.copy([ed.nb.toGo(p)], from: ed.pkg, to: it.id) } }
         }
         Menu("Move", systemImage: "arrow.up.arrow.down") {
             if j > 0 { Button("Up one", systemImage: "arrow.up") { ed.movePages([p.id], before: j - 1) } }
@@ -326,9 +326,9 @@ struct Navigator: View {
         }
         if p.pdf == nil {
             Menu("Paper", systemImage: Icon.sf("paper")) { ForEach(Ink.papers, id: \.0) { pp in Button(pp.1) { ed.setPaper(pp.0, page: j) } } }
-            if p.booklet {
+            if p.booklet, !p.isCover {
                 Button("Split into 2 pages", systemImage: "rectangle.split.2x1") { ed.splitBooklet(j) }
-            } else if j + 1 < ed.nb.pages.count, !ed.nb.pages[j + 1].booklet, ed.nb.pages[j + 1].pdf == nil {
+            } else if j + 1 < ed.nb.pages.count, !ed.nb.pages[j + 1].booklet, ed.nb.pages[j + 1].pdf == nil, !p.isCover, !ed.nb.isBoard {
                 Button("Make booklet with next", systemImage: "book.pages") { ed.joinBooklet(j) }
             }
         }
@@ -341,7 +341,7 @@ struct Navigator: View {
         dropOn = nil
         let mine = Set(ed.nb.pages.map(\.id))
         if ids.allSatisfy({ mine.contains($0) }) { withAnimation(.snappy) { ed.movePages(Set(ids), before: j) } }
-        else if let src = PageDrag.pkg { PageTransfer.copy(PageDrag.pages, from: src, to: ed.itemID) }
+        else if let src = PageDrag.pkg { PageTransfer.copy(PageDrag.pages, from: src, to: ed.itemID, before: j) }
     }
 
     // MARK: search
@@ -442,7 +442,16 @@ struct PageThumb: View {
     @State private var img: UIImage?
     @State private var px: CGFloat = 0           // drawn this many pixels wide: the size it's shown at, no bigger
     static let cache: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 120; c.totalCostLimit = 40 << 20; return c }()
-    var key: String { "\(pkg.path)|\(page.id)|\(OCR.sig(page))|\(page.strokes.count)|\(page.images.count)|\(Int(px))" }
+    var key: String { "\(pkg.path)|\(page.id)|\(OCR.sig(page))|\(look)|\(Int(px))" }
+    /// What the picture depends on besides how much ink there is: the paper and the page's shape (a new paper left the old
+    /// picture in the list), and where things are and what colour (so did moving or recolouring them).
+    private var look: Int {
+        var h = Hasher()
+        h.combine(page.paper ?? nb.paper); h.combine(page.h); h.combine(page.bs); h.combine(page.bk); h.combine(page.pdf)
+        for s in page.strokes { h.combine(s.pts.prefix(2)); h.combine(s.pts.suffix(3)); h.combine(s.color); h.combine(s.w) }
+        for o in page.images { h.combine(o.x); h.combine(o.y); h.combine(o.w); h.combine(o.h); h.combine(o.text); h.combine(o.color) }
+        return h.finalize()
+    }
     var body: some View {
         let aspect = CGFloat(page.height) / Ink.PW
         Group {

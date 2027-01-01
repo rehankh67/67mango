@@ -764,7 +764,9 @@ enum PageRenderer {
     }
     /// A booklet's paper: each half is a whole normal page at half size (its own margins and header), with no gap
     /// between them; `fold`: a faint line down the middle on screen (left out of exports).
+    /// A cover is one picture over both.
     static func drawBooklet(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, fold: Bool) {
+        if type.hasPrefix("cover:") { Paper.draw(type, ctx: ctx, H: H, k: k); return }
         let half = Ink.PW / 2
         for side in 0..<2 {
             ctx.saveGState()

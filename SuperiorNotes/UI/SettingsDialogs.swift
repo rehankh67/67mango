@@ -576,7 +576,7 @@ struct ExportDialog: View {
                 }
                 if ["pdf", "images", "pptx", "docx"].contains(o.fmt) {
                     Section("Include") {
-                        if nb?.isPDF == true { Toggle("Original PDF", isOn: $o.orig) }
+                        if nb?.pages.contains(where: { $0.pdf != nil }) == true { Toggle("Original PDF", isOn: $o.orig) }
                         if nb?.pages.contains(where: { $0.pdf == nil }) ?? true { Toggle("Paper background", isOn: $o.paper) }
                         Toggle("Pen and shapes", isOn: $o.ink)
                         Toggle("Highlighter", isOn: $o.hl)

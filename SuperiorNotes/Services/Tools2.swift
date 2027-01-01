@@ -36,6 +36,10 @@ import UIKit
         let pos = Dictionary(pages.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         n.index = n.index.compactMap { e in guard e.page >= 0, e.page < old.count, let p = pos[old[e.page]] else { return nil }; var x = e; x.page = p; return x }
         n.comments = n.comments.compactMap { c in guard c.page >= 0, c.page < old.count, let p = pos[old[c.page]] else { return nil }; var x = c; x.page = p; return x }
+        // the AI's marks and a whiteboard's frames know their page by number too
+        n.marks = n.marks.compactMap { m in guard m.page >= 0, m.page < old.count, let p = pos[old[m.page]] else { return nil }; var x = m; x.page = p; return x }
+        n.draw = n.draw.compactMap { d in guard d.page >= 0, d.page < old.count, let p = pos[old[d.page]] else { return nil }; var x = d; x.page = p; return x }
+        n.frames = n.frames?.compactMap { f in guard f.board >= 0, f.board < old.count, let p = pos[old[f.board]] else { return nil }; var x = f; x.board = p; return x }
         n.pages = pages
     }
     /// A structural change (pages added, removed, moved): through the editor when open, else in the file.
@@ -220,6 +224,7 @@ import UIKit
             let ok = structural(it, open: { $0.dupPage(i); return true }, closed: { n in
                 var p = n.pages[i]; p.id = UID.make()
                 (p.strokes, p.images) = Copies.of(p.strokes, p.images)
+                if n.isBoard { p.nm = n.freeBoardName((p.nm ?? "Board") + " copy") }
                 var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); return true })
             return ok ? ToolResult(text: "Page \(i + 1) copied to page \(i + 2).") : .fail("Couldn't copy it.")
         },
@@ -229,9 +234,8 @@ import UIKit
             guard Ink.papers.contains(where: { $0.0 == paper }) else { return .fail("No paper called \(paper). Papers: \(Ink.papers.map(\.0).joined(separator: ", ")).") }
             let pg = int(a, "page").map { $0 - 1 }
             let ok = structural(it, open: { $0.setPaper(paper, page: pg); return true }, closed: { n in
-                if let p = pg { guard p >= 0, p < n.pages.count else { return false }; n.pages[p].paper = paper }
-                else { n.paper = paper; for k in n.pages.indices where n.pages[k].pdf == nil && n.pages[k].paper?.hasPrefix("cover:") != true { n.pages[k].paper = nil } }
-                return true })
+                if let p = pg, p < 0 || p >= n.pages.count { return false }
+                _ = n.setPaper(paper, pages: pg.map { [$0] }); return true })
             return ok ? ToolResult(text: "Paper set to \(paper)" + (pg.map { " on page \($0 + 1)." } ?? " for the notebook.")) : .fail("Couldn't change it.")
         },
         ToolDef(name: "delete_notebook", about: "Move a notebook (or folder) to Recently Deleted, where it stays 30 days. restore_deleted brings it back.",

@@ -50,8 +50,9 @@ extension EditorController {
     /// `source`: the original file, for live pictures.
     func addPictures(pdf: URL, pages ks: [Int], source: URL?, live: Bool) {
         guard let doc = PDFDocument(url: pdf), !ks.isEmpty else { return }
+        canvas?.endTextEditing()
         var i = min(cp, nb.pages.count - 1)
-        let u = unit(i), W = Double(Ink.PW)
+        var u = unit(i), at = span(i)
         let bm = live ? source.flatMap(Self.bookmark) : nil
         let mod = live ? source.flatMap(Self.modified) : nil
         let before = nb.pages
@@ -61,15 +62,21 @@ extension EditorController {
             guard let pg = doc.page(at: k) else { continue }
             let img = Self.picture(pg)
             guard let name = NotebookFile.storeImage(pkg, img) else { continue }
-            let w = min(W - 80, W * 0.8 / u), h = w * Double(img.size.height / max(img.size.width, 1))
-            if y + h > nb.pages[i].height - 20, !nb.isBoard, !ids.isEmpty {
-                // the next page (a new one if there isn't room)
-                var p = Page(); p.paper = nb.pages[i].paper
-                nb.pages.insert(p, at: i + 1); i += 1; y = 40
+            var w = min(at.w - 80 / u, at.w * 0.8), h = w * Double(img.size.height / max(img.size.width, 1))
+            if y + h > nb.pages[i].height - 20 / u, !nb.isBoard, !ids.isEmpty {
+                if nb.pages[i].booklet, at.x < Page.fold { at.x = Page.fold }       // the booklet's other page
+                else {
+                    // a new page if there isn't room
+                    let p = nb.newPage(at: i + 1, like: i)
+                    nb.pages.insert(p, at: i + 1); i += 1
+                    u = unit(i); at = span(i, x: 0)
+                    w = min(at.w - 80 / u, at.w * 0.8); h = w * Double(img.size.height / max(img.size.width, 1))
+                }
+                y = 40 / u
             }
-            if ids.isEmpty, !nb.isBoard { y = min(y, nb.pages[i].height - 20 - h) }      // (the first one: its bottom was cut off by the page's edge)
-            y = max(10, y)
-            var o = PageObject(kind: "image", x: Geo.clamp((W - w) / 2, 4, W - w - 4), y: y, w: w, h: h, blob: name)
+            if ids.isEmpty, !nb.isBoard { y = min(y, nb.pages[i].height - 20 / u - h) }      // (the first one: its bottom was cut off by the page's edge)
+            y = max(10 / u, y)
+            var o = PageObject(kind: "image", x: at.x + (at.w - w) / 2, y: y, w: w, h: h, blob: name)
             if let bm { o.src = bm; o.srcPage = k; o.srcAt = mod; o.srcName = source?.lastPathComponent }
             nb.pages[i].images.append(o)
             if i == firstPage { ids.insert(o.id) }
@@ -81,13 +88,31 @@ extension EditorController {
         tempLasso(); select(firstPage, [], ids)
     }
 
+    /// Where across page `i` something new goes: the whole page, the page of a booklet you're looking at (or the one at `x`;
+    /// it used to land across the fold), or what's on screen of a whiteboard.
+    func span(_ i: Int, x: Double? = nil) -> (x: Double, w: Double) {
+        let W = Double(Ink.PW), u = unit(i)
+        guard u > 1 else { return (0, W) }
+        let mid = x ?? canvas?.visibleCenter(page: i).x ?? (nb.pages[i].booklet ? 0 : W / 2)
+        if nb.pages[i].booklet { return (mid < Page.fold ? 0 : Page.fold, Page.fold) }
+        return (Geo.clamp(mid - W / u / 2, 0, W - W / u), W / u)
+    }
+    /// A new picture on a booklet, kept to one of its two pages (`x`: where it was asked for, or nil for the one you're looking at).
+    func onHalf(_ o: PageObject, page i: Int, at x: Double?) -> PageObject {
+        guard nb.pages[i].booklet, o.w > 0 else { return o }
+        let s = span(i, x: x), k = min(1, (s.w - 10) / o.w)
+        var n = o
+        n.w = o.w * k; n.h = o.h * k
+        n.x = Geo.clamp((x ?? s.x + s.w / 2) - n.w / 2, s.x + 5, s.x + s.w - n.w - 5); n.y = o.y + (o.h - n.h) / 2
+        return n
+    }
     /// A spreadsheet as a live table on the page.
     func addSheet(_ s: SheetData, source: URL?) {
         let i = min(cp, nb.pages.count - 1), u = unit(i), W = Double(Ink.PW), H = nb.pages[i].height
         guard s.width > 0, s.height > 0 else { return }
-        let w = min(W - 60, max(200, s.width)) / u, h = w * s.height / s.width
+        let w = min(W - 60, max(200, s.width)) / u, h = w * s.height / s.width, at = span(i)
         let cy = Double(canvas?.visibleCenter(page: i).y ?? H / 2)
-        var o = PageObject(kind: "sheet", x: Geo.clamp((W - w) / 2, 4, W - w - 4), y: Geo.clamp(cy - h / 2, 10, max(10, H - h - 10)), w: w, h: h)
+        var o = PageObject(kind: "sheet", x: at.x + (at.w - w) / 2, y: Geo.clamp(cy - h / 2, 10 / u, max(10 / u, H - h - 10 / u)), w: w, h: h)
         o.sheet = s
         if let source { o.src = Self.bookmark(source); o.srcAt = Self.modified(source); o.srcName = source.lastPathComponent }
         let before = snap(i)

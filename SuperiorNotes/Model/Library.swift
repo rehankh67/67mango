@@ -211,7 +211,8 @@ final class Library: ObservableObject {
         let u = unique(name, ext: "snote", in: dir(for: pid))
         var nb = Notebook()
         nb.paper = paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper
-        if let size, let s = PaperSize.all.first(where: { $0.id == size }), s.id != "letter" {
+        // (no size given: the one new notebooks start with, in Settings)
+        if let s = PaperSize.all.first(where: { $0.id == size ?? Settings.shared.t.lastSize }), s.id != "letter" {
             nb.pageH = s.h
             if s.booklet { nb.pageBk = true }
             nb.pages = nb.pages.map { _ in nb.newPage() }
@@ -409,6 +410,7 @@ final class Library: ObservableObject {
     /// A new notebook from a starter.
     func newNotebook(_ name: String, in pid: String?, _ k: Starter, paper: String?, size: PaperSize? = nil, count: Int? = nil, cover: String? = nil) -> String? {
         let u = unique(name, ext: "snote", in: dir(for: pid))
+        let size = size ?? PaperSize.all.first { $0.id == Settings.shared.t.lastSize }
         let nb = k.make(name: name, paper: paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper, h: size?.h ?? Double(Ink.PH), booklet: size?.booklet ?? false, count: count ?? k.count ?? 1, cover: cover)
         do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { noRoom(); return nil }
     }

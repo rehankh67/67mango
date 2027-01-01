@@ -1651,6 +1651,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         c.closeEdits { i in i < pages.count && i < c.nb.pages.count && pages[i].tiles.snap.page.id == c.nb.pages[i].id }
         holdT?.cancel(); forceT?.cancel()
         cur = nil; fingerLasso = nil; loopCand = nil; snapped = nil
+        // keep looking at the same place: a page added, moved or deleted further up slid another page under your eyes
+        let y0 = contentOffset.y
+        var keep: (id: String, top: CGFloat, w: CGFloat)?
+        if !c.nb.isBoard, !pages.isEmpty, bounds.width > 0, bounds.size == lastSize, !isDragging {
+            // the page on screen, or if it's gone the next one that's still there (it takes its place)
+            let i = currentPage(), f = content.convert(pages[i].frame, to: self), here = Set(c.nb.pages.map(\.id))
+            if let p = pages[i...].first(where: { here.contains($0.tiles.snap.page.id) }) { keep = (p.tiles.snap.page.id, f.minY, max(f.width, 1)) }
+        }
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
         c.shp = nil
         // pages that look the same keep their drawn tiles (adding one page used to throw away and redraw every page)
@@ -1667,6 +1675,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         pages.forEach { content.insertSubview($0, belowSubview: pullBG) }
         baseW = 0
         layoutPages()
+        if let k = keep, let j = c.nb.pages.firstIndex(where: { $0.id == k.id }), j < pages.count {
+            let f = content.convert(pages[j].frame, to: self), y = f.minY + (y0 - k.top) / k.w * f.width
+            if abs(y - y0) > 0.5 {
+                let most = max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+                contentOffset.y = min(most, max(-contentInset.top, y))
+            }
+        }
+        // the last booklet went: the zoom it allowed goes too
+        if !c.nb.isBoard, !isMirror, zoomScale > maximumZoomScale + 0.001 { setZoomScale(maximumZoomScale, animated: false) }
         if pages.map({ $0.syncOutside() }).contains(true) { updateTiles() }      // marker ink beside pages
         if c.reveal != nil { c.showReveal() }      // the reveal card stays where it was
         refreshSel()
@@ -2277,7 +2294,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     /// Shows a search hit: scroll there and highlight it for a moment.
     func show(page i: Int, box: [Double]) {
         guard i < pages.count, box.count == 4 else { return }
-        jump(page: i, y: max(0, box[1] - 120))
+        if ctrl?.nb.isBoard == true { jump(page: i, y: nil); centre(page: i, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2) }
+        else { jump(page: i, y: max(0, box[1] - 120)) }
         let lv = pages[i].live, r = CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
         lv.flash = r; lv.setNeedsDisplay()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak lv] in
@@ -2285,13 +2303,20 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             lv.flash = nil; lv.setNeedsDisplay()
         }
     }
-    func jump(page i: Int, y: Double?, animated: Bool = true) {
-        guard i < pages.count else { return }
+    /// `left`: to the page's left edge too, when you're zoomed in.
+    func jump(page i: Int, y: Double?, animated: Bool = true, left: Bool = false) {
+        guard i >= 0, i < pages.count else { return }
+        // a whiteboard shows one board at a time, the others wait far off screen: bring this one in first
+        if let c = ctrl, c.nb.isBoard {
+            if i != c.curPage { c.showBoard(i) }
+            if y == nil { return }
+        }
         let f = content.convert(pages[i].frame, to: self)
         let k = f.width / Ink.PW
         let target = f.minY + CGFloat(y ?? 0) * k - (y == nil ? 18 : 60)
         let maxY = max(0, contentSize.height - bounds.height)
-        setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, max(0, target))), animated: animated)
+        let x = left && f.width > bounds.width ? max(-contentInset.left, f.minX - 18) : contentOffset.x
+        setContentOffset(CGPoint(x: x, y: min(maxY, max(0, target))), animated: animated)
     }
 
     /// Centre of the visible area in a page's units.
@@ -2978,7 +3003,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // a link from a PDF: the web page in the side window, or the page it points to
         if let o = c.linkAt(i, Double(p.x), Double(p.y)), let l = o.link {
             if l.hasPrefix("note:") { c.follow(l) }
-            else if l.hasPrefix("page:"), let n = Int(l.dropFirst(5)) { jump(page: max(0, min(c.nb.pages.count - 1, n - 1)), y: nil) }
+            else if l.hasPrefix("page:"), let n = Int(l.dropFirst(5)) { jump(page: c.nb.pages.firstIndex { $0.pdf == n - 1 } ?? max(0, min(c.nb.pages.count - 1, n - 1)), y: nil) }     // (the PDF's page, wherever it is now)
             else if let u = URL(string: l) { UIState.shared.openWeb(u) }
             return
         }
@@ -3314,7 +3339,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     private func snapText(_ p: CGPoint) -> CGPoint {
         guard Settings.shared.t.text.grid, let c = ctrl, textPage < c.nb.pages.count else { return p }
         let k = textK
-        guard let g = c.pgrid(textPage) else { return p }
+        guard let g = c.pgrid(textPage, x: Double(p.x / k)) else { return p }
         let gr = Shapes.Grid(gx: g.gx, gy: g.gy, ox: g.ox, oy: g.oy)
         let sx = gr.ox + ((Double(p.x / k) - gr.ox) / gr.gx).rounded() * gr.gx, sy = gr.oy + ((Double(p.y / k) - gr.oy) / gr.gy).rounded() * gr.gy
         return CGPoint(x: CGFloat(sx) * k, y: CGFloat(sy) * k)

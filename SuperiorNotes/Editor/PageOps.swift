@@ -3,19 +3,23 @@ import PDFKit
 
 /// Rearranging pages: move, duplicate and delete several at once, and add a PDF's pages anywhere.
 /// Bookmarks, index entries and comments follow their pages; every change is one Undo step.
+extension BoardFrame {
+    /// Which board it's on (`page` isn't set on the first one).
+    var board: Int { get { page ?? 0 } set { page = newValue } }
+}
+
 extension EditorController {
     /// Puts the pages in a new order (or a new set), keeping index entries and comments with their pages
     /// (dropping those whose page is gone).
     func rearrange(_ newPages: [Page], _ label: String) {
         guard !newPages.isEmpty else { return }
         endTextEditingIfAny()
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        let before = nb.pages, shown = nb.pages[safe: curPage]
         nb.pages = newPages
-        nb.index = withPages(nb.index, \.page, before.map(\.id)); nb.comments = withPages(nb.comments, \.page, before.map(\.id))
-        pushStructural(before, label, meta: meta)
+        pushStructural(before, label)
         sel = nil; shp = nil; cmOpen = nil
         canvas?.refreshPins()
-        canvas?.rebuild()
+        if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }
     }
     /// Things that note a page by its number, renumbered for the pages as they are now (`was`: the page ids their numbers
     /// mean). What was on a page that's gone is left out.
@@ -68,10 +72,7 @@ extension EditorController {
         UIState.shared.say(n == 1 ? "Page deleted" : "\(n) pages deleted", action: ("Undo", { [weak self] in self?.undo() }))
     }
     func setPaper(_ p: String, pages ids: Set<String>) {
-        var any = false
-        for i in nb.pages.indices where ids.contains(nb.pages[i].id) && nb.pages[i].pdf == nil { nb.pages[i].paper = p == nb.paper ? nil : p; any = true }
-        guard any else { return }
-        changed(); canvas?.rebuild()
+        setPaper(p, at: nb.pages.indices.filter { ids.contains(nb.pages[$0].id) })
     }
 
     /// Adds a PDF's pages after page `i` (all of them, or `range`, 0-based). The PDF is joined onto this
@@ -243,7 +244,9 @@ enum PageTransfer {
         return out
     }
     /// Copies pages to the end of another notebook (open or not). The original pages stay where they are.
-    @MainActor static func copy(_ pages: [Page], from src: URL, to id: String) {
+    /// `before`: where they go in a notebook that's open (otherwise, or nil, at the end). Each page should say its paper
+    /// (`Notebook.toGo`): the other notebook's own may be another.
+    @MainActor static func copy(_ pages: [Page], from src: URL, to id: String, before: Int? = nil) {
         guard !pages.isEmpty, let it = Library.shared.items[id], it.type == .notebook || it.type == .pdf, it.url.standardizedFileURL != src.standardizedFileURL else { return }
         let n = pages.count, dst = it.url, name = it.name
         UIState.shared.say("Copying \(n == 1 ? "page" : "\(n) pages")…")
@@ -253,7 +256,7 @@ enum PageTransfer {
                 let r = prepare(pages, from: src, to: dst)
                 await MainActor.run {
                     guard let r else { UIState.shared.say("Those pages couldn't be copied"); return }
-                    e.receive(r)
+                    e.receive(r, before: before)
                     UIState.shared.say(n == 1 ? "Page copied to \(name)" : "\(n) pages copied to \(name)")
                 }
             }
@@ -270,11 +273,13 @@ enum PageTransfer {
 }
 
 extension EditorController {
-    /// Pages copied in from another notebook, at the end (one Undo step).
-    func receive(_ pages: [Page]) {
+    /// Pages copied in from another notebook, before page `i` or at the end (one Undo step).
+    func receive(_ pages: [Page], before i: Int? = nil) {
         pdf = NotebookFile.pdf(pkg)
         PDFText.forget(pkg)
-        rearrange(nb.pages + pages, pages.count == 1 ? "Added page" : "Added \(pages.count) pages")
+        var l = nb.pages
+        l.insert(contentsOf: pages, at: min(max(0, i ?? l.count), l.count))
+        rearrange(l, pages.count == 1 ? "Added page" : "Added \(pages.count) pages")
     }
 }
 

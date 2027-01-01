@@ -181,13 +181,13 @@ extension EditorController {
             touched(touchedPages)       // only pages changed: the quick journal holds them, no need to rewrite the whole notebook
         case "s":
             guard let s = op.s else { break }
-            let before = nb.pages.count, was = nb.pages.map(\.id)
+            let before = nb.pages.count, was = nb.pages.map(\.id), shown = nb.pages[safe: curPage]
             nb.pages = s.merged(with: nb.pages)
             notesFollow(was)
             if nb.pages.isEmpty { nb.pages = [Page()] }
             curPage = min(curPage, nb.pages.count - 1)
             sel = nil; shp = nil
-            canvas?.rebuild()
+            if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }
             if nb.pages.count != before { collab?.note(Activity(by: op.by, name: name, color: color, text: nb.pages.count > before ? "\(name) added pages" : "\(name) removed pages", at: at)) }
         case "m":
             guard var m = op.m else { break }
@@ -226,12 +226,14 @@ extension EditorController {
     /// Comments and bookmarks (and what was last sent of them) stay with their pages after the page list changed.
     private func notesFollow(_ was: [String]) {
         nb.comments = withPages(nb.comments, \.page, was); nb.index = withPages(nb.index, \.page, was)
+        nb.marks = withPages(nb.marks, \.page, was); nb.draw = withPages(nb.draw, \.page, was)
+        pagesMoved(was)
         if let m = lastMeta { lastMeta?.comments = m.comments.map { withPages($0, \.page, was) }; lastMeta?.index = m.index.map { withPages($0, \.page, was) } }
     }
     /// Undo or redo of a step that added, removed or moved pages: the pages and ink that step changed go back, and what
     /// others wrote or added since stays. (Putting the whole old page list back wiped it, here and then for everyone.)
     func undoSharedPages(_ op: UndoOp) -> UndoOp {
-        let was = nb.pages, notes = (nb.index, nb.comments), now = Set(was.map(\.id))
+        let was = nb.pages, notes = (nb.index, nb.comments), now = Set(was.map(\.id)), shown = nb.pages[safe: curPage]
         let st = op.structural ?? [], old = Set(st.map(\.id)), done = op.after ?? PageProps.of(was), after = Set(done.keys)
         let back = st.filter { !now.contains($0.id) && !after.contains($0.id) }          // this step removed them
         let s = Structure(order: st.map(\.id).filter { now.contains($0) || !after.contains($0) },      // (gone since: someone else removed it)
@@ -243,6 +245,8 @@ extension EditorController {
         nb.pages = pages
         // notes stay with their pages, and the ones on a page that came back come back too
         nb.comments = withPages(nb.comments, \.page, ids); nb.index = withPages(nb.index, \.page, ids)
+        nb.marks = withPages(nb.marks, \.page, ids); nb.draw = withPages(nb.draw, \.page, ids)
+        pagesMoved(ids)
         if let m = op.meta {
             let again = Set(back.map(\.id)), had = st.map(\.id), haveC = Set(nb.comments.map(\.id)), haveI = Set(nb.index.map(\.id))
             func returned(_ n: Int) -> Bool { had[safe: n].map(again.contains) ?? false }
@@ -253,7 +257,7 @@ extension EditorController {
         if op.hasFrames, let d = ListDelta(op.afterFrames ?? [], op.frames ?? []) { nb.frames = d.applied(to: frames ?? []) }
         curPage = min(curPage, pages.count - 1)
         shp = nil; cmOpen = nil
-        canvas?.rebuild()
+        if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }
         let ds = (op.delta ?? []).map(\.inverted)
         for d in ds { applyUndoDelta(d) }
         canvas?.refreshPins()

@@ -19,11 +19,15 @@ extension EditorController {
         flush()
         let u = pkg, n = nb.pages.count
         NotebookFile.queue.sync { NotebookFile.snapshot(u, pages: n, force: true) }
-        let before = nb.pages, meta = (nb.index, nb.comments)
+        canvas?.endTextEditing()
+        let before = nb.pages, meta = (nb.index, nb.comments), was = nb.paper, shown = nb.pages[safe: curPage]
+        let fr: [BoardFrame]?? = nb.share == nil ? .some(nb.frames) : nil
         nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments
+        // what goes with its pages: the paper they're on and a whiteboard's frames (left alone while it's shared)
+        if nb.share == nil { nb.paper = old.paper; nb.frames = old.frames }
         shp = nil; clearSel()
-        pushStructural(before, "Restored a version", meta: meta)
-        canvas?.rebuild()
+        pushStructural(before, "Restored a version", meta: meta, frames: fr, paper: nb.paper == was ? nil : was)
+        if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }
         return true
     }
 }
@@ -54,6 +58,7 @@ extension Library {
             NotebookFile.snapshot(u, pages: now.nb.pages.count, force: true)
             var nb = now.nb
             nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments
+            if nb.share == nil { nb.paper = old.paper; nb.frames = old.frames }
             return NotebookFile.save(nb, at: u)
         }
     }
