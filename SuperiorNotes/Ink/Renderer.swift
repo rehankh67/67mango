@@ -371,7 +371,8 @@ enum TapeDraw {
         guard n > 0 else { return nil }
         let p = CGMutablePath(); p.move(to: CGPoint(x: P[0], y: P[1]))
         if n == 1 { p.addLine(to: CGPoint(x: P[0] + 0.1, y: P[1])) }
-        var i = 3; while i < P.count { p.addLine(to: CGPoint(x: P[i], y: P[i + 1])); i += 3 }
+        // (a highlight over several lines jumps from one to the next: no tape between them)
+        var i = 3; while i + 2 < P.count { let q = CGPoint(x: P[i], y: P[i + 1]); if P[i + 2] < 0 { p.move(to: q) } else { p.addLine(to: q) }; i += 3 }
         return p.copy(strokingWithWidth: CGFloat(max(2, s.w)), lineCap: s.cap == "round" ? .round : .butt, lineJoin: .round, miterLimit: 4)
     }
     /// A highlight covered in study mode: tape over the same band.
@@ -421,12 +422,12 @@ enum TapeDraw {
         let p = CGMutablePath(); p.move(to: CGPoint(x: P[0], y: P[1]))
         if n == 1 { p.addLine(to: CGPoint(x: P[0] + 0.1, y: P[1])) }
         var i = 3; while i < P.count { p.addLine(to: CGPoint(x: P[i], y: P[i + 1])); i += 3 }
-        let red = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
+        let red = UIColor(red: 1, green: 0.23, blue: 0.19, alpha: 1), m = CGFloat(s.w) / 3      // (thinner page units on a whiteboard)
         ctx.saveGState(); defer { ctx.restoreGState() }
         ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.setLineDash(phase: 0, lengths: [])
         // a clean red line with only a thin halo (the wide glow looked smeared)
-        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(0.12 * alpha).cgColor); ctx.setLineWidth(5); ctx.strokePath()
-        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(alpha).cgColor); ctx.setLineWidth(2.6); ctx.strokePath()
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(0.12 * alpha).cgColor); ctx.setLineWidth(5 * m); ctx.strokePath()
+        ctx.addPath(p); ctx.setStrokeColor(red.withAlphaComponent(alpha).cgColor); ctx.setLineWidth(2.6 * m); ctx.strokePath()
     }
 }
 
@@ -763,7 +764,9 @@ enum PageRenderer {
     }
     /// A booklet's paper: each half is a whole normal page at half size (its own margins and header), with no gap
     /// between them; `fold`: a faint line down the middle on screen (left out of exports).
+    /// A cover is one picture over both.
     static func drawBooklet(_ type: String, ctx: CGContext, H: CGFloat, k: CGFloat, fold: Bool) {
+        if type.hasPrefix("cover:") { Paper.draw(type, ctx: ctx, H: H, k: k); return }
         let half = Ink.PW / 2
         for side in 0..<2 {
             ctx.saveGState()

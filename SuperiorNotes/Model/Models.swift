@@ -262,6 +262,7 @@ struct Page: Codable, Equatable {
 
     var height: Double { h ?? Double(Ink.PH) }
     var booklet: Bool { bk == true }
+    var isCover: Bool { paper?.hasPrefix("cover:") == true }
     /// A booklet page: two pages of height `base` side by side with no gap. The page is the usual 800 wide, so each
     /// half is 400 and everything on it is drawn at half size (`bs` 2: pens, text and paper look as on a normal page).
     static func booklet(_ base: Double) -> Page { var p = Page(); p.h = base / 2; p.bs = 2; p.bk = true; return p }
@@ -413,11 +414,66 @@ struct Notebook: Codable {
     var title: String? = nil            // shared: its name, for the people who join
     var audio: [AudioClip]? = nil       // sound recorded while writing (files in the package's audio folder)
 
-    /// A new page the way this notebook makes them (its size, booklet or not).
+    /// A new page the way this notebook makes them (its size, booklet or not): the first page of a new notebook.
     func newPage() -> Page {
         var p = Page(); p.h = pageH
         if pageBk == true { p.bs = 2; p.bk = true }
         return p
+    }
+    /// A new page to go in at `at`. Every new page is made here, whatever asked for it, so it always matches what's around
+    /// it: the size, booklet or not, and paper of page `like` (or of the page before, or the one after when it goes first).
+    /// Covers aren't copied, a PDF page only gives its size, and the notebook's own kind is used when there's nothing to
+    /// go by. In a whiteboard it's a new board.
+    func newPage(at: Int, like: Int? = nil) -> Page {
+        let n = min(max(0, at), pages.count)
+        if isBoard {
+            var p = Page.board(freeBoardName("Board \(pages.count + 1)"))
+            p.paper = pages[safe: like ?? n - 1]?.paper
+            if share != nil { p.bs = 24 }        // shared boards don't grow: as much room as the others were given
+            return p
+        }
+        var p = newPage()
+        // (a board copied in, or a web page saved as one very long page, is no size for a new page)
+        func usable(_ i: Int) -> Bool {
+            guard let q = pages[safe: i], !q.isCover, q.booklet || (q.bs ?? 1) == 1 else { return false }
+            let r = q.height / Double(Ink.PW)
+            return r >= 0.2 && r <= 3
+        }
+        var near: [Int] = []
+        if let like { near.append(like) }
+        near.append(contentsOf: (0..<n).reversed())
+        near.append(contentsOf: n..<pages.count)
+        guard let i = near.first(where: usable) else { return p }
+        let q = pages[i]
+        p.h = q.h; p.bs = q.booklet ? 2 : nil; p.bk = q.booklet ? true : nil
+        if q.pdf == nil { p.paper = q.paper }
+        return p
+    }
+    /// A page as it looks here, to go into another notebook: one on this notebook's paper has to say which that is.
+    func toGo(_ p: Page) -> Page {
+        guard p.paper == nil, p.pdf == nil else { return p }
+        var q = p; q.paper = paper; return q
+    }
+    /// Another paper for these pages, or (nil) for the whole notebook. PDF pages have their own; a cover stays a cover
+    /// unless it's asked for by itself. False when nothing changed.
+    mutating func setPaper(_ p: String, pages which: [Int]?) -> Bool {
+        guard which != nil || !p.hasPrefix("cover:") else { return false }
+        let old = pages.map(\.paper), was = paper
+        // (the notebook's own paper isn't sent to the people it's shared with: there, each page says its own)
+        if which == nil, share == nil { paper = p }
+        for k in which ?? Array(pages.indices) {
+            guard pages.indices.contains(k), pages[k].pdf == nil, which != nil || !pages[k].isCover else { continue }
+            pages[k].paper = share == nil && p == paper ? nil : p
+        }
+        return was != paper || old != pages.map(\.paper)
+    }
+    /// The board names, in order.
+    var boardNames: [String] { pages.enumerated().map { i, p in p.nm ?? "Board \(i + 1)" } }
+    func freeBoardName(_ base: String) -> String {
+        let used = boardNames
+        var n = base, k = 2
+        while used.contains(n) { n = base + " \(k)"; k += 1 }
+        return n
     }
     init() {}
     init(from d: Decoder) throws {

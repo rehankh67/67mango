@@ -28,7 +28,12 @@ enum Starter: String, CaseIterable, Identifiable {
         func day(_ d: Date) -> String { d.formatted(.dateTime.month(.abbreviated).day().year()) }
         func page(_ label: String? = nil, paper: String? = nil, _ build: (inout Page) -> Void = { _ in }) {
             var p = nb.newPage(); p.paper = paper
-            if !booklet { build(&p) }               // layouts are drawn for one whole page
+            if booklet, !p.isCover {
+                // layouts are drawn for one whole page: this one goes on the booklet's left page
+                var l = Page(), r = Page()
+                l.h = p.height * 2; r.h = l.h; build(&l)
+                if let j = EditorController.joinBooklet(l, r) { p.strokes = j.strokes; p.images = j.images }
+            } else { build(&p) }
             nb.pages.append(p)
             if let label { nb.index.append(IndexEntry(page: nb.pages.count - 1, y: 20, label: label)) }
         }
