@@ -487,7 +487,9 @@ enum SaberRead {
                 guard let s = s as? [String: Any] else { continue }
                 let i = Int(n(s["i"], 0)); guard i >= 0, i < 2000 else { continue }
                 while note.pages.count <= i { var p = FPage(); p.w = W * U; p.h = H * U; p.paper = paper; note.pages.append(p) }
-                if pic { picture(s, U, &note.pages[i]) } else { stroke(s, U, &note.pages[i]) }
+                var p = note.pages[i]
+                if pic { picture(s, U, &p) } else { stroke(s, U, &p) }
+                note.pages[i] = p
             }
         }
         return note.pages.isEmpty ? nil : note
