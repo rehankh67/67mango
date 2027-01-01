@@ -381,14 +381,20 @@ struct StatusPill: View {
             }
             TimerSlot(s: ed.study)
             if ed.nb.isBoard { BoardAdd(ed: ed); BoardTabs(ed: ed) } else {
-            // the page counter opens the index (pages, contents, search); hold it to reset the zoom
+            // the page counter opens the index (pages, contents, search); hold it for the first and last page, or to reset the zoom
             Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
                 OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(Swift.abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(ed.fly == "index" ? Color.accentColor : Color.secondary)
                     .padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
             }
             .buttonStyle(.plain)
-            .contextMenu { if Swift.abs(ed.zoom - 1) > 0.01 { Button("Reset zoom to 100%", systemImage: "arrow.down.right.and.arrow.up.left") { ed.canvas?.resetZoom() } } }
+            .contextMenu {
+                if ed.nb.pages.count > 1 {
+                    Button("First page", systemImage: "arrow.up.to.line") { ed.runGest("firstpage") }
+                    Button("Last page", systemImage: "arrow.down.to.line") { ed.runGest("lastpage") }
+                }
+                if Swift.abs(ed.zoom - 1) > 0.01 { Button("Reset zoom to 100%", systemImage: "arrow.down.right.and.arrow.up.left") { ed.canvas?.resetZoom() } }
+            }
             .accessibilityLabel("Page \(ed.curPage + 1). Open the index")
             }
         }

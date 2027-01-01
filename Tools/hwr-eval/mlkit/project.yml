@@ -22,7 +22,12 @@ targets:
   EvalTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../strokes.json
+        buildPhase: resources
+      - path: ../regions.json
+        buildPhase: resources
     dependencies:
       - target: HostApp
 schemes:

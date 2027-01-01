@@ -497,14 +497,8 @@ struct PageDrop: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
         over.wrappedValue = false
-        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String else { return }
-            let ids = PageDrag.ids(s)
-            guard !ids.isEmpty else { return }
-            Task { @MainActor in act(ids) }
-        }
-        return true
+        let act = self.act
+        return info.readText { s in let ids = PageDrag.ids(s); if !ids.isEmpty { act(ids) } }
     }
 }
 

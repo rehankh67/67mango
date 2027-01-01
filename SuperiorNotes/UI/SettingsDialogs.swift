@@ -96,7 +96,7 @@ struct SettingsDialog: View {
     static func gact(ai: Bool) -> [(String, String)] {
         var l: [(String, String)] = [("none", "Nothing"), ("undo", "Undo"), ("redo", "Redo"), ("last", "Switch to the last tool"),
                                      ("pen", "Pen"), ("hl", "Highlighter"), ("eraser", "Eraser"), ("lasso", "Select"), ("text", "Text"),
-                                     ("selall", "Select everything on the page"), ("next", "Next page"), ("prev", "Previous page"), ("addpage", "Add a page after this one"),
+                                     ("selall", "Select everything on the page"), ("next", "Next page"), ("prev", "Previous page"), ("firstpage", "First page"), ("lastpage", "Last page"), ("addpage", "Add a page after this one"),
                                      ("zoomio", "Zoom in / zoom back out"), ("zoom", "Reset zoom"), ("two", "One or two pages side by side"),
                                      ("index", "Pages & index"), ("clip", "Clipboard"), ("peek", "Side window"),
                                      ("finger", "Switch finger: draw / scroll"), ("read", "Reading only on / off"), ("lite", "Lighter mode on / off"),
@@ -104,7 +104,7 @@ struct SettingsDialog: View {
                                      ("bookmark", "Bookmark this page"), ("fullscreen", "Full screen on / off"), ("dark", "Dark / light"),
                                      ("paste", "Paste"), ("dup", "Duplicate the selection"), ("copy", "Copy the selection"), ("cut", "Cut the selection"),
                                      ("delsel", "Delete the selection"), ("deselect", "Deselect")]
-        if ai { l.insert(("claude", "AI panel"), at: 17) }
+        if ai { l.insert(("claude", "AI panel"), at: l.firstIndex { $0.0 == "clip" } ?? l.count) }
         return l
     }
     static func pact(ai: Bool) -> [(String, String)] {
@@ -239,7 +239,6 @@ struct SettingsDialog: View {
             } header: { Text("Shapes") }
             Section {
                 Sw("Graphs from an L", "An L drawn and held becomes a graph you can plot on", $set.t.graphs)
-                Sw("Open the graph panel", "Show the panel when a new graph is made", $set.t.eqAuto)
                 Sw("Drawn curves become equations", "A curve drawn in a graph turns into y = …", gp(\.fit, true))
                 Sw("Scribble to shade", "Scribble inside a graph to shade the area it's in", gp(\.scribbleFill, true))
                 Sw("Update while typing", "Curves change as you type an equation", gp(\.live, true))
@@ -285,6 +284,7 @@ struct SettingsDialog: View {
         case "files":
             Section {
                 Pk("Sort", "How the library is ordered", $set.t.sort) { Text("Most recent first").tag("recent"); Text("By name").tag("name") }
+                Sw("Open where you left off", "Start in the notebook you had open instead of the library", $set.t.resume)
                 Sw("Keep a PDF copy in Files", "Each notebook also saves as a PDF you can open from the Files app", $set.t.keepPDF)
                 Button { folderPick = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -752,8 +752,7 @@ struct HandwritingSettings: View {
             }
             if set.t.cloudNotes ? true : (ai.ok && set.t.ai) {
                 Sw("Fix reading mistakes", "Corrects words the handwriting reader got wrong, using the sentence around them", $set.t.aiFix)
-                Sw("Name new notebooks as I write", "An untitled notebook gets a name once there's enough writing", $set.t.autoName)
-                Sw("Name untitled notebooks", "Gives older untitled notebooks a name from what's in them", $set.t.aiTitles)
+                Sw("Name untitled notebooks", "Gives untitled notebooks a name from what's in them", $set.t.aiTitles)
                 Sw("Suggest better names", "Offers a new name when it's clearly better than the current one", $set.t.aiSuggest)
                 Sw("Contents", "A table of contents with headings, kept up to date", $set.t.aiOutline)
                 Sw("Show descriptions", "A one-line description under notebooks and pages", $set.t.aiDescribe)
@@ -789,40 +788,6 @@ struct ConnectorSettings: View {
         }
         .onChange(of: set.t.remoteOn) { _, _ in remote.restart() }
         .onChange(of: set.t.remoteURL) { _, _ in if set.t.remoteOn { remote.restart() } }
-    }
-}
-
-/// Add-ons: little programs (yours or Claude's) that use the same tools; they show up in the More menu.
-struct AddonSettings: View {
-    @ObservedObject var adds = Addons.shared
-    @State private var open: Addon?
-    var body: some View {
-        Section {
-            if adds.list.isEmpty { Text("No add-ons yet").foregroundStyle(.secondary) }
-            ForEach(adds.list) { a in
-                HStack(spacing: 12) {
-                    AddonIcon(symbol: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.name)
-                        if !a.about.isEmpty { Text(a.about).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(get: { a.on }, set: { _ in adds.toggle(a.id) })).labelsHidden()
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { open = a }
-                .swipeActions { Button("Delete", role: .destructive) { adds.remove(a.id); Remote.shared.announce() } }
-            }
-        } header: { Text("Add-ons") } footer: {
-            Text("Add-ons are small JavaScript programs that use the same tools the AI does. Ask your AI (with the connector on) to make one — for example “make an add-on button that boxes every heading on the page”. Buttons appear in the More menu in a notebook.")
-        }
-        .sheet(item: $open) { a in
-            NavigationStack {
-                ScrollView { Text(a.script).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
-                    .navigationTitle(a.name).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = nil } } }
-            }
-        }
     }
 }
 

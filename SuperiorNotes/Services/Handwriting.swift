@@ -267,15 +267,19 @@ enum Words {
         if a == b { return true }
         let allowed = a.count >= 5 ? 1 : 0
         guard allowed > 0, abs(a.count - b.count) <= allowed else { return false }
+        return distance(a, b) <= allowed
+    }
+    /// Letters to change, add or drop to turn one word into the other.
+    static func distance(_ a: String, _ b: String) -> Int {
         let x = Array(a), y = Array(b)
-        guard !x.isEmpty, !y.isEmpty else { return false }
+        if x.isEmpty { return y.count }; if y.isEmpty { return x.count }
         var prev = Array(0...y.count)
         for i in 1...x.count {
             var cur = [i] + Array(repeating: 0, count: y.count)
             for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
             prev = cur
         }
-        return prev[y.count] <= allowed
+        return prev[y.count]
     }
     /// Every query word appears (allowing one slip in longer words) somewhere in the candidates.
     static func matches(_ q: [String], in cands: Set<String>) -> Bool {

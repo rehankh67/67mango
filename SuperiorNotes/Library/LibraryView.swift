@@ -108,19 +108,20 @@ struct LibraryView: View {
         }
     }
 
-    /// Open notebooks (the tab bar only shows inside a notebook).
+    /// Open notebooks (the tab bar only shows inside a notebook). The one you were just in comes first, with a back arrow.
     var openRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    ForEach(lib.tabs, id: \.self) { id in
-                        if let it = lib.items[id] {
-                            Button { lib.go(.doc(id)) } label: {
-                                Label(it.name, systemImage: it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
-                            }
-                            .appButton()
-                            .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(id) } }
+                    ForEach(lib.openDocs) { it in
+                        let back = it.id == lib.lastDoc
+                        Button { lib.go(.doc(it.id)) } label: {
+                            Label(it.name, systemImage: back ? "arrow.backward" : it.type == .pdf ? "doc.richtext" : "book.closed").lineLimit(1)
+                                .fontWeight(back ? .semibold : .regular)
                         }
+                        .appButton()
+                        .accessibilityLabel(back ? "Back to \(it.name)" : it.name)
+                        .contextMenu { Button("Close", systemImage: "xmark") { lib.closeTab(it.id) } }
                     }
                 }
             }
@@ -257,43 +258,6 @@ struct LibraryView: View {
     }
 
     // MARK: starred, recently deleted, selection
-    var starredRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Starred", systemImage: "star.fill").font(.system(size: 13, weight: .bold)).kerning(0.5).foregroundStyle(.yellow)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(lib.starredItems) { it in
-                        Button { lib.openAny(it.id) } label: {
-                            HStack(spacing: 10) {
-                                Ic(name: it.type == .folder ? "folder" : it.type.rawValue, size: 18)
-                                    .foregroundStyle(it.type == .folder ? Color(hex: Folder.hex(it.color)) : it.type == .group ? Color(hex: lib.groupColor(it)) : Color.primary)
-                                Text(it.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).foregroundStyle(Color.primary)
-                            }
-                            .padding(.horizontal, 14).frame(height: 44)
-                            .glass(Capsule(), interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { ItemMenu(item: it) }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(.bottom, 22)
-    }
-
-    @ViewBuilder var trashLink: some View {
-        let n = lib.trashed().count
-        if n > 0 {
-            Button { ui.modal = .trash } label: {
-                Label("Recently Deleted · \(n)", systemImage: "trash").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.secondary)
-                    .padding(.horizontal, 14).frame(height: 40).glass(Capsule(), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 40)
-        }
-    }
 
     /// Actions for the picked items.
     var pickBar: some View {
@@ -549,29 +513,6 @@ struct HitStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.snappy(duration: 0.18), value: configuration.isPressed)
-    }
-}
-
-/// Primary and destructive buttons are solid; every other button is the app's glass.
-private struct PillFill: ViewModifier {
-    let color: Color?
-    func body(content: Content) -> some View {
-        if let color { content.background(color, in: Capsule()) } else { content.surface(in: Capsule()) }
-    }
-}
-
-struct PillButton: ButtonStyle {
-    var primary = false
-    var danger = false
-    var small = false
-    @Environment(\.pal) var pal
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: small ? 14 : 16, weight: .semibold))
-            .foregroundStyle(primary || danger ? .white : Color.primary)
-            .padding(.horizontal, small ? 14 : 18).frame(minHeight: small ? 38 : 44)
-            .modifier(PillFill(color: danger ? pal.danger : primary ? Color.accentColor : nil))
-            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 

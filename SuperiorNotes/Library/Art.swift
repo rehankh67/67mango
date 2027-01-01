@@ -147,28 +147,6 @@ struct LinkArt: View {
     }
 }
 
-struct PDFArt: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let s = size.width / 100; ctx.scaleBy(x: s, y: s)
-            var page = Path()
-            page.move(to: CGPoint(x: 8, y: 8)); page.addArc(tangent1End: CGPoint(x: 8, y: 2), tangent2End: CGPoint(x: 14, y: 2), radius: 6)
-            page.addLine(to: CGPoint(x: 64, y: 2)); page.addLine(to: CGPoint(x: 92, y: 30)); page.addLine(to: CGPoint(x: 92, y: 116))
-            page.addArc(tangent1End: CGPoint(x: 92, y: 122), tangent2End: CGPoint(x: 86, y: 122), radius: 6)
-            page.addLine(to: CGPoint(x: 14, y: 122)); page.addArc(tangent1End: CGPoint(x: 8, y: 122), tangent2End: CGPoint(x: 8, y: 116), radius: 6); page.closeSubpath()
-            ctx.fill(page, with: .color(.white))
-            var fold = Path(); fold.move(to: CGPoint(x: 64, y: 2)); fold.addLine(to: CGPoint(x: 64, y: 24)); fold.addArc(tangent1End: CGPoint(x: 64, y: 30), tangent2End: CGPoint(x: 70, y: 30), radius: 6); fold.addLine(to: CGPoint(x: 92, y: 30)); fold.closeSubpath()
-            ctx.fill(fold, with: .color(Color(hex: "#e3e6ec")))
-            var ls = Path(); for (y, w) in [(50.0, 60.0), (60, 60), (70, 46)] { ls.move(to: CGPoint(x: 20, y: y)); ls.addLine(to: CGPoint(x: 20 + w, y: y)) }
-            ctx.stroke(ls, with: .color(Color(hex: "#d5d9e1")), lineWidth: 3)
-            ctx.fill(Path(roundedRect: CGRect(x: 18, y: 84, width: 40, height: 20), cornerRadius: 5), with: .color(Color(hex: "#e5372c")))
-            ctx.draw(Text("PDF").font(.system(size: 12, weight: .bold)).foregroundColor(.white), at: CGPoint(x: 38, y: 94.5))
-        }
-        .frame(width: 128 * 0.82, height: 128 * 0.82 * 124 / 100)
-        .shadow(color: .black.opacity(0.28), radius: 8, y: 8)
-    }
-}
-
 /// First-page thumbnail of a notebook or PDF, from thumb.png (rendered on demand).
 struct DocThumb: View {
     let item: Item

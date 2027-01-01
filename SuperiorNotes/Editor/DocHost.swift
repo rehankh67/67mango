@@ -26,12 +26,6 @@ struct DocHost: View {
             return e
         }())
     }
-    /// The editor the rail works on: the side last touched (split view), otherwise this one.
-    var railTarget: EditorController {
-        let _ = ui.focusTick
-        if lib.split != nil || ui.peek, let e = ui.editor, e !== ed, !e.gone, ui.editors.contains(e) { return e }
-        return ed
-    }
 
     var body: some View {
         Group {
@@ -219,11 +213,6 @@ struct DocHost: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in ed.backgrounded(); AutoExport.one(item.id) }
     }
 
-    @ViewBuilder var graphPanel: some View {
-        if ed.shpStroke?.kind == "axes" { AxisPanel(ed: ed) }
-        else if ed.shpStroke?.kind == "plot" { CurvePanel(ed: ed) }
-    }
-
     struct Card { let id: String; let x: CGFloat; let y: CGFloat }
     /// Where each open comment card goes: right of the page if there's room, else along the right edge; stacked by marker height.
     func marginCards(_ size: CGSize) -> [Card] {
@@ -239,72 +228,6 @@ struct DocHost: View {
         return out
     }
 
-    var railParts: [Int] { (set.t.railList.firstIndex(of: "|").map { $0 < set.t.railList.count - 1 } ?? false) ? [0, 1] : [0] }
-    var addonBars: [Addon] { adds.list.filter { $0.on && $0.toolbar == true && !($0.buttons ?? []).isEmpty } }
-    var statusBar: some View {
-        HStack(spacing: 8) {
-            if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
-                Button { Addons.shared.press(a) } label: {
-                    HStack(spacing: 6) {
-                        AddonIcon(symbol: a.symbol).foregroundStyle(.green)
-                        Text("\(a.name) drawing").foregroundStyle(Color.primary)
-                        Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor)
-                    }
-                    .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            TimerSlot(s: ed.study)
-            pill
-        }
-        .fixedSize()
-    }
-    var pill: some View {
-        Button { withAnimation(Motion.panel) { ed.fly = ed.fly == "index" ? nil : "index" } } label: {
-            OnDoc(pulse: ed.pulse) { Text("\(ed.curPage + 1) / \(ed.nb.pages.count)\(abs(ed.zoom - 1) > 0.01 ? " · \(Int((ed.zoom * 100).rounded()))%" : "")") }
-                .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Color.secondary)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .glass(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-}
-
-/// The graph panels' spot: on the side away from your writing hand, just past the toolbars on that side (they
-/// used to sit under them, looking cut off), below the tab bar, and never past the screen's edges.
-struct SidePlace: ViewModifier {
-    let size: CGSize
-    let origin: CGPoint
-    let top: CGFloat
-    let leftSide: Bool
-    let bars: [CGRect]
-    func body(content: Content) -> some View {
-        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
-        let local = bars.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
-        let leftEdge = local.filter { $0.midX < size.width / 2 }.map(\.maxX).max().map { $0 + 12 } ?? 16
-        let rightEdge = local.filter { $0.midX >= size.width / 2 }.map(\.minX).min().map { size.width - $0 + 12 } ?? 16
-        return content
-            .alignmentGuide(.leading) { d in leftSide ? -cl(leftEdge, 8, size.width - d.width - 8) : -cl(size.width - d.width - rightEdge, 8, size.width - d.width - 8) }
-            .alignmentGuide(.top) { d in -cl(top, 8, size.height - d.height - 8) }   // one fixed spot: never follows the graph
-    }
-}
-
-/// Puts a panel right beside a shape on the page (right if it fits, else left), kept on screen.
-struct NearPlace: ViewModifier {
-    let rect: CGRect
-    let size: CGSize
-    func body(content: Content) -> some View {
-        func cl(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, max(lo, hi))) }
-        return content.fixedSize()
-            .alignmentGuide(.leading) { d in
-                let gap: CGFloat = 16
-                if rect.maxX + gap + d.width < size.width - 12 { return -(rect.maxX + gap) }
-                if rect.minX - gap - d.width > 82 { return -(rect.minX - gap - d.width) }
-                return -cl(rect.maxX - d.width, 82, size.width - d.width - 12)
-            }
-            .alignmentGuide(.top) { d in -cl(rect.minY, 12, size.height - d.height - 12) }
-    }
 }
 
 /// Fades a menu out while the page or an item is moving (and makes it untouchable), then back.
@@ -493,12 +416,7 @@ struct Rail: View {
         for k in list {
             if k == "presets" { views += presetViews } else { views.append(AnyView(item(k, items))) }
         }
-        let cap = max(1, cols * rows)
-        let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
-        return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
-            .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
-            .glassRect(UIK.bar)
-            .contentShape(RoundedRectangle(cornerRadius: UIK.bar))
+        return BarCells(views: views, cols: cols, rows: rows, arrow: arrow)
             .accessibilityHint("Hold to move, resize or change this toolbar")
     }
 
@@ -576,10 +494,22 @@ struct Rail: View {
         .accessibilityLabel("Save brush as preset")
     }
 
+    /// The pen, highlighter and marker look alike at a glance: each has a line of its own ink under it, thin for the
+    /// pen, a wide band for the others.
+    @ViewBuilder func inkLine(_ k: String) -> some View {
+        if ToolState.isInk(k) {
+            let pen = k == "pen"
+            Capsule().fill(Color(hex: pen ? t.pen.color : t[keyPath: ToolState.hlCur(k)].color))
+                .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 0.75))      // black ink on dark glass
+                .frame(width: pen ? 14 : 20, height: pen ? 2.5 : 5)
+                .offset(y: pen ? 5 : 6)
+        }
+    }
+
     @ViewBuilder func item(_ k: String, _ items: [String]) -> some View {
         switch k {
         case "pen", "hl", "marker", "eraser", "lasso", "text", "image", "tape", "laser":
-            RailButton(on: t.tool == k) { Ic(name: k, size: 21) } action: { toolTap(k) }
+            RailButton(on: t.tool == k) { Ic(name: k, size: 21).overlay(alignment: .bottom) { inkLine(k) } } action: { toolTap(k) }
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in if k == "eraser" { heldAt = Date(); if t.tool != "eraser" { ed.prevTool = t.tool }; set.t.tool = "eraser"; ed.fly = "tool" } }, including: k == "eraser" ? .all : .none)
                 .accessibilityLabel(RailItem.label(k))
                 .modifier(FlyPopover(ed: ed, kinds: ["tool"], active: t.tool == k && k != "image" && k != "laser", edge: arrow))
@@ -801,15 +731,13 @@ struct PresetDrop: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { Date().timeIntervalSince(PresetDrag.started) < 120 && info.hasItemsConforming(to: [.plainText]) }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
         let pre = PresetDrag.prefix, kind = self.kind, to = self.to
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, s.hasPrefix(pre) else { return }
+        return info.readText { s in
+            guard s.hasPrefix(pre) else { return }
             let bits = s.dropFirst(pre.count).split(separator: ":")
             guard bits.count == 2, String(bits[0]) == kind, let from = Int(bits[1]) else { return }
-            Task { @MainActor in Presets.move(kind, from: from, to: to) }
+            Presets.move(kind, from: from, to: to)
         }
-        return true
     }
 }
 
@@ -908,15 +836,6 @@ struct PresetEditor: View {
 }
 
 extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
-
-/// Records where a rail button sits so the panel it opens can appear beside it.
-struct RailFrame: ViewModifier {
-    let ed: EditorController
-    let key: String
-    func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("doc")) } action: { ed.railFrames[key] = $0 }
-    }
-}
 
 struct RailButton<L: View>: View {
     let on: Bool
@@ -1322,9 +1241,6 @@ struct FlyPanel: View {
         }
     }
 
-    func removeX(_ a: @escaping () -> Void) -> some View {
-        Button(action: a) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 28, height: 28) }.buttonStyle(.plain)
-    }
 }
 
 struct DashSample: View {
@@ -1953,7 +1869,6 @@ struct FlyPopover: ViewModifier {
         }
     }
 }
-extension Edge { var opposite: Edge { switch self { case .leading: return .trailing; case .trailing: return .leading; case .top: return .bottom; case .bottom: return .top } } }
 
 /// The add-ons palette: every add-on's buttons as a grid of symbols, one tap each.
 struct AddonFly: View {
@@ -2175,9 +2090,19 @@ struct AddonBar: View {
     var body: some View {
         var views: [AnyView] = [AnyView(menu)]
         if cols * rows > 1 { for b in a.buttons ?? [] { views.append(AnyView(cell(b))) } }
+        return BarCells(views: views, cols: cols, rows: rows, arrow: arrow)
+    }
+}
+
+/// A toolbar's buttons laid into its grid cells on one piece of glass; what doesn't fit goes behind "+N".
+struct BarCells: View {
+    let views: [AnyView]
+    let cols: Int, rows: Int
+    let arrow: Edge
+    var body: some View {
         let cap = max(1, cols * rows)
         let shown: [AnyView] = views.count > cap ? Array(views.prefix(cap - 1)) + [AnyView(MoreCell(rest: Array(views.dropFirst(cap - 1)), arrow: arrow))] : views
-        return CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
+        CellGrid(cols: cols, cell: BarGrid.cell) { ForEach(shown.indices, id: \.self) { shown[$0] } }
             .frame(width: CGFloat(cols) * BarGrid.cell - 4, height: CGFloat(rows) * BarGrid.cell - 4)
             .glassRect(UIK.bar)
             .contentShape(RoundedRectangle(cornerRadius: UIK.bar))

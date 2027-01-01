@@ -25,7 +25,7 @@ final class RulerView: UIView {
         var v = d.truncatingRemainder(dividingBy: 360); if v > 180 { v -= 360 }; if v <= -180 { v += 360 }
         let n = (v / 15).rounded() * 15, on = settle && abs(v - n) < 1.6
         let was = deg
-        deg = on ? n : v
+        deg = on ? (n == -180 ? 180 : n) : v
         transform = CGAffineTransform(rotationAngle: -deg * .pi / 180)
         // (a line has no direction: 0 to 180)
         var s = deg.truncatingRemainder(dividingBy: 180); if s < 0 { s += 180 }; if s > 179.95 { s = 0 }

@@ -14,14 +14,7 @@ enum BarDrag {
     static func provider(_ k: String) -> NSItemProvider { started = Date(); return NSItemProvider(object: (prefix + k) as NSString) }
     static var recent: Bool { Date().timeIntervalSince(started) < 120 }
     static func read(_ info: DropInfo, _ act: @escaping @MainActor (String) -> Void) -> Bool {
-        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
-        let pre = prefix
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, s.hasPrefix(pre) else { return }
-            let k = String(s.dropFirst(pre.count))
-            Task { @MainActor in act(k) }
-        }
-        return true
+        info.readText { s in if s.hasPrefix(prefix) { act(String(s.dropFirst(prefix.count))) } }
     }
 }
 

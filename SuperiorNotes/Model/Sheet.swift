@@ -163,10 +163,6 @@ struct SheetData: Codable, Equatable {
         for (i, r) in cells.enumerated() { h += "<tr>" + r.map { i == 0 && header ? "<th>\($0.v.xml)</th>" : "<td\($0.num == true ? " style=\"text-align:right\"" : "")>\($0.v.xml)</td>" }.joined() + "</tr>" }
         return Markdown.page(h + "</table>", title: name)
     }
-    /// As CSV text.
-    var csvText: String {
-        cells.map { r in r.map { c in c.v.contains(",") || c.v.contains("\"") || c.v.contains("\n") ? "\"" + c.v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : c.v }.joined(separator: ",") }.joined(separator: "\n")
-    }
 
     // MARK: reading files
     static func csv(_ s: String, name: String, tabs: Bool = false) -> SheetData {

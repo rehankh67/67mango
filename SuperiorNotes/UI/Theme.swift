@@ -7,15 +7,11 @@ struct Palette {
     var ink: Color { dark ? Color(hex: "#f5f5f7") : Color(hex: "#1d1d1f") }
     var mut: Color { dark ? Color(red: 235/255, green: 235/255, blue: 245/255, opacity: 0.58) : Color(red: 60/255, green: 60/255, blue: 67/255, opacity: 0.62) }
     var line: Color { dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08) }
-    var glass2: Color { dark ? Color(red: 88/255, green: 88/255, blue: 98/255, opacity: 0.42) : Color.white.opacity(0.9) }
     var acc: Color { dark ? Color(hex: "#0a84ff") : Color(hex: "#007aff") }
     var accS: Color { dark ? Color(hex: "#0a84ff").opacity(0.2) : Color(hex: "#007aff").opacity(0.14) }
     var danger: Color { dark ? Color(hex: "#ff453a") : Color(hex: "#ff3b30") }
     var desk: Color { dark ? Color(hex: "#131316") : Color(hex: "#dfe1e6") }
     var field: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05) }
-    var wallBase: Color { dark ? Color(hex: "#0a0a0d") : Color(hex: "#eceef3") }
-    var wallA: Color { dark ? Color(hex: "#1b2846") : Color(hex: "#d6e4ff") }
-    var wallB: Color { dark ? Color(hex: "#2a1c3c") : Color(hex: "#f3dcf2") }
 }
 
 private struct PaletteKey: EnvironmentKey { static let defaultValue = Palette(dark: true) }
@@ -309,7 +305,6 @@ enum Ink {
     static let PH: CGFloat = 1035
     /// One-tap colours in the brush panel.
     static let quick = ["#1d1d1f", "#5c5c5a", "#2f7ff0", "#e5322d", "#3cb54a", "#f2801f", "#9b5de5", "#e8508f"]
-    static let hlQuick = ["#ffd60a", "#5ee07a", "#ff7fc4", "#64d2ff", "#c9a3ff", "#ff9f0a"]
     static let penColors = ["#e5322d", "#f2801f", "#f2c12e", "#3cb54a", "#2bb3c6", "#2f7ff0", "#9b5de5", "#e8508f", "#8c1d18", "#94481a", "#8a6a0c", "#1c6b33", "#155e6b", "#1d3f8f", "#5a2d91", "#8c2457", "#ffffff", "#d9d9d6", "#a3a3a0", "#5c5c5a", "#1d1d1f", "#9cc8ff", "#ffc2e0", "#fff3a8", "#bfe8c4", "#a6d4ff", "#d9c2ff", "#ffb8a8", "#ffd8a8", "#b8f0ee", "#e6f0a3", "#cfd4ff"]
     static let hlColors = ["#ffe14d", "#ffb84d", "#ff8fb8", "#c9a3ff", "#7fd4ff", "#86e3a1", "#ff9e8f", "#f5f08a", "#ffd0e6", "#cde7ff", "#d8f5c2", "#ffe3c2"]
     static let builtInPapers: [(String, String)] = [("eng", "Engineering"), ("grid", "Grid"), ("lined", "Lined"), ("dots", "Dots"), ("blank", "Blank"),

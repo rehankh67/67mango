@@ -105,6 +105,18 @@ enum TextStyle {
         return (tabs, bul)
     }
 
+    /// The marker a line starts with (its tabs, then a bullet, a dash or a number), and what the next line of the same
+    /// list starts with. Nil for an ordinary line.
+    static func list(_ line: String) -> (marker: String, next: String)? {
+        let tabs = String(line.prefix { $0 == "\t" }), rest = line.dropFirst(tabs.count)
+        if rest.hasPrefix(bullet) { return (tabs + bullet, tabs + bullet) }
+        if let m = rest.prefixMatch(of: #/[-–*][ \t]/#) { return ("\(tabs)\(m.output)", "\(tabs)\(m.output)") }
+        if let m = rest.prefixMatch(of: #/(\d{1,3})([.)])([ \t])/#), let n = Int(m.output.1) {
+            return ("\(tabs)\(m.output.0)", "\(tabs)\(n + 1)\(m.output.2)\(m.output.3)")
+        }
+        return tabs.isEmpty ? nil : (tabs, tabs)
+    }
+
     /// Parts of the text styled differently from the box.
     static func runs(_ a: NSAttributedString, base o: PageObject) -> [TextRun]? {
         var out: [TextRun] = []

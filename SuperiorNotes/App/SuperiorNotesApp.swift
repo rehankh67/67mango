@@ -79,16 +79,10 @@ final class UIState: ObservableObject {
     @Published var picked: Set<String> = []
     @Published var renaming: String?
     var groupPick: Set<String> = []                      // items to put in the group being made
-    @Published var railDrag: CGSize?                    // toolbar being dragged to another edge
-    var railDrop: CGPoint?
-    var railDragPart = 0
-    @Published var railMoving = false
-    @Published var arranging = false
-    @Published var aiOpen = false                      // moving and resizing bars on the grid
+    @Published var arranging = false                     // moving and resizing bars on the grid
+    @Published var aiOpen = false
     @Published var barFrames: [CGRect] = []               // where the bars are (screen coordinates): the page keeps clear
-    @Published var railLen: [CGFloat] = [0, 0]            // each toolbar's length along its edge (to keep them apart)
-    @Published var rightPanel: CGFloat = 0                // width of a panel open on the right (AI, comments): corner readouts stay clear                     // a toolbar is being dragged: corner readouts step aside
-    var docSize: CGSize = .zero
+    @Published var rightPanel: CGFloat = 0                // width of a panel open on the right (AI, comments): corner readouts stay clear
     let editors = NSHashTable<EditorController>.weakObjects()   // every open editor (split screen has two)
     private var toastTask: Task<Void, Never>?
 
@@ -205,6 +199,7 @@ struct RootView: View {
         }
         .animation(.snappy(duration: 0.2), value: ui.toast)
         .onAppear {
+            lib.resume()
             Energy.shared.set(set.t.energy)
             UIDevice.current.isBatteryMonitoringEnabled = true
             HW.prepare()
@@ -337,12 +332,6 @@ struct DocGate: View {
                 }
         }
     }
-}
-
-struct ActivityView: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
-    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 @MainActor enum Share {

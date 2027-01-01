@@ -1440,10 +1440,6 @@ final class RateTick: NSObject {
 final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UITextViewDelegate, UIEditMenuInteractionDelegate {
     weak var ctrl: EditorController?
     let content = UIView()
-    /// Apple's low-latency Pencil path for apps that draw their own ink (PencilKit, Notes and GoodNotes get the same):
-    /// while the Pencil is down, its events arrive at the very end of each frame and what they change goes to the
-    /// screen right away, instead of waiting for the next frame. Off when the Pencil lifts (it keeps the screen at 120 Hz).
-    private var lowLink: UIUpdateLink?
     /// While the Pencil is down the app asks for 120 Hz frames: iPadOS delivers Pencil touches at the rate the app
     /// is drawing, and with nothing animating it may otherwise settle lower.
     private var rateLink: CADisplayLink?
@@ -1455,23 +1451,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             l.add(to: .main, forMode: .common)
             rateLink = l
         } else { rateLink?.invalidate(); rateLink = nil }
-    }
-    /// Off: iPadOS never granted it on the iPads tested (0% of frames), and with it on the 2018 iPad Pro got touches
-    /// later and fewer frames (build 273 vs 256). Kept so it can be tried again with a test.
-    static let lowLatencyOn = false
-    /// Set up once when the canvas goes on screen, never in the middle of handling a touch. Only Pencil events take
-    /// the low-latency path, so leaving it on costs nothing when you aren't writing. Not requiresContinuousUpdates:
-    /// UIKit traps on that (build 260 crashed on every pen-down).
-    static func makeLowLink(_ v: UIView) -> UIUpdateLink {
-        let l = UIUpdateLink(view: v)
-        l.wantsLowLatencyEventDispatch = true
-        l.wantsImmediatePresentation = true
-        l.addAction(to: .beforeCATransactionCommit) { _, info in
-            guard InkStats.shared.writing else { return }
-            InkStats.shared.lowLatency(confirmed: info.isLowLatencyEventDispatchConfirmed, immediate: info.isImmediatePresentationExpected)
-        }
-        l.isEnabled = true
-        return l
     }
     var pages: [PageView] = []
     let pullButton = UIButton(type: .system)
@@ -1494,7 +1473,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     var snapped: String?
     var holdT: DispatchWorkItem?
     var forceT: DispatchWorkItem?
-    static let OFF: CGFloat = 0     // handles sit right on the shape
     var cur: Cur? {
         didSet {
             var d = false
@@ -2126,9 +2104,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     override func didMoveToWindow() {
         super.didMoveToWindow(); updateLiveScale(); updateTiles()
-        // proven on the simulator (LinkProbe): this setup runs fine in a scene window; 260's crash was
-        // requiresContinuousUpdates set while the link was still off, which UIKit traps on
-        if Self.lowLatencyOn, window != nil, lowLink == nil { lowLink = Self.makeLowLink(self) }
     }
 
     /// Gives each page the part of it that's on screen (plus a margin for scrolling) to keep drawn, at the
@@ -2707,18 +2682,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
     }
 
-    /// The circle turns into the lasso outline for a moment, then the selection takes over.
-    func flashLasso(_ i: Int, _ poly: [Double]) {
-        guard i < pages.count else { return }
-        let lv = pages[i].live
-        lv.lasso = poly; lv.setNeedsDisplay()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self, i < self.pages.count, self.pages[i].live === lv else { return }
-            if case .lasso? = self.cur { return }
-            lv.lasso = []; lv.setNeedsDisplay()
-        }
-    }
-
     /// The Pencil sends a first guess at pressure, then the real value a moment later: put the real one in.
     var pending: [Int: Int] = [:]
     func estimatedUpdate(_ touches: Set<UITouch>) {
@@ -3018,7 +2981,6 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
     // MARK: hold on empty paper → a menu
     private var menuSpot: (Int, CGPoint)?
-    private var menuUp = false
     private lazy var editMenu: UIEditMenuInteraction = { let m = UIEditMenuInteraction(delegate: self); addInteraction(m); return m }()
     func pageMenu(page i: Int, at p: CGPoint, view: CGPoint) {
         menuSpot = (i, p)
@@ -3324,19 +3286,19 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText t: String) -> Bool {
         guard t == "\n", range.length == 0 else { return true }
-        // Return in a bulleted or indented line keeps the bullet/indent; Return on an empty bullet ends the list
+        // Return in a list or an indented line starts the next one the same way; Return on an empty one ends the list
         let ns = tv.textStorage.string as NSString
         let pr = ns.paragraphRange(for: NSRange(location: range.location, length: 0))
-        let (tabs, bul) = TextStyle.prefix(ns, at: pr.location)
-        guard tabs > 0 || bul else { return true }
-        let pre = String(repeating: "\t", count: tabs) + (bul ? TextStyle.bullet : "")
-        let content = ns.substring(with: pr).trimmingCharacters(in: .newlines)
-        if content == pre {
-            tv.textStorage.deleteCharacters(in: NSRange(location: pr.location, length: (pre as NSString).length))
+        let line = ns.substring(with: pr).trimmingCharacters(in: .newlines)
+        guard let l = TextStyle.list(line) else { return true }
+        let marker = (l.marker as NSString).length, next = (l.next as NSString).length
+        guard range.location >= pr.location + marker else { return true }       // the cursor is before the marker
+        if line == l.marker {
+            tv.textStorage.deleteCharacters(in: NSRange(location: pr.location, length: marker))
             tv.selectedRange = NSRange(location: pr.location, length: 0)
         } else {
-            tv.textStorage.insert(NSAttributedString(string: "\n" + pre, attributes: tv.typingAttributes), at: range.location)
-            tv.selectedRange = NSRange(location: range.location + 1 + (pre as NSString).length, length: 0)
+            tv.textStorage.insert(NSAttributedString(string: "\n" + l.next, attributes: tv.typingAttributes), at: range.location)
+            tv.selectedRange = NSRange(location: range.location + 1 + next, length: 0)
         }
         restyleText()
         return false
@@ -3502,8 +3464,6 @@ final class InkStats {
     func predicted(_ ahead: Double) { guard !Diag.off else { return }; predN += 1; predSum += ahead }
     func samples(_ c: Int) { guard !Diag.off else { return }; samples += c; events += 1 }
     var writing: Bool { link != nil }
-    private var llN = 0, llOK = 0, llNow = 0
-    func lowLatency(confirmed: Bool, immediate: Bool) { guard !Diag.off else { return }; llN += 1; if confirmed { llOK += 1 }; if immediate { llNow += 1 } }
     func strokeEnded() {
         strokes += 1; link?.invalidate(); link = nil
         if let o = obs { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes); obs = nil }
@@ -3542,6 +3502,6 @@ final class InkStats {
         func ms(_ v: Double) -> String { String(format: "%.1f", v * 1000) }
         func avg(_ k: K) -> String { n[k.rawValue] == 0 ? "–" : ms(sum[k.rawValue] / Double(n[k.rawValue])) + " (worst " + ms(worst[k.rawValue]) + ")" }
         let px = n[2] == 0 ? 0 : pxSum / Double(n[2])
-        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead · main thread busy \(busyN == 0 ? "–" : ms(busySum / Double(busyN)) + " (worst " + ms(busyWorst) + ")") ms per turn, of which layout + sending to screen \(busyN == 0 ? "–" : ms(commitSum / Double(busyN)) + " (worst " + ms(commitWorst) + ")") ms · UI rebuilds while writing \(uiN) · hangs over 1 s \(hangs) · low-latency Pencil \(llN == 0 ? "never ran" : "\(llOK * 100 / llN)% of frames, shown at once \(llNow * 100 / llN)%")"
+        return "\(strokes) strokes · touch arrives late \(lateN == 0 ? "–" : ms(lateSum / Double(lateN)) + " ms (worst " + ms(lateWorst) + ")") · move \(avg(.moved)) ms · live ink draw \(avg(.paint)) ms, \(Int(px / 1000))k px · stroke end \(avg(.ended)) ms · slow frames \(slowFrames) (worst \(ms(worstFrame)) ms) · screen \(frameTime > 0 ? Int((Double(frames) / frameTime).rounded()) : 0) of \(UIScreen.main.maximumFramesPerSecond) fps · \(events == 0 ? "–" : String(format: "%.1f", Double(samples) / Double(events))) pencil samples per touch event · predicted \(predN == 0 ? "–" : String(format: "%.1f", predSum / Double(predN))) pt ahead · main thread busy \(busyN == 0 ? "–" : ms(busySum / Double(busyN)) + " (worst " + ms(busyWorst) + ")") ms per turn, of which layout + sending to screen \(busyN == 0 ? "–" : ms(commitSum / Double(busyN)) + " (worst " + ms(commitWorst) + ")") ms · UI rebuilds while writing \(uiN) · hangs over 1 s \(hangs)"
     }
 }

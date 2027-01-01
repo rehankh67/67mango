@@ -4,7 +4,6 @@ import SwiftUI
 /// a folder at a time. Used as a sidebar in the library and as a tab in a notebook's index.
 struct FileTree: View {
     var current: String? = nil          // the open notebook, highlighted
-    var onOpen: ((Item) -> Void)? = nil  // a notebook was tapped (default: open it)
     @EnvironmentObject var lib: Library
     @ObservedObject private var shares = ShareStore.shared
     @Environment(\.pal) var pal
@@ -109,7 +108,7 @@ struct FileTree: View {
                 // a group opens as its tabs (the chevron shows what's in it); a folder opens in the library
                 if it.type == .group { lib.openGroup(it.id) }
                 else if folder { lib.go(.library(it.id)) }
-                else if let onOpen { onOpen(it) } else { lib.openAny(it.id) }
+                else { lib.openAny(it.id) }
             } label: { rowLabel(it, folder: folder, on: on, path: path) }
             .buttonStyle(.plain)
         }

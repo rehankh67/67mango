@@ -494,14 +494,6 @@ enum MarkerDraw {
         for q in p.reversed() { while up.count >= 2 && cross(up[up.count - 2], up[up.count - 1], q) <= 0 { up.removeLast() }; up.append(q) }
         return Array(lo.dropLast() + up.dropLast())
     }
-    private static func nibRect(_ c: CGPoint, _ v: CGPoint, _ t: CGFloat) -> CGPath {
-        let l = hypot(v.x, v.y), nx = -v.y / max(l, 0.001) * t / 2, ny = v.x / max(l, 0.001) * t / 2
-        let q = [CGPoint(x: c.x + v.x + nx, y: c.y + v.y + ny), CGPoint(x: c.x - v.x + nx, y: c.y - v.y + ny), CGPoint(x: c.x - v.x - nx, y: c.y - v.y - ny), CGPoint(x: c.x + v.x - nx, y: c.y + v.y - ny)]
-        var area: CGFloat = 0
-        for j in 0..<4 { let a = q[j], b = q[(j + 1) % 4]; area += a.x * b.y - b.x * a.y }
-        let o = area >= 0 ? q : q.reversed()
-        let p = CGMutablePath(); p.addLines(between: o); p.closeSubpath(); return p
-    }
 
     /// Beside the page on a dark screen, dark ink would vanish into the background: that part is drawn light.
     /// On the page it's always the real colour.

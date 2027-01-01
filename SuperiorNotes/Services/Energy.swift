@@ -223,8 +223,6 @@ struct MovableCorner<C: View>: View {
                 .padding(corner.hasSuffix("l") ? .leading : .trailing, 16 + (edgeBusy(corner.hasSuffix("l") ? "left" : "right") ? 76 : 0) + (corner.hasSuffix("r") ? ui.rightPanel : 0))
                 .padding(corner.hasPrefix("t") ? .top : .bottom, (corner.hasPrefix("t") ? 70 : 20) + (edgeBusy(corner.hasPrefix("t") ? "top" : "bottom") ? 68 : 0))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a)
-                .opacity(ui.railMoving ? 0 : 1)
-                .animation(.easeOut(duration: 0.15), value: ui.railMoving)
         }
         .coordinateSpace(name: "hud")
     }

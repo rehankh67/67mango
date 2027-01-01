@@ -1,7 +1,5 @@
 name: Handwriting recognition eval
 on:
-  push:
-    paths: ["Tools/hwr-eval/**", ".github/workflows/hwr-eval.yml"]
   workflow_dispatch:
 jobs:
   vision:

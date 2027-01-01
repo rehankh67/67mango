@@ -334,27 +334,16 @@ enum Fixer {
         guard !b.isEmpty else { return false }
         // words joined or split ("In redients" → "Ingredients"), or a few letters fixed: same letters, nearly
         let la = Words.split(l.text).joined(), lb = Words.split(new).joined()
-        if abs(a.count - b.count) <= 2, lev(la, lb) <= max(2, la.count / 8) { return true }
+        if abs(a.count - b.count) <= 2, Words.distance(la, lb) <= max(2, la.count / 8) { return true }
         guard a.count == b.count else { return false }
         let pool = l.words
         for (x, y) in zip(a, b) where x != y {
             let wx = Words.split(x).joined(), wy = Words.split(y).joined()
             if wx == wy { continue }                                   // only case or punctuation changed
             if pool.contains(wy) { continue }                           // another engine read it that way
-            if lev(wx, wy) > 1 || wy.count < 2 { return false }
+            if Words.distance(wx, wy) > 1 || wy.count < 2 { return false }
         }
         return true
-    }
-    static func lev(_ a: String, _ b: String) -> Int {
-        let x = Array(a), y = Array(b)
-        if x.isEmpty { return y.count }; if y.isEmpty { return x.count }
-        var prev = Array(0...y.count)
-        for i in 1...x.count {
-            var cur = [i] + Array(repeating: 0, count: y.count)
-            for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
-            prev = cur
-        }
-        return prev[y.count]
     }
     /// Share of a line's words that are real words (numbers count as fine).
     @MainActor static func score(_ s: String) -> Double {

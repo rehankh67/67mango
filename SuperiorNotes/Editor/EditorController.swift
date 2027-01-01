@@ -132,9 +132,6 @@ final class EditorController: ObservableObject {
     @Published var eqOpen = false
     /// A curve was just added from the graph panel: its panel opens with the keypad up.
     var eqTyping = false
-    var flyAnchor: CGRect = .zero          // rail button that opened the current panel (editor coordinates)
-    var railFrames: [String: CGRect] = [:]
-    func openFly(_ k: String?, from key: String) { flyAnchor = railFrames[key] ?? .zero; fly = k }          // axis settings / equation panel
     @Published var agent: [AgentLine] = []          // the Assistant's conversation (this session)
     @Published var agentBusy = false
     @Published var quick: CGPoint?                      // Pencil quick menu, at this point on screen (window coordinates)
@@ -845,7 +842,6 @@ final class EditorController: ObservableObject {
         while total > budget && undoS.count > 1 { total -= undoS.removeFirst().cost }
     }
     // MARK: Claude's floating marks
-    var floatCount: Int { nb.pages.reduce(0) { $0 + $1.strokes.filter { $0.ai != nil }.count + $1.images.filter { $0.ai != nil }.count } }
     /// Put Claude's marks down on the paper for good (they become ordinary ink you can select, erase, export).
     func keepFloat(page i: Int, _ batch: String? = nil) {
         guard i < nb.pages.count else { return }
@@ -863,13 +859,7 @@ final class EditorController: ObservableObject {
         push(i, before, "Remove AI writing"); changed(); canvas?.refresh(i)
         UIState.shared.say("Removed", action: ("Undo", { [weak self] in self?.undo() }))
     }
-    func keepAllFloat() { for i in nb.pages.indices where nb.pages[i].strokes.contains(where: { $0.ai != nil }) || nb.pages[i].images.contains(where: { $0.ai != nil }) { keepFloat(page: i) } }
-    func removeAllFloat() { for i in nb.pages.indices where nb.pages[i].strokes.contains(where: { $0.ai != nil }) || nb.pages[i].images.contains(where: { $0.ai != nil }) { removeFloat(page: i) } }
     func redo() { restore(redo: true) }
-    func jumpHistory(_ idx: Int) {
-        // idx counts back from the newest undo step; 0 = latest state
-        while undoS.count > idx && !undoS.isEmpty { undo() }
-    }
 
     // MARK: ink
     /// PDF words on a page (nil while they load; the page refreshes when ready).
@@ -1174,17 +1164,6 @@ final class EditorController: ObservableObject {
             return n
         }
         cropping = nil
-        push(s.page, before, "Cropped")
-        select(s.page, [], [id]); canvas?.refresh(s.page)
-    }
-    /// Swaps a picture for a new (cropped) one, keeping its width and position.
-    func replacePicture(_ id: String, with img: UIImage) {
-        guard let s = sel, img.size.width > 0, let name = NotebookFile.storeImage(pkg, img) else { return }
-        let before = snap(s.page)
-        nb.pages[s.page].images = nb.pages[s.page].images.map { o in
-            guard o.id == id else { return o }
-            var n = o; n.blob = name; n.h = o.w * Double(img.size.height / img.size.width); return n
-        }
         push(s.page, before, "Cropped")
         select(s.page, [], [id]); canvas?.refresh(s.page)
     }
@@ -1597,15 +1576,6 @@ final class EditorController: ObservableObject {
     }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
-    /// Finger tap (or right-click) on a stroke opens it for shape editing.
-    func tapStroke(_ i: Int, _ x: Double, _ y: Double) -> Bool {
-        let st = nb.pages[i].strokes
-        guard let hit = st.last(where: { Geo.hits($0, x, y, 14 + $0.w / 2) }) else { if shp != nil { closeShape() }; return false }
-        clearSel()
-        shp = ShapeSel(page: i, id: hit.id)
-        canvas?.refreshShape()
-        return true
-    }
     func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
     /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
     func openShape(_ id: String) {
@@ -2063,7 +2033,7 @@ final class EditorController: ObservableObject {
 
     // MARK: gestures (configurable in settings)
     /// Gesture actions that don't change the page (allowed while reading only).
-    static let readSafe: Set<String> = ["read", "next", "prev", "zoomio", "zoom", "index", "peek", "two", "lite", "clip"]
+    static let readSafe: Set<String> = ["read", "next", "prev", "firstpage", "lastpage", "zoomio", "zoom", "index", "peek", "two", "lite", "clip"]
     func runGest(_ a: String) {
         func tool(_ x: String) { if t.tool != x { prevTool = t.tool; set.t.tool = x } }
         switch a {
@@ -2087,6 +2057,8 @@ final class EditorController: ObservableObject {
         case "pencil": tool("pen")      // the pencil tool was removed
         case "next": canvas?.jump(page: min(nb.pages.count - 1, cp + 1), y: nil)
         case "prev": canvas?.jump(page: max(0, cp - 1), y: nil)
+        case "firstpage": canvas?.jump(page: 0, y: nil)
+        case "lastpage": canvas?.jump(page: nb.pages.count - 1, y: nil)
         case "addpage": addPage(after: cp)
         case "selall": selectAllOnPage(cp)
         case "zoomio": canvas?.zoomToggle()

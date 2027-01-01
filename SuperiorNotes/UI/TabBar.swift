@@ -11,12 +11,17 @@ enum TabDrag {
     static var recent: Bool { Date().timeIntervalSince(started) < 120 }
     /// Reads the dropped tab's id (ignores any other text dropped here) and acts on it.
     static func read(_ info: DropInfo, _ act: @escaping @MainActor (String) -> Void) -> Bool {
-        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
-        let pre = prefix
+        info.readText { s in if s.hasPrefix(prefix) { act(String(s.dropFirst(prefix.count))) } }
+    }
+}
+
+extension DropInfo {
+    /// Hands the dropped text over on the main thread. False when no text was dropped.
+    func readText(_ act: @escaping @MainActor (String) -> Void) -> Bool {
+        guard let p = itemProviders(for: [.plainText]).first else { return false }
         _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String, s.hasPrefix(pre) else { return }
-            let id = String(s.dropFirst(pre.count))
-            Task { @MainActor in act(id) }
+            guard let s = obj as? String else { return }
+            Task { @MainActor in act(s) }
         }
         return true
     }
@@ -97,14 +102,11 @@ struct TabDrop: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: pages != nil && PageDrag.recent ? .copy : .move) }
     func performDrop(info: DropInfo) -> Bool {
         over?.wrappedValue = false
-        guard let p = info.itemProviders(for: [.plainText]).first else { return false }
         let pre = TabDrag.prefix, act = self.act, pages = self.pages
-        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? String else { return }
-            if s.hasPrefix(pre) { let id = String(s.dropFirst(pre.count)); Task { @MainActor in act(id) } }
-            else if let pages { let ids = PageDrag.ids(s); if !ids.isEmpty { Task { @MainActor in pages(ids) } } }
+        return info.readText { s in
+            if s.hasPrefix(pre) { act(String(s.dropFirst(pre.count))) }
+            else if let pages { let ids = PageDrag.ids(s); if !ids.isEmpty { pages(ids) } }
         }
-        return true
     }
 }
 
@@ -154,7 +156,6 @@ struct TabBar: View {
     @Environment(\.pal) var pal
 
     private var active: String? { if case .doc(let id) = lib.view { return id }; return nil }
-    private var isLib: Bool { if case .library = lib.view { return true }; return false }
     /// Where a notebook made from the tab bar goes: with the one you're in, else the folder you were last in.
     private var newHome: String? { active.flatMap { lib.items[$0]?.parent } ?? lib.lastFolder }
     @Namespace private var hl     // one highlight that slides from tab to tab

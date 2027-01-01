@@ -43,8 +43,8 @@ import UIKit
         if let ed = editor(it.id) { return open(ed) }
         return NotebookFile.update(it.url, closed)
     }
-    static let hiddenSettings: Set<String> = ["markerAdded", "railAt", "railAt2", "bars", "dock", "railItems", "starred", "remoteKey", "awake",
-                                               "railColl", "lockFree", "lockRatio", "quickItems", "toolbars", "presets", "cpen", "chl", "smart",
+    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "remoteKey", "awake",
+                                               "lockFree", "lockRatio", "quickItems", "toolbars", "presets", "cpen", "chl", "smart",
                                                "locked"]      // locks are only changed on the iPad, with Face ID
     static let lockedSettings: Set<String> = ["remoteOn", "remoteURL", "aiOff"]     // would cut this connection
 
@@ -491,12 +491,10 @@ enum SettingsDocs {
         "theme": "dark | light",
         "xshapes": "hold-to-snap also recognises stars, arrows, hexagons and more",
         "gridsnap": "shapes snap to the paper's grid",
-        "autoHandles": "shapes show their handles right after snapping",
-        "eqAuto": "the graph panel opens when a new graph is made",
         "cols": "pages on screen: 1 or 2 side by side",
         "tabsPos": "notebook tabs: top | bottom",
-        "railPos": "writing toolbar side: left | right | top | bottom", "railSlot": "writing toolbar end of its side: start | end",
-        "railPos2": "second toolbar side", "railSlot2": "second toolbar end",
+        "railPos": "writing toolbar side: left | right | top | bottom",
+        "railPos2": "second toolbar side",
         "smartOn": "smart highlighter: highlights in certain colours go into the notebook's index",
         "text": "typed text defaults: size, color, font, grid",
         "showComments": "comment markers show on pages",
@@ -507,13 +505,12 @@ enum SettingsDocs {
         "holdShape": "hold the Pencil still at the end of a line to snap it to a shape",
         "g": "finger and Pencil gestures (finger: scroll|draw, tap, dtap, hold, tap2, dtap2, hold2, tap3, dtap3, hold3, ptap, psq)",
         "localOcr": "read handwriting on the iPad for search",
-        "autoName": "name new notebooks automatically",
         "sort": "library order: recent | name",
         "lastPaper": "paper for new notebooks",
         "keepPDF": "keep a PDF copy of each notebook in the Files app",
         "claudeModel": "model used by the in-app AI panel",
         "cloudProvider": "AI service for the in-app features", "cloudModel": "model on that service", "cloudBase": "custom AI service address",
-        "cloudTutor": "the tutor uses the AI service", "cloudRead": "the AI service double-checks handwriting", "cloudNotes": "titles, summaries and fixes from the AI service",
+        "cloudRead": "the AI service double-checks handwriting", "cloudNotes": "titles, summaries and fixes from the AI service",
         "remoteOn": "this connection to Claude is on", "remoteURL": "the connector's server",
         "hlText": "highlights on PDFs snap to the text (null = on)",
         "freePan": "pages can be dragged past their edges",
@@ -538,7 +535,7 @@ enum SettingsDocs {
         "energy": "battery monitor in the corner of notebooks",
         "aiFloat": "AI writing floats above the page until the user keeps it",
         "aiNatural": "AI writes and draws like a hand, not a font",
-        "fullScreen": "hide the status bar",
+        "resume": "the app starts in the notebook that was open", "fullScreen": "hide the status bar",
         "hwEngine": "handwriting reading: both (Google + Apple) | apple",
         "hwWhen": "when handwriting is read: idle | close | charging",
         "hwLang": "handwriting language",

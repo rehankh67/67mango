@@ -55,7 +55,6 @@ targets:
             CFBundleURLSchemes:
               - superiornotes
         LSSupportsOpeningDocumentsInPlace: true
-        ITSAppUsesNonExemptEncryption: false
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false   # one window: opening a file from another app reuses it instead of making another
         UIRequiresFullScreen: true
@@ -208,4 +207,12 @@ schemes:
       targets:
         - SuperiorNotesLogicTests
         - SuperiorNotesUITests
-
+  Logic:                            # only what the logic tests need
+    build:
+      targets:
+        SuperiorNotes: all
+        SuperiorNotesLogicTests: [test]
+    test:
+      config: Release
+      targets:
+        - SuperiorNotesLogicTests

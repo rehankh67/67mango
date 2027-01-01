@@ -1,0 +1,17 @@
+name: Set up the project
+description: Newest Xcode, then the generated project and its pods
+inputs:
+  simulator:
+    description: Leave out Google's handwriting library (it has no Apple-silicon simulator build)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        XC=$(ls -d /Applications/Xcode_2*.app | grep -v beta | sort -V | tail -1)
+        sudo xcode-select -s "$XC"; xcodebuild -version
+        command -v xcodegen >/dev/null || brew install xcodegen
+        xcodegen generate
+        [ "${{ inputs.simulator }}" = "true" ] && sed -i '' '/GoogleMLKit/d' Podfile
+        pod install

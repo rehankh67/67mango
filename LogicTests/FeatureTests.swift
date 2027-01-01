@@ -106,4 +106,37 @@ final class FeatureTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(s.copies, 50_000); XCTAssertGreaterThanOrEqual(s.sound, 90_000); XCTAssertGreaterThan(s.versions, 0); XCTAssertGreaterThan(s.notes, 0)
         XCTAssertEqual(s.books.first?.name, "A")
     }
+
+    /// Return carries a list on (bullets, dashes, numbers), and ends it on an empty line.
+    func testListsCarryOn() {
+        for (line, marker, next) in [("•\tx", "•\t", "•\t"), ("\t- a", "\t- ", "\t- "), ("3. foo", "3. ", "4. "), ("99) a", "99) ", "100) "), ("\tindented", "\t", "\t")] {
+            let l = TextStyle.list(line)
+            XCTAssertEqual(l?.marker, marker, line); XCTAssertEqual(l?.next, next, line)
+        }
+        for line in ["", "plain", "-5x", "2.5 m", "12.5"] { XCTAssertNil(TextStyle.list(line), line) }
+        let ed = editor(), v = CanvasView(ctrl: ed), tv = UITextView()
+        func type(_ text: String, at: Int? = nil) -> (Bool, String, Int) {
+            tv.text = text; let n = (text as NSString).length
+            let ok = v.textView(tv, shouldChangeTextIn: NSRange(location: at ?? n, length: 0), replacementText: "\n")
+            return (ok, tv.textStorage.string, tv.selectedRange.location)
+        }
+        var r = type("•\tone"); XCTAssertFalse(r.0); XCTAssertEqual(r.1, "•\tone\n•\t"); XCTAssertEqual(r.2, 8)
+        r = type("1. one\n2. "); XCTAssertFalse(r.0); XCTAssertEqual(r.1, "1. one\n", "an empty one ends the list")
+        r = type("9. nine"); XCTAssertEqual(r.1, "9. nine\n10. ")
+        XCTAssertTrue(type("1. one", at: 0).0, "before the number: an ordinary new line")
+        XCTAssertTrue(type("plain").0)
+    }
+    /// Settings saved by older versions still load: what's gone is skipped, the rest is kept.
+    func testOlderSettingsStillLoad() throws {
+        let old = #"{"tool":"hl","eqAuto":false,"railSlot":"end","railAt":0.4,"railColl":{"a":true},"dock":{"rail0":{"edge":"top","lane":1,"at":0.5}},"cloudTutor":true,"starred":["a"],"railPos":"right"}"#
+        let t = try JSONDecoder().decode(ToolState.self, from: Data(old.utf8))
+        XCTAssertEqual(t.tool, "hl"); XCTAssertEqual(t.starred, ["a"]); XCTAssertEqual(t.railPos, "right"); XCTAssertTrue(t.resume)
+        let again = try JSONDecoder().decode(ToolState.self, from: JSONEncoder().encode(t))
+        XCTAssertEqual(again, t)
+    }
+    func testFirstAndLastPage() {
+        XCTAssertTrue(EditorController.readSafe.isSuperset(of: ["firstpage", "lastpage"]))
+        XCTAssertTrue(SettingsDialog.gact(ai: true).contains { $0.0 == "lastpage" })
+        XCTAssertTrue(SettingsDialog.gact(ai: true).contains { $0.0 == "claude" }); XCTAssertFalse(SettingsDialog.gact(ai: false).contains { $0.0 == "claude" })
+    }
 }

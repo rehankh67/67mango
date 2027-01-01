@@ -58,10 +58,6 @@ struct ToolState: Codable, Equatable {
         let m = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         return Power.isSlow(m)
     }()
-    /// Toolbar pieces: 0 = writing tools, 1 = the rest. Each sits at one end of one edge.
-    func side(_ part: Int) -> String { part == 0 ? railPos : railPos2 }
-    func slot(_ part: Int) -> String { part == 0 ? railSlot : railSlot2 }
-    func at(_ part: Int) -> Double { (part == 0 ? railAt : railAt2) ?? (slot(part) == "end" ? 1 : 0) }
     func onSide(_ s: String) -> Bool { railPos == s || railPos2 == s }
     var tool = "pen"
     var pen = PenCfg()
@@ -83,21 +79,14 @@ struct ToolState: Codable, Equatable {
     var theme = "dark"
     var xshapes = false
     var gridsnap = true
-    var autoHandles = true
-    var eqAuto = true
     var cols = 1
     var tabsPos = "top"
     var railPos = "left"                  // writing toolbar: side
-    var railSlot = "start"                // … and which end of that side (start = top / left)
     var railPos2 = "left"                 // second toolbar (undo, AI, add-ons, more)
-    var railSlot2 = "end"
  var quickItems: [String]? = nil       // Pencil quick ring, in order (nil = defaults)
-    var railAt: Double? = nil             // where along its edge, 0 (top / left) … 1 (bottom / right); nil = from the slot
-    var railAt2: Double? = nil
     var smartOn = true
     var smart: [SmartRule] = [SmartRule(color: "#ff7fc4", label: "Problem"), SmartRule(color: "#ffd60a", label: "Answer")]
     var text = TextCfg()
-    var railColl: [String: Bool] = [:]
     var showComments = true
     var loopSel = true
     var scribble = true
@@ -106,7 +95,6 @@ struct ToolState: Codable, Equatable {
     var g = Gestures()
     var localOcr = true
     var videoTranscribe = false         // videos with no captions are transcribed on the iPad
-    var autoName = false
     var sort = "recent"
     var lastPaper = "eng"
     var keepPDF = true
@@ -114,7 +102,6 @@ struct ToolState: Codable, Equatable {
     var cloudProvider = "openrouter"      // AI service (see AI.providers)
     var cloudModel = ""
     var cloudBase = ""                    // custom service address
-    var cloudTutor = false                // tutor panel uses the AI service instead of Anthropic
     var cloudRead = false                 // the AI service double-checks handwriting it can see
     var cloudNotes = false                // titles, summaries, contents and fixes from the AI service
     var remoteOn = false                  // Claude connector (MCP through the cloud relay)
@@ -131,8 +118,8 @@ struct ToolState: Codable, Equatable {
         pen = v(.pen, z.pen); hl = v(.hl, z.hl); er = v(.er, z.er)
         mk = v(.mk, z.mk); exportMarker = v(.exportMarker, z.exportMarker); markerAdded = v(.markerAdded, z.markerAdded)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
-        theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap); autoHandles = v(.autoHandles, z.autoHandles)
-        eqAuto = v(.eqAuto, z.eqAuto); cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railSlot = v(.railSlot, z.railSlot); railPos2 = v(.railPos2, z.railPos2); railSlot2 = v(.railSlot2, z.railSlot2); railAt = v(.railAt, z.railAt); quickItems = v(.quickItems, z.quickItems); dock = v(.dock, z.dock); bars = v(.bars, z.bars); railAt2 = v(.railAt2, z.railAt2)
+        theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap)
+        cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railPos2 = v(.railPos2, z.railPos2); quickItems = v(.quickItems, z.quickItems); bars = v(.bars, z.bars)
         toolbars = v(.toolbars, z.toolbars)
         // the marker arrived after your toolbars were set up: put it next to the highlighter, once
         if !markerAdded, var bars = toolbars, !bars.contains(where: { $0.items.contains("marker") }) {
@@ -142,21 +129,21 @@ struct ToolState: Codable, Equatable {
         }
         markerAdded = true
         if !c.contains(.railPos2) { railPos2 = railPos }      // older settings: both pieces on the edge you had
-        smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text); railColl = v(.railColl, z.railColl)
+        smartOn = v(.smartOn, z.smartOn); smart = v(.smart, z.smart); text = v(.text, z.text)
         showComments = v(.showComments, z.showComments); loopSel = v(.loopSel, z.loopSel); scribble = v(.scribble, z.scribble); holdShape = v(.holdShape, z.holdShape)
         g = v(.g, z.g); localOcr = v(.localOcr, z.localOcr); scribbleTools = v(.scribbleTools, z.scribbleTools); scribbleMarkerAdded = v(.scribbleMarkerAdded, z.scribbleMarkerAdded)
         if !scribbleMarkerAdded, !scribbleTools.contains("marker") { scribbleTools.append("marker") }
         scribbleMarkerAdded = true
-        videoTranscribe = v(.videoTranscribe, z.videoTranscribe); autoName = v(.autoName, z.autoName); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
+        videoTranscribe = v(.videoTranscribe, z.videoTranscribe); sort = v(.sort, z.sort); lastPaper = v(.lastPaper, z.lastPaper)
         keepPDF = v(.keepPDF, z.keepPDF); claudeModel = v(.claudeModel, z.claudeModel)
         cloudProvider = v(.cloudProvider, z.cloudProvider); cloudModel = v(.cloudModel, z.cloudModel); cloudBase = v(.cloudBase, z.cloudBase)
-        cloudTutor = v(.cloudTutor, z.cloudTutor); cloudRead = v(.cloudRead, z.cloudRead); cloudNotes = v(.cloudNotes, z.cloudNotes)
+        cloudRead = v(.cloudRead, z.cloudRead); cloudNotes = v(.cloudNotes, z.cloudNotes)
         remoteOn = v(.remoteOn, z.remoteOn); remoteURL = v(.remoteURL, z.remoteURL); if remoteURL.isEmpty { remoteURL = "https://superior-notes-mcp.rehan0kh.workers.dev" }; remoteKey = v(.remoteKey, z.remoteKey)
         hlText = try? c.decodeIfPresent(Bool.self, forKey: .hlText)
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
-        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural); awakeMode = c.contains(.awakeMode) ? v(.awakeMode, z.awakeMode) : (awake ? "always" : z.awakeMode)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); resume = v(.resume, z.resume); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural); awakeMode = c.contains(.awakeMode) ? v(.awakeMode, z.awakeMode) : (awake ? "always" : z.awakeMode)
         hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
@@ -206,11 +193,11 @@ struct ToolState: Codable, Equatable {
     var graph = GraphPrefs()
     var railItems: [String]? = nil        // toolbar contents and order (nil = default)
     var starred: [String] = []
+    var resume = true                     // start in the notebook that was open when the app closed
     var graphs = true
     var starOnly = false
     var energy = false                    // battery monitor readout
  var bars: [String: GridRect] = [:]   // where each bar sits on the screen grid (cells)
-    var dock: [String: DockPos] = [:]     // where each bar sits (toolbars, add-on bars, status, battery)
     var aiFloat = true                    // Claude's writing floats above the page until you keep it
     var aiNatural = true                  // Claude writes and draws like a hand, not a font
     var fullScreen = true                 // hide the status bar; the corner readout shows the time and battery instead
@@ -307,10 +294,6 @@ final class Settings: ObservableObject {
     var dark: Bool { t.theme != "light" }
     var pal: Palette { Palette(dark: dark) }
 
-    var openRouterKey: String {
-        get { Keychain.read("openrouter-api-key") ?? "" }
-        set { objectWillChange.send(); if newValue.isEmpty { Keychain.delete("openrouter-api-key") } else { Keychain.write("openrouter-api-key", newValue) } }
-    }
     var apiKey: String {
         get { Keychain.read("claude-api-key") ?? "" }
         set { objectWillChange.send(); if newValue.isEmpty { Keychain.delete("claude-api-key") } else { Keychain.write("claude-api-key", newValue) } }

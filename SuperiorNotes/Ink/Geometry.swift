@@ -316,13 +316,6 @@ enum Geo {
     static func crossings(_ P: [Double], over strokes: [Stroke]) -> Int {
         let n = P.count / 3
         guard n >= 2 else { return 0 }
-        func cross(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double, _ cx: Double, _ cy: Double, _ dx: Double, _ dy: Double) -> Bool {
-            let d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)
-            if abs(d) < 1e-12 { return false }
-            let t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d
-            let u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d
-            return t >= 0 && t <= 1 && u >= 0 && u <= 1
-        }
         var count = 0
         for s in strokes {
             let q = bb(s), Q = s.pts, m = Q.count / 3
@@ -332,7 +325,7 @@ enum Geo {
                 let ax = P[i * 3], ay = P[i * 3 + 1], j2 = min(i + 2, n - 1), bx = P[j2 * 3], by = P[j2 * 3 + 1]
                 i += 2
                 if max(ax, bx) < q[0] || min(ax, bx) > q[2] || max(ay, by) < q[1] || min(ay, by) > q[3] { continue }
-                for j in 0..<(m - 1) where cross(ax, ay, bx, by, Q[j * 3], Q[j * 3 + 1], Q[j * 3 + 3], Q[j * 3 + 4]) { count += 1 }
+                for j in 0..<(m - 1) where segCross(ax, ay, bx, by, Q[j * 3], Q[j * 3 + 1], Q[j * 3 + 3], Q[j * 3 + 4]) { count += 1 }
             }
         }
         return count

@@ -22,8 +22,6 @@ final class XNode {
         func walk(_ x: XNode) { for k in x.kids { if k.name == n { out.append(k) }; walk(k) } }
         walk(self); return out
     }
-    /// All text below, joined.
-    var deepText: String { text + kids.map(\.deepText).joined() }
 
     static func parse(_ d: Data) -> XNode? {
         let p = XMLParser(data: d)

@@ -1,25 +1,5 @@
 import SwiftUI
 
-/// A comment marker in the page margin (prototype `.cmk`).
-struct CommentPin: View {
-    let pin: CmPin
-    let open: () -> Void
-    var body: some View {
-        Button(action: open) {
-            ZStack(alignment: .topTrailing) {
-                UnevenRoundedRectangle(topLeadingRadius: 9, bottomLeadingRadius: 3, bottomTrailingRadius: 9, topTrailingRadius: 9)
-                    .fill(Color(hex: pin.color)).frame(width: 30, height: 28)
-                    .overlay(UnevenRoundedRectangle(topLeadingRadius: 9, bottomLeadingRadius: 3, bottomTrailingRadius: 9, topTrailingRadius: 9).stroke(Color.white.opacity(0.75), lineWidth: 1.5))
-                    .overlay(Image(systemName: "text.bubble").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: "#1d1d1f")))
-                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
-                if pin.ink { Circle().fill(Color(hex: "#1d1d1f")).frame(width: 9, height: 9).overlay(Circle().stroke(.white, lineWidth: 1.5)).offset(x: 3, y: -3) }
-            }
-        }
-        .buttonStyle(.plain)
-        .position(pin.pt)
-    }
-}
-
 /// The comment popover: type or handwrite (prototype `.cmpop`).
 struct CommentPop: View {
     @ObservedObject var ed: EditorController

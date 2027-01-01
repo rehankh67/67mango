@@ -486,34 +486,6 @@ enum UID {
     }
 }
 
-/// Lets shape geometry (numbers, bools, strings, nested arrays) round-trip through JSON.
-struct AnyCodable: Codable, Equatable {
-    let value: Any
-    init(_ v: Any) { value = v }
-    init(from d: Decoder) throws {
-        let c = try d.singleValueContainer()
-        if let b = try? c.decode(Bool.self) { value = b }
-        else if let n = try? c.decode(Double.self) { value = n }
-        else if let s = try? c.decode(String.self) { value = s }
-        else if let a = try? c.decode([AnyCodable].self) { value = a.map { $0.value } }
-        else if let o = try? c.decode([String: AnyCodable].self) { value = o.mapValues { $0.value } }
-        else { value = NSNull() }
-    }
-    func encode(to e: Encoder) throws {
-        var c = e.singleValueContainer()
-        switch value {
-        case let b as Bool: try c.encode(b)
-        case let n as Double: try c.encode(n)
-        case let n as Int: try c.encode(n)
-        case let s as String: try c.encode(s)
-        case let a as [Any]: try c.encode(a.map { AnyCodable($0) })
-        case let o as [String: Any]: try c.encode(o.mapValues { AnyCodable($0) })
-        default: try c.encodeNil()
-        }
-    }
-    static func == (a: AnyCodable, b: AnyCodable) -> Bool { String(describing: a.value) == String(describing: b.value) }
-}
-
 extension JSONEncoder {
     static var sn: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; if PackedPoints.write { e.userInfo[PackedPoints.flag] = true }; return e }
 }

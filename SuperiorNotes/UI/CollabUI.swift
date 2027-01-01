@@ -283,7 +283,6 @@ struct ShareSheet: View {
     @State private var busy = false
     @State private var err: String?
     @State private var viewLink = false
-    @State private var askName = false
     var item: Item? { lib.items[itemID] }
     var rec: ShareRec? { store.recs.values.first { $0.item == itemID } }
     var editor: EditorController? { UIState.shared.editors.allObjects.first { $0.itemID == itemID && !$0.gone } }

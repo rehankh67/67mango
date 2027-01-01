@@ -40,7 +40,16 @@ final class Library: ObservableObject {
     @Published private(set) var items: [String: Item] = [:]
     @Published var tabs: [String] { didSet { UserDefaults.standard.set(tabs, forKey: "sn.tabs") } }
     @Published var collapsed: Set<String> { didSet { UserDefaults.standard.set(Array(collapsed), forKey: "sn.coll") } }
-    @Published var view: ViewState = .library(nil)
+    @Published var view: ViewState = .library(nil) {
+        didSet {
+            if case .doc(let id) = view { lastDoc = id; UserDefaults.standard.set(id, forKey: Self.openKey) }
+            else { UserDefaults.standard.removeObject(forKey: Self.openKey) }
+        }
+    }
+    /// The notebook you were last in: first among the open ones in the library.
+    private(set) var lastDoc: String?
+    /// The notebook on screen (nothing while in the library), and whether the app is just now reopening it.
+    private static let openKey = "sn.openDoc", resumingKey = "sn.resuming"
     @Published var split: String?          // notebook shown on the right half
     @Published var query = ""
     @Published var rev = 0
@@ -292,6 +301,7 @@ final class Library: ObservableObject {
         tabs = tabs.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 }
         if case .doc(let d) = view, d == old || d.hasPrefix(old + "/") { view = .doc(new + d.dropFirst(old.count)) }
         if case .library(let f) = view, let f, f == old || f.hasPrefix(old + "/") { view = .library(new + f.dropFirst(old.count)) }
+        if let d = lastDoc, d == old || d.hasPrefix(old + "/") { lastDoc = new + d.dropFirst(old.count) }
         if let f = lastFolder, f == old || f.hasPrefix(old + "/") { lastFolder = new + f.dropFirst(old.count) }
         if let f = split, f == old || f.hasPrefix(old + "/") { split = new + f.dropFirst(old.count) }
         collapsed = Set(collapsed.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 })
@@ -307,7 +317,6 @@ final class Library: ObservableObject {
         if let i = s.firstIndex(of: id) { s.remove(at: i) } else { s.append(id) }
         Settings.shared.t.starred = s; rev += 1
     }
-    var starredItems: [Item] { Settings.shared.t.starred.compactMap { items[$0] } }
 
     // MARK: recently deleted (a hidden folder; things can come back)
     struct Trashed: Identifiable, Codable, Hashable {
@@ -380,6 +389,24 @@ final class Library: ObservableObject {
         if case .doc(let d) = v, d == split { split = nil }
         if case .doc(let old) = view, v != view, let it = items[old] { DocEvents.left(it) }
         view = v; query = ""
+    }
+    /// Back to the notebook that was on screen when the app closed. Not one that's locked, and not straight after
+    /// a launch that didn't get past reopening it (a notebook that stops the app must not do it every time).
+    func resume() {
+        let d = UserDefaults.standard, stuck = d.bool(forKey: Self.resumingKey)
+        d.removeObject(forKey: Self.resumingKey)
+        guard !stuck, Settings.shared.t.resume, view == .library(nil), d.string(forKey: "SNSnap") == nil,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              let id = d.string(forKey: Self.openKey), let it = items[id], it.type == .notebook || it.type == .pdf, !Locks.blocked(id) else { return }
+        d.set(true, forKey: Self.resumingKey)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { d.removeObject(forKey: Self.resumingKey) }
+        openDoc(id)
+    }
+    /// Open notebooks for the library's row: the one you were just in first, the rest in tab order.
+    var openDocs: [Item] {
+        let l = tabs.compactMap { items[$0] }
+        guard let i = l.firstIndex(where: { $0.id == lastDoc }) else { return l }
+        return [l[i]] + l[..<i] + l[(i + 1)...]
     }
     func addTab(_ id: String) {
         guard !tabs.contains(id) else { return }

@@ -120,14 +120,6 @@ struct ShapeStyle: View {
     }
 }
 
-/// A group of rows on the glass, like an inset grouped list.
-struct MathGroup<C: View>: View {
-    @ViewBuilder let content: C
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .fieldBG()
-    }
-}
 /// One row: label on the left, control on the right.
 struct MathRow<C: View>: View {
     let label: String
@@ -226,32 +218,6 @@ struct MathStep: View {
         guard v.isFinite else { return "–" }
         let d = step >= 1 ? 0 : min(4, Int(ceil(-log10(step))))
         return String(format: "%.\(d)f", v)
-    }
-}
-
-/// Panel frame for the graph panels: title, close, groups.
-struct MathPanel<C: View>: View {
-    let title: String
-    let close: () -> Void
-    var back: (() -> Void)? = nil
-    @ViewBuilder let content: C
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                if let back {
-                    Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
-                        .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Graph")
-                }
-                Text(title).font(.title3.weight(.semibold))
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30) }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("Close")
-            }
-            content
-        }
-        .padding(16)
-        .frame(width: 330)
-        .surface(in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
     }
 }
 
@@ -398,43 +364,6 @@ struct AxisPanel: View {
     @State private var xn = ""
     @State private var yn = ""
 
-    /// A name typed for an axis (saved when you press return or leave the field).
-    func nameField(_ ph: String, _ b: Binding<String>, _ save: @escaping (String?) -> Void) -> some View {
-        TextField(ph, text: b).multilineTextAlignment(.trailing).frame(width: 120).submitLabel(.done)
-            .onSubmit { save(b.wrappedValue.isEmpty ? nil : b.wrappedValue) }
-            .onDisappear { save(b.wrappedValue.isEmpty ? nil : b.wrappedValue) }
-    }
-
-    /// The curves on this graph (tap one to edit it) and a way to type a new one.
-    @ViewBuilder func curvesGroup(_ g: ShapeGeo) -> some View {
-        let page = ed.shp?.page ?? 0
-        let curves = page < ed.nb.pages.count ? ed.nb.pages[page].strokes.filter { $0.kind == "plot" && $0.geo?.gid == g.gid } : []
-        MathGroup {
-            ForEach(curves, id: \.id) { c in
-                Button { ed.openShape(c.id) } label: {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 10) {
-                            Circle().fill(Color(hex: c.color)).frame(width: 10, height: 10)
-                            Text((g.polar == true ? "r = " : "y = ") + Plots.pretty(Plots.text(c.geo ?? ShapeGeo()), polar: g.polar == true))
-                                .font(.system(.body, design: .serif).italic()).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.primary)
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 14).frame(minHeight: 46)
-                        Divider().padding(.leading, 14)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            Button { addEquation(g) } label: {
-                Label("Equation", systemImage: "plus").font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).frame(minHeight: 46).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).foregroundStyle(Color.accentColor)
-        }
-    }
-
     /// A new typed curve across the whole graph, opened with the keypad up.
     func addEquation(_ A: ShapeGeo) {
         guard let s = ed.shpStroke, let sh = ed.shp else { return }
@@ -448,16 +377,6 @@ struct AxisPanel: View {
         guard n.pts.count >= 6 else { return }
         _ = s
         ed.addCurve(n, page: sh.page)
-    }
-
-    /// A stepper through sensible values (0.1, 0.25, 0.5, 1, 2, 5 …).
-    func stepRow(_ l: String, _ v: Double, _ list: [Double], unit: String = "", divider: Bool = true, _ set: @escaping (Double) -> Void) -> some View {
-        let i = list.enumerated().min { abs($0.1 - v) < abs($1.1 - v) }?.0 ?? 0
-        return MathRow(label: l, divider: divider) {
-            Text(fmt(list[i]) + unit).font(.body.monospacedDigit()).foregroundStyle(.secondary)
-            Stepper("", onIncrement: { if i + 1 < list.count { set(list[i + 1]) } }, onDecrement: { if i > 0 { set(list[i - 1]) } })
-                .labelsHidden().fixedSize()
-        }
     }
 
     func fmt(_ v: Double) -> String { guard v.isFinite else { return "–" }; return v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%g", v) }

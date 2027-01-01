@@ -165,6 +165,8 @@ struct KeyCommands: Commands {
         CommandMenu("Page") {
             Button("Next Page") { if Self.field == nil { Self.ed?.runGest("next") } }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
             Button("Previous Page") { if Self.field == nil { Self.ed?.runGest("prev") } }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            Button("First Page") { if Self.field == nil { Self.ed?.runGest("firstpage") } }.keyboardShortcut(.upArrow, modifiers: [.command, .option, .shift])
+            Button("Last Page") { if Self.field == nil { Self.ed?.runGest("lastpage") } }.keyboardShortcut(.downArrow, modifiers: [.command, .option, .shift])
             Button("Actual Size") { Self.ed?.canvas?.resetZoom() }.keyboardShortcut("0")
             Button("Close Tab") { if case .doc(let id) = Library.shared.view { Library.shared.closeTab(id) } }.keyboardShortcut("w")
         }
