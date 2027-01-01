@@ -173,6 +173,7 @@ enum StrokeDraw {
     static func trace(_ s: Stroke, _ path: CGMutablePath) {
         let P = s.pts, n = P.count / 3
         guard n > 0 else { return }
+        if n == 1, s.kind == "plot" || s.kind == "pts" { return }      // a curve or points with nothing inside the graph: no stray dot in its corner
         path.move(to: CGPoint(x: P[0], y: P[1]))
         if n == 1 { path.addLine(to: CGPoint(x: P[0] + 0.01, y: P[1])); return }
         if s.shape == true {

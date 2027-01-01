@@ -118,7 +118,10 @@ struct Stroke: Codable, Equatable {
         var i = 0
         while i < pts.count { let x = pts[i], y = pts[i + 1]; if x < x0 { x0 = x }; if x > x1 { x1 = x }; if y < y0 { y0 = y }; if y > y1 { y1 = y }; i += 3 }
         let pad = w / 2 + 2
-        return CGRect(x: x0 - pad, y: y0 - pad, width: x1 - x0 + pad * 2, height: y1 - y0 + pad * 2)
+        let r = CGRect(x: x0 - pad, y: y0 - pad, width: x1 - x0 + pad * 2, height: y1 - y0 + pad * 2)
+        // a graph's numbers and a curve's equation reach past the lines
+        if kind == "axes" || kind == "plot", let b = Shapes.labelBox(self) { return r.union(CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1])) }
+        return r
     }
 
     init() {}
@@ -180,6 +183,7 @@ struct ShapeGeo: Codable, Equatable {
     var fit: String?, src: String?, r2: Double?, ext: Bool?       // a fitted curve: the fit (lin quad cubic exp pow log sin best), its points' id, R², drawn past the points
     var fitK: String?                                             // what "best" picked
     var from: String?, to: String?, head: Bool?                   // connector: the items it joins (ids), arrowhead at the end
+    var u: Double?                                                // graph on a booklet page or whiteboard: the page's scale (numbers, ticks and arrows are that much smaller)
 }
 
 /// Typed text, pictures and pasted images placed on a page.

@@ -4,7 +4,7 @@ import UIKit
 /// rectangle, sine wave, graph axes (an L) or polygon, snapped to the paper grid.
 enum Shapes {
     struct Grid { var gx: Double; var gy: Double; var ox: Double; var oy: Double }
-    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool; var graphs = true }
+    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool; var graphs = true; var unit = 1.0 }     // unit: the page's scale
 
     static func grid(_ paper: String) -> Grid? { Paper.grid(paper).map { Grid(gx: $0.gx, gy: $0.gy, ox: $0.ox, oy: $0.oy) } }
 
@@ -46,7 +46,7 @@ enum Shapes {
         guard step > 0, mn.isFinite, mx.isFinite, step.isFinite, abs(mn / step) < 1e7, abs(mx / step) < 1e7 else { return [] }
         let a = Int(ceil(mn / step - 1e-9)), b = Int(floor(mx / step + 1e-9))
         guard b - a <= 400, b >= a else { return [] }
-        return (a...b).map { (Double($0) * step * 1e6).rounded() / 1e6 }
+        return (a...b).map { Double($0) * step }
     }
     static func at0(_ g: ShapeGeo) -> (ya: Double, xa: Double) {
         ((g.ymin! < 0 && g.ymax! > 0) ? 0 : g.ymin!, (g.xmin! < 0 && g.xmax! > 0) ? 0 : g.xmin!)
@@ -69,18 +69,20 @@ enum Shapes {
     }
     static func genAxes(_ g0: ShapeGeo, _ p: Double) -> [Double] {
         var g = g0; normAxes(&g)
+        let u = g.u ?? 1, tk = 2.5 / u
         var o: [Double] = []
         func M(_ x: Double, _ y: Double) { o += [x, y, -1] }
         func Lt(_ x: Double, _ y: Double) { o += [x, y, p] }
+        let m = AxMap(g: g)
         if g.polar == true {
-            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
+            let cx = m.X(0), cy = m.Y(0), R = g.xmax!
             M(m.X(-R), cy); Lt(m.X(R), cy); M(cx, m.Y(-R)); Lt(cx, m.Y(R))
-            for v in tickVals(-R, R, g.xstep ?? 1) where g.ticks != false && abs(v) > 1e-9 { M(m.X(v), cy - 2.5); Lt(m.X(v), cy + 2.5) }
+            for v in tickVals(-R, R, shown(g.xstep ?? 1, m.sx, u)) where g.ticks != false && abs(v) > 1e-9 * R { M(m.X(v), cy - tk); Lt(m.X(v), cy + tk) }
             return o
         }
-        let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
+        let z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
         // small, light arrowheads (they used to be big enough to read as part of the drawing)
-        func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let bx = tx - 5.5 * dx, by = ty - 5.5 * dy; M(bx - 3.2 * dy, by + 3.2 * dx); Lt(tx, ty); Lt(bx + 3.2 * dy, by - 3.2 * dx) }
+        func arrow(_ tx: Double, _ ty: Double, _ dx: Double, _ dy: Double) { let l = 5.5 / u, h = 3.2 / u, bx = tx - l * dx, by = ty - l * dy; M(bx - h * dy, by + h * dx); Lt(tx, ty); Lt(bx + h * dy, by - h * dx) }
         M(m.X(g.xmin!), yA); Lt(m.X(g.xmax!), yA); M(xA, m.Y(g.ymin!)); Lt(xA, m.Y(g.ymax!))
         if g.arrows == true {
             let sx: Double = m.sx >= 0 ? 1 : -1, sy: Double = m.sy < 0 ? -1 : 1
@@ -88,107 +90,241 @@ enum Shapes {
             if g.xmin! < 0 { arrow(m.X(g.xmin!), yA, -sx, 0) }
             if g.ymin! < 0 { arrow(xA, m.Y(g.ymin!), 0, -sy) }
         }
-        for v in tickVals(g.xmin!, g.xmax!, xStep(g)) where g.ticks != false && abs(v - z.xa) > 1e-9 {
-            let x = m.X(v); if abs(x - m.X(g.xmax!)) < 7 && g.arrows == true { continue }; M(x, yA - 2.5); Lt(x, yA + 2.5)
+        // (no tick under an arrowhead)
+        func clear(_ at: Double, _ a: Double, _ b: Double, _ neg: Bool) -> Bool { g.arrows != true || (abs(at - b) >= 7 / u && (!neg || abs(at - a) >= 7 / u)) }
+        guard g.ticks != false else { return o }
+        let xs = shown(xStep(g), m.sx, u), ys = shown(g.ystep ?? 1, m.sy, u)
+        for v in tickVals(g.xmin!, g.xmax!, xs) where abs(v - z.xa) > xs * 1e-6 {
+            let x = m.X(v); if clear(x, m.X(g.xmin!), m.X(g.xmax!), g.xmin! < 0) { M(x, yA - tk); Lt(x, yA + tk) }
         }
-        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1) where g.ticks != false && abs(v - z.ya) > 1e-9 {
-            let y = m.Y(v); if abs(y - m.Y(g.ymax!)) < 7 && g.arrows == true { continue }; M(xA - 2.5, y); Lt(xA + 2.5, y)
+        for v in tickVals(g.ymin!, g.ymax!, ys) where abs(v - z.ya) > ys * 1e-6 {
+            let y = m.Y(v); if clear(y, m.Y(g.ymin!), m.Y(g.ymax!), g.ymin! < 0) { M(xA - tk, y); Lt(xA + tk, y) }
         }
         return o
     }
 
     /// x tick spacing: counted in π when the axis is in π.
     static func xStep(_ g: ShapeGeo) -> Double { (g.xstep ?? 1) * (g.pix == true ? .pi : 1) }
+    /// A round step about a tenth of a span: 1, 2, 2.5 or 5 times a power of ten.
+    static func niceStep(_ span: Double) -> Double {
+        guard span.isFinite, span > 0 else { return 1 }
+        let raw = span / 10, e = pow(10, floor(log10(raw))), k = raw / e
+        return (k < 1.5 ? 1 : k < 2.25 ? 2 : k < 3.5 ? 2.5 : k < 7.5 ? 5 : 10) * e
+    }
+    /// How many steps apart things that need `size` go when one step is `gap`: every one when they fit, else every 2nd,
+    /// 5th, 10th… so what's left still counts in round numbers.
+    static func every(_ step: Double, gap: Double, size: Double, pi: Bool = false) -> Int {
+        guard gap > 0, gap.isFinite, size.isFinite, step > 0, step.isFinite else { return 1 }
+        let need = size / gap
+        if need <= 1 { return 1 }
+        guard need < 1e6 else { return Int(min(need, 1e9).rounded(.up)) }
+        if pi { var n = 1; while Double(n) < need { n *= 2 }; return n }
+        let first = Int(need.rounded(.up))
+        // the next round total: 1, 2, 2.5 or 5 (and 4 when counting in 2s) times a power of ten, and a whole number of steps
+        let own = step / pow(10, floor(log10(step) + 1e-9)), twos = abs(own - 2) < 1e-6 || abs(own - 4) < 1e-6
+        let e0 = pow(10, floor(log10(Double(first) * step) + 1e-9))
+        for e in [e0, e0 * 10, e0 * 100] {
+            for l in twos ? [1, 2, 4, 5] : [1, 2, 2.5, 5] {
+                let n = l * e / step, k = n.rounded()
+                if k >= Double(first), abs(n - k) < 1e-6 * k { return Int(k) }
+            }
+        }
+        return first
+    }
+    /// The step that's drawn: the one asked for, or a multiple of it when its ticks and grid lines would run together.
+    static func shown(_ step: Double, _ scale: Double, _ u: Double) -> Double {
+        guard step > 0, step.isFinite, scale != 0, scale.isFinite else { return step }
+        return step * Double(every(step, gap: abs(step * scale), size: 4 / u))
+    }
+    /// Steps that suit the ranges: kept while they give a sensible number of ticks, else a round one (a step of 100 left
+    /// over from the last graph put no ticks at all on one that goes to 10).
+    static func suitSteps(_ g: inout ShapeGeo) {
+        normAxes(&g)
+        func suit(_ step: Double?, _ span: Double) -> Double {
+            if let s = step, s > 0, s.isFinite, span / s >= 1.999, span / s <= 40 { return s }
+            return niceStep(span)
+        }
+        if g.polar == true { g.xstep = suit(g.xstep, abs(g.xmax!) * 2); g.ystep = g.xstep; return }
+        g.xstep = suit(g.xstep, (g.xmax! - g.xmin!) / (g.pix == true ? .pi : 1))
+        g.ystep = suit(g.ystep, g.ymax! - g.ymin!)
+    }
+    /// The range (graph now `a` to `b`) that also holds points from `lo` to `hi`, in round numbers. Points a long way off
+    /// (years on a graph from 0 to 10) get a range of their own instead of one stretched all the way out to them.
+    static func room(_ lo: Double, _ hi: Double, in a: Double, _ b: Double) -> (Double, Double) {
+        guard lo < a || hi > b else { return (a, b) }
+        let span = hi - lo, far = span > 0 && max(lo - b, a - hi) > 4 * span
+        let l = far ? lo : min(a, lo), h = far ? hi : max(b, hi), st = niceStep(h - l)
+        return (l == a ? a : (l / st + 1e-9).rounded(.down) * st, h == b ? b : (h / st - 1e-9).rounded(.up) * st)
+    }
+    /// Keeps a graph inside part of its page (x from `lo` to `hi`, down to `h`): slid back in where it spills over, and
+    /// shrunk in proportion when it's too big for it.
+    static func fitPage(_ g: inout ShapeGeo, lo: Double, hi: Double, h: Double, pad: Double) {
+        normAxes(&g)
+        let x0 = min(g.ox!, g.xe!), x1 = max(g.ox!, g.xe!), y0 = min(g.oy!, g.ye!), y1 = max(g.oy!, g.ye!)
+        guard x0 < lo + pad || y0 < pad || x1 > hi - pad || y1 > h - pad else { return }
+        let f = min(1, (hi - lo - 2 * pad) / max(x1 - x0, 1e-6), (h - 2 * pad) / max(y1 - y0, 1e-6))
+        guard f > 0, f.isFinite else { return }
+        let nx = min(max(x0, lo + pad), hi - pad - (x1 - x0) * f), ny = min(max(y0, pad), h - pad - (y1 - y0) * f)
+        g.ox = nx + (g.ox! - x0) * f; g.xe = nx + (g.xe! - x0) * f
+        g.oy = ny + (g.oy! - y0) * f; g.ye = ny + (g.ye! - y0) * f
+    }
 
     /// Rings and spokes behind polar axes.
     static func polarGrid(_ s: Stroke, ctx: CGContext) {
         guard var g = s.geo, g.polar == true else { return }
         normAxes(&g)
-        let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
-        let rs = (g.xstep ?? 0) > 0 ? g.xstep! : R / 4, ts = ((g.tstep ?? 0) > 0 ? g.tstep! : 30) * .pi / 180
-        ctx.saveGState(); ctx.setAlpha(0.3); ctx.setLineWidth(0.8); ctx.setLineDash(phase: 0, lengths: [])
-        let p = CGMutablePath()
-        for r in tickVals(rs, R, rs).prefix(200) where r > 1e-9 && g.rings != false {
-            let rx = abs(m.X(r) - cx), ry = abs(m.Y(r) - cy)
-            p.addEllipse(in: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
-        }
-        if g.angles != false && ts > 0.01 {
-            var t = 0.0
-            while t < 2 * .pi - 1e-6 { p.move(to: CGPoint(x: cx, y: cy)); p.addLine(to: CGPoint(x: m.X(R * cos(t)), y: m.Y(R * sin(t)))); t += ts }
-        }
+        let p = CGMutablePath(), d = polarLines(g)
+        for b in d.rings { p.addEllipse(in: CGRect(x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1])) }
+        for l in d.spokes { p.move(to: CGPoint(x: l[0], y: l[1])); p.addLine(to: CGPoint(x: l[2], y: l[3])) }
+        ctx.saveGState(); ctx.setAlpha(0.3); ctx.setLineWidth(0.8 / (g.u ?? 1)); ctx.setLineDash(phase: 0, lengths: [])
         ctx.addPath(p); ctx.strokePath(); ctx.restoreGState()
     }
-    static func fmtPi(_ t: Double) -> String {
-        let q = (t / .pi * 12).rounded() / 12
-        if q == 0 { return "0" }
-        for d in [1, 2, 3, 4, 6, 12] { let n = q * Double(d); if abs(n - n.rounded()) < 1e-6 { let k = Int(n.rounded()); return (k == 1 ? "" : String(k)) + "π" + (d == 1 ? "" : "/\(d)") } }
-        return String(format: "%.2fπ", q)
+    /// The boxes of the rings and the ends of the spokes.
+    static func polarLines(_ g: ShapeGeo) -> (rings: [[Double]], spokes: [[Double]]) {
+        let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), R = g.xmax!
+        let rs = shown((g.xstep ?? 0) > 0 ? g.xstep! : R / 4, m.sx, g.u ?? 1), ts = ((g.tstep ?? 0) > 0 ? g.tstep! : 30) * .pi / 180
+        var rings: [[Double]] = [], spokes: [[Double]] = []
+        if g.rings != false {
+            for r in tickVals(rs, R, rs) where r > 1e-9 * abs(R) { let rx = abs(m.X(r) - cx), ry = abs(m.Y(r) - cy); rings.append([cx - rx, cy - ry, cx + rx, cy + ry]) }
+        }
+        if g.angles != false && ts > 0.01 { var t = 0.0; while t < 2 * .pi - 1e-6 { spokes.append([cx, cy, m.X(R * cos(t)), m.Y(R * sin(t))]); t += ts } }
+        return (rings, spokes)
     }
-    static func axisLabels(_ s: Stroke, ctx: CGContext) {
-        guard var g = s.geo, g.labels == true || !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty else { return }
-        normAxes(&g)
-        let m = AxMap(g: g), z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
-        func fmt(_ v: Double) -> String { let r = (v * 1000).rounded() / 1000; guard r.isFinite else { return "" }; return r == r.rounded() && abs(r) < 1e15 ? String(Int(r)) : String(r) }
-        let font = UIFont.systemFont(ofSize: CGFloat(g.fs ?? 11)), col = UIColor(hex: s.color)
-        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
-        UIGraphicsPushContext(ctx)
+    /// A multiple of π as it's written: π/2, 3π/4, −π, and 0.1π when it isn't a simple fraction.
+    static func fmtPi(_ t: Double) -> String {
+        let q = t / .pi
+        guard q.isFinite else { return "" }
+        if abs(q) < 1e-9 { return "0" }
+        for d in [1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 18, 36] {
+            let n = q * Double(d)
+            if abs(n - n.rounded()) < 1e-6, abs(n) < 1e9 { let k = Int(n.rounded()); return (k == 1 ? "" : k == -1 ? "-" : String(k)) + "π" + (d == 1 ? "" : "/\(d)") }
+        }
+        return Plots.num(q) + "π"
+    }
+    /// A number on an axis, with as many decimals as its step needs.
+    static func tickText(_ v: Double, _ step: Double) -> String {
+        guard v.isFinite, step > 0, step.isFinite else { return "" }
+        if abs(v) < step * 1e-6 { return "0" }
+        if abs(v) >= 1e15 { return String(format: "%g", v) }
+        var s = String(format: "%.\(min(12, max(0, Int((2 - log10(step)).rounded(.up)))))f", v)
+        if s.contains(".") { while s.hasSuffix("0") { s.removeLast() }; if s.hasSuffix(".") { s.removeLast() } }
+        return s
+    }
+    struct Label { var text: String; var x: Double; var y: Double; var size: Double; var italic = false }      // top-left corner
+    /// Everything written on a graph's axes and where it goes. Numbers that would run into each other are thinned out.
+    /// `measure`: a text's width and height at a size.
+    static func labels(_ g0: ShapeGeo, measure: (String, Double, Bool) -> (w: Double, h: Double)) -> [Label] {
+        var g = g0; normAxes(&g)
+        let u = g.u ?? 1, fs = (g.fs ?? 11) / u, m = AxMap(g: g)
+        var out: [Label] = []
+        func size(_ t: String) -> (w: Double, h: Double) { measure(t, fs, false) }
+        /// A number in the middle of the others goes in only where there's room for it.
+        var taken: [(x: Double, y: Double, w: Double, h: Double)] = []
+        func put(_ t: String, _ x: Double, _ y: Double, _ q: (w: Double, h: Double)) {
+            guard !taken.contains(where: { x < $0.x + $0.w && $0.x < x + q.w && y < $0.y + $0.h && $0.y < y + q.h }) else { return }
+            taken.append((x, y, q.w, q.h)); out.append(Label(text: t, x: x, y: y, size: fs))
+        }
         if g.polar == true {
+            guard g.labels == true else { return [] }
             let cx = m.X(0), cy = m.Y(0), R = g.xmax!, ts = (g.tstep ?? 0) > 0 ? g.tstep! : 30
-            let rv = tickVals(0, R, (g.xstep ?? 0) > 0 ? g.xstep! : R / 4), er = max(1, Int(ceil(Double(rv.count) / 8)))
-            for (j, v) in rv.enumerated() where g.labels == true && v != 0 && j % er == 0 {
-                let t = fmt(v) as NSString, sz = t.size(withAttributes: a); t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: cy + 7), withAttributes: a)
-            }
-            if g.angles != false && g.labels == true {
+            let st = (g.xstep ?? 0) > 0 ? g.xstep! : R / 4, wide = size(tickText(R, st)).w
+            let n = every(st, gap: abs(st * m.sx), size: wide + 5 / u), big = st * Double(n)
+            for v in tickVals(big, R, big) { let t = tickText(v, st), z = size(t); put(t, m.X(v) - z.w / 2, cy + 7 / u, z) }
+            if g.angles != false && ts > 0.5 {
+                // just past the rim, whatever size the circle is
+                let rx = abs(m.X(R) - cx), ry = abs(m.Y(R) - cy), up: Double = m.sy < 0 ? -1 : 1
                 var d = 0.0
                 while d < 360 - 1e-6 {
-                    let t = d * .pi / 180, str = (g.pia == true ? fmtPi(t) : fmt(d) + "°") as NSString, sz = str.size(withAttributes: a)
-                    str.draw(at: CGPoint(x: m.X(R * 1.1 * cos(t)) - sz.width / 2, y: m.Y(R * 1.1 * sin(t)) - sz.height / 2), withAttributes: a)
+                    let t = d * .pi / 180, str = g.pia == true ? fmtPi(t) : tickText(d, 1) + "°", z = size(str)
+                    let ex = cos(t) * (rx + 6 / u + z.w / 2), ey = sin(t) * (ry + 4 / u + z.h / 2)
+                    put(str, cx + ex - z.w / 2, cy + up * ey - z.h / 2, z)
                     d += ts
                 }
             }
-            _ = (yA, xA)
-            UIGraphicsPopContext(); return
+            return out
         }
-        let xs = tickVals(g.xmin!, g.xmax!, xStep(g)), ys = tickVals(g.ymin!, g.ymax!, g.ystep ?? 1)
-        let ex = max(1, Int(ceil(Double(xs.count) / 12))), ey = max(1, Int(ceil(Double(ys.count) / 12)))
-        for (j, v) in xs.enumerated() where g.labels == true && j % ex == 0 && abs(v - z.xa) > 1e-9 {
-            let t = (g.pix == true ? fmtPi(v) : fmt(v)) as NSString, sz = t.size(withAttributes: a)
-            t.draw(at: CGPoint(x: m.X(v) - sz.width / 2, y: yA + (m.sy < 0 ? 7 : -18)), withAttributes: a)
-        }
-        for (j, v) in ys.enumerated() where g.labels == true && j % ey == 0 && abs(v - z.ya) > 1e-9 {
-            let t = fmt(v) as NSString, sz = t.size(withAttributes: a)
-            t.draw(at: CGPoint(x: xA - 7 - sz.width, y: m.Y(v) - sz.height / 2), withAttributes: a)
-        }
-        if g.labels == true && abs(z.xa) < 1e-9 && abs(z.ya) < 1e-9 {
-            let t = "0" as NSString, sz = t.size(withAttributes: a)
-            t.draw(at: CGPoint(x: xA - 5 - sz.width, y: yA + 5), withAttributes: a)
+        let z = at0(g), yA = m.Y(z.ya), xA = m.X(z.xa)
+        var past = 6 / u, over = 6 / u          // the names clear the last numbers
+        if g.labels == true {
+            let xs = xStep(g), ys = g.ystep ?? 1
+            func xt(_ v: Double) -> String { g.pix == true ? fmtPi(v) : tickText(v, xs) }
+            // (the widest are at the ends, or the first ones with decimals)
+            let wide = max(size(xt((g.xmin! / xs).rounded(.up) * xs)).w, size(xt((g.xmax! / xs).rounded(.down) * xs)).w, size(xt(((g.xmin! / xs).rounded(.up) + 1) * xs)).w)
+            let bx = xs * Double(every(g.pix == true ? g.xstep ?? 1 : xs, gap: abs(xs * m.sx), size: wide + 6 / u, pi: g.pix == true))
+            let by = ys * Double(every(ys, gap: abs(ys * m.sy), size: size("0").h * 1.1))
+            let both = abs(z.xa) < 1e-9 && abs(z.ya) < 1e-9
+            if both { let q = size("0"); put("0", xA - 5 / u - q.w, yA + 5 / u, q) }
+            for v in tickVals(g.xmin!, g.xmax!, bx) where !(abs(v - z.xa) < xs * 1e-6 && (both || z.ya != g.ymin!)) {
+                let t = xt(v), q = size(t)
+                put(t, m.X(v) - q.w / 2, yA + (m.sy < 0 ? 7 / u : -7 / u - q.h), q)
+                past = max(past, q.w / 2 - abs(m.X(g.xmax!) - m.X(v)) + 3 / u)
+            }
+            for v in tickVals(g.ymin!, g.ymax!, by) where !(abs(v - z.ya) < ys * 1e-6 && (both || z.xa != g.xmin!)) {
+                let t = tickText(v, ys), q = size(t)
+                put(t, xA - 7 / u - q.w, m.Y(v) - q.h / 2, q)
+                over = max(over, q.h / 2 - abs(m.Y(g.ymax!) - m.Y(v)) + 1 / u)
+            }
         }
         // axis names past the ends of the axes
-        let na: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: CGFloat(g.fs ?? 11) + 2), .foregroundColor: col]
+        let ns = fs + 2 / u
         if let n = g.xname, !n.isEmpty {
-            let t = n as NSString, sz = t.size(withAttributes: na), right = m.sx >= 0
-            t.draw(at: CGPoint(x: right ? m.X(g.xmax!) + 6 : m.X(g.xmax!) - 6 - sz.width, y: yA - sz.height / 2), withAttributes: na)
+            let q = measure(n, ns, true)
+            // (under the end of the axis when it would run off the page)
+            let x = m.sx >= 0 ? m.X(g.xmax!) + past : m.X(g.xmax!) - past - q.w, off = x + q.w > Plots.pageEdge
+            out.append(Label(text: n, x: off ? max(0, Plots.pageEdge - q.w) : x, y: off ? yA + 7 / u + (g.labels == true ? fs * 1.3 : 0) : yA - q.h / 2, size: ns, italic: true))
         }
         if let n = g.yname, !n.isEmpty {
-            let t = n as NSString, sz = t.size(withAttributes: na), up = m.sy < 0
-            t.draw(at: CGPoint(x: xA - sz.width / 2, y: up ? m.Y(g.ymax!) - 6 - sz.height : m.Y(g.ymax!) + 6), withAttributes: na)
+            let q = measure(n, ns, true)
+            out.append(Label(text: n, x: xA - q.w / 2, y: m.sy < 0 ? m.Y(g.ymax!) - over - q.h : m.Y(g.ymax!) + over, size: ns, italic: true))
         }
+        return out
+    }
+    static func hasLabels(_ g: ShapeGeo) -> Bool { g.labels == true || !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty }
+    /// The room a graph's numbers and names, or a curve's equation and points, take on the page. Worked out from letter
+    /// counts (a little generous), not by measuring text. Nil when there are none.
+    static func labelBox(_ s: Stroke) -> [Double]? {
+        guard let g = s.geo else { return nil }
+        let u = g.u ?? 1
+        var b = [1e9, 1e9, -1e9, -1e9]
+        func add(_ x: Double, _ y: Double, _ w: Double, _ h: Double) { b = [min(b[0], x), min(b[1], y), max(b[2], x + w), max(b[3], y + h)] }
+        func rough(_ t: String, _ size: Double, _ it: Bool) -> (w: Double, h: Double) { (Double(t.count) * size * 0.66, size * 1.3) }
+        if s.kind == "axes", hasLabels(g), g.ox != nil, g.xmin != nil, g.xmax != nil, g.ymin != nil, g.ymax != nil {
+            for l in labels(g, measure: rough) { let q = rough(l.text, l.size, l.italic); add(l.x, l.y, q.w, q.h) }
+        } else if s.kind == "plot" {
+            if let kp = g.kp { var i = 0; while i + 3 < kp.count { add(kp[i] - 90 / u, kp[i + 1] - 16 / u, 180 / u, 20 / u); i += 4 } }
+            if let la = g.la, la.count >= 2 { let q = rough(Plots.label(g), 12 / u, true), o = Plots.labelSpot(la, w: q.w, h: q.h, u: u); add(o.x - 5 / u, o.y - 3 / u, q.w + 10 / u, q.h + 6 / u) }
+        }
+        return b[2] >= b[0] && b.allSatisfy({ $0.isFinite }) ? b : nil
+    }
+    static func axisLabels(_ s: Stroke, ctx: CGContext) {
+        guard let g = s.geo, hasLabels(g) else { return }
+        let col = UIColor(hex: s.color)
+        func attrs(_ size: Double, _ it: Bool) -> [NSAttributedString.Key: Any] { [.font: it ? UIFont.italicSystemFont(ofSize: CGFloat(size)) : UIFont.systemFont(ofSize: CGFloat(size)), .foregroundColor: col] }
+        UIGraphicsPushContext(ctx)
+        let ls = labels(g) { t, size, it in let q = (t as NSString).size(withAttributes: attrs(size, it)); return (Double(q.width), Double(q.height)) }
+        for l in ls { (l.text as NSString).draw(at: CGPoint(x: l.x, y: l.y), withAttributes: attrs(l.size, l.italic)) }
         UIGraphicsPopContext()
     }
     /// Faint grid lines at the ticks, inside cartesian axes.
     static func cartGrid(_ s: Stroke, ctx: CGContext) {
-        guard var g = s.geo, g.polar != true else { return }
-        normAxes(&g)
-        let m = AxMap(g: g), p = CGMutablePath()
-        for v in tickVals(g.xmin!, g.xmax!, xStep(g)).prefix(200) { p.move(to: CGPoint(x: m.X(v), y: m.Y(g.ymin!))); p.addLine(to: CGPoint(x: m.X(v), y: m.Y(g.ymax!))) }
-        for v in tickVals(g.ymin!, g.ymax!, g.ystep ?? 1).prefix(200) { p.move(to: CGPoint(x: m.X(g.xmin!), y: m.Y(v))); p.addLine(to: CGPoint(x: m.X(g.xmax!), y: m.Y(v))) }
-        ctx.saveGState(); ctx.setAlpha(0.22); ctx.setLineWidth(0.7); ctx.setLineDash(phase: 0, lengths: [])
+        guard let g = s.geo, g.polar != true else { return }
+        let p = CGMutablePath()
+        for l in gridLines(g) { p.move(to: CGPoint(x: l[0], y: l[1])); p.addLine(to: CGPoint(x: l[2], y: l[3])) }
+        ctx.saveGState(); ctx.setAlpha(0.22); ctx.setLineWidth(0.7 / (g.u ?? 1)); ctx.setLineDash(phase: 0, lengths: [])
         ctx.addPath(p); ctx.strokePath(); ctx.restoreGState()
     }
+    /// The ends of the grid lines.
+    static func gridLines(_ g0: ShapeGeo) -> [[Double]] {
+        var g = g0; normAxes(&g)
+        let m = AxMap(g: g), u = g.u ?? 1
+        return tickVals(g.xmin!, g.xmax!, shown(xStep(g), m.sx, u)).map { [m.X($0), m.Y(g.ymin!), m.X($0), m.Y(g.ymax!)] }
+            + tickVals(g.ymin!, g.ymax!, shown(g.ystep ?? 1, m.sy, u)).map { [m.X(g.xmin!), m.Y($0), m.X(g.xmax!), m.Y($0)] }
+    }
+    /// The graph's own ticks as a grid to snap to (they count from 0, wherever the axes start).
     static func axisGrid(_ g0: ShapeGeo) -> Grid {
         var g = g0; normAxes(&g)
-        let m = AxMap(g: g)
-        return Grid(gx: abs(m.sx * (g.xstep ?? 1)), gy: abs(m.sy * (g.ystep ?? 1)), ox: g.ox!, oy: g.oy!)
+        let m = AxMap(g: g), u = g.u ?? 1
+        return Grid(gx: max(1e-6, abs(m.sx * shown(xStep(g), m.sx, u))), gy: max(1e-6, abs(m.sy * shown(g.ystep ?? 1, m.sy, u))), ox: m.X(0), oy: m.Y(0))
     }
 
     // MARK: building shapes
@@ -262,8 +398,10 @@ enum Shapes {
         case "axes": let o = f(g.ox!, g.oy!), xe = f(g.xe!, g.oy!), ye = f(g.ox!, g.ye!); g.ox = o.0; g.oy = o.1; g.xe = xe.0; g.ye = ye.1
         case "plot":
             // the equation and key points move with the curve while it's dragged (they're placed again after)
-            if let l = g.la, l.count == 2 { let r = f(l[0], l[1]); g.la = [r.0, r.1] }
+            if let l = g.la, l.count >= 2 { let r = f(l[0], l[1]); g.la = [r.0, r.1] + Array(l.dropFirst(2)) }
             if var kp = g.kp { var i = 0; while i + 3 < kp.count { let r = f(kp[i], kp[i + 1]); kp[i] = r.0; kp[i + 1] = r.1; i += 4 }; g.kp = kp }
+        case "pts":
+            if var kp = g.kp { var i = 0; while i + 1 < kp.count { let r = f(kp[i], kp[i + 1]); kp[i] = r.0; kp[i + 1] = r.1; i += 2 }; g.kp = kp }
         default: if let v = g.v { g.v = v.map { let r = f($0[0], $0[1]); return [r.0, r.1] } }
         }
         return g
@@ -278,7 +416,7 @@ enum Shapes {
         guard n >= 4 else { return nil }
         var L = 0.0
         for j in 1..<n { L += hypot(pts[j].0 - pts[j - 1].0, pts[j].1 - pts[j - 1].1) }
-        guard L >= 20 else { return nil }
+        guard L >= 20 / ctx.unit else { return nil }
         let a = pts[0], b = pts[n - 1], D = hypot(b.0 - a.0, b.1 - a.1), gr = ctx.gr
         let xs = pts.map(\.0), ys = pts.map(\.1)
         let mnx = xs.min()!, mxx = xs.max()!, mny = ys.min()!, mxy = ys.max()!
@@ -304,7 +442,7 @@ enum Shapes {
             let dx = b.0 - a.0, dy = b.1 - a.1, LL = D > 0 ? D : 1
             for p in pts { m = max(m, abs(dy * p.0 - dx * p.1 + b.0 * a.1 - b.1 * a.0) / LL) }
             let e = m / LL
-            cs.append(C(k: "line", e: e, ok: e < 0.07 && D / L > 0.85, fok: D > 12))
+            cs.append(C(k: "line", e: e, ok: e < 0.07 && D / L > 0.85, fok: D > 12 / ctx.unit))
         }
         do {
             var bins = [Int](repeating: 0, count: 16), s = 0.0
@@ -346,7 +484,7 @@ enum Shapes {
                     let s0 = pts[j - 1].1 - c, s1 = pts[j].1 - c
                     if s0 == 0 || (s0 > 0) != (s1 > 0) { let t = s0 / ((s0 - s1) == 0 ? 1 : (s0 - s1)); cr.append(pts[j - 1].0 + (pts[j].0 - pts[j - 1].0) * t) }
                 }
-                if cr.count >= 2 && A > 4 && 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1) > 4 {
+                if cr.count >= 2 && A > 4 / ctx.unit && 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1) > 4 / ctx.unit {
                     let lam = 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1), xz = cr[0]
                     let ia = pts.firstIndex { abs($0.0 - xz) > lam / 4 }
                     let dir: Double = ia != nil && pts[ia!].1 > c ? 1 : -1
@@ -375,7 +513,7 @@ enum Shapes {
                 if ang > 72 && ang < 108 && axl(p0, p1) && axl(p1, p2) {
                     let vert = abs(p0.0 - p1.0) < abs(p0.1 - p1.1) ? p0 : p2, hor = (vert == p0) ? p2 : p0, pg = ctx.paperGrid
                     let o = snapG(p1.0, p1.1, pg), xe = snapG(hor.0, o.1, pg).0, ye = snapG(o.0, vert.1, pg).1
-                    let t = pg?.gx ?? 32
+                    let t = pg?.gx ?? 32 / ctx.unit
                     var g = ShapeGeo(); g.ox = o.0; g.oy = o.1; g.xe = xe; g.ye = ye; g.xmin = 0; g.ymin = 0
                     g.xmax = max(1, (abs(xe - o.0) / t).rounded()); g.ymax = max(1, (abs(ye - o.1) / t).rounded()); g.xstep = 1; g.ystep = 1
                     g.arrows = true; g.labels = true; g.gid = UID.make()
@@ -472,12 +610,22 @@ enum Shapes {
             n.x0 = r.x0; n.y0 = r.y0; n.x1 = r.x1; n.y1 = r.y1
             return n
         case "axes" where g.polar == true && h == "x":
-            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), Rp = max(20, abs(x - cx)), sg: Double = (g.oy! - g.ye!) >= 0 ? 1 : -1
+            let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), Rp = max(20 / (g.u ?? 1), abs(x - cx)), sg: Double = (g.oy! - g.ye!) >= 0 ? 1 : -1
             n.ox = cx - Rp; n.xe = cx + Rp; n.oy = cy + Rp * sg; n.ye = cy - Rp * sg
             return n
         case "axes":
             if h == "o" { let m = AxMap(g: g), z = at0(g), dx = x - m.X(z.xa), dy = y - m.Y(z.ya); n.ox! += dx; n.xe! += dx; n.oy! += dy; n.ye! += dy }
-            else if h == "x" { n.xe = x } else if h == "xn" { n.ox = x } else if h == "y" { n.ye = y } else { n.oy = y }
+            else {
+                // never through the other end (the graph used to flip over) or down to nothing
+                let least = 24 / (g.u ?? 1), sx: Double = g.xe! >= g.ox! ? 1 : -1, sy: Double = g.ye! >= g.oy! ? 1 : -1
+                switch h {
+                case "x": n.xe = g.ox! + sx * max(least, sx * (x - g.ox!))
+                case "xn": n.ox = g.xe! - sx * max(least, sx * (g.xe! - x))
+                case "y": n.ye = g.oy! + sy * max(least, sy * (y - g.oy!))
+                case "yn": n.oy = g.ye! - sy * max(least, sy * (g.ye! - y))
+                default: break
+                }
+            }
             return n
         case "poly":
             if var v = g.v, let j = Int(h.dropFirst()), j < v.count { v[j] = [x, y]; n.v = v }
