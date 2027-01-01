@@ -139,8 +139,7 @@ enum GoodNotesImport {
     }
 
     static func clean(_ s: String) -> String {
-        let t = s.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? "Untitled" : t
+        FileNames.clean(s)
     }
 
     /// One .goodnotes notebook → a .snote package in `dir`.
@@ -593,6 +592,7 @@ struct TPL {
 // MARK: - a small zip reader (stored and deflate, with zip64 sizes)
 enum Zip {
     struct Entry { let name: String; let method: Int; let csize: Int; let size: Int; let offset: Int }
+    private static let dos = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.dosLatin1.rawValue)))
     static func u16(_ d: Data, _ i: Int) -> Int { Int(d[d.startIndex + i]) | Int(d[d.startIndex + i + 1]) << 8 }
     static func u32(_ d: Data, _ i: Int) -> Int { u16(d, i) | u16(d, i + 2) << 16 }
     static func u64(_ d: Data, _ i: Int) -> Int { u32(d, i) | u32(d, i + 4) << 32 }
@@ -617,7 +617,9 @@ enum Zip {
             let nl = u16(d, p + 28), xl = u16(d, p + 30), cl = u16(d, p + 32)
             var off = u32(d, p + 42)
             guard p + 46 + nl + xl <= n else { break }
-            let name = String(data: d.subdata(in: d.startIndex + p + 46 ..< d.startIndex + p + 46 + nl), encoding: .utf8) ?? ""
+            // (names with accents from an older Windows zip aren't UTF-8: read as the old DOS letters, or those files were skipped)
+            let raw = d.subdata(in: d.startIndex + p + 46 ..< d.startIndex + p + 46 + nl)
+            let name = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: dos) ?? ""
             // zip64 extra field holds the real sizes and offset when the 32-bit ones are 0xFFFFFFFF
             var x = p + 46 + nl
             while x + 4 <= p + 46 + nl + xl {

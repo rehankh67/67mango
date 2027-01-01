@@ -234,7 +234,8 @@ enum Search {
             let pid = Dictionary(t.pages.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
             for l in SearchText.lines(u) where l.low.contains(n) || (!qw.isEmpty && Words.matches(qw, in: l.words)) { add(pid[l.page], l.y, "Handwriting", l.text) }
             if let d = Vault.read(u.appendingPathComponent("text.json"), in: u), let texts = try? JSONDecoder().decode([String].self, from: d) {
-                for (i, x) in texts.enumerated() where x.lowercased().contains(n) { add(t.pdf[i] ?? i, nil, "PDF text", x) }
+                // (a PDF page taken out of the notebook keeps its text in the file: it isn't a result)
+                for (i, x) in texts.enumerated() where x.lowercased().contains(n) { if let p = t.pdf[i] ?? (t.pdf.isEmpty && i < t.pages.count ? i : nil) { add(p, nil, "PDF text", x) } }
             }
             for b in t.bits where b.kind == "Typed text" && b.text.lowercased().contains(n) { add(b.page, b.y, b.kind, b.text) }
             if let a = Brain.load(u) {
@@ -258,7 +259,8 @@ enum Search {
     }
     static func snip(_ t: String, _ n: String) -> String {
         let flat = t.replacingOccurrences(of: "\n", with: " ")
-        guard let r = flat.lowercased().range(of: n) else { return String(flat.prefix(140)) }
+        // (searched in the text itself: some letters change length in lower case, and a place found there could be past the end here)
+        guard let r = flat.range(of: n, options: .caseInsensitive) else { return String(flat.prefix(140)) }
         let lo = flat.index(r.lowerBound, offsetBy: -min(60, flat.distance(from: flat.startIndex, to: r.lowerBound)))
         let hi = flat.index(r.upperBound, offsetBy: min(80, flat.distance(from: r.upperBound, to: flat.endIndex)))
         return (lo > flat.startIndex ? "…" : "") + flat[lo..<hi] + (hi < flat.endIndex ? "…" : "")

@@ -45,6 +45,8 @@ enum AutoBackup {
     @discardableResult static func run() async -> Bool {
         guard take() else { return false }
         defer { lock.lock(); busy = false; lock.unlock() }
+        await MainActor.run { Backup.flushOpen() }
+        NotebookFile.queue.sync {}
         let settings = await MainActor.run { Backup.settingsData() }, root = await MainActor.run { Library.shared.root }
         let d = UserDefaults.standard, fm = FileManager.default
         func fail(_ s: String) -> Bool { d.set(s, forKey: kError); return false }
