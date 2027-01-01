@@ -8,7 +8,6 @@ enum SettingsIndex {
         Hit(title: "Notebook tabs", sub: "Where your open notebooks sit", sec: "look", group: "Look"),
         Hit(title: "Tab names", sub: "How much of a notebook's name its tab shows", sec: "look", group: "Look"),
         Hit(title: "Library covers", sub: "How big notebooks are in the library", sec: "look", group: "Look"),
-        Hit(title: "I write with my", sub: "Panels open on the other side, so your hand doesn't cover them", sec: "look", group: "Look"),
         Hit(title: "Page shadow", sub: "A soft shadow under each page", sec: "look", group: "Look"),
         Hit(title: "Page numbers", sub: "A small number under each page", sec: "look", group: "Look"),
         Hit(title: "Comment markers", sub: "Show where comments are on the page", sec: "look", group: "Look"),

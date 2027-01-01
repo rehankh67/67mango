@@ -165,7 +165,6 @@ struct SettingsDialog: View {
                 Pk("Notebook tabs", "Where your open notebooks sit", $set.t.tabsPos) { Text("Along the top").tag("top"); Text("Along the bottom").tag("bottom") }
                 Pk("Tab names", "How much of a notebook's name its tab shows", $set.t.tabName) { Text("Short").tag("short"); Text("Normal").tag("normal"); Text("Long").tag("long") }
                 Pk("Library covers", "How big notebooks are in the library", $set.t.libSize) { Text("Small").tag("small"); Text("Normal").tag("normal"); Text("Large").tag("large") }
-                Pk("I write with my", "Panels open on the other side, so your hand doesn't cover them", $set.t.hand) { Text("Right hand").tag("right"); Text("Left hand").tag("left") }
                 Sw("Page shadow", "A soft shadow under each page", $set.t.pageShadow)
                 Sw("Page numbers", "A small number under each page", $set.t.pageNums)
                 Sw("Comment markers", "Show where comments are on the page", $set.t.showComments)
@@ -421,7 +420,7 @@ struct SettingsDialog: View {
     var liteNow: String {
         if !Power.lite { return "Off" }
         if set.t.lite == "on" { return "On" }
-        return Power.low ? "On (Low Power Mode)" : Power.hot ? "On (iPad is hot)" : "On (older iPad)"
+        return Power.low ? "On (Low Power Mode)" : Power.hot ? "On (iPad is hot)" : "On (low battery)"
     }
     /// A gesture added later (stored as optional): nil reads as Nothing.
     func opt(_ k: WritableKeyPath<Gestures, String?>) -> Binding<String> {
@@ -464,6 +463,7 @@ struct NotebookSettingsDialog: View {
     @EnvironmentObject var ui: UIState
     @State private var name = ""
     @State private var paper = "eng"
+    @State private var was = "eng"            // the paper it had when this opened
     @State private var only = false
     @State private var ov = false
     @State private var rules: [SmartRule] = []
@@ -498,13 +498,19 @@ struct NotebookSettingsDialog: View {
         .modifier(DialogScroll())
         .onAppear {
             name = lib.items[id]?.name ?? ""
-            if let ed { paper = ed.nb.pages[i].paper ?? ed.nb.paper; ov = ed.nb.smart != nil; rules = ed.nb.smart ?? set.t.smart }
+            if let ed {
+                // on the cover, the notebook's paper (not the cover's: that would go on every page)
+                let own = ed.nb.pages[safe: i]?.paper
+                paper = own?.hasPrefix("cover:") == true ? ed.nb.paper : own ?? ed.nb.paper; was = paper
+                ov = ed.nb.smart != nil; rules = ed.nb.smart ?? set.t.smart
+            }
         }
     }
 
     func save(_ ed: EditorController?, _ i: Int) {
         guard let ed else { ui.modal = nil; return }
-        ed.setPaper(paper, page: only ? i : nil)
+        // only when it was changed: saving a new name put this page's paper on every page
+        if paper != was { ed.setPaper(paper, page: only ? i : nil) }
         ed.nb.smart = ov ? rules.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty } : nil
         ed.changed()
         if let it = lib.items[id], name != it.name { ed.flush(); _ = lib.rename(id, to: name) }
@@ -611,16 +617,18 @@ struct ExportDialog: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { ui.modal = nil } }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     if o.fmt == "pdf" { Button { run(print: true) } label: { Image(systemName: "printer") }.accessibilityLabel("Print") }
-                    Button("Export") { run(print: false) }.appButton(prominent: true)
+                    Button("Export") { run(print: false) }.appButton(prominent: true).disabled(nb == nil)
                 }
             }
         }
         .onAppear {
             guard let it else { return }
-            ui.editor?.flush()
-            let loaded = NotebookFile.load(it.url); nb = loaded
             name = Exporter.exportName(it, lib)
             picked = [page ?? 0]
+            // as it is on screen, or read in the background (a long one froze the app here)
+            if let e = Tools.editor(id) { e.flush(); nb = e.nb; return }
+            let u = it.url
+            Task { nb = await Task.detached(priority: .userInitiated) { NotebookFile.loadSettled(u) }.value }
         }
         .onChange(of: pg) {
             guard pg == "sel", thumbs.isEmpty, let nb, let it else { return }
@@ -643,11 +651,13 @@ struct ExportDialog: View {
     /// The pages chosen, in order. "3-7, 10, 12-" style ranges are 1-based and forgiving.
     static func parse(_ s: String, count n: Int) -> [Int] {
         var out: [Int] = []
-        for part in s.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " }) {
+        for part in s.replacingOccurrences(of: "–", with: "-").replacingOccurrences(of: "—", with: "-").split(whereSeparator: { $0 == "," || $0 == ";" || $0 == " " }) {
             let bits = part.split(separator: "-", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
             if bits.count == 1, let a = Int(bits[0]) { out.append(a - 1) }
             else if bits.count == 2 {
-                let a = Int(bits[0]) ?? 1, b = Int(bits[1]) ?? n
+                // (kept near the notebook's size: "1-9999999999" ran the app out of memory)
+                let a = min(n + 1, max(0, Int(bits[0]) ?? 1)), b = min(n + 1, max(0, Int(bits[1]) ?? n))
+                if bits[1].isEmpty, a > n { continue }
                 if a <= b { out += Array((a - 1)...(b - 1)) } else { out += Array((b - 1)...(a - 1)).reversed() }
             }
         }
@@ -665,7 +675,8 @@ struct ExportDialog: View {
     }
     func copyPage() {
         guard let it = lib.items[id], let nb else { return }
-        if let d = ExportKit.images(Exporter.pdf(nb, pkg: it.url, pages: [page ?? 0], o: o), jpeg: false, long: false).first, let img = UIImage(data: d) {
+        var whole = o; whole.splitBk = nil
+        if let d = ExportKit.images(Exporter.pdf(nb, pkg: it.url, pages: [page ?? 0], o: whole), jpeg: false, long: false).first, let img = UIImage(data: d) {
             UIPasteboard.general.image = img; ui.say("Page copied")
         }
     }
@@ -686,7 +697,10 @@ struct ExportDialog: View {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         let base = tmp.appendingPathComponent(Exporter.fsafe(name))
-        let opts = o, pw = password, title = name, pkg = target.url
+        // splitting booklet pages is only for PDFs (chosen there once, it also cut pictures and slides in half)
+        var chosenOpts = o; if chosenOpts.fmt != "pdf" { chosenOpts.splitBk = nil }
+        let opts = chosenOpts
+        let pw = password, title = name, pkg = target.url
         if !print { ui.say("Exporting…") }
         Task.detached(priority: .userInitiated) {
             var files: [URL] = []
@@ -716,7 +730,7 @@ struct ExportDialog: View {
                 if (try? t.write(to: u, atomically: true, encoding: .utf8)) != nil { files.append(u) }
             default:
                 var data = opts.annot ? ExportKit.editablePDF(nb, pkg: pkg, pages: pages, o: opts) : Exporter.pdf(nb, pkg: pkg, pages: pages, o: opts)
-                if opts.list { data = ExportKit.appendList(data, nb: nb, pages: pages) }
+                if opts.list { data = ExportKit.appendList(data, nb: nb, pages: pages, o: opts) }
                 if !pw.isEmpty { data = ExportKit.protect(data, password: pw) }
                 if print { let d = data; await MainActor.run { Exporter.print(d, name: title) }; return }
                 let u = base.appendingPathExtension("pdf")

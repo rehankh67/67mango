@@ -226,7 +226,7 @@ struct BatteryMenu: View {
                 Slider(value: $bright, in: 0.02...1).onChange(of: bright) { _, v in UIScreen.main.brightness = CGFloat(v) }.accessibilityLabel("Screen brightness")
                 Image(systemName: "sun.max").foregroundStyle(.secondary)
             }
-            Toggle("Lighter mode", isOn: Binding(get: { Power.lite }, set: { set.t.lite = $0 ? "on" : Power.low || Power.hot ? "off" : "auto" }))
+            Toggle("Lighter mode", isOn: Binding(get: { Power.lite }, set: { set.t.lite = $0 ? "on" : Power.auto ? "off" : "auto" }))
             Toggle("Dark", isOn: Binding(get: { set.dark }, set: { set.t.theme = $0 ? "dark" : "light" }))
             Toggle("Keep the screen on", isOn: Binding(get: { set.t.awakeMode != "off" }, set: { set.t.awakeMode = $0 ? "pencil" : "off" }))
             Toggle("Measure this app", isOn: $set.t.energy)

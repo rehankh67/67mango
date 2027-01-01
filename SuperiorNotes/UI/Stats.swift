@@ -81,7 +81,7 @@ struct StatsView: View {
             }
         } else {
             Section { HStack { ProgressView(); Text("Counting your ink…").foregroundStyle(.secondary) } }
-                .task { s = await Self.compute(Array(Library.shared.items.values)) }
+                .task { s = await Self.compute(Library.shared.items.values.filter { !Locks.blocked($0.id) }) }
         }
     }
     func fmt(_ v: Double, _ d: Int) -> String { String(format: "%.\(d)f", v) }

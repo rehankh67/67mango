@@ -56,7 +56,9 @@ enum Power {
     nonisolated(unsafe) static var simpleUI = false
     /// Lighter mode: less drawing, smaller pictures in memory, nothing reading in the background while
     /// you write, quicker animations. On when chosen, or (Automatic) in Low Power Mode, when the iPad is hot, or when the battery runs low.
-    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && (low || hot || under)) }
+    static var lite: Bool { liteSetting == "on" || (liteSetting == "auto" && auto) }
+    /// What turns Automatic on, right now.
+    static var auto: Bool { low || hot || under }
     /// Automatic also turns on under this much battery (0 = never); `under` is kept by BatteryWatch.
     nonisolated(unsafe) static var liteBelow = 0
     nonisolated(unsafe) private static var under = false
