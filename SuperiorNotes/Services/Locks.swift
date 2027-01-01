@@ -64,6 +64,7 @@ import LocalAuthentication
         NotebookFile.queue.sync { for d in ds where !Vault.sealPackage(d.url) { ok = false } }
         let fm = FileManager.default
         for d in ds { try? fm.removeItem(at: d.url.pdfCopy) }
+        AutoExport.forget(ds.map(\.id))
         Settings.shared.t.locked.append(id)
         unlocked.insert(id)
         AICache.shared.reloadAll()

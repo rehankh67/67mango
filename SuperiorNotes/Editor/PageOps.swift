@@ -291,9 +291,11 @@ extension EditorController {
         guard let s = sel, s.page != j, s.page < nb.pages.count, j < nb.pages.count else { return }
         let i = s.page
         let b0 = from ?? snap(i), b1 = snap(j)
-        let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
-        let ss = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }.map { Geo.xf($0, f, sc: 1, scaleWidth: false) }
-        let os = nb.pages[i].images.filter { s.objects.contains($0.id) }.map { Geo.xf($0, f, sc: 1) }
+        // from a booklet to an ordinary page or back: the same size on screen, round its middle (it came out half or twice as big)
+        let sc = unit(i) / unit(j), mx = (s.box[0] + s.box[2]) / 2, my = (s.box[1] + s.box[3]) / 2
+        let f: (Double, Double) -> (Double, Double) = { sc == 1 ? ($0 + dx, $1 + dy) : (mx + ($0 - mx) * sc + dx, my + ($1 - my) * sc + dy) }
+        let ss = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }.map { Geo.xf($0, f, sc: sc, scaleWidth: sc != 1) }
+        let os = nb.pages[i].images.filter { s.objects.contains($0.id) }.map { Geo.xf($0, f, sc: sc) }
         guard !(ss.isEmpty && os.isEmpty) else { return }
         nb.pages[i].strokes.removeAll { s.strokes.contains($0.id) }
         nb.pages[i].images.removeAll { s.objects.contains($0.id) }

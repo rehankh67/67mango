@@ -338,6 +338,15 @@ enum AutoExport {
             autoreleasepool { _ = Exporter.pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: out) }
         }
     }
+    /// These are locked now: the readable copies made of them go.
+    @MainActor static func forget(_ ids: [String]) {
+        guard let dest = folder else { return }
+        let rels = ids.map(relPath)
+        Task.detached(priority: .utility) {
+            let a = dest.startAccessingSecurityScopedResource(); defer { if a { dest.stopAccessingSecurityScopedResource() } }
+            for r in rels { try? FileManager.default.removeItem(at: dest.appendingPathComponent(r).appendingPathExtension("pdf")) }
+        }
+    }
     /// Every notebook (the first time, or to catch up).
     @MainActor static func all() {
         for it in Library.shared.items.values where it.type == .notebook || it.type == .pdf { one(it.id) }
@@ -381,13 +390,16 @@ enum Backup {
         return d
     }
     /// Everything into one file. Each file is read whole between saves, so a save half-way through can't mix in.
+    /// Files the last backup couldn't read (left out without a word before).
+    nonisolated(unsafe) static var missed: [String] = []
     static func write(to out: URL, root: URL, settings: Data) -> Bool {
         try? FileManager.default.removeItem(at: out)
+        missed = []
         guard let z = ZipWriter(out) else { return false }
         z.add("settings.json", settings)
         files(root) { f, rel in
             if Task.isCancelled || z.failed { return false }
-            autoreleasepool { NotebookFile.queue.sync { _ = z.addFile("library/" + rel, from: f) } }
+            autoreleasepool { NotebookFile.queue.sync { if !z.addFile("library/" + rel, from: f), !z.failed, FileManager.default.fileExists(atPath: f.path) { missed.append(rel) } } }
             return true
         }
         return z.close() && !Task.isCancelled
@@ -401,7 +413,7 @@ enum Backup {
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("Superior Notes backup \(df.string(from: Date())).snbackup")
             let ok = write(to: out, root: root, settings: settings)
             await MainActor.run {
-                if ok { UIState.shared.share = ShareItems(items: [out]) } else { UIState.shared.say("Couldn't make the backup. This iPad may be out of space.") }
+                if ok { UIState.shared.share = ShareItems(items: [out]); if let m = missed.first { UIState.shared.say("\(missed.count == 1 ? "One file" : "\(missed.count) files") couldn't be read and isn't in this backup: \(m)") } } else { UIState.shared.say("Couldn't make the backup. This iPad may be out of space.") }
             }
         }
     }

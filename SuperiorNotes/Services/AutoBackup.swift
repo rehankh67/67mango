@@ -64,6 +64,7 @@ enum AutoBackup {
         do { if fm.fileExists(atPath: out.path) { try fm.removeItem(at: out) }; try fm.moveItem(at: tmp, to: out) } catch { return fail("Couldn't write to “\(dest.lastPathComponent)”.") }
         for old in older(in: dest).dropFirst(3) { try? fm.removeItem(at: old) }
         d.set(began, forKey: kLast); d.removeObject(forKey: kError)
+        if let m = Backup.missed.first { d.set("Backed up, but \(Backup.missed.count == 1 ? "one file" : "\(Backup.missed.count) files") couldn't be read: \(m)", forKey: kError) }
         return true
     }
     /// The automatic backups in a folder, newest first (never anything else that's there).

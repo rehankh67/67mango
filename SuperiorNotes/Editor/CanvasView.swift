@@ -3330,7 +3330,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             // an empty box still has room to see and tap; it grows with the text up to the margin
             let u = textUnit(textPage)
             let floor = ((tv.text ?? "").isEmpty ? 140.0 : 40.0) / u
-            let w = min(max(floor, TextStyle.naturalWidth(m)), max(40 / u, Double(Ink.PW) - Double(tv.frame.minX / k) - 20 / u))
+            // (on a booklet's left page, the margin is at the fold)
+            let x = Double(tv.frame.minX / k), left = ctrl?.nb.pages[safe: textPage]?.booklet == true && x < Page.fold - 40 / u
+            let w = min(max(floor, TextStyle.naturalWidth(m)), max(40 / u, (left ? Page.fold : Double(Ink.PW)) - x - 20 / u))
             tv.frame.size.width = CGFloat(w) * k
         }
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))

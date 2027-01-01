@@ -26,10 +26,10 @@ import SwiftUI
         UIState.shared.modal = nil
         Library.shared.openDoc(id)
     }
-    @discardableResult static func newNote(_ name: String? = nil, record: Bool = false) -> String? {
+    @discardableResult static func newNote(_ name: String? = nil, record: Bool = false, in folder: String? = nil) -> String? {
         let f = DateFormatter(); f.dateFormat = "MMM d"
         let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let id = Library.shared.newNotebook(n.isEmpty ? "Notes \(f.string(from: Date()))" : n, in: nil, paper: nil, size: Settings.shared.t.lastSize) else { return nil }
+        guard let id = Library.shared.newNotebook(n.isEmpty ? "Notes \(f.string(from: Date()))" : n, in: folder, paper: nil, size: Settings.shared.t.lastSize) else { return nil }
         open(id)
         if record { Task { try? await Task.sleep(for: .milliseconds(700)); if let ed = UIState.shared.editors.allObjects.first(where: { $0.itemID == id && !$0.gone }), Recorder.shared.item == nil { await Recorder.shared.start(ed) } } }
         return id
@@ -141,7 +141,9 @@ struct KeyCommands: Commands {
     @MainActor private func tool(_ k: String) { guard Self.field == nil, let e = Self.ed else { return }; if e.t.tool != k { e.runGest(k) } }
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Note") { Quick.newNote() }.keyboardShortcut("n")
+            // next to what you're looking at: the open folder, or the open notebook's
+            let here: String? = { switch Library.shared.view { case .library(let f): return f; case .doc(let id): return Library.shared.items[id]?.parent } }()
+            Button("New Note") { Quick.newNote(in: here) }.keyboardShortcut("n")
             Button("New Page") { if let e = Self.ed { e.addPage(after: e.curPage) } }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .undoRedo) {
