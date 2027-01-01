@@ -184,7 +184,7 @@ import CryptoKit
         s.pts = [10, 10, 0.7, 90, 10, 0.7, 90, 90, 0.7, 10, 90, 0.7, 10, 10, 0.7]
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
         let im = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: f).image { c in
-            UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100)); StrokeDraw.draw(s, ctx: c.cgContext)
+            UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100)); StrokeDraw.draw(s, ctx: c.cgContext, k: 1)
         }
         var px = [UInt8](repeating: 0, count: 4)
         let one = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
