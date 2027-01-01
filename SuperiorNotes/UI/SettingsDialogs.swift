@@ -370,6 +370,7 @@ struct SettingsDialog: View {
                         if case .success(let urls) = r, !urls.isEmpty { ImportAny.run(urls, into: nil, open: false) }
                     }
                     .disabled(importing.active)
+                Button { ui.modal = .habits(scan: true) } label: { Label("Presets from my notes…", systemImage: "wand.and.stars") }
                 ImportBar()
             } header: { Text("Import") } footer: {
                 Text("GoodNotes, Notability, OneNote, Noteful, Samsung Notes, CollaNote, Flexcil, Nebo, reMarkable, Xournal++, Excalidraw, tldraw, Rnote and Saber. Pick notes, a backup .zip or a whole folder, or share a note here from its app. Handwriting stays editable ink, with its pages, PDFs and pictures.")

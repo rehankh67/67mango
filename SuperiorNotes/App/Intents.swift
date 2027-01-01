@@ -141,9 +141,10 @@ struct KeyCommands: Commands {
     @MainActor private func tool(_ k: String) { guard Self.field == nil, let e = Self.ed else { return }; if e.t.tool != k { e.runGest(k) } }
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            // next to what you're looking at: the open folder, or the open notebook's
-            let here: String? = { switch Library.shared.view { case .library(let f): return f; case .doc(let id): return Library.shared.items[id]?.parent } }()
-            Button("New Note") { Quick.newNote(in: here) }.keyboardShortcut("n")
+            Button("New Note") {
+                // next to what you're looking at: the open folder, or the open notebook's
+                switch Library.shared.view { case .library(let f): Quick.newNote(in: f); case .doc(let id): Quick.newNote(in: Library.shared.items[id]?.parent) }
+            }.keyboardShortcut("n")
             Button("New Page") { if let e = Self.ed { e.addPage(after: e.curPage) } }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .undoRedo) {

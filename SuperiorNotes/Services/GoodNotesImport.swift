@@ -67,6 +67,7 @@ enum GoodNotesImport {
         guard !prog.active else { UIState.shared.say("An import is already running"); return }
         withAnimation(Motion.panel) { prog.active = true }
         prog.done = 0; prog.total = 0; prog.current = ""; prog.from = "GoodNotes"
+        let had = Set(lib.allDocs.map(\.id))
         Task.detached(priority: .userInitiated) {
             var st = Stats()
             // count first, so the bar can show "12 of 121"
@@ -99,6 +100,7 @@ enum GoodNotesImport {
                     UIState.shared.say("Nothing to import: choose .goodnotes files or a GoodNotes backup .zip")
                     try? FileManager.default.removeItem(at: dest); lib.scan()
                 } else {
+                    Habits.imported(since: had)
                     UIState.shared.say("Imported \(done.notebooks) notebook\(done.notebooks == 1 ? "" : "s"), \(done.pages) pages" + (done.failed.isEmpty ? "" : " (\(done.failed.count) couldn't be read)"))
                 }
             }

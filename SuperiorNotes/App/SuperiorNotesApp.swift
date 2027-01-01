@@ -135,10 +135,12 @@ enum ModalKind: Identifiable {
     case trash                              // recently deleted
     case place(String)                      // choose a folder for something just imported, then open it
     case versions(String)                   // earlier copies of a notebook
+    case habits(scan: Bool)                 // the pens your notes show you use most
     var id: String {
         switch self {
         case .snippet(let e): return "sn\(e ?? "")"
         case .toolbar: return "tb"
+        case .habits(let s): return "hb\(s)"
         case .moveMany(let l): return "mm" + l.joined()
         case .deleteMany(let l): return "dm" + l.joined()
         case .trash: return "tr"

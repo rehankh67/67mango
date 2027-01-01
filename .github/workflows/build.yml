@@ -148,7 +148,7 @@ jobs:
             xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
             for th in dark light; do
               xcrun simctl ui "$UDID" appearance $th
-              for s in library addonlist addonreview addons addonform addonpage newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
+              for s in library habits addonlist addonreview addons addonform addonpage newnb settings group editor pen hl pencil eraser lasso select picture crop text shapebar shape polar cards index timer peek split export; do
                 xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
                 xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme "$th"
                 sleep 8

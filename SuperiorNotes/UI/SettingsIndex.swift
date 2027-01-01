@@ -92,6 +92,7 @@ enum SettingsIndex {
         Hit(title: "Restore from a backup…", sub: "", sec: "files", group: "Library"),
         Hit(title: "Recently Deleted", sub: "", sec: "files", group: "Library"),
         Hit(title: "Import from another app…", sub: "", sec: "files", group: "Import"),
+        Hit(title: "Presets from my notes…", sub: "", sec: "files", group: "Import"),
         Hit(title: "Export everything", sub: "", sec: "files", group: "Saving"),
         Hit(title: "Keep earlier versions for", sub: "From a notebook's menu → Versions", sec: "files", group: "Saving"),
         Hit(title: "Keep a copy every", sub: "While a notebook changes", sec: "files", group: "Saving"),

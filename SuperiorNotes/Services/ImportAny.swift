@@ -20,6 +20,7 @@ enum ImportAny {
     @MainActor static func run(_ urls: [URL], into pid: String?, merge: Bool = false, open: Bool = true) {
         guard !urls.isEmpty else { return }
         Task { @MainActor in
+            let had = Set(Library.shared.allDocs.map(\.id))
             var gn: [URL] = [], rest: [URL] = [], t = Tally()
             for u in urls { if await sort(u) == .goodnotes { gn.append(u) } else { rest.append(u) } }
             if !gn.isEmpty { GoodNotesImport.run(gn, into: pid) }
@@ -32,6 +33,7 @@ enum ImportAny {
                 if mine { withAnimation(Motion.panel) { p.active = false } }
                 if t.made > 0 || !t.failed.isEmpty, !t.apps.isEmpty || rest.count > 1 || t.made == 0 { UIState.shared.say(t.line) }
             }
+            if t.made > 0 { Habits.imported(since: had) }
             // the copies iOS put in Documents/Inbox aren't needed once imported
             for u in urls where u.path.contains("/Documents/Inbox/") && !gn.contains(u) { try? FileManager.default.removeItem(at: u) }
             if open, urls.count == 1 || merge, let last = t.last { Library.shared.openDoc(last) }

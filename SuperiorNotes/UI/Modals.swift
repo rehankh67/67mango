@@ -35,7 +35,7 @@ struct ModalHost: View {
         }
     }
     var isSettings: Bool {
-        switch kind { case .settings, .newNotebook, .folder, .toolbar, .trash, .versions, .link, .snippet, .move, .moveMany, .place, .export: return true; default: return false }
+        switch kind { case .settings, .newNotebook, .folder, .toolbar, .trash, .versions, .link, .snippet, .move, .moveMany, .place, .export, .habits: return true; default: return false }
     }
 
     @ViewBuilder var content: some View {
@@ -52,6 +52,7 @@ struct ModalHost: View {
         case .versions(let id): VersionsSheet(id: id)
         case .place(let id): MoveDialog(ids: [id], placing: true)
         case .settings: SettingsDialog()
+        case .habits(let s): HabitsSheet(scan: s)
         case .notebookSettings(let id): NotebookSettingsDialog(id: id)
         case .export(let id, let p): ExportDialog(id: id, page: p)
         case .snippet(let e): SnippetDialog(existing: e)

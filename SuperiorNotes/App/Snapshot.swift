@@ -29,6 +29,10 @@ enum Snapshot {
             case "settings": ui.modal = .settings
             case "setbars", "setrec", "setfiles", "setgest": SettingsDialog.first = ["setbars": "bars", "setrec": "rec", "setfiles": "files"][s] ?? "gestures"; ui.modal = .settings
             case "addonlist": ui.demo = "addons"
+            case "habits":
+                var h = Habits(); h.pen = [.init(color: "#1b3f9c", w: 2.4, style: "solid", n: 900, len: 9000), .init(color: "#1c6b33", w: 2.4, style: "solid", n: 300, len: 3000), .init(color: "#e8508f", w: 3.6, style: "dash", n: 120, len: 1500)]
+                h.hl = [.init(color: "#7fd4ff", w: 18, style: "round", n: 60, len: 9000), .init(color: "#ffb84d", w: 26, style: "flat", n: 30, len: 4000)]; h.papers = ["lined": 40]; h.sizes = ["a4": 40]; h.save()
+                ui.modal = .habits(scan: false)
             case "addonreview":
                 if var a = Addons.shipped["logic"] { a.id = "gates_mine"; a.name = "My gates"; a.builtin = nil; a.from = "A file: gates.snaddon"; a.can = ["read"]; Addons.shared.offer(a, quiet: false) }
             case "newnb": ui.modal = .newNotebook(parent: nil)
