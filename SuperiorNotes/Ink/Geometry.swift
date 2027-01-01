@@ -67,11 +67,19 @@ enum Geo {
         guard n >= 2 else { return n == 1 && inside(0) ? [] : [s] }
         var pieces: [[Double]] = [], run: [Double] = []
         func lerp(_ a: Int, _ t: Double) -> [Double] {
-            let b = a + 1
-            return [P[a * 3] + (P[b * 3] - P[a * 3]) * t, P[a * 3 + 1] + (P[b * 3 + 1] - P[a * 3 + 1]) * t, P[a * 3 + 2] + (P[b * 3 + 2] - P[a * 3 + 2]) * t]
+            let b = a + 1, pa = P[a * 3 + 2] < 0 ? P[b * 3 + 2] : P[a * 3 + 2]
+            return [P[a * 3] + (P[b * 3] - P[a * 3]) * t, P[a * 3 + 1] + (P[b * 3 + 1] - P[a * 3 + 1]) * t, pa + (P[b * 3 + 2] - pa) * t]
         }
         if !inside(0) { run = Array(P[0..<3]) }
         for k in 0..<(n - 1) {
+            // a jump (the pen lifted: the next line of a highlight, an arrowhead): nothing is drawn there, so nothing is cut
+            if P[(k + 1) * 3 + 2] < 0 {
+                let q = Array(P[(k + 1) * 3..<(k + 1) * 3 + 3])
+                if inside(k + 1) { if !run.isEmpty { pieces.append(run); run = [] } }
+                else if run.isEmpty { run = [q[0], q[1], k + 2 < n ? max(0, P[(k + 2) * 3 + 2]) : 0.5] }
+                else { run += q }
+                continue
+            }
             // where segment k → k+1 crosses the circle: |a + t·d − c|² = R²
             let ax = P[k * 3] - cx, ay = P[k * 3 + 1] - cy
             let dx = P[(k + 1) * 3] - P[k * 3], dy = P[(k + 1) * 3 + 1] - P[k * 3 + 1]
@@ -160,20 +168,21 @@ enum Geo {
     /// Everything is relative to the stroke's own size (handwriting and scribbles come in every size).
     /// Tuned on real data (Tools/scribble-check): 83 scribbles, a page of handwriting that must never count,
     /// and ~48,500 strokes from the user's own notebooks (Dec 16).
-    static func isScribble(_ P: [Double]) -> Bool {
-        guard let s = scribbleShape(P) else { return false }
+    static func isScribble(_ P: [Double], least: Double = 10) -> Bool {
+        guard let s = scribbleShape(P, least: least) else { return false }
         return !s.loopy
     }
 
     /// The shape half of a scratch-out test. `legs`: back-and-forth reversals; `loopy`: few legs that cross
     /// themselves a lot (cursive e, l, o loops look like this too), so `scribbleErase` only takes it on clear overlap.
     struct ScribbleShape { var legs: Int; var loopy: Bool; var selfCross: Int }
-    static func scribbleShape(_ P: [Double]) -> ScribbleShape? {
+    /// `least`: the smallest scratch-out, in page units (a whiteboard's units are many times bigger on screen).
+    static func scribbleShape(_ P: [Double], least: Double = 10) -> ScribbleShape? {
         let n = P.count / 3
         if n < 8 { return nil }
         let b = ptsBox(P), wd = b[2] - b[0], ht = b[3] - b[1], big = max(wd, ht), diag = hypot(wd, ht)
-        if big < 10 { return nil }
-        let step = max(0.5, diag / 80)
+        if big < least { return nil }
+        let step = max(0.05 * least, diag / 80)
         let R = resample(P, step)
         let m = R.count / 3
         guard m >= 8 else { return nil }
@@ -457,6 +466,7 @@ enum Geo {
         var n = o
         let r = f(o.x, o.y); n.x = r.0; n.y = r.1; n.w = o.w * sc; n.h = o.h * sc
         if let s = o.size { n.size = s * sc }
+        if let p = o.pad { n.pad = p * sc }
         return n
     }
 

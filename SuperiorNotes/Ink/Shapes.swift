@@ -4,7 +4,8 @@ import UIKit
 /// rectangle, sine wave, graph axes (an L) or polygon, snapped to the paper grid.
 enum Shapes {
     struct Grid { var gx: Double; var gy: Double; var ox: Double; var oy: Double }
-    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool; var graphs = true }
+    struct Ctx { var gr: Grid?; var paperGrid: Grid?; var axes: Stroke?; var free: Bool; var graphs = true
+                 var unit = 1.0 }       // a whiteboard's scale: its page units are that many times bigger on screen
 
     static func grid(_ paper: String) -> Grid? { Paper.grid(paper).map { Grid(gx: $0.gx, gy: $0.gy, ox: $0.ox, oy: $0.oy) } }
 
@@ -278,11 +279,12 @@ enum Shapes {
         guard n >= 4 else { return nil }
         var L = 0.0
         for j in 1..<n { L += hypot(pts[j].0 - pts[j - 1].0, pts[j].1 - pts[j - 1].1) }
-        guard L >= 20 else { return nil }
+        let small = 1 / max(1, ctx.unit)         // the smallest sizes below are for a normal page
+        guard L >= 20 * small else { return nil }
         let a = pts[0], b = pts[n - 1], D = hypot(b.0 - a.0, b.1 - a.1), gr = ctx.gr
         let xs = pts.map(\.0), ys = pts.map(\.1)
         let mnx = xs.min()!, mxx = xs.max()!, mny = ys.min()!, mxy = ys.max()!
-        let bw = mxx - mnx, bh = mxy - mny, diag = max(hypot(bw, bh), 1), cx = mnx + bw / 2, cy = mny + bh / 2, rx = max(bw / 2, 1), ry = max(bh / 2, 1)
+        let bw = mxx - mnx, bh = mxy - mny, diag = max(hypot(bw, bh), small), cx = mnx + bw / 2, cy = mny + bh / 2, rx = max(bw / 2, small), ry = max(bh / 2, small)
         let closed = D < 0.3 * diag, straight = D / L > 0.92
         // inside polar axes, strokes become r(θ) curves
         if var ax = ctx.axes?.geo, ax.polar == true {
@@ -304,7 +306,7 @@ enum Shapes {
             let dx = b.0 - a.0, dy = b.1 - a.1, LL = D > 0 ? D : 1
             for p in pts { m = max(m, abs(dy * p.0 - dx * p.1 + b.0 * a.1 - b.1 * a.0) / LL) }
             let e = m / LL
-            cs.append(C(k: "line", e: e, ok: e < 0.07 && D / L > 0.85, fok: D > 12))
+            cs.append(C(k: "line", e: e, ok: e < 0.07 && D / L > 0.85, fok: D > 12 * small))
         }
         do {
             var bins = [Int](repeating: 0, count: 16), s = 0.0
@@ -318,7 +320,7 @@ enum Shapes {
             cs.append(C(k: "ellipse", e: e, ok: e < 0.14 && cov >= 0.9 && (closed || cov == 1), fok: cov >= 0.6))
         }
         do {
-            let m = max(min(bw, bh), 1)
+            let m = max(min(bw, bh), small)
             var sides = [0, 0, 0, 0], s = 0.0
             for (x, y) in pts {
                 let d = [x - mnx, mxx - x, y - mny, mxy - y]
@@ -346,7 +348,7 @@ enum Shapes {
                     let s0 = pts[j - 1].1 - c, s1 = pts[j].1 - c
                     if s0 == 0 || (s0 > 0) != (s1 > 0) { let t = s0 / ((s0 - s1) == 0 ? 1 : (s0 - s1)); cr.append(pts[j - 1].0 + (pts[j].0 - pts[j - 1].0) * t) }
                 }
-                if cr.count >= 2 && A > 4 && 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1) > 4 {
+                if cr.count >= 2 && A > 4 * small && 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1) > 4 * small {
                     let lam = 2 * abs(cr[cr.count - 1] - cr[0]) / Double(cr.count - 1), xz = cr[0]
                     let ia = pts.firstIndex { abs($0.0 - xz) > lam / 4 }
                     let dir: Double = ia != nil && pts[ia!].1 > c ? 1 : -1
@@ -468,8 +470,10 @@ enum Shapes {
         var n = g
         switch k {
         case "line":
-            let r = h == "a" ? fitLine((x, y), (g.x1!, g.y1!), free ? nil : gr, free: free) : fitLine((g.x0!, g.y0!), (x, y), free ? nil : gr, free: free)
-            n.x0 = r.x0; n.y0 = r.y0; n.x1 = r.x1; n.y1 = r.y1
+            // only the end being dragged moves (it turned to a straight angle by moving the other one, which crept along)
+            let far = h == "a" ? (g.x1!, g.y1!) : (g.x0!, g.y0!)
+            let e = free ? (x, y) : snapAng(far.0, far.1, x, y), q = e.0 == x && e.1 == y ? e : snapG(e.0, e.1, gr)
+            if h == "a" { n.x0 = q.0; n.y0 = q.1 } else { n.x1 = q.0; n.y1 = q.1 }
             return n
         case "axes" where g.polar == true && h == "x":
             let m = AxMap(g: g), cx = m.X(0), cy = m.Y(0), Rp = max(20, abs(x - cx)), sg: Double = (g.oy! - g.ye!) >= 0 ? 1 : -1

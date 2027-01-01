@@ -87,7 +87,7 @@ struct DocHost: View {
                 }
                 if let r = ed.selRect, ed.sel != nil {
                     if let id = ed.cropping, let o = ed.selPicture, o.id == id {
-                        OnView(pulse: ed.vp) { _, _ in CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8, dy: 8), size: geo.size) }.id(id)
+                        OnView(pulse: ed.vp) { _, _ in CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8 * ed.zoom, dy: 8 * ed.zoom), size: geo.size) }.id(id)      // (the selection's margin grows with the zoom)
                     } else {
                         OnView(pulse: ed.vp) { moving, tick in
                             SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: tick))
@@ -596,6 +596,7 @@ struct Rail: View {
             ed.oneShot = f.from; ed.fly = nil; lastTap = nil; return
         }
         if ed.oneShot != nil && k != t.tool { ed.oneShot = nil }      // picked another tool by hand: no going back
+        ed.selReturn = nil              // (picked by hand, Select stays Select: the first stroke handed back the tool from before)
         // tapping the eraser in use opens its options like every tool; going back to the pen instead is a setting
         if k == "eraser" && t.tool == "eraser" && t.eraserAgain == "back" { set.t.tool = t.lastInk; ed.fly = nil; return }
         if t.tool == k { ed.fly = ed.fly == "tool" ? nil : "tool"; return }
@@ -1244,11 +1245,12 @@ struct SelBar: View {
                         icon("scissors", "Cut") { ed.cut() }
                         icon("plus.square.on.square", "Duplicate") { ed.dup() }
                         if ed.selPicture != nil { icon("crop", "Crop") { ed.cropping = ed.selPicture?.id } }
-                        icon("paintpalette", "Style") { styling.toggle() }
+                        if ed.canStyleSel { icon("paintpalette", "Style") { styling.toggle() }
                             .popover(isPresented: $styling, arrowEdge: .bottom) {
                                 SelStyle(ed: ed).frame(width: 290).presentationCompactAdaptation(.popover).popSurface()
                                     .environmentObject(set).environment(\.pal, pal)
                             }
+                        }
                     }
                     if ed.sel?.area != true || hasText { more }
                 }

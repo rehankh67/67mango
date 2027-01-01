@@ -604,7 +604,7 @@ extension Addon.Button {
 
     /// Managing add-ons, for the AI. It can write one, and you decide whether it's added.
     static let manage: [ToolDef] = {
-        func find(_ a: [String: Any]) -> Addon? { Addons.shared.list.first { $0.id == (a["id"] as? String) } }
+        @MainActor func find(_ a: [String: Any]) -> Addon? { Addons.shared.list.first { $0.id == (a["id"] as? String) } }
         var run = ToolDef(name: "run_addon", about: "Run one of an add-on's buttons now, with its form filled in through args (list_addons shows the keys; choices must match exactly). Give x, y to say where the drawing goes (its top left, or a part's middle).",
                           params: ["id": ["type": "string"], "function": ["type": "string"], "args": ["type": "object"], "notebook": ["type": "string"], "page": ["type": "integer"], "x": ["type": "number"], "y": ["type": "number"], "rotate": ["type": "number"]], required: ["id", "function"]) { _ in ToolResult(text: "Started.") }
         run.later = { a in

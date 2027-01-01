@@ -219,8 +219,7 @@ import UIKit
             guard let (it, _, i) = target(a) else { return .fail("Notebook or page not found.") }
             let ok = structural(it, open: { $0.dupPage(i); return true }, closed: { n in
                 var p = n.pages[i]; p.id = UID.make()
-                p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
-                p.images = p.images.map { var o = $0; o.id = UID.make(); return o }
+                (p.strokes, p.images) = Copies.of(p.strokes, p.images)
                 var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); return true })
             return ok ? ToolResult(text: "Page \(i + 1) copied to page \(i + 2).") : .fail("Couldn't copy it.")
         },

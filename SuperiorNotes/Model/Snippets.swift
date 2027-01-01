@@ -34,7 +34,14 @@ final class SnippetStore: ObservableObject {
         if let id = existing, var s = all.first(where: { $0.id == id }) {
             s.name = name; s.coll = coll; write(s); load(); return
         }
+        // from a whiteboard: kept at the size it looks on a normal page
         var s = Snippet(name: name, coll: coll, ss: c.ss, ims: c.ims)
+        if c.u != 1 {
+            let u = c.u
+            let at: (Double, Double) -> (Double, Double) = { x, y in (x * u, y * u) }
+            s.ss = c.ss.map { Geo.xf($0, at, sc: u, scaleWidth: true) }
+            s.ims = c.ims.map { Geo.xf($0, at, sc: u) }
+        }
         s.created = Date()
         let d = dir(s.id), imgs = d.appendingPathComponent("images", isDirectory: true)
         try? fm.createDirectory(at: imgs, withIntermediateDirectories: true)

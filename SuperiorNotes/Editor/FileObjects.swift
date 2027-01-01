@@ -67,6 +67,7 @@ extension EditorController {
                 var p = Page(); p.paper = nb.pages[i].paper
                 nb.pages.insert(p, at: i + 1); i += 1; y = 40
             }
+            if ids.isEmpty, !nb.isBoard { y = min(y, nb.pages[i].height - 20 - h) }      // (the first one: its bottom was cut off by the page's edge)
             y = max(10, y)
             var o = PageObject(kind: "image", x: Geo.clamp((W - w) / 2, 4, W - w - 4), y: y, w: w, h: h, blob: name)
             if let bm { o.src = bm; o.srcPage = k; o.srcAt = mod; o.srcName = source?.lastPathComponent }
@@ -75,6 +76,7 @@ extension EditorController {
             y += h + 14 / u
         }
         pushStructural(before, live ? "Added live picture" : "Added picture")
+        if nb.pages.count != before.count { canvas?.rebuild() }      // pages were added: until they're on screen, writing went onto the wrong one
         firstPage = min(firstPage, nb.pages.count - 1)
         tempLasso(); select(firstPage, [], ids)
     }
@@ -124,6 +126,7 @@ extension EditorController {
         nb.pages[e.page].images[k].w = s.width * kx
         nb.pages[e.page].images[k].h = s.height * kx
         push(e.page, before, "Edited cell")
+        tableChanged(e.page, e.obj)
     }
     /// Adds a row or column at the end of a table.
     func growSheet(_ e: CellEdit, row: Bool) {
@@ -133,6 +136,12 @@ extension EditorController {
         nb.pages[e.page].images[k].sheet = s
         nb.pages[e.page].images[k].w = s.width * kx; nb.pages[e.page].images[k].h = s.height * kx
         push(e.page, before, row ? "Added row" : "Added column")
+        tableChanged(e.page, e.obj)
+    }
+    /// Shows a changed table or picture (the page kept its old one until something else redrew it), with the selection's box
+    /// around its new size.
+    private func tableChanged(_ i: Int, _ id: String) {
+        if let s = sel, s.page == i, s.objects.contains(id) { select(i, s.strokes, s.objects) } else { canvas?.refresh(i) }
     }
 
     // MARK: live pictures and tables
@@ -187,6 +196,7 @@ extension EditorController {
         let before = snap(i)
         f(&nb.pages[i].images[k])
         push(i, before, "Updated from file")
+        tableChanged(i, id)
     }
 }
 

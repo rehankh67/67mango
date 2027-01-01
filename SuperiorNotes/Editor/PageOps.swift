@@ -51,8 +51,7 @@ extension EditorController {
             out.append(p)
             if ids.contains(p.id) {
                 var c = p; c.id = UID.make()
-                c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
-                c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
+                (c.strokes, c.images) = Copies.of(c.strokes, c.images)
                 out.append(c)
             }
         }
@@ -227,9 +226,8 @@ enum PageTransfer {
         var out: [Page] = []
         for var p in pages {
             p.id = UID.make()
-            p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
+            (p.strokes, p.images) = Copies.of(p.strokes, p.images)
             p.images = p.images.map { o in
-                var o = o; o.id = UID.make()
                 if let b = o.blob {
                     let from = src.appendingPathComponent("images").appendingPathComponent(b), to = dst.appendingPathComponent("images").appendingPathComponent(b)
                     Vault.copy(from, in: src, to: to, in: dst)
@@ -282,11 +280,12 @@ extension EditorController {
 
 extension EditorController {
     /// The selection, dropped onto another page: it moves there (shifted by `dx`, `dy` to land where it was let go),
-    /// and stays selected. One Undo step puts it back.
-    func moveSelection(to j: Int, dx: Double, dy: Double) {
+    /// and stays selected. One Undo step puts it back: `from` is its page before the drag (undoing used to leave it on
+    /// its own page first, past the bottom edge where the other page had been, out of sight).
+    func moveSelection(to j: Int, dx: Double, dy: Double, from: (Int, [Stroke], [PageObject])? = nil) {
         guard let s = sel, s.page != j, s.page < nb.pages.count, j < nb.pages.count else { return }
         let i = s.page
-        let b0 = snap(i), b1 = snap(j)
+        let b0 = from ?? snap(i), b1 = snap(j)
         let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
         let ss = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }.map { Geo.xf($0, f, sc: 1, scaleWidth: false) }
         let os = nb.pages[i].images.filter { s.objects.contains($0.id) }.map { Geo.xf($0, f, sc: 1) }
