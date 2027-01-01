@@ -7,7 +7,7 @@ import CryptoKit
     private func controller() -> EditorController {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".snote")
         var nb = Notebook(); nb.paper = "grid"
-        _ = NotebookFile.save(nb, u)
+        try? NotebookFile.create(at: u, nb)
         return EditorController(item: Item(id: u.lastPathComponent, type: .notebook, name: "A", parent: nil, url: u, created: Date(), modified: Date()))
     }
     private func theirs(_ script: String, buttons: [Addon.Button] = [.init(name: "Go", symbol: "circle", function: "go")], can: [String]? = nil, allowed: [String]? = nil) -> Addon {
