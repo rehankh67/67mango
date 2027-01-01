@@ -173,6 +173,26 @@ final class CollabTests: XCTestCase {
         e.undo()
         XCTAssertEqual(e.nb.pages.map(\.id), [ids[0], added.id, ids[1], theirs.id]); XCTAssertEqual(e.nb.pages[2].strokes.count, 1)
         XCTAssertEqual(Set(e.nb.comments.map { "\($0.text) \($0.page)" }), ["second 2", "theirs 3"])
+        // sharing ends in between: the page still comes back
+        e.deletePages([ids[1]]); XCTAssertEqual(e.nb.pages.count, 3)
+        e.collab = nil; e.undo()
+        XCTAssertEqual(e.nb.pages.map(\.id), [ids[0], added.id, ids[1], theirs.id]); XCTAssertEqual(e.nb.pages[2].strokes.count, 1)
+    }
+    /// Paper someone changed, and a frame they added, aren't taken back with your page.
+    func testUndoOfAPageStepLeavesPaperAndFramesAlone() {
+        var nb = Notebook(); nb.pages = [Page(), Page()]
+        let e = joined(nb), ids = nb.pages.map(\.id), before = e.nb.pages
+        let mine = BoardFrame(x: 1, y: 1, w: 100)
+        e.nb.pages.append(Page()); e.nb.frames = [mine]
+        e.pushStructural(before, "Added", frames: .some(nil))
+        let now = e.nb.pages.map(\.id)
+        e.applyRemote(CollabOp(by: "them", k: "s", s: Structure(order: now, props: [ids[1]: PageProps(paper: "lined")], cut: [])), at: Date(), quiet: true)
+        let theirs = BoardFrame(x: 9, y: 9, w: 50)
+        e.nb.frames?.append(theirs)
+        e.undo()
+        XCTAssertEqual(e.nb.pages.map(\.id), ids); XCTAssertEqual(e.nb.pages[1].paper, "lined"); XCTAssertEqual(e.nb.frames?.map(\.id), [theirs.id])
+        e.redo()
+        XCTAssertEqual(e.nb.pages.map(\.id), now); XCTAssertEqual(Set((e.nb.frames ?? []).map(\.id)), [mine.id, theirs.id])
     }
     /// A step that changes what's on a page as well as the page list sends both.
     func testPageStepSendsWhatChangedOnPages() {

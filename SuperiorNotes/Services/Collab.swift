@@ -114,6 +114,10 @@ struct UndoDelta {
 extension Array { var nilIfEmpty: [Element]? { isEmpty ? nil : self } }
 
 struct PageProps: Codable, Equatable { var h: Double?, bs: Double?, paper: String?, nm: String?, pdf: Int?, bk: Bool? }
+extension PageProps {
+    init(_ p: Page) { self.init(h: p.h, bs: p.bs, paper: p.paper, nm: p.nm, pdf: p.pdf, bk: p.bk) }
+    static func of(_ l: [Page]) -> [String: PageProps] { Dictionary(l.map { ($0.id, PageProps($0)) }, uniquingKeysWith: { a, _ in a }) }
+}
 struct Structure: Codable {
     var order: [String]; var props: [String: PageProps]; var add: [Page]?
     var cut: [String]? = nil            // pages this change removed (older app versions don't say)

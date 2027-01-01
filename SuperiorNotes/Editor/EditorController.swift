@@ -19,7 +19,8 @@ struct UndoOp {
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
     var frames: [BoardFrame]? = nil, hasFrames = false   // a whiteboard's export frames (they move when it grows)
     var delta: [UndoDelta]? = nil       // shared notebooks: exactly what this step changed (Undo takes back only that)
-    var after: [String]? = nil          // shared notebooks, page steps: the pages there were once it was done
+    var after: [String: PageProps]? = nil       // shared notebooks, page steps: the pages (by id) and frames once it was done
+    var afterFrames: [BoardFrame]? = nil
     /// Roughly how much ink this step keeps alive (points of the strokes it holds), worked out once.
     var cost = 0
     /// One stroke added at the end (writing), kept on its own: undoing takes it away, redoing puts it back. Keeping the
@@ -757,7 +758,7 @@ final class EditorController: ObservableObject {
             // what the step changed on pages that were there already (a picture placed, a version restored)
             let was = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             op.delta = shareStep(nb.pages.enumerated().compactMap { i, p in was[p.id].flatMap { $0.strokes == p.strokes && $0.images == p.images ? nil : (i, $0.strokes, $0.images) } })
-            op.after = nb.pages.map(\.id)
+            op.after = PageProps.of(nb.pages); op.afterFrames = nb.frames
         }
         if let f = frames { op.frames = f; op.hasFrames = true }
         undoS.append(op)
@@ -768,7 +769,8 @@ final class EditorController: ObservableObject {
     private func restore(redo: Bool) {
         guard let op = redo ? redoS.popLast() : undoS.popLast() else { return }
         // shared: take back only what this step did, leaving everyone else's changes alone
-        if collab != nil, op.structural != nil {
+        // (a page step made while it was shared stays one after sharing has ended)
+        if op.structural != nil, collab != nil || op.after != nil {
             let inv = undoSharedPages(op)
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
             sel = nil; undoN = undoS.count; redoN = redoS.count

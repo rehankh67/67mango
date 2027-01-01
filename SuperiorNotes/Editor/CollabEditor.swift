@@ -87,7 +87,7 @@ extension EditorController {
     func shareStructure(_ before: [Page]) {
         let had = Set(before.map(\.id)), now = Set(nb.pages.map(\.id))
         let s = Structure(order: nb.pages.map(\.id),
-                          props: Dictionary(nb.pages.map { ($0.id, PageProps(h: $0.h, bs: $0.bs, paper: $0.paper, nm: $0.nm, pdf: $0.pdf, bk: $0.bk)) }, uniquingKeysWith: { a, _ in a }),
+                          props: PageProps.of(nb.pages),
                           add: sharedCopy().pages.filter { !had.contains($0.id) }.nilIfEmpty, cut: before.map(\.id).filter { !now.contains($0) })
         collab?.send(CollabOp(by: Me.id, k: "s", s: s))
         uploadNewBlobs((s.add ?? []).map { PageDelta(p: $0.id, aO: $0.images) })
@@ -231,10 +231,10 @@ extension EditorController {
     /// others wrote or added since stays. (Putting the whole old page list back wiped it, here and then for everyone.)
     func undoSharedPages(_ op: UndoOp) -> UndoOp {
         let was = nb.pages, notes = (nb.index, nb.comments), now = Set(was.map(\.id))
-        let st = op.structural ?? [], old = Set(st.map(\.id)), after = Set(op.after ?? was.map(\.id))
+        let st = op.structural ?? [], old = Set(st.map(\.id)), done = op.after ?? PageProps.of(was), after = Set(done.keys)
         let back = st.filter { !now.contains($0.id) && !after.contains($0.id) }          // this step removed them
         let s = Structure(order: st.map(\.id).filter { now.contains($0) || !after.contains($0) },      // (gone since: someone else removed it)
-                          props: Dictionary(st.map { ($0.id, PageProps(h: $0.h, bs: $0.bs, paper: $0.paper, nm: $0.nm, pdf: $0.pdf, bk: $0.bk)) }, uniquingKeysWith: { a, _ in a }),
+                          props: PageProps.of(st).filter { done[$0.key] != nil && done[$0.key] != $0.value },     // (only what this step changed)
                           add: back, cut: was.map(\.id).filter { after.contains($0) && !old.contains($0) })
         let pages = s.merged(with: was)
         guard !pages.isEmpty else { return op }
@@ -249,7 +249,7 @@ extension EditorController {
             nb.comments += withPages(m.1.filter { returned($0.page) && !haveC.contains($0.id) }, \.page, had)
         }
         let frames = nb.frames
-        if op.hasFrames { nb.frames = op.frames }
+        if op.hasFrames, let d = ListDelta(op.afterFrames ?? [], op.frames ?? []) { nb.frames = d.applied(to: frames ?? []) }
         curPage = min(curPage, pages.count - 1)
         shp = nil; cmOpen = nil
         canvas?.rebuild()
@@ -260,8 +260,8 @@ extension EditorController {
         let wire = ds.map { shareable($0.wire) }.filter { !$0.isEmpty }
         if !wire.isEmpty { collab?.send(CollabOp(by: Me.id, k: "d", d: wire)) }
         var inv = UndoOp(pages: [], label: op.label, t: op.t, structural: was, meta: notes)
-        inv.delta = ds; inv.after = nb.pages.map(\.id)
-        if op.hasFrames { inv.frames = frames; inv.hasFrames = true }
+        inv.delta = ds; inv.after = PageProps.of(nb.pages)
+        if op.hasFrames { inv.frames = frames; inv.hasFrames = true; inv.afterFrames = nb.frames }
         return inv
     }
     private func syncPlotsTouched(_ pages: [Int]) { for i in Set(pages) { syncPlots(i) } }
