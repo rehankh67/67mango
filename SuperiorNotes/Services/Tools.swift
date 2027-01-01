@@ -59,6 +59,12 @@ struct ToolDef {
     }
     /// Read a notebook (live copy if it's open).
     static func notebook(_ it: Item) -> Notebook { editor(it.id)?.nb ?? NotebookFile.loadSettled(it.url) }
+    /// A closed notebook's index after its highlights changed.
+    nonisolated static func follow(_ nb: inout Notebook, _ cats: [SmartRule]) {
+        let l = nb.smart ?? cats, on = Set(nb.pages.indices)
+        var none: [String: IndexEntry] = [:]
+        nb.followHighlights(on, rules: l, known: l + cats, gone: &none) { _, _ in nil }
+    }
     /// Change one page, with undo when the notebook is open, saved either way.
     @discardableResult
     static func edit(_ it: Item, page i: Int, _ label: String, _ f: (inout Page) -> Void) -> Bool {
@@ -79,9 +85,11 @@ struct ToolDef {
             ed.canvas?.refresh(i)
         } else {
             // in order with every other write to this notebook (a save still finishing can't overwrite it)
+            let cats = Settings.shared.t.smart
             let ok = NotebookFile.update(it.url) { nb in
                 guard i >= 0, i < nb.pages.count else { return false }
-                g(&nb.pages[i]); return true
+                nb.adoptHighlights(nb.smart ?? cats)
+                g(&nb.pages[i]); follow(&nb, cats); return true
             }
             guard ok else { return false }
             let u = it.url

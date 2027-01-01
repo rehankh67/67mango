@@ -29,6 +29,7 @@ extension EditorController {
     func sharedCopy() -> Notebook {
         var n = nb
         n.pages = nb.pages.map { var p = $0; p.strokes = p.strokes.filter { $0.pv != true && $0.ai == nil }; p.images = p.images.filter { $0.pv != true && $0.ai == nil }; return p }
+        n.index = nb.sharedIndex
         n.chat = []; n.marks = []; n.draw = []; n.audio = nil       // (recordings stay on your iPad)
         return n
     }
@@ -43,6 +44,7 @@ extension EditorController {
         n.share = nb.share; n.uid = nb.uid; n.chat = nb.chat; n.marks = nb.marks; n.draw = nb.draw; n.audio = nb.audio
         remoteApplying = true
         nb = n; lastMeta = metaNow
+        tidyIndex()          // (your private highlights' entries are only here)
         canvas?.rebuild()
         changed()
         remoteApplying = false
@@ -99,7 +101,8 @@ extension EditorController {
         metaWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.collab != nil else { return }
-            let m = self.metaNow
+            var m = self.metaNow
+            m.index = self.nb.sharedIndex        // (not what's filed on your private layer)
             guard m != self.lastMeta else { return }
             var op = m.changes(since: self.lastMeta ?? MetaOp())
             // which page, not only its number: someone may have added one before it

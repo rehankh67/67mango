@@ -17,6 +17,7 @@ struct UndoOp {
     var t: Date
     var structural: [Page]? = nil      // whole page list for add/delete/duplicate page
     var meta: ([IndexEntry], [Comment])? = nil   // bookmarks and comments, which follow page numbers
+    var metaDone: ([IndexEntry], [Comment])? = nil   // and as they were right after the step (what came later stays on Undo)
     var frames: [BoardFrame]? = nil, hasFrames = false   // a whiteboard's export frames (they move when it grows)
     var delta: [UndoDelta]? = nil       // shared notebooks: exactly what this step changed (Undo takes back only that)
     var after: [String: PageProps]? = nil       // shared notebooks, page steps: the pages (by id) and frames once it was done
@@ -538,6 +539,7 @@ final class EditorController: ObservableObject {
         // the first close or trip to the background makes it
         if let nd = item.url.appendingPathComponent(NotebookFile.mainName).changedAt, (item.url.pdfCopy.changedAt ?? .distantPast) < nd { exportedRev = -1 }
         for p in nb.pages[max(0, start - 3)..<min(nb.pages.count, start + 6)].compactMap(\.pdf) { _ = PDFText.words(pkg: pkg, pdfPage: p) }
+        tidyIndex()
         // pages not read yet (or read by an older version): read them in the background now, not later
         if Settings.shared.t.localOcr && Settings.shared.t.hwWhen != "charging" && OCR.unread(item.url, nb) > 0 {
             let u = item.url
@@ -729,6 +731,7 @@ final class EditorController: ObservableObject {
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String, cost: Int? = nil) {
         // connectors follow what they join, whatever moved it
         for b in befores where fixConnectors(b.0) { canvas?.refresh(b.0) }
+        followMarks(befores.map { $0.0 })
         touched(befores.map { $0.0 })
         var op = UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores))
         if collab != nil, !remoteApplying { op.delta = shareStep(befores) }
@@ -740,6 +743,7 @@ final class EditorController: ObservableObject {
     }
     /// One stroke was just added at the end of page `i`.
     private func pushAdded(_ i: Int, _ label: String) {
+        if nb.pages[i].strokes.last?.tool == "hl" { followMarks([i]) }
         guard let s = nb.pages[i].strokes.last else { return }
         let at = nb.pages[i].strokes.count - 1
         if fixConnectors(i) { canvas?.refresh(i) }      // (they follow what they join: put right again on their own)
@@ -753,7 +757,9 @@ final class EditorController: ObservableObject {
     func push(_ i: Int, _ before: (Int, [Stroke], [PageObject]), _ label: String) { push([before], label) }
     func pushStructural(_ before: [Page], _ label: String, meta: ([IndexEntry], [Comment])? = nil, frames: [BoardFrame]?? = nil) {
         structural = true
+        followMarks()
         var op = UndoOp(pages: [], label: label, t: Date(), structural: before, meta: meta)
+        if meta != nil { op.metaDone = (nb.index, nb.comments) }
         if collab != nil, !remoteApplying {
             shareStructure(before)
             // what the step changed on pages that were there already (a picture placed, a version restored)
@@ -773,6 +779,7 @@ final class EditorController: ObservableObject {
         // (a page step made while it was shared stays one after sharing has ended)
         if op.structural != nil, collab != nil || op.after != nil {
             let inv = undoSharedPages(op)
+            followMarks()
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
             sel = nil; undoN = undoS.count; redoN = redoS.count
             structural = true; changed()
@@ -781,6 +788,7 @@ final class EditorController: ObservableObject {
         if let ds = op.delta {
             let back = ds.map(\.inverted)
             for d in back { applyUndoDelta(d) }
+            followMarks(back.compactMap { d in nb.pages.firstIndex { $0.id == d.p } })
             collab?.send(CollabOp(by: Me.id, k: "d", d: back.map { shareable($0.wire) }.filter { !$0.isEmpty }))
             var inv = UndoOp(pages: [], label: op.label, t: op.t); inv.delta = back
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
@@ -794,6 +802,7 @@ final class EditorController: ObservableObject {
             if o.page < nb.pages.count {
                 if o.put { nb.pages[o.page].strokes.insert(o.stroke, at: min(o.at, nb.pages[o.page].strokes.count)) }
                 else if let k = nb.pages[o.page].strokes.lastIndex(where: { $0.id == o.stroke.id }) { nb.pages[o.page].strokes.remove(at: k); inv.one?.at = k }
+                if o.stroke.tool == "hl" { followMarks([o.page]) }
                 touched([o.page])
                 let b = Geo.bb(o.stroke)
                 if o.stroke.kind == nil, b.allSatisfy(\.isFinite) { canvas?.refresh(o.page, rect: [b[0] - 20, b[1] - 20, b[2] + 20, b[3] + 20]) } else { canvas?.refresh(o.page) }
@@ -801,8 +810,16 @@ final class EditorController: ObservableObject {
         } else if let st = op.structural {
             inv = UndoOp(pages: [], label: op.label, t: op.t, structural: nb.pages, meta: op.meta == nil ? nil : (nb.index, nb.comments))
             if op.hasFrames { inv.frames = nb.frames; inv.hasFrames = true; nb.frames = op.frames }
+            let was = nb.pages.map(\.id), now = (nb.index, nb.comments)
             nb.pages = st; structural = true
-            if let m = op.meta { nb.index = m.0; nb.comments = m.1 }
+            if let m = op.meta {
+                // a bookmark or a comment added since that step isn't part of it: it stays
+                let d = op.metaDone ?? now
+                nb.index = NotesBack.merged(now.0, old: m.0, done: d.0, place: NotesBack.place) { withPages($0, \.page, was) }
+                nb.comments = NotesBack.merged(now.1, old: m.1, done: d.1, place: NotesBack.place) { withPages($0, \.page, was) }
+            }
+            followMarks()
+            if op.meta != nil { inv.metaDone = (nb.index, nb.comments) }
             shp = nil; cmOpen = nil; canvas?.refreshPins()
             canvas?.rebuild()
         } else {
@@ -810,6 +827,7 @@ final class EditorController: ObservableObject {
             for (i, s, m) in op.pages where i < nb.pages.count {
                 back.append(snap(i)); nb.pages[i].strokes = s; nb.pages[i].images = m
             }
+            followMarks(op.pages.map { $0.0 })
             inv = UndoOp(pages: back, label: op.label, t: op.t, cost: undoCost(back))
             touched(op.pages.map { $0.0 })
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
@@ -886,8 +904,13 @@ final class EditorController: ObservableObject {
         var st = s
         // highlighting a PDF snaps to the words underneath
         if st.tool == "hl", st.shape != true, t.hlText != false, let w = pdfWords(i), let snapped = PDFText.snap(st, w) { st = snapped }
-        if st.tool == "hl", let rule = smartRule(st.color) { smartIndex(i, st, rule) }
-        if st.tool == "hl", st.cm != nil { st.cm = UID.make() }
+        // filed under its colour's category (the entry itself comes with the Undo step), unless it opens a comment or
+        // this brush is set not to
+        if st.tool == "hl" {
+            let off = st.ix == "-"
+            st.ix = nil
+            if st.cm != nil { st.cm = UID.make() } else if !off { st.ix = smartRule(st.color)?.key }
+        }
         if collab != nil { st.by = Me.id; if privateMode { st.pv = true } }
         if Recorder.shared.recording(itemID) { st.at = (Date().timeIntervalSince1970 * 10).rounded() / 10 }
         nb.pages[i].strokes.append(st)
@@ -1182,11 +1205,15 @@ final class EditorController: ObservableObject {
     /// Recolours and/or rescales the line width of the selected strokes (one undo step).
     func restyleSel(color: String?, scale: Double?) {
         guard let s = sel, s.page < nb.pages.count, !s.strokes.isEmpty else { return }
-        let before = snap(s.page)
+        let before = snap(s.page), cat = color.flatMap { smartRule($0)?.key }
         nb.pages[s.page].strokes = nb.pages[s.page].strokes.map { st in
             guard s.strokes.contains(st.id) else { return st }
             var n = st
-            if let color, st.tool != "pencil" { n.color = color }
+            if let color, st.tool != "pencil" {
+                n.color = color
+                // another colour is another category (or none)
+                if st.tool == "hl", st.cm == nil, st.color.lowercased() != color.lowercased() { n.ix = cat }
+            }
             if let scale, scale.isFinite { n.w = Geo.clamp(st.w * scale, 0.3, 80) }
             return n
         }
@@ -1200,6 +1227,7 @@ final class EditorController: ObservableObject {
     func highlightSelText() {
         guard let s = sel, let tx = s.tx, !tx.isEmpty else { return }
         var base = Stroke(); base.tool = "hl"; base.color = t.hl.color
+        if t.hl.cm == true { base.cm = "1" } else if t.hl.ix == false { base.ix = "-" }
         let st = PDFText.hlStroke(PDFText.lines(tx).map { [$0.words.first!.x0, $0.words.last!.x1, $0.y0, $0.y1] }, base: base)
         clearSel(); commit(st, page: s.page); canvas?.refresh(s.page)
     }
@@ -1519,8 +1547,9 @@ final class EditorController: ObservableObject {
     func cmDelete(_ id: String) {
         guard let c = nb.comments.first(where: { $0.id == id }) else { return }
         nb.comments.removeAll { $0.id == id }
-        if let sid = c.sid, c.page < nb.pages.count {
+        if let sid = c.sid, c.page < nb.pages.count, nb.pages[c.page].strokes.contains(where: { $0.id == sid }) {
             let before = snap(c.page)
+            cmGone[sid] = c      // Undo brings the highlight back, and this with it
             nb.pages[c.page].strokes.removeAll { $0.id == sid }
             push(c.page, before, "Deleted comment")
             canvas?.refresh(c.page)
@@ -1529,7 +1558,7 @@ final class EditorController: ObservableObject {
         canvas?.refreshPins()
     }
     func cmClose(_ id: String) {
-        if let c = nb.comments.first(where: { $0.id == id }), c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, c.ink.isEmpty, c.sid == nil { nb.comments.removeAll { $0.id == id }; canvas?.refreshPins() }
+        if let c = nb.comments.first(where: { $0.id == id }), c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, c.ink.isEmpty, !(nb.pages[safe: c.page]?.strokes.contains { $0.id == c.sid } ?? false) { nb.comments.removeAll { $0.id == id }; canvas?.refreshPins() }
         cmOpens.removeAll { $0 == id }
         changed()
     }
@@ -1808,23 +1837,120 @@ final class EditorController: ObservableObject {
     func smartRule(_ color: String) -> SmartRule? {
         let rules = nb.smart ?? t.smart
         guard nb.smart != nil || t.smartOn else { return nil }
-        return rules.first { $0.color.lowercased() == color.lowercased() && !$0.label.isEmpty }
+        return rules.first { $0.color.lowercased() == color.lowercased() }
     }
-    func smartIndex(_ i: Int, _ s: Stroke, _ rule: SmartRule) {
-        let n = nb.index.filter { $0.kind == "smart" && $0.label.hasPrefix(rule.label) }.count + 1
-        let b = Geo.bb(s)
-        nb.index.append(IndexEntry(page: i, y: b[1], box: b, label: "\(rule.label) \(n)", kind: "smart", color: rule.color, sym: rule.sym ?? t.hl.sym))
+    /// The categories here: this notebook's own, or the ones from Settings.
+    var rules: [SmartRule] { nb.smart ?? t.smart }
+    /// Changes them where they're kept. Entries already made follow a new name or symbol.
+    func setRules(_ f: (inout [SmartRule]) -> Void) {
+        var l = rules
+        SmartRule.settle(&l); f(&l)
+        if nb.smart != nil { nb.smart = l; changed() } else { self.set.t.smart = l }
+        categoriesChanged()
+        objectWillChange.send()
+    }
+    /// A category was renamed or got another symbol (here or in Settings).
+    func categoriesChanged() {
+        let l = rules, mine = ownMarks
+        if nb.renameCategories(l, only: mine) { changed() }
+    }
+    /// In a shared notebook, only your own highlights' entries take your names.
+    private var ownMarks: Set<String>? {
+        guard nb.share != nil else { return nil }
+        return Set(nb.pages.flatMap { p in p.strokes.filter { $0.tool == "hl" && $0.by == Me.id }.map(\.id) })
+    }
+    /// Opening: entries from before they followed their highlights find them, and pages copied in get theirs. Nothing is
+    /// saved for this alone.
+    func tidyIndex() {
+        let l = rules, known = l + t.smart, u = pkg, on = Set(nb.pages.indices)
+        var none: [String: IndexEntry] = [:]
+        nb.adoptHighlights(l)
+        nb.followHighlights(on, rules: l, known: known, gone: &none) { p, s in PDFText.words(pkg: u, pdfPage: p).flatMap { IndexText.under(s, $0) } }
+        let mine = ownMarks
+        nb.renameCategories(l, only: mine)
+    }
+    /// Comments whose highlight was erased or undone, by the highlight's id: they come back with it.
+    private var cmGone: [String: Comment] = [:]
+    private var markGone: [String: IndexEntry] = [:]      // the same for index entries
+    /// After a change to these pages (nil: to the page list): index entries and comments follow their highlights.
+    func followMarks(_ pages: [Int]? = nil) {
+        let on = Set(pages ?? Array(nb.pages.indices)), u = pkg
+        let inUse = nb.smart ?? (t.smartOn ? t.smart : []), known = rules + t.smart
+        var any = nb.followHighlights(on, rules: inUse, known: known, gone: &markGone) { p, s in PDFText.words(pkg: u, pdfPage: p).flatMap { IndexText.under(s, $0) } }
+        if followComments(on) { any = true; canvas?.refreshPins() }
+        if any { metaPending = true }      // the journal holds pages only
+    }
+    private func followComments(_ on: Set<Int>) -> Bool {
+        let want = Set(nb.comments.compactMap(\.sid)).union(cmGone.keys)
+        guard !want.isEmpty else { return false }
+        var at: [String: (page: Int, box: [Double], color: String)] = [:]
+        for i in on where nb.pages.indices.contains(i) {
+            for s in nb.pages[i].strokes where s.tool == "hl" && want.contains(s.id) { at[s.id] = (i, Geo.bb(s).map { $0.rounded() }, s.color) }
+        }
+        var out: [Comment] = [], any = false, closing: [String] = []
+        for c0 in nb.comments {
+            guard let sid = c0.sid else { out.append(c0); continue }
+            if let p = at[sid] {
+                var c = c0
+                c.page = p.page; c.color = p.color
+                if c.box != p.box { c.box = p.box; c.y = p.box[1] }
+                if c != c0 { any = true }
+                out.append(c); continue
+            }
+            // the highlight is gone: an empty comment goes with it, one you wrote in stays where it was
+            let empty = c0.ink.isEmpty && c0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard on.contains(c0.page), empty else { out.append(c0); continue }
+            if cmOpens.contains(c0.id) { closing.append(c0.id); out.append(c0); continue }
+            cmGone[sid] = c0; any = true
+        }
+        for (sid, c0) in cmGone {
+            guard let p = at[sid] else { continue }
+            cmGone[sid] = nil
+            guard !out.contains(where: { $0.sid == sid }) else { continue }
+            var c = c0; c.page = p.page; c.box = p.box; c.y = p.box[1]; c.color = p.color
+            out.append(c); any = true
+        }
+        if any { nb.comments = out }
+        // its card is open: close it first (it saves what was typed), then look again
+        if !closing.isEmpty {
+            cmOpens.removeAll { closing.contains($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, !self.gone else { return }
+                self.followMarks(); self.changed()
+            }
+        }
+        return any
+    }
+    /// Takes an entry out of the index; its highlight stays on the page. Undo puts it back.
+    func removeIndex(_ id: String) {
+        guard let e = nb.index.first(where: { $0.id == id }) else { return }
+        if let sid = e.sid, e.page < nb.pages.count, let k = nb.pages[e.page].strokes.firstIndex(where: { $0.id == sid }) {
+            let before = snap(e.page)
+            nb.pages[e.page].strokes[k].ix = nil
+            push([before], "Removed from index", cost: 0)
+        } else { nb.index.removeAll { $0.id == id }; changed() }
+    }
+    /// To something in the index: its highlight flashes, like a search result.
+    func goTo(page i: Int, y: Double, box: [Double]? = nil) {
+        guard nb.pages.indices.contains(i) else { return }
+        if nb.isBoard {
+            showBoard(i)
+            let b = box ?? [], x = b.count == 4 ? (b[0] + b[2]) / 2 : Double(Ink.PW) / 2, cy = b.count == 4 ? (b[1] + b[3]) / 2 : y
+            DispatchQueue.main.async { self.canvas?.centre(page: i, x: x, y: cy) }
+            return
+        }
+        guard let b = box, b.count == 4 else { hop(to: i, y: y); return }
+        if i != curPage { cameFrom = curPage }
+        canvas?.show(page: i, box: b)
     }
     func addBookmark(page i: Int, y: Double, label: String? = nil) {
-        let n = nb.index.filter { $0.kind == "bookmark" }.count + 1
-        nb.index.append(IndexEntry(page: i, y: y, label: label ?? "Bookmark \(n)", kind: "bookmark"))
+        nb.index.append(IndexEntry(page: i, y: y, label: label ?? IndexEntry.next("Bookmark", in: nb.index, kind: "bookmark"), kind: "bookmark"))
         changed()
         UIState.shared.say("Bookmarked")
     }
     func addSelToIndex() {
         guard let s = sel else { return }
-        let n = nb.index.filter { $0.kind == "manual" }.count + 1
-        nb.index.append(IndexEntry(page: s.page, y: s.box[1], box: s.box, label: "Item \(n)", kind: "manual"))
+        nb.index.append(IndexEntry(page: s.page, y: s.box[1], box: s.box, label: IndexEntry.next("Item", in: nb.index, kind: "manual"), kind: "manual"))
         changed(); UIState.shared.say("Added to index")
     }
 

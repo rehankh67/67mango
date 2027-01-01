@@ -2523,7 +2523,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if t.estimatedPropertiesExpectingUpdates.contains(.force), let u = t.estimationUpdateIndex { pending[u.intValue] = 0 }
             switch tool {
             case "hl":
-                s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" }
+                s.color = c.t.hl.color; s.w = c.t.hl.w; s.cap = c.t.hl.cap; if c.t.hl.cm == true { s.cm = "1" } else if c.t.hl.ix == false { s.ix = "-" }
             case "marker":
                 s.tool = "marker"; s.color = c.t.mk.color; s.w = c.t.mk.w; if c.t.mk.cap == "flat" { s.cap = "flat"; if t.type == .pencil, abs(t.rollAngle) > 0.02 { s.rl = (Double(MarkerDraw.nib - t.rollAngle) * 100).rounded() / 100 } }
             case "tape":

@@ -100,13 +100,20 @@ enum Geo {
         // nothing cut (no point inside, no segment crossing the ring): the same stroke, same id
         let cut = (0..<n).contains(where: inside) || pieces.count != 1 || pieces[0].count != P.count
         if !cut && s.closed != true { return [s] }
-        return pieces.compactMap { pts -> Stroke? in
+        return oneFiled(pieces.compactMap { pts -> Stroke? in
             var len = 0.0, j = 3
             while j + 1 < pts.count { len += hypot(pts[j] - pts[j - 3], pts[j + 1] - pts[j - 2]); j += 3 }
             guard pts.count >= 6, len > max(0.6, s.w * 0.25) else { return nil }
             var x = s; x.id = UID.make(); x.pts = pts; x.closed = false; x.kind = nil; x.geo = nil; x.tl = nil; x.raw = nil; x.orig = nil; x.cm = nil
             return x
-        }
+        })
+    }
+    /// A filed highlight that was cut up is still one thing in the index: its longest piece keeps the category.
+    static func oneFiled(_ l: [Stroke]) -> [Stroke] {
+        guard l.count > 1, l[0].ix != nil else { return l }
+        func long(_ s: Stroke) -> Double { let b = ptsBox(s.pts); return hypot(b[2] - b[0], b[3] - b[1]) }
+        let sizes = l.map(long), top = sizes.indices.max { sizes[$0] < sizes[$1] } ?? 0
+        return l.enumerated().map { k, s in var n = s; if k != top { n.ix = nil }; return n }
     }
 
     static func splitBy(_ s: Stroke, _ inside: (Double, Double) -> Bool) -> (ins: [Stroke], outs: [Stroke]) {
@@ -131,7 +138,8 @@ enum Geo {
             j += 3
         }
         flush()
-        return (ins, outs)
+        let all = oneFiled(ins + outs)
+        return (Array(all.prefix(ins.count)), Array(all.dropFirst(ins.count)))
     }
 
     static func pip(_ poly: [Double], _ x: Double, _ y: Double) -> Bool {

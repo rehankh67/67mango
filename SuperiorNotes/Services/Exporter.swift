@@ -164,7 +164,7 @@ enum Exporter {
         }
         for e in nb.index.sorted(by: { ($0.page, $0.y) < ($1.page, $1.y) }) {
             guard let j = pages.firstIndex(of: e.page), let pg = doc.page(at: j) else { continue }
-            let ol = PDFOutline(); ol.label = e.label
+            let ol = PDFOutline(); ol.label = e.title
             let h = pg.bounds(for: .mediaBox).height
             ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: h - CGFloat(e.y) * scale))
             root.insertChild(ol, at: root.numberOfChildren)

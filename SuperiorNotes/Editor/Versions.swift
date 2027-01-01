@@ -9,6 +9,7 @@ extension EditorController {
         NotebookFile.queue.sync { NotebookFile.snapshot(u, pages: n, force: true) }
         let before = nb.pages, meta = (nb.index, nb.comments)
         nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments
+        tidyIndex()
         shp = nil; clearSel()
         pushStructural(before, "Restored a version", meta: meta)
         canvas?.rebuild()

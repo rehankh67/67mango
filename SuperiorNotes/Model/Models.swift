@@ -106,6 +106,7 @@ struct Stroke: Codable, Equatable {
     var pv: Bool? = nil                 // shared notebooks: on your private layer (never sent to anyone)
     var at: Double? = nil               // written while recording sound: when (seconds since 1970)
     var rl: Double? = nil               // chisel marker: the tip's angle (Pencil Pro barrel roll; nil = its usual one)
+    var ix: String? = nil               // highlight: the category it's filed under in the index (SmartRule.key)
 
     var count: Int { pts.count / 3 }
     func x(_ i: Int) -> Double { pts[i * 3] }
@@ -157,6 +158,7 @@ struct Stroke: Codable, Equatable {
         pv = c.opt(Bool.self, .pv)
         at = c.opt(Double.self, .at)
         rl = c.opt(Double.self, .rl)
+        ix = c.opt(String.self, .ix)
     }
 }
 
@@ -326,6 +328,9 @@ struct IndexEntry: Codable, Equatable, Identifiable {
     var color: String? = nil
     var sym: String? = nil
     var pid: String? = nil              // only while being sent: the page's id
+    var sid: String? = nil              // the highlight it was made by: it follows it
+    var cat: String? = nil              // its category (SmartRule.key)
+    var text: String? = nil             // the PDF's words under the highlight
 }
 
 struct Comment: Codable, Equatable, Identifiable {
@@ -486,6 +491,7 @@ struct SmartRule: Codable, Equatable, Hashable {
     var color: String
     var label: String
     var sym: String? = nil
+    var id: String? = nil               // what highlights remember it by (see SmartRule.key); nil = made before it had one
 }
 
 /// Decodes a list item by item: an item that can't be read is skipped, not the whole list, and the loss is

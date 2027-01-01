@@ -201,6 +201,7 @@ extension EditorController {
             nb.pages[i].images = nb.pages[i].images.map { Geo.xf($0, mv, sc: f) }
             nb.pages[i].h = max(newH, H * f + dy * 2); nb.pages[i].bs = 24
             nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y = c.y * f + dy; if let b = c.box, b.count == 4 { let a = mv(b[0], b[1]), e = mv(b[2], b[3]); c.box = [a.0, a.1, e.0, e.1] } }; return c }
+            nb.index = nb.index.map { var e = $0; if e.page == i { e.y = e.y * f + dy; if let b = e.box, b.count == 4 { let a = mv(b[0], b[1]), z = mv(b[2], b[3]); e.box = [a.0, a.1, z.0, z.1] } }; return e }
             nb.frames = nb.frames?.map { var x = $0; guard (x.page ?? 0) == i else { return x }; let a = mv(x.x, x.y); x.x = a.0; x.y = a.1; x.w *= f; return x }
             any = true
         }
