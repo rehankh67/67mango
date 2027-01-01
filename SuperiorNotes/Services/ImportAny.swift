@@ -1,34 +1,106 @@
 import SwiftUI
 import PDFKit
 
-/// One way in for every kind of file: PDFs, pictures, Office/iWork/text files, ZIPs (a folder of notebooks),
-/// GoodNotes and Notability. Several files can become one notebook.
+/// One way in for every kind of file: PDFs, pictures, Office/iWork/text files, other apps' notes (told apart by what's in
+/// them), and ZIPs or folders of any of these. Several files can become one notebook.
 enum ImportAny {
-    /// Imports `urls` into folder `pid`. `merge`: everything into one notebook (pictures picked together always are).
-    @MainActor static func run(_ urls: [URL], into pid: String?, merge: Bool = false, open: Bool = true) {
-        guard !urls.isEmpty else { return }
-        let gn = urls.filter { Convert.kind($0) == .goodnotes || ($0.pathExtension.lowercased() == "zip" && zipHas($0, ".goodnotes")) }
-        let nt = urls.filter { Convert.kind($0) == .notability || ($0.pathExtension.lowercased() == "zip" && zipHas($0, ".note")) }
-        let zips = urls.filter { Convert.kind($0) == .zip && !gn.contains($0) && !nt.contains($0) }
-        let rest = urls.filter { ![.goodnotes, .notability, .zip].contains(Convert.kind($0)) }
-        if !gn.isEmpty { GoodNotesImport.run(gn, into: pid) }
-        if !nt.isEmpty { NotabilityImport.run(nt, into: pid) }
-        Task { @MainActor in
-            var last: String?
-            for z in zips { last = await unzip(z, into: pid) ?? last }
-            let pics = rest.filter { Convert.kind($0) == .image }
-            if merge || (pics.count > 1 && pics.count == rest.count) {
-                last = await mergeAll(rest, into: pid) ?? last
-            } else {
-                for u in rest { last = await one(u, into: pid) ?? last }
-            }
-            if open, urls.count == 1 || merge, let last { Library.shared.openDoc(last) }
+    enum Sort { case goodnotes, app, zip, folder, file }
+    /// How an import went.
+    struct Tally {
+        var made = 0, failed: [String] = [], lost: [String: Int] = [:], apps: Set<String> = [], last: String?
+        var left: String { lost.sorted { $0.value > $1.value }.prefix(4).map { "\($0.value) \($0.value == 1 && $0.key.hasSuffix("s") ? String($0.key.dropLast()) : $0.key)" }.joined(separator: ", ") }
+        var line: String {
+            guard made > 0 else { return failed.isEmpty ? "Nothing to import there" : "\(failed[0]) couldn't be read" + (failed.count > 1 ? ", nor \(failed.count - 1) more" : "") }
+            return "Imported \(made) notebook\(made == 1 ? "" : "s")" + (apps.count == 1 ? " from \(apps.first!)" : "") + (failed.isEmpty ? "" : " · \(failed.count) couldn't be read") + (lost.isEmpty ? "" : " · left out \(left)")
         }
     }
 
-    static func zipHas(_ u: URL, _ ext: String) -> Bool {
+    /// Imports `urls` into folder `pid`. `merge`: everything into one notebook (pictures picked together always are).
+    @MainActor static func run(_ urls: [URL], into pid: String?, merge: Bool = false, open: Bool = true) {
+        guard !urls.isEmpty else { return }
+        Task { @MainActor in
+            var gn: [URL] = [], rest: [URL] = [], t = Tally()
+            for u in urls { if await sort(u) == .goodnotes { gn.append(u) } else { rest.append(u) } }
+            if !gn.isEmpty { GoodNotesImport.run(gn, into: pid) }
+            let pics = rest.filter { Convert.kind($0) == .image }
+            if merge || (pics.count > 1 && pics.count == rest.count) { t.last = await mergeAll(rest, into: pid) }
+            else {
+                let p = ImportProgress.shared, mine = !p.active
+                if mine { p.from = ""; p.done = 0; p.total = rest.count; p.current = "" }
+                for u in rest { await item(u, into: pid, &t); if mine { p.done += 1 } }
+                if mine { withAnimation(Motion.panel) { p.active = false } }
+                if t.made > 0 || !t.failed.isEmpty, !t.apps.isEmpty || rest.count > 1 || t.made == 0 { UIState.shared.say(t.line) }
+            }
+            // the copies iOS put in Documents/Inbox aren't needed once imported
+            for u in urls where u.path.contains("/Documents/Inbox/") && !gn.contains(u) { try? FileManager.default.removeItem(at: u) }
+            if open, urls.count == 1 || merge, let last = t.last { Library.shared.openDoc(last) }
+        }
+    }
+
+    /// What a file is, by its insides where its name doesn't say.
+    static func sort(_ u: URL) async -> Sort {
+        await Task.detached(priority: .userInitiated) {
+            let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
+            var dir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), dir.boolValue { return Convert.kind(u) == .unknown ? .folder : .file }      // (.pages and .key can be folders)
+            switch Convert.kind(u) {
+            case .goodnotes: return .goodnotes
+            case .foreign: return .app
+            case .zip:
+                guard let names = ZipFile(url: u)?.names else { return .zip }
+                if ForeignKind.of(names: names) != nil { return .app }
+                let notes = names.filter { Convert.kind(URL(fileURLWithPath: $0)) != .unknown && !$0.hasPrefix("__MACOSX") }
+                return names.contains(".goodnotesmeta") || (!notes.isEmpty && notes.allSatisfy { $0.lowercased().hasSuffix(".goodnotes") }) ? .goodnotes : .zip
+            case .markdown, .text, .unknown: return (try? Data(contentsOf: u, options: .alwaysMapped)).flatMap { ForeignKind.of($0, name: u.lastPathComponent) } != nil ? .app : .file
+            default: return .file
+            }
+        }.value
+    }
+
+    /// One file, whatever it is, into a folder.
+    @MainActor static func item(_ u: URL, into pid: String?, _ t: inout Tally) async {
+        let p = ImportProgress.shared, name = u.deletingPathExtension().lastPathComponent, lib = Library.shared
+        p.current = name
+        switch await sort(u) {
+        case .folder: await folder(u, into: pid, &t)
+        case .zip: await unzip(u, into: pid, &t)
+        case .file: if let id = await one(u, into: pid) { t.made += 1; t.last = id } else { t.failed.append(u.lastPathComponent) }
+        case .goodnotes:
+            let dir = lib.dir(for: pid)
+            let n = await Task.detached(priority: .userInitiated) { () -> Int in
+                let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
+                var st = GoodNotesImport.Stats()
+                if let d = try? Data(contentsOf: u, options: .alwaysMapped) { if u.pathExtension.lowercased() == "goodnotes" { GoodNotesImport.one(d, name: name, in: dir, &st) } else { GoodNotesImport.backup(d, into: dir, &st) } }
+                return st.notebooks
+            }.value
+            if n > 0 { t.made += n; t.apps.insert("GoodNotes"); lib.scan() } else { t.failed.append(u.lastPathComponent) }
+        case .app:
+            withAnimation(Motion.panel) { p.active = true }
+            let dir = lib.dir(for: pid)
+            let r = await Task.detached(priority: .userInitiated) { () -> (url: URL, app: String, lost: [String: Int])? in
+                let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
+                return autoreleasepool { (try? Data(contentsOf: u, options: .alwaysMapped)).flatMap { ForeignImport.one($0, name: u.lastPathComponent, in: dir) } }
+            }.value
+            guard let r else {
+                t.failed.append(u.pathExtension.lowercased() == "onepkg" ? "\(u.lastPathComponent) (in OneNote, export one section at a time as .one)" : u.lastPathComponent); return
+            }
+            lib.scan(); t.made += 1; t.apps.insert(r.app); p.from = r.app; t.last = lib.rel(r.url)
+            t.lost.merge(r.lost) { $0 + $1 }
+        }
+    }
+
+    /// A folder comes in with its folders; every file in it that can be read becomes a notebook.
+    @MainActor static func folder(_ u: URL, into pid: String?, _ t: inout Tally, depth: Int = 0) async {
         let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
-        return ZipFile(url: u)?.names.contains { $0.lowercased().hasSuffix(ext) } ?? false
+        let l = ((try? FileManager.default.contentsOfDirectory(at: u, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        guard depth < 12, !l.isEmpty else { return }
+        let lib = Library.shared, id = lib.newFolder(u.lastPathComponent, in: pid, meta: FolderMeta())
+        for f in l {
+            var dir: ObjCBool = false
+            _ = FileManager.default.fileExists(atPath: f.path, isDirectory: &dir)
+            if dir.boolValue, Convert.kind(f) == .unknown { await folder(f, into: id, &t, depth: depth + 1) } else if Convert.kind(f) != .unknown { await item(f, into: id, &t) }
+        }
+        lib.scan()
     }
 
     /// One file → one notebook. Returns its id.
@@ -67,16 +139,19 @@ enum ImportAny {
     }
 
     /// A ZIP becomes a folder with the same insides (subfolders too); every file in it is imported.
-    @MainActor static func unzip(_ u: URL, into pid: String?) async -> String? {
+    @MainActor static func unzip(_ u: URL, into pid: String?, _ t: inout Tally) async {
         let a = u.startAccessingSecurityScopedResource(); defer { if a { u.stopAccessingSecurityScopedResource() } }
-        guard let d = try? Data(contentsOf: u, options: .alwaysMapped), let es = Zip.entries(d) else { UIState.shared.say("That ZIP couldn't be opened"); return nil }
-        let lib = Library.shared
+        guard let d = try? Data(contentsOf: u, options: .alwaysMapped), let all = Zip.entries(d) else { t.failed.append(u.lastPathComponent); return }
+        let es = all.filter { !$0.name.hasSuffix("/") && !$0.name.hasPrefix("__MACOSX") && !($0.name as NSString).lastPathComponent.hasPrefix(".") && Convert.kind(URL(fileURLWithPath: $0.name)) != .unknown }
+        guard !es.isEmpty else { t.failed.append(u.lastPathComponent); return }
+        let lib = Library.shared, p = ImportProgress.shared, was = (p.done, p.total)
         let top = lib.newFolder(u.deletingPathExtension().lastPathComponent, in: pid, meta: FolderMeta())
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("zip-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tmp) }
+        defer { try? FileManager.default.removeItem(at: tmp); (p.done, p.total) = was }
+        if es.count > 2 { withAnimation(Motion.panel) { p.active = true } }
+        (p.done, p.total) = (0, es.count)
         var folders: [String: String] = ["": top]
-        var count = 0
-        for e in es where !e.name.hasSuffix("/") && !e.name.hasPrefix("__MACOSX") && !(e.name as NSString).lastPathComponent.hasPrefix(".") {
+        for e in es {
             let dir = (e.name as NSString).deletingLastPathComponent
             // its folder (made on first use)
             var fid = top
@@ -91,12 +166,11 @@ enum ImportAny {
             }
             let f = tmp.appendingPathComponent(UUID().uuidString, isDirectory: true).appendingPathComponent((e.name as NSString).lastPathComponent)
             try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard Convert.kind(f) != .unknown, Zip.extract(d, e, to: f) else { continue }
-            if Convert.kind(f) == .zip { _ = await unzip(f, into: fid) } else if await one(f, into: fid) != nil { count += 1 }
+            if Zip.extract(d, e, to: f) { await item(f, into: fid, &t) } else { t.failed.append(f.lastPathComponent) }
+            try? FileManager.default.removeItem(at: f.deletingLastPathComponent())
+            p.done += 1
         }
         lib.scan()
-        UIState.shared.say("Imported \(count) file\(count == 1 ? "" : "s") from \(u.lastPathComponent)")
-        return nil
     }
 
     /// Pages of any file added to the end of an open notebook.

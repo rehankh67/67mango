@@ -87,7 +87,6 @@ struct SettingsDialog: View {
     static var first = "look"                // the section it opens on
     @State private var sec: String? = Self.first
     @State private var query = ""
-    @State private var gnPick = false
     @State private var ntPick = false
     @State private var folderPick = false
     @State private var restorePick = false
@@ -154,9 +153,6 @@ struct SettingsDialog: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { set.apiKey = key; set.saveNow(); ui.modal = nil } } }
         }
         .onAppear { key = set.apiKey }
-        .fileImporter(isPresented: $gnPick, allowedContentTypes: GoodNotesImport.types, allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r, !urls.isEmpty { GoodNotesImport.run(urls, into: nil) }
-        }
         // two importers on one view fight: the Notability one lives on the section's own button below
     }
 
@@ -351,15 +347,14 @@ struct SettingsDialog: View {
                 }
             } header: { Text("Library") }
             Section {
-                Button { gnPick = true } label: { Label("Import from GoodNotes…", systemImage: "square.and.arrow.down.on.square") }
-                Button { ntPick = true } label: { Label("Import from Notability…", systemImage: "square.and.arrow.down.on.square") }
-                    .fileImporter(isPresented: $ntPick, allowedContentTypes: Convert.types + [.folder], allowsMultipleSelection: true) { r in
-                        if case .success(let urls) = r, !urls.isEmpty { NotabilityImport.run(urls, into: nil) }
+                Button { ntPick = true } label: { Label("Import from another app…", systemImage: "square.and.arrow.down.on.square") }
+                    .fileImporter(isPresented: $ntPick, allowedContentTypes: Convert.types + [.data, .folder], allowsMultipleSelection: true) { r in
+                        if case .success(let urls) = r, !urls.isEmpty { ImportAny.run(urls, into: nil, open: false) }
                     }
                     .disabled(importing.active)
                 ImportBar()
             } header: { Text("Import") } footer: {
-                Text("Choose a GoodNotes backup (.zip) or .goodnotes files. Notebooks keep their pages, PDFs, pictures and folders, and the handwriting stays editable ink. They go in a new GoodNotes folder in your library.")
+                Text("GoodNotes, Notability, OneNote, Noteful, Samsung Notes, CollaNote, Flexcil, Nebo, reMarkable, Xournal++, Excalidraw, tldraw, Rnote and Saber. Pick notes, a backup .zip or a whole folder, or share a note here from its app. Handwriting stays editable ink, with its pages, PDFs and pictures.")
             }
             Section("Export") { Button("Export everything") { ui.modal = nil; ZipExport.share(root: nil) } }
             Section {

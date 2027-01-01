@@ -222,12 +222,12 @@ struct CreateSheet<Preview: View, Content: View>: View {
     let action: String
     @Binding var name: String
     let placeholder: String
+    var ideas: [String] = []            // names you'd likely want: one tap
     var disabled = false
     let cancel: () -> Void
     let done: () -> Void
     @ViewBuilder let preview: Preview
     @ViewBuilder let content: Content
-    @FocusState private var typing: Bool
     var body: some View {
         NavigationStack {
             Form {
@@ -237,8 +237,16 @@ struct CreateSheet<Preview: View, Content: View>: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Name").font(.subheadline).foregroundStyle(.secondary)
                             TextField(placeholder, text: $name).font(.title3.weight(.semibold)).submitLabel(.done)
-                                .focused($typing)
                                 .onSubmit { if !disabled { done() } }
+                            if !ideas.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(ideas, id: \.self) { t in
+                                            Button(t) { name = t }.buttonStyle(.plain).font(.system(size: 14, weight: .medium)).padding(.horizontal, 12).frame(height: 32).fieldBG(capsule: true)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 6)
@@ -247,171 +255,9 @@ struct CreateSheet<Preview: View, Content: View>: View {
             }
             .formStyle(.grouped)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            // the name is ready to type as soon as the sheet opens (after its animation, or the keyboard misses it)
-            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { typing = true } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
                 ToolbarItem(placement: .confirmationAction) { Button(action, action: done).appButton(prominent: true).disabled(disabled) }
-            }
-        }
-    }
-}
-
-struct NewNotebookDialog: View {
-    let parent: String?
-    @EnvironmentObject var lib: Library
-    @EnvironmentObject var set: Settings
-    @EnvironmentObject var ui: UIState
-    @State private var name = ""
-    @State private var paper = "eng"
-    @State private var size = "letter"
-
-    var sz: PaperSize { PaperSize.all.first { $0.id == size } ?? PaperSize.all[0] }
-
-    var body: some View {
-        CreateSheet(title: "New Notebook", action: "Create", name: $name, placeholder: "Untitled notebook", cancel: { ui.modal = nil }, done: create) {
-            let r = CGFloat(sz.h) / Ink.PW
-            PaperSwatch(kind: paper)
-                .frame(width: r > 1.26 ? 116 / r : 92, height: r > 1.26 ? 116 : 92 * r)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-                .animation(.snappy(duration: 0.2), value: size)
-        } content: {
-            Section("Paper") { PaperPicker(paper: $paper).padding(.vertical, 4) }
-            Section {
-                Picker("Page size", selection: $size) {
-                    ForEach(PaperSize.all) { s in Text("\(s.name) · \(s.detail)").tag(s.id) }
-                }
-                .pickerStyle(.menu)
-            }
-        }
-        .onAppear { paper = lib.folderPaper(parent) ?? set.t.lastPaper; size = set.t.lastSize }
-    }
-
-    func create() {
-        if lib.folderPaper(parent) == nil { set.t.lastPaper = paper }
-        set.t.lastSize = size
-        let n = name.trimmingCharacters(in: .whitespaces)
-        let id = lib.newNotebook(n.isEmpty ? "Untitled notebook" : n, in: parent, paper: paper, size: size)
-        ui.modal = nil
-        if let id { lib.openDoc(id) }
-    }
-}
-
-struct FolderDialog: View {
-    let type: ItemType
-    let parent: String?
-    let edit: String?
-    @EnvironmentObject var lib: Library
-    @EnvironmentObject var set: Settings
-    @EnvironmentObject var ui: UIState
-    @Environment(\.pal) var pal
-    @State private var name = ""
-    @State private var color = "blue"
-    @State private var sym = "none"
-    @State private var choose = "0"
-    @State private var paper = "eng"
-    @State private var picked: Set<String> = []
-
-    /// What's already in this folder that could go into a new group.
-    var candidates: [Item] {
-        lib.items.values.filter { $0.parent == parent && $0.type != .folder && $0.type != .group }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    var body: some View {
-        CreateSheet(title: edit != nil ? "Customize" : type == .group ? "New Group" : "New Folder", action: edit != nil ? "Done" : "Create",
-                    name: $name, placeholder: type == .group ? "Untitled group" : "Untitled folder",
-                    disabled: name.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { ui.modal = nil }, done: save) {
-            preview
-        } content: {
-            Section("Colour") {
-                HStack(spacing: 0) {
-                    ForEach(Folder.colors, id: \.0) { c in
-                        Button { color = c.0 } label: { Swatch(hex: c.1, on: color == c.0).frame(maxWidth: .infinity) }.buttonStyle(.plain)
-                    }
-                }
-            }
-            Section("Symbol") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 9), spacing: 6) {
-                    ForEach(Folder.symbols, id: \.self) { s in
-                        Button { sym = s } label: {
-                            Group { if s == "none" { Image(systemName: "nosign") } else { Ic(name: s, size: 18) } }
-                                .frame(maxWidth: .infinity).frame(height: 40)
-                                .foregroundStyle(sym == s ? Color.white : Color.primary)
-                                .background(sym == s ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            if type == .group && edit == nil && !candidates.isEmpty {
-                Section {
-                    ForEach(candidates) { it in
-                        Button {
-                            if picked.contains(it.id) { picked.remove(it.id) } else { picked.insert(it.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: Icon.sf(it.type.rawValue)).frame(width: 24).foregroundStyle(.secondary)
-                                Text(it.name).foregroundStyle(Color.primary)
-                                Spacer()
-                                Image(systemName: picked.contains(it.id) ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3).foregroundStyle(picked.contains(it.id) ? Color.accentColor : Color.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } header: { Text("Put in this group") } footer: { Text(picked.isEmpty ? "Nothing picked: the group starts with a blank notebook." : "\(picked.count) picked") }
-            }
-            Section("Paper for new notebooks") {
-                Picker("Paper", selection: $choose) {
-                    Text(parent != nil && lib.folderPaper(parent) != nil ? "Same as parent" : "Last used").tag("0")
-                    Text("Choose").tag("1")
-                }
-                .pickerStyle(.segmented)
-                if choose == "1" { PaperPicker(paper: $paper).padding(.vertical, 4) }
-            }
-        }
-        .onAppear {
-            if let e = edit, let it = lib.items[e] {
-                name = it.name; color = it.color ?? (type == .group ? "" : "blue"); sym = it.symbol ?? "none"
-                if let p = it.paper { choose = "1"; paper = p }
-                if color.isEmpty { color = it.parent.flatMap { lib.items[$0]?.color } ?? "blue" }
-            } else {
-                name = ""
-                if type == .group { picked = ui.groupPick; ui.groupPick = [] }
-                color = type == .group ? (parent.flatMap { lib.items[$0]?.color } ?? "blue") : "blue"
-                paper = lib.folderPaper(parent) ?? set.t.lastPaper
-            }
-        }
-    }
-
-    @ViewBuilder var preview: some View {
-        if type == .group {
-            let fake = Item(id: edit ?? "_new", type: .group, name: name, parent: parent, url: lib.root, created: Date(), modified: Date(), color: color, symbol: sym == "none" ? nil : sym)
-            GroupArt(group: fake).scaleEffect(0.8)
-        } else { FolderArt(color: color, symbol: sym).scaleEffect(0.8) }
-    }
-
-    func save() {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        let nm = n.isEmpty ? (type == .group ? "Untitled group" : "Untitled folder") : n
-        let m = FolderMeta(type: type == .group ? "group" : "folder", color: color, symbol: sym == "none" ? nil : sym, paper: choose == "1" ? paper : nil)
-        if let e = edit {
-            var id = e
-            if let it = lib.items[e], nm != it.name, let nid = lib.rename(e, to: nm) { id = nid }
-            lib.setMeta(id, m)
-            ui.modal = nil
-        } else {
-            let id = lib.newFolder(nm, in: parent, meta: m)
-            ui.modal = nil
-            if type == .group {
-                if picked.isEmpty { lib.newNotebook("My work", in: id, paper: nil) }
-                else { for p in candidates.map(\.id) where picked.contains(p) { lib.move(p, to: id) } }
-                ui.picked = []; ui.picking = false
-                lib.openGroup(id)
             }
         }
     }

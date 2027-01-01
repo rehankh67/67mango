@@ -271,18 +271,21 @@ enum TldrawRead {
 enum RnoteRead {
     static func read(_ d: Data) -> FNote? {
         guard let j = Foreign.json(d) as? [String: Any], let data = j["data"] as? [String: Any] else { return nil }
-        let snap = (data["store_snapshot"] ?? data["engine_snapshot"].flatMap { ($0 as? [String: Any])?["store_snapshot"] }) as? [String: Any] ?? data
-        let doc = data["document"] as? [String: Any], fmt = doc?["format"] as? [String: Any]
+        let engine = data["engine_snapshot"] as? [String: Any], snap = (data["store_snapshot"] ?? engine?["store_snapshot"] ?? engine) as? [String: Any] ?? data
+        let doc = (data["document"] ?? engine?["document"]) as? [String: Any], conf = doc?["config"] as? [String: Any] ?? doc, fmt = conf?["format"] as? [String: Any]
         guard let comps = snap["stroke_components"] as? [[String: Any]] else { return nil }
         let scale = 72 / (Foreign.num(fmt?["dpi"]) ?? 96)
         func pos(_ v: Any?) -> (Double, Double)? { guard let a = v as? [Any], a.count >= 2, let x = Foreign.num(a[0]), let y = Foreign.num(a[1]) else { return nil }; return (x, y) }
         func el(_ v: Any?) -> (Double, Double, Double)? { guard let m = v as? [String: Any], let p = pos(m["pos"]) else { return nil }; return (p.0, p.1, Foreign.num(m["pressure"]) ?? 0.5) }
         func colour(_ v: Any?) -> FColor? { guard let m = v as? [String: Any], let r = Foreign.num(m["r"]), let g = Foreign.num(m["g"]), let b = Foreign.num(m["b"]) else { return nil }; return FColor(r, g, b, Foreign.num(m["a"]) ?? 1) }
-        var note = FNote(), ink: [FInk] = [], texts: [FText] = []
+        var note = FNote(), ink: [FInk] = [], texts: [FText] = [], pics: [FPic] = []
         for c in comps {
             guard let v = c["value"] as? [String: Any], let (kind, body) = v.first, let m = body as? [String: Any] else { continue }
             func style(_ m: [String: Any]) -> (Double, FColor, Bool, FColor?) { let s = (m["style"] as? [String: Any])?.values.first as? [String: Any]; return (Foreign.num(s?["stroke_width"]) ?? 2, colour(s?["stroke_color"]) ?? .black, s?["pressure_curve"] as? String == "const", colour(s?["fill_color"])) }
-            if kind == "brushstroke", let path = m["path"] as? [String: Any], let st = el(path["start"]) {
+            // older files keep the path as a list that starts with a dot
+            let list = m["path"] as? [[String: Any]], first = (list?.first?.values.first as? [String: Any]).flatMap { $0["element"] ?? $0["start"] }
+            let path = m["path"] as? [String: Any] ?? list.map { ["start": first as Any, "segments": Array($0.dropFirst())] }
+            if kind == "brushstroke", let path, let st = el(path["start"]) {
                 let (w, col, even, _) = style(m)
                 func wd(_ p: Double) -> Double { even ? w : max(0.3, w * p * 2 * 0.75) }
                 var a = [(x: st.0, y: st.1, w: wd(st.2))], h: [(Double, Double, Double, Double)] = []
@@ -299,7 +302,11 @@ enum RnoteRead {
                 let (w, col, _, fill) = style(m)
                 var k = FInk(); k.color = col
                 func affine(_ v: Any?) -> [Double] { ((v as? [String: Any])?["affine"] as? [Any] ?? []).compactMap { Foreign.num($0) } }
-                if let a = pos(g["start"]), let b = pos(g["end"]) { k.pts = Foreign.lines([a, b], w) }
+                if let a = pos(g["start"]), let b = pos(g["end"]) {
+                    var c: (Double, Double, Double, Double)?
+                    if let p = pos(g["cp1"]), let q = pos(g["cp2"]) { c = (p.0, p.1, q.0, q.1) } else if let p = pos(g["cp"]) { c = (a.0 + 2 / 3 * (p.0 - a.0), a.1 + 2 / 3 * (p.1 - a.1), b.0 + 2 / 3 * (p.0 - b.0), b.1 + 2 / 3 * (p.1 - b.1)) }
+                    k.pts = c.map { Foreign.flatten([(a.0, a.1, w), (b.0, b.1, w)], [$0]) } ?? Foreign.lines([a, b] + (name == "arrow" ? NotabilityRead.arrow(a, b, w) : []), w)
+                }
                 else if let t = Optional(affine(g["transform"])), t.count >= 8 {
                     func at(_ x: Double, _ y: Double) -> (Double, Double) { (t[0] * x + t[3] * y + t[6], t[1] * x + t[4] * y + t[7]) }
                     if name == "rect", let he = pos((g["cuboid"] as? [String: Any])?["half_extents"]) { k.pts = Foreign.lines([at(-he.0, -he.1), at(he.0, -he.1), at(he.0, he.1), at(-he.0, he.1), at(-he.0, -he.1)], w) }
@@ -311,10 +318,16 @@ enum RnoteRead {
                 let a = ((m["transform"] as? [String: Any])?["affine"] as? [Any] ?? []).compactMap { Foreign.num($0) }, s = m["text_style"] as? [String: Any]
                 let fs = Foreign.num(s?["font_size"]) ?? 32, l = t.components(separatedBy: "\n")
                 texts.append(FText(x: a.count > 7 ? a[6] : 0, y: a.count > 7 ? a[7] : 0, w: Foreign.num(s?["max_width"]) ?? Double(l.map(\.count).max() ?? 1) * fs * 0.6 + 10, h: Double(l.count) * fs * 1.3, runs: [FRun(text: t, size: fs, color: colour(s?["color"]))]))
+            } else if kind == "bitmapimage", let im = m["image"] as? [String: Any], let s = im["data"] as? String, let raw = Data(base64Encoded: s), let pw = Foreign.num(im["pixel_width"]), let ph = Foreign.num(im["pixel_height"]), let png = Foreign.png([UInt8](raw), Int(pw), Int(ph)),
+                      let r = m["rectangle"] as? [String: Any], let he = pos((r["cuboid"] as? [String: Any])?["half_extents"]) {
+                let t = ((r["transform"] as? [String: Any])?["affine"] as? [Any] ?? []).compactMap { Foreign.num($0) }
+                guard t.count > 7 else { note.lose("pictures"); continue }
+                let w = 2 * he.0 * hypot(t[0], t[1]), h = 2 * he.1 * hypot(t[3], t[4])
+                pics.append(FPic(x: t[6] - w / 2, y: t[7] - h / 2, w: w, h: h, data: png, turn: atan2(t[1], t[0]) * 180 / .pi))
             } else { note.lose("pictures") }
         }
-        note.pages = Foreign.paged(ink, [], texts, scale: scale)
-        let pat = ((doc?["background"] as? [String: Any])?["pattern"] as? String) ?? ""
+        note.pages = Foreign.paged(ink, pics, texts, scale: scale)
+        let pat = ((conf?["background"] as? [String: Any])?["pattern"] as? String) ?? ""
         for i in note.pages.indices { note.pages[i].paper = pat.contains("dot") ? "dots" : pat.contains("grid") ? "grid" : pat.contains("line") ? "lined" : "blank" }
         return note
     }

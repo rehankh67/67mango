@@ -6,13 +6,13 @@ import Compression
 
 /// Which app a file is from, told by what's in it (two apps use .note, and files arrive with the wrong name).
 enum ForeignKind: String, CaseIterable {
-    case notability, noteful, remarkable, rm, samsung, onenote, collanote, flexcil, nebo, xournal, excalidraw, obsidian, tldraw, rnote, inkml, saber, pencilkit
+    case notability, ntb, noteful, remarkable, rm, samsung, onenote, collanote, flexcil, nebo, xournal, excalidraw, obsidian, tldraw, rnote, inkml, saber, pencilkit
     var app: String {
-        ["notability": "Notability", "noteful": "Noteful", "remarkable": "reMarkable", "rm": "reMarkable", "samsung": "Samsung Notes", "onenote": "OneNote", "collanote": "CollaNote", "flexcil": "Flexcil", "nebo": "Nebo",
+        ["notability": "Notability", "ntb": "Notability", "noteful": "Noteful", "remarkable": "reMarkable", "rm": "reMarkable", "samsung": "Samsung Notes", "onenote": "OneNote", "collanote": "CollaNote", "flexcil": "Flexcil", "nebo": "Nebo",
          "xournal": "Xournal++", "excalidraw": "Excalidraw", "obsidian": "Obsidian", "tldraw": "tldraw", "rnote": "Rnote", "inkml": "InkML", "saber": "Saber", "pencilkit": "PencilKit"][rawValue] ?? rawValue
     }
     /// The endings these files have (besides .zip).
-    static let exts = ["note", "noteful", "rmdoc", "rm", "sdocx", "one", "onepkg", "cnote", "flx", "flex", "nebo", "xopp", "xoj", "excalidraw", "tldr", "rnote", "inkml", "sba", "sbn2", "sbn", "pkdrawing", "drawing"]
+    static let exts = ["note", "ntb", "noteful", "rmdoc", "rm", "sdocx", "one", "onepkg", "cnote", "flx", "flex", "nebo", "xopp", "xoj", "excalidraw", "tldr", "rnote", "inkml", "sba", "sbn2", "sbn", "pkdrawing", "drawing"]
 
     static func of(_ d: Data, name: String) -> ForeignKind? {
         let b = [UInt8](d.prefix(64)), ext = (name as NSString).pathExtension.lowercased()
@@ -42,6 +42,7 @@ enum ForeignKind: String, CaseIterable {
         func has(_ f: (String) -> Bool) -> Bool { l.contains(where: f) }
         func base(_ s: String) -> String { (s as NSString).lastPathComponent }
         func shallow(_ s: String) -> Bool { s.split(separator: "/").count <= 2 }
+        if l.contains("noteBundle") { return .ntb }
         // one note's own insides (a zip of several notes isn't any of these)
         if l.filter({ base($0) == "Session.plist" }).count == 1, has({ base($0) == "Session.plist" && shallow($0) }) { return .notability }
         if has({ base($0) == "note.note" && shallow($0) }) { return .samsung }
@@ -82,12 +83,13 @@ enum ForeignKind: String, CaseIterable {
         let sizes = ForeignImport.pdfSizes
         switch self {
         case .notability: return zip { NotabilityRead.read($0, pdfSizes: sizes) }
+        case .ntb: return zip { NotabilityNew.read($0, pdfSizes: sizes) }
         case .noteful: return NotefulRead.read(d, pdfSizes: sizes)
         case .remarkable: return zip { RemarkableRead.doc($0, pdfSizes: sizes) }
         case .rm: return RemarkableRead.rm(d)
         case .samsung: return zip { SamsungRead.read($0) }
         case .onenote: return OneNoteRead.read(d)
-        case .collanote: return CollaNoteRead.read(d, zip: ZipFile(d), pdfSizes: sizes)
+        case .collanote: return CollaNoteRead.read(d, zip: ZipFile(d), pdfSizes: sizes, pencil: PencilKitRead.ink)
         case .flexcil: return zip { FlexcilRead.read($0, pdfSizes: sizes) }
         case .nebo: return zip { NeboRead.read($0) }
         case .xournal:
@@ -109,8 +111,12 @@ enum ForeignKind: String, CaseIterable {
 /// Apple's own drawings (.pkdrawing), which PencilKit opens.
 enum PencilKitRead {
     static func read(_ d: Data) -> FNote? {
-        guard let dr = try? PKDrawing(data: d), !dr.strokes.isEmpty else { return nil }
-        let ink = dr.strokes.map { s -> FInk in
+        let l = ink(d); guard !l.isEmpty else { return nil }
+        var n = FNote(); n.pages = Foreign.paged(l, [], [], scale: 0.75); return n
+    }
+    static func ink(_ d: Data) -> [FInk] {
+        guard let dr = try? PKDrawing(data: d) else { return [] }
+        return dr.strokes.map { s -> FInk in
             var k = FInk(); var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
             s.ink.color.getRed(&r, green: &g, blue: &b, alpha: &a)
             k.color = FColor(Double(r), Double(g), Double(b), Double(a)); k.hl = s.ink.inkType == .marker
@@ -118,7 +124,6 @@ enum PencilKitRead {
             k.pts = s.path.interpolatedPoints(by: .distance(2)).flatMap { p -> [Double] in let q = p.location.applying(s.transform); return [Double(q.x), Double(q.y), Double((p.size.width + p.size.height) / 2 * sc)] }
             return k
         }
-        var n = FNote(); n.pages = Foreign.paged(ink, [], [], scale: 0.75); return n
     }
 }
 
@@ -131,8 +136,11 @@ enum ForeignImport {
 
     /// Reads a file and makes a notebook in `dir`. Nil when it isn't another app's note, or can't be read.
     static func one(_ d: Data, name: String, in dir: URL) -> (url: URL, app: String, lost: [String: Int])? {
-        guard let k = ForeignKind.of(d, name: name), let n = k.read(d), !n.pages.isEmpty else { return nil }
-        let title = [(name as NSString).deletingPathExtension, n.title].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? k.app
+        guard let k = ForeignKind.of(d, name: name), var n = k.read(d), !n.pages.isEmpty else { return nil }
+        Foreign.readable(&n)
+        // the file's name, unless it's only an id (as in a whole backup)
+        let own = (name as NSString).deletingPathExtension, coded = own.range(of: "^[0-9A-Fa-f-]{20,}$", options: .regularExpression) != nil
+        let title = (coded ? [n.title, own] : [own, n.title]).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? k.app
         return build(n, name: GoodNotesImport.clean(title), in: dir).map { ($0, k.app, n.lost) }
     }
 
@@ -173,7 +181,9 @@ enum ForeignImport {
                     guard let (f, d, w, h) = picture(q) else { continue }
                     try? fm.createDirectory(at: pics, withIntermediateDirectories: true)
                     guard (try? d.write(to: pics.appendingPathComponent(f))) != nil else { continue }
-                    pg.images.append(PageObject(kind: "image", x: (q.x + q.w / 2 - w / 2) * s, y: (q.y + q.h / 2 - h / 2) * s, w: w * s, h: h * s, blob: f))
+                    var o = PageObject(kind: "image", x: (q.x + q.w / 2 - w / 2) * s, y: (q.y + q.h / 2 - h / 2) * s, w: w * s, h: h * s, blob: f)
+                    if let c = q.crop, abs(q.turn.truncatingRemainder(dividingBy: 360)) < 0.1 { o.crop = [max(0, c.0), max(0, c.1), min(1, c.0 + c.2), min(1, c.1 + c.3)] }
+                    pg.images.append(o)
                 }
                 pg.images += p.texts.compactMap { text($0, s) }
                 nb.pages.append(pg)
@@ -242,7 +252,11 @@ enum ForeignImport {
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = false
         let out = UIGraphicsImageRenderer(size: CGSize(width: w * k, height: h * k), format: f).image { c in
             c.cgContext.translateBy(x: w * k / 2, y: h * k / 2); c.cgContext.rotate(by: t)
-            img.draw(in: CGRect(x: -q.w * k / 2, y: -q.h * k / 2, width: q.w * k, height: q.h * k))
+            let box = CGRect(x: -q.w * k / 2, y: -q.h * k / 2, width: q.w * k, height: q.h * k)
+            guard let p = q.crop, p.2 > 0, p.3 > 0 else { img.draw(in: box); return }
+            c.cgContext.clip(to: box)           // the part that shows fills the box
+            let bw = box.width / p.2, bh = box.height / p.3
+            img.draw(in: CGRect(x: box.minX - p.0 * bw, y: box.minY - p.1 * bh, width: bw, height: bh))
         }
         return out.pngData().map { (UID.make() + ".png", $0, w, h) }
     }

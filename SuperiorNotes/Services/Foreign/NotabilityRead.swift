@@ -3,7 +3,7 @@ import Foundation
 /// Notability's .note: a zip with a Session.plist (a keyed archive) holding every stroke as packed arrays, where the
 /// pictures and text boxes are, and which PDF page is under each page. One long column: pages follow each other down it.
 enum NotabilityRead {
-    private struct Curve { var p: [(Double, Double)]; var w: Double; var f: [Double]; var rgba: [UInt8]; var style: Int?; var bez: Bool; var dash = false }
+    private struct Curve { var p: [(Double, Double)]; var w: Double; var f: [Double]; var rgba: [UInt8]; var style: Int?; var bez: Bool; var dash: String?; var fill: FColor?; var closed = false }
     /// A page's place in the column.
     private struct Slot { var y: Double, h: Double, w: Double, hpt: Double, k: Double; var gap = 0.0; var pdf: (String, Int)? }
 
@@ -78,7 +78,7 @@ enum NotabilityRead {
             let hl = c.style == 4 || (c.style == nil && c.rgba[3] < 255)
             var k = FInk(); k.hl = hl
             k.color = FColor(Double(c.rgba[0]) / 255, Double(c.rgba[1]) / 255, Double(c.rgba[2]) / 255, Double(c.rgba[3]) / 255)
-            k.dash = c.dash ? "dash" : nil
+            k.dash = c.dash; k.closed = c.closed; k.fill = c.fill
             func w(_ n: Int) -> Double { max(0.05, c.w * s.k * (n < c.f.count ? c.f[n] : 1)) }
             if c.bez {
                 let n = (c.p.count - 1) / 3
@@ -105,11 +105,9 @@ enum NotabilityRead {
                 put(i) { $0.texts.append(FText(x: x + 5 * s.k, y: y + 2 * s.k, w: max(20, (size[0] - 10) * s.k), h: max(10, (size[1] - 4) * s.k), runs: r)) }
             } else { note.lose(cls.hasSuffix("MathMediaObject") ? "formulas" : cls.hasSuffix("CanvasMediaObject") ? "sticky notes" : "objects") }
         }
-        // typed straight onto the page: one box at the top
-        let s0 = slot(0), typed = runs(a, a.get(rich, "attributedString"), s0.k)
-        if !typed.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            put(0) { $0.texts.insert(FText(x: 36, y: 36, w: s0.w - 72, h: 40, runs: typed), at: 0) }
-        }
+        // typed straight onto the pages
+        let s0 = slot(0)
+        for (i, t) in Foreign.flowed(runs(a, a.get(rich, "attributedString"), s0.k), x: 14, y: 6, w: s0.w - 28, h: s0.hpt - 6).enumerated() where !t.text.allSatisfy(\.isWhitespace) { put(i) { $0.texts.insert(t, at: 0) } }
         for i in 0...last {
             var p = pages[i] ?? FPage(); let s = slot(i)
             p.w = s.w; p.h = s.hpt; if let q = s.pdf { p.pdf = (q.0, q.1) }
@@ -129,33 +127,89 @@ enum NotabilityRead {
         guard a.deref(hash) is [String: Any], depth < 8 else { return [] }
         func d(_ k: String) -> Data { a.data(a.get(hash, k)) }
         let n = ints(d("curvesnumpoints")), P = floats(d("curvespoints")), W = floats(d("curveswidth")), F = floats(d("curvesfractionalwidths")), C = [UInt8](d("curvescolors")), S = [UInt8](d("curvesstyles"))
-        var dashed = Set<Int>()
+        var dashed: [Int: String] = [:]
         if let t = BPlist.parse(d("dashStyles")) as? [String: Any], let o = t["objectPatterns"] as? [String: Any] {
-            for (k, v) in o { if let i = Int(k), let m = v as? [String: Any], (m["pattern"] as? Int ?? 0) != 0 { dashed.insert(i) } }
+            for (k, v) in o { if let i = Int(k), let m = v as? [String: Any] { dashed[i] = dash(m) } }
         }
         var out: [(Double, Curve)] = [], p = 0, f = 0
+        // shapes have a place among the strokes: the strokes take the places between
+        let shapes = (BPlist.parse(d("shapes")) as? [String: Any]) ?? [:], list = (shapes["shapes"] as? [Any] ?? []).map { $0 as? [String: Any] ?? [:] }
+        let place = (shapes["indices"] as? [Any] ?? []).map { ($0 as? NSNumber)?.intValue ?? Int.max }, taken = Set(place); var at = 0
         for (i, c) in n.enumerated() where c > 0 {
             guard (p + c) * 2 <= P.count else { break }
             let bez = (c - 1) % 3 == 0, anchors = bez ? (c - 1) / 3 + 1 : c
             let pts = (p..<p + c).map { (P[$0 * 2], P[$0 * 2 + 1]) }
             if pts.allSatisfy({ Foreign.ok($0.0) && Foreign.ok($0.1) }) {
-                out.append((Double(i), Curve(p: pts, w: i < W.count && W[i].isFinite ? W[i] : 2, f: f + anchors <= F.count ? Array(F[f..<f + anchors]) : [], rgba: i * 4 + 3 < C.count ? Array(C[(i * 4)..<(i * 4 + 4)]) : [0, 0, 0, 255],
-                                            style: i < S.count ? Int(S[i]) : nil, bez: bez, dash: dashed.contains(i))))
+                while taken.contains(at) { at += 1 }
+                out.append((Double(at), Curve(p: pts, w: i < W.count && W[i].isFinite ? W[i] : 2, f: f + anchors <= F.count ? Array(F[f..<f + anchors]) : [], rgba: i * 4 + 3 < C.count ? Array(C[(i * 4)..<(i * 4 + 4)]) : [0, 0, 0, 255],
+                                            style: i < S.count ? Int(S[i]) : nil, bez: bez, dash: dashed[i])))
             }
-            p += c; f += anchors
+            p += c; f += anchors; at += 1
         }
-        if let s = BPlist.parse(d("shapes")) as? [String: Any], let l = s["shapes"] as? [Any] { note.lose("shapes", l.count) }
+        for (i, s) in list.enumerated() { if let c = shape(s) { out.append((i < place.count ? Double(min(place[i], 10_000_000)) : Double(n.count + i), c)) } else { note.lose("shapes") } }
         for g in a.array(a.get(hash, "groupsArrays")) {
             guard let m = BPlist.parse(a.data(g)) as? [String: Any], let ink = m["inkGroup"] as? [String: Any] else { continue }
             let z = ((m["index"] as? NSNumber)?.doubleValue ?? Double(out.count)) + 0.5
             let t = (ink["transform"] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
             for o in ink["inkGroupObjects"] as? [[String: Any]] ?? [] {
-                guard (o["type"] as? NSNumber)?.intValue == 1, let b = o["object"] as? Data, let inner = Archive(b) else { continue }
-                for (_, c) in collect(inner, inner.root, depth + 1, &note) {
+                var got: [(Double, Curve)] = []
+                if let b = o["object"] as? Data, let inner = Archive(b) { got = collect(inner, inner.root, depth + 1, &note) } else if let m = o["object"] as? [String: Any] { got = (m["shapes"] as? [Any] ?? [m]).compactMap { ($0 as? [String: Any]).flatMap(shape) }.map { (0, $0) } }
+                for (_, c) in got {
                     var c = c
                     if t.count >= 6 { c.p = c.p.map { (t[0] * $0.0 + t[2] * $0.1 + t[4], t[1] * $0.0 + t[3] * $0.1 + t[5]) }; c.w *= max(0.01, hypot(t[0], t[1])) }
                     out.append((z, c))
                 }
+            }
+        }
+        return out
+    }
+    private static func dash(_ m: [String: Any]?) -> String? { switch (m?["pattern"] as? NSNumber)?.intValue ?? 0 { case 1: return "dash"; case 2: return "dot"; default: return nil } }
+    /// A line, a polygon, an ellipse, or what the eraser left of one.
+    private static func shape(_ s: [String: Any]) -> Curve? {
+        let a = s["appearance"] as? [String: Any] ?? [:]
+        func list(_ v: Any?) -> [Double] { (v as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue } }
+        func colour(_ k: String) -> FColor? { let c = list((a[k] as? [String: Any])?["rgba"]); return c.count == 4 ? FColor(c[0], c[1], c[2], c[3]) : nil }
+        func pair(_ v: Any?) -> (Double, Double)? { let l = list(v); return l.count == 2 && l.allSatisfy(Foreign.ok) ? (l[0], l[1]) : nil }
+        func pairs(_ v: Any?) -> [(Double, Double)] { (v as? [Any] ?? []).compactMap(pair) }
+        let c = colour("strokeColor") ?? .black, w = Foreign.num(a["strokeWidth"]) ?? 1
+        let style = (a["style"] as? NSNumber)?.intValue
+        var k = Curve(p: [], w: w, f: [], rgba: [c.r, c.g, c.b, c.a].map { UInt8(max(0, min(255, $0 * 255))) }, style: style, bez: false, dash: dash((a["dashStyle"] ?? s["dashStyle"]) as? [String: Any]))
+        if let p = pair(s["startPt"]), let q = pair(s["endPt"]) {
+            if let c1 = pair(s["controlPoint1"]) ?? pair(s["controlPoint2"]) {
+                if let c2 = pair(s["controlPoint2"]), s["controlPoint1"] != nil { k.p = [p, c1, c2, q] } else { k.p = [p, (p.0 + (c1.0 - p.0) * 2 / 3, p.1 + (c1.1 - p.1) * 2 / 3), (q.0 + (c1.0 - q.0) * 2 / 3, q.1 + (c1.1 - q.1) * 2 / 3), q] }
+                k.bez = true
+            } else { k.p = [p, q] }
+            if ((a["dashStyle"] as? [String: Any])?["arrowHead"] as? NSNumber)?.intValue ?? 0 != 0, !k.bez { k.p += arrow(p, q, w) }
+        } else if let r = (s["rotatedRect"] as? [String: Any]).map({ pairs($0["corners"]) }), r.count == 4 {
+            let m = ((r[0].0 + r[2].0) / 2, (r[0].1 + r[2].1) / 2), u = ((r[1].0 - r[0].0) / 2, (r[1].1 - r[0].1) / 2), v = ((r[3].0 - r[0].0) / 2, (r[3].1 - r[0].1) / 2)
+            k.p = (0...72).map { let t = Double($0) / 36 * .pi; return (m.0 + u.0 * cos(t) + v.0 * sin(t), m.1 + u.1 * cos(t) + v.1 * sin(t)) }; k.closed = true
+        } else if let o = s["outlinePath"] as? Data { k.p = path(o) } else {
+            k.p = pairs(s["points"])
+            if k.p.count > 2, (s["isClosed"] as? NSNumber)?.boolValue ?? true { k.p.append(k.p[0]); k.closed = true }
+        }
+        if k.closed { k.fill = colour("fillColor") }
+        return k.p.count > 1 ? k : nil
+    }
+    static func arrow(_ p: (Double, Double), _ q: (Double, Double), _ w: Double) -> [(Double, Double)] {
+        let d = hypot(q.0 - p.0, q.1 - p.1); guard d > 1e-6 else { return [] }
+        let ux = (q.0 - p.0) / d, uy = (q.1 - p.1) / d, h = min(max(4 * w, 7), d / 2), c = cos(Double.pi / 6), s = 0.5
+        return [(q.0 - h * (ux * c - uy * s), q.1 - h * (uy * c + ux * s)), q, (q.0 - h * (ux * c + uy * s), q.1 - h * (uy * c - ux * s))]
+    }
+    /// A packed path: what to do at each step (0 move, 1 line, 2 quad, 3 curve, 4 close), then the points.
+    private static func path(_ d: Data) -> [(Double, Double)] {
+        var b = Bytes(d)
+        guard b.skip(4), let n = b.u32(), n < 100_000, let ops = b.take(n + 1) else { return [] }
+        var out: [(Double, Double)] = []
+        func pt() -> (Double, Double)? { guard let x = b.f64(), let y = b.f64(), Foreign.ok(x), Foreign.ok(y) else { return nil }; return (x, y) }
+        for o in ops.dropFirst() {
+            switch o {
+            case 0, 1: guard let p = pt() else { return out }; out.append(p)
+            case 2, 3:
+                let l = (0..<Int(o)).compactMap { _ in pt() }; guard l.count == Int(o), let a = out.last else { return out }
+                let c1 = o == 3 ? l[0] : (a.0 + (l[0].0 - a.0) * 2 / 3, a.1 + (l[0].1 - a.1) * 2 / 3), e = l[l.count - 1], c2 = o == 3 ? l[1] : (e.0 + (l[0].0 - e.0) * 2 / 3, e.1 + (l[0].1 - e.1) * 2 / 3)
+                let f = Foreign.flatten([(a.0, a.1, 1), (e.0, e.1, 1)], [(c1.0, c1.1, c2.0, c2.1)])
+                for i in stride(from: 3, to: f.count, by: 3) { out.append((f[i], f[i + 1])) }
+            default: if let f = out.first { out.append(f) }
             }
         }
         return out

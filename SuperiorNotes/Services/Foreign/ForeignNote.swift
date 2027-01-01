@@ -39,7 +39,8 @@ struct FInk {
     var fill: FColor?                   // a closed shape's inside
     var closed = false
 }
-struct FPic { var x: Double, y: Double, w: Double, h: Double, data: Data, turn = 0.0 }      // turn: degrees clockwise about its middle
+/// turn: degrees clockwise about its middle. crop: the part that shows (x, y, width, height), as shares of the whole.
+struct FPic { var x: Double, y: Double, w: Double, h: Double, data: Data, turn = 0.0, crop: (Double, Double, Double, Double)? = nil }
 struct FRun { var text: String; var bold = false, italic = false, underline = false; var size: Double?; var color: FColor? }
 struct FText { var x: Double, y: Double, w: Double, h: Double; var runs: [FRun]; var align = "left"; var text: String { runs.map(\.text).joined() } }
 struct FPage {
@@ -129,6 +130,58 @@ enum Foreign {
         if b.starts(with: [0x25, 0x50, 0x44, 0x46]) { return .pdf }
         return .other
     }
+    /// How many pixels a PNG or JPEG has.
+    static func pixels(_ d: Data) -> (Double, Double)? {
+        var b = Bytes(d.prefix(400_000))
+        if kind(d) == .png { guard b.skip(16), let w = b.be(4), let h = b.be(4) else { return nil }; return (Double(w), Double(h)) }
+        guard kind(d) == .jpeg, b.skip(2) else { return nil }
+        while let f = b.u8() {
+            guard f == 0xff, var m = b.u8() else { return nil }
+            while m == 0xff { guard let x = b.u8() else { return nil }; m = x }
+            guard let n = b.be(2).map(Int.init), n >= 2 else { return nil }
+            if (0xc0...0xcf).contains(m), ![0xc4, 0xc8, 0xcc].contains(m) { guard b.skip(1), let h = b.be(2), let w = b.be(2) else { return nil }; return (Double(w), Double(h)) }
+            guard b.skip(n - 2) else { return nil }
+        }
+        return nil
+    }
+    /// A PNG of plain RGBA pixels (not squeezed: it's only on its way to being a picture on a page).
+    static func png(_ p: [UInt8], _ w: Int, _ h: Int) -> Data? {
+        guard w > 0, h > 0, w < 20_000, h < 20_000, p.count == w * h * 4 else { return nil }
+        var crcs: [UInt32] = []
+        for n in 0..<256 { var c = UInt32(n); for _ in 0..<8 { c = c & 1 == 1 ? 0xedb88320 ^ (c >> 1) : c >> 1 }; crcs.append(c) }
+        func be(_ v: UInt32) -> [UInt8] { [UInt8(v >> 24), UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255)] }
+        func chunk(_ t: String, _ b: [UInt8]) -> [UInt8] {
+            let x: [UInt8] = Array(t.utf8) + b
+            var c: UInt32 = 0xffffffff
+            for v in x { c = crcs[Int((c ^ UInt32(v)) & 255)] ^ (c >> 8) }
+            return be(UInt32(b.count)) + x + be(~c)
+        }
+        var rows: [UInt8] = []; rows.reserveCapacity(p.count + h)
+        for y in 0..<h { rows.append(0); rows += p[(y * w * 4)..<((y + 1) * w * 4)] }
+        var z: [UInt8] = [0x78, 1], a: UInt32 = 1, b: UInt32 = 0, i = 0
+        for v in rows { a = (a + UInt32(v)) % 65521; b = (b + a) % 65521 }
+        while i < rows.count {
+            let n = min(65535, rows.count - i), m = 65535 - n
+            z.append(i + n == rows.count ? 1 : 0)
+            z.append(UInt8(n & 255)); z.append(UInt8(n >> 8)); z.append(UInt8(m & 255)); z.append(UInt8(m >> 8))
+            z += rows[i..<i + n]; i += n
+        }
+        let size: [UInt8] = be(UInt32(w)) + be(UInt32(h))
+        var out: [UInt8] = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]
+        out += chunk("IHDR", size + [8, 6, 0, 0, 0]); out += chunk("IDAT", z + be(b << 16 | a)); out += chunk("IEND", [])
+        return Data(out)
+    }
+    /// Notes written in white on dark paper would vanish on white paper: on a page like that, white ink and text turn black.
+    static func readable(_ n: inout FNote) {
+        func pale(_ c: FColor) -> Bool { min(c.r, c.g, c.b) > 0.85 }
+        for i in n.pages.indices where n.pages[i].pdf == nil {
+            let p = n.pages[i], pens = p.ink.filter { !$0.hl }, runs = p.texts.flatMap(\.runs).compactMap(\.color)
+            let light = pens.filter { pale($0.color) }.count + runs.filter(pale).count
+            guard light * 2 > pens.count + runs.count else { continue }
+            for k in p.ink.indices where pale(p.ink[k].color) { n.pages[i].ink[k].color = FColor(0, 0, 0, p.ink[k].color.a) }
+            for k in p.texts.indices { for r in p.texts[k].runs.indices where p.texts[k].runs[r].color.map(pale) == true { n.pages[i].texts[k].runs[r].color = .black } }
+        }
+    }
     static func json(_ d: Data) -> Any? { try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) }
     /// A number that JSON may hold as an Int, a Double or a word.
     static func num(_ v: Any?) -> Double? { guard !(v is Bool) || v is NSNumber else { return nil }; if let n = v as? NSNumber { let d = n.doubleValue; return ok(d) ? d : nil }; return (v as? String).flatMap(Double.init).flatMap { ok($0) ? $0 : nil } }
@@ -137,6 +190,26 @@ enum Foreign {
     /// "data:image/png;base64,…"
     static func dataURL(_ s: String) -> Data? { s.range(of: "base64,").flatMap { Data(base64Encoded: String(s[$0.upperBound...]), options: .ignoreUnknownCharacters) } }
 
+    /// Typed text running down the pages: a box for each, cut between lines.
+    static func flowed(_ runs: [FRun], x: Double, y: Double, w: Double, h: Double) -> [FText] {
+        guard runs.contains(where: { !$0.text.allSatisfy(\.isWhitespace) }) else { return [] }
+        var lines: [[FRun]] = [[]]
+        for r in runs { for (i, p) in r.text.components(separatedBy: "\n").enumerated() { if i > 0 { lines.append([]) }; var q = r; q.text = p; if !p.isEmpty || lines[lines.count - 1].isEmpty { lines[lines.count - 1].append(q) } } }
+        func tall(_ l: [FRun]) -> Double {
+            var big = 0.0, wide = 0.0
+            for r in l { let s: Double = r.size ?? 12; big = max(big, s); wide += Double(r.text.count) * s * 0.5 }
+            return max(1, (wide / w).rounded(.up)) * (big > 0 ? big : 12) * 1.3
+        }
+        var out: [FText] = [], now = FText(x: x, y: y, w: w, h: 0, runs: [])
+        for l in lines {
+            let t = tall(l)
+            if now.h + t > h, now.h > 0 { out.append(now); now.h = 0; now.runs = [] }
+            if now.h > 0 { now.runs.append(FRun(text: "\n", size: l.first?.size)) }
+            now.runs += l.filter { !$0.text.isEmpty }; now.h += t
+        }
+        while let l = now.runs.last, l.text == "\n" { now.runs.removeLast() }
+        return out + [now]
+    }
     /// Everything drawn on an endless canvas, cut into pages: as wide as the drawing (at least a letter page), page after page down.
     static func paged(_ ink: [FInk], _ pics: [FPic], _ texts: [FText], scale: Double = 1) -> [FPage] {
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity

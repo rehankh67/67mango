@@ -29,6 +29,13 @@ enum Snapshot {
             case "settings": ui.modal = .settings
             case "setbars", "setrec", "setfiles", "setgest": SettingsDialog.first = ["setbars": "bars", "setrec": "rec", "setfiles": "files"][s] ?? "gestures"; ui.modal = .settings
             case "newnb": ui.modal = .newNotebook(parent: nil)
+            case "newgroup": ui.modal = .folder(type: .group, parent: nil, edit: nil)
+            case "newfolder": ui.modal = .folder(type: .folder, parent: nil, edit: nil)
+            case "starter":     // a few of what a new notebook can start as, with covers, then one of them open
+                if find("Homework 4") == nil {
+                    _ = lib.newNotebook("Lab 5", in: nil, .lab, paper: "eng", cover: Starter.cover("spine", "#30c85e")); _ = lib.newNotebook("Logbook", in: nil, .log, paper: "lined", cover: Starter.cover("dots", "#5e5ce6"))
+                    _ = lib.newNotebook("Homework 4", in: nil, .homework, paper: "eng", cover: Starter.cover("band", "#ff5a4f"))
+                } else if let h = find("Homework 4") { NotebookFile.update(h.url) { nb in if nb.pages[0].paper?.hasPrefix("cover:") == true { nb.pages.removeFirst() }; return true }; lib.openDoc(h.id) }
             case "customize": if let f = find("Physics 1") { ui.modal = .folder(type: .folder, parent: nil, edit: f.id) }
             case "group": if let g = find("Lab 4 — Projectile motion") { lib.openGroup(g.id) }
             case "search": lib.query = "lab"

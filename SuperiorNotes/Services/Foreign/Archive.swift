@@ -95,9 +95,9 @@ struct Archive {
         }
     }
     func data(_ v: Any?) -> Data { switch deref(v) { case let d as Data: return d; case let m as [String: Any]: return deref(m["NS.data"]) as? Data ?? Data(); default: return Data() } }
-    /// "key0", "key1"… in order.
+    /// "key0", "key1" or "NS.key.0", "NS.key.1"… in order.
     private func numbered(_ m: [String: Any], _ kind: String) -> [Any] {
-        m.compactMap { k, v in k.hasPrefix(kind) ? (Int(k.dropFirst(kind.count).drop { $0 == "." || $0 == "$" || $0 == "_" }).map { ($0, v) }) : nil }.sorted { $0.0 < $1.0 }.map(\.1)
+        m.compactMap { k, v in let k = k.hasPrefix("NS.") ? k.dropFirst(3) : k[...]; return k.hasPrefix(kind) ? (Int(k.dropFirst(kind.count).drop { $0 == "." || $0 == "$" || $0 == "_" }).map { ($0, v) }) : nil }.sorted { $0.0 < $1.0 }.map(\.1)
     }
     func array(_ v: Any?) -> [Any] {
         switch deref(v) {

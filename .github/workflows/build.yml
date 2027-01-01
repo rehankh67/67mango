@@ -197,10 +197,10 @@ jobs:
           xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
           for way in tall wide; do
             [ $way = tall ] && P=YES || P=NO
-            for s in library newnb settings setbars setrec setfiles setgest editor arrange more morepage pagemenu battery audio words pen hl marker eraser lasso select text shapebar shape axes cards index tutor timer peek export notebook; do
+            for s in library newnb newgroup newfolder starter starter2 settings setbars setrec setfiles editor arrange more morepage pagemenu battery audio words pen hl marker eraser lasso select text shapebar shape axes cards index tutor timer peek export notebook; do
               xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
-              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme dark -SNPortrait $P
-              sleep 6
+              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "${s%2}" -SNTheme dark -SNPortrait $P
+              sleep 10
               xcrun simctl io "$UDID" screenshot --type=jpeg "shots/$way-$s.jpg"
             done
           done

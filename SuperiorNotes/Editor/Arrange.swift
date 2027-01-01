@@ -164,7 +164,7 @@ struct ArrangeTray: View {
             HStack {
                 Text("Toolbars").font(.headline)
                 Spacer()
-                Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 26) }.buttonStyle(.bordered).disabled(!canUndo).accessibilityLabel("Undo")
+                Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 26) }.buttonStyle(.panel).disabled(!canUndo).accessibilityLabel("Undo")
                 Button { done() } label: { Text("Done").fontWeight(.semibold) }.buttonStyle(.borderedProminent)
             }
             .contentShape(Rectangle())
@@ -185,9 +185,9 @@ struct ArrangeTray: View {
             }
             Toggle("Different buttons in portrait", isOn: $own).font(.system(size: 15))
             HStack(spacing: 10) {
-                Button { ui.modal = .toolbar } label: { Label("Pencil ring", systemImage: "circle.dashed") }.buttonStyle(.bordered)
+                Button { ui.modal = .toolbar } label: { Label("Pencil ring", systemImage: "circle.dashed") }.buttonStyle(.panel)
                 Spacer(minLength: 8)
-                Button(role: .destructive) { reset() } label: { Text("Reset") }.buttonStyle(.bordered)
+                Button(role: .destructive) { reset() } label: { Text("Reset") }.buttonStyle(.panel)
             }
             .font(.system(size: 15))
         }

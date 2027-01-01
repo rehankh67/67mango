@@ -79,9 +79,9 @@ struct Navigator: View {
                     .pickerStyle(.segmented).frame(width: 96)
                 Spacer(minLength: 4)
                 Button { withAnimation(.snappy) { arrange.toggle(); dragID = nil } } label: {
-                    Label(arrange ? "Done" : "Move pages", systemImage: arrange ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right")
+                    Label(arrange ? "Done" : "Move", systemImage: arrange ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right")
                 }
-                .buttonStyle(.bordered).tint(arrange ? .accentColor : .secondary)
+                .buttonStyle(.panel).fixedSize()
                 .font(.system(size: 14, weight: .semibold))
                 if !arrange { Menu {
                     Button("Blank page", systemImage: "doc.badge.plus") { ed.addPage(after: ed.nb.pages.count - 1) }

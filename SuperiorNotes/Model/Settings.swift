@@ -142,7 +142,7 @@ struct ToolState: Codable, Equatable {
         pressure = v(.pressure, z.pressure); hoverPreview = v(.hoverPreview, z.hoverPreview); pageNums = v(.pageNums, z.pageNums)
         awake = v(.awake, z.awake); haptics = v(.haptics, z.haptics); holdTime = v(.holdTime, z.holdTime); hand = v(.hand, z.hand)
         lockFree = v(.lockFree, z.lockFree); lockRatio = v(.lockRatio, z.lockRatio); lastSize = v(.lastSize, z.lastSize)
-        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); resume = v(.resume, z.resume); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural); awakeMode = c.contains(.awakeMode) ? v(.awakeMode, z.awakeMode) : (awake ? "always" : z.awakeMode)
+        graph = v(.graph, z.graph); dots = v(.dots, z.dots); railItems = v(.railItems, z.railItems); starred = v(.starred, z.starred); templates = v(.templates, z.templates); resume = v(.resume, z.resume); graphs = v(.graphs, z.graphs); starOnly = v(.starOnly, z.starOnly); energy = v(.energy, z.energy); fullScreen = v(.fullScreen, z.fullScreen); aiFloat = v(.aiFloat, z.aiFloat); aiNatural = v(.aiNatural, z.aiNatural); awakeMode = c.contains(.awakeMode) ? v(.awakeMode, z.awakeMode) : (awake ? "always" : z.awakeMode)
         hwEngine = v(.hwEngine, z.hwEngine); hwWhen = v(.hwWhen, z.hwWhen); hwLang = v(.hwLang, z.hwLang)
         ai = v(.ai, z.ai); aiTitles = v(.aiTitles, z.aiTitles); aiPageTitles = v(.aiPageTitles, z.aiPageTitles)
         aiSummary = v(.aiSummary, z.aiSummary); aiTags = v(.aiTags, z.aiTags); aiDrawings = v(.aiDrawings, z.aiDrawings); aiFix = v(.aiFix, z.aiFix); aiSuggest = v(.aiSuggest, z.aiSuggest); aiOutline = v(.aiOutline, z.aiOutline); aiDescribe = v(.aiDescribe, z.aiDescribe)
@@ -192,6 +192,7 @@ struct ToolState: Codable, Equatable {
     var graph = GraphPrefs()
     var railItems: [String]? = nil        // toolbar contents and order (nil = default)
     var starred: [String] = []
+    var templates: [String] = []          // notebooks new ones can start from
     var resume = true                     // start in the notebook that was open when the app closed
     var graphs = true
     var starOnly = false
@@ -349,7 +350,7 @@ enum RailItem {
     static let all: [(String, String, String)] = [
         ("pen", "Pen", "pen"), ("hl", "Highlighter", "hl"), ("marker", "Marker", "marker"), ("eraser", "Eraser", "eraser"),
         ("lasso", "Select", "lasso"), ("text", "Text", "text"), ("image", "Add image", "image"), ("presets", "Presets", "circle.grid.2x1.fill"),
-        ("tape", "Tape", "tape"), ("laser", "Laser", "laser"), ("magnifier", "Magnifier", "plus.magnifyingglass"), ("ruler", "Ruler", "ruler"), ("record", "Record sound", "mic"), ("units", "Units", "function"),
+        ("tape", "Tape", "tape"), ("laser", "Laser", "laser"), ("magnifier", "Magnifier", "plus.magnifyingglass"), ("ruler", "Ruler", "ruler"), ("record", "Record", "mic"), ("units", "Units", "function"),
         ("undo", "Undo", "undo"), ("redo", "Redo", "redo"), ("ai", "AI", "bubble.left.and.text.bubble.right"), ("index", "Index", "index"),
         ("history", "History", "history"), ("clip", "Clipboard", "clip"), ("timer", "Timer", "timer"), ("addpage", "Add page", "doc.badge.plus"),
         ("peek", "Quick view", "sidebar.right"), ("export", "Export", "square.and.arrow.up"), ("addons", "Add-ons", "puzzlepiece.extension"), ("more", "More", "more")]

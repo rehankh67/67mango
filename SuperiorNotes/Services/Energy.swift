@@ -236,15 +236,15 @@ struct BatteryMenu: View {
                 Spacer()
                 part("Time", \.time); part("Date", \.date); part("%", \.percent); part("Left", \.left)
             }
-            Button("What's running") { details() }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+            Button("What's running") { details() }.buttonStyle(.panel).frame(maxWidth: .infinity)
         }
         .font(.system(size: 16)).padding(16).frame(width: 320)
     }
     func part(_ l: String, _ k: WritableKeyPath<HUDParts, Bool>) -> some View {
         let on = set.t.hud[keyPath: k]
         return Button { set.t.hud[keyPath: k].toggle() } label: {
-            Text(l).font(.system(size: 13, weight: .semibold)).foregroundStyle(on ? Color.accentColor : Color.secondary)
-                .padding(.horizontal, 10).frame(height: 30).background(on ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+            Text(l).font(.system(size: 13, weight: .semibold)).foregroundStyle(on ? Color.white : Color.primary)
+                .padding(.horizontal, 10).frame(height: 30).background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }

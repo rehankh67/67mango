@@ -14,11 +14,11 @@ struct MenuTile: View {
         Button(action: act) {
             VStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(height: 24)
-                Text(label).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(label).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 3)
             }
-            .foregroundStyle(red ? Color.red : on ? Color.accentColor : Color.primary)
+            .foregroundStyle(on ? Color.white : red ? Color.red : Color.primary)
             .frame(maxWidth: .infinity).frame(height: 62)
-            .background(on ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.fill.tertiary), in: RoundedRectangle(cornerRadius: UIK.field))
+            .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: RoundedRectangle(cornerRadius: UIK.field))
             .opacity(enabled ? 1 : 0.4)
             .contentShape(Rectangle())
         }
@@ -84,7 +84,7 @@ struct MorePanel: View {
             }
             if page, !ed.nb.isBoard { PageActions(ed: ed, close: close) } else { notebook }
         }
-        .padding(16).frame(width: 340)
+        .padding(16).frame(width: 372)
     }
 
     /// Only what you don't already have on a toolbar.
@@ -151,7 +151,7 @@ struct PageActions: View {
                 }
                 MenuTile(label: "Move up", icon: "arrow.up") { ed.movePages([pg.id], before: i - 1) }.disabled(i == 0)
                 MenuTile(label: "Move down", icon: "arrow.down") { ed.movePages([pg.id], before: i + 2) }.disabled(i >= n - 1)
-                MenuTile(label: "Copy picture", icon: "photo.on.rectangle") { close(); ed.copyPage(i) }
+                MenuTile(label: "Copy image", icon: "photo.on.rectangle") { close(); ed.copyPage(i) }
                 MenuTile(label: "Print", icon: "printer") {
                     go { ed.flush(); Exporter.print(Exporter.pdf(ed.nb, pkg: ed.pkg, pages: [i], o: ExportOptions.load()), name: ed.itemID) }
                 }
@@ -168,8 +168,11 @@ struct PageActions: View {
                     HStack(spacing: 12) {
                         Image(systemName: Icon.sf("paper")).font(.system(size: 16)).frame(width: 24)
                         Text("Paper").font(.system(size: 16))
-                        Spacer()
-                        Picker("Paper", selection: Binding(get: { pg.paper ?? ed.nb.paper }, set: { ed.setPaper($0, page: i) })) { ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden()
+                        Spacer(minLength: 0)
+                        Picker("Paper", selection: Binding(get: { pg.paper ?? ed.nb.paper }, set: { ed.setPaper($0, page: i) })) {
+                            if let c = pg.paper, c.hasPrefix("cover:") { Text("Cover").tag(c) }
+                            ForEach(Ink.papers, id: \.0) { Text($0.1).tag($0.0) }
+                        }.labelsHidden().fixedSize()
                     }
                     .frame(height: 42)
                 }
@@ -177,7 +180,7 @@ struct PageActions: View {
                     Image(systemName: "plus.magnifyingglass").font(.system(size: 16)).frame(width: 24)
                     Text("Zoom").font(.system(size: 16))
                     Spacer()
-                    Button("100%") { ed.canvas?.resetZoom() }.buttonStyle(.bordered).disabled(Swift.abs(ed.zoom - 1) < 0.01)
+                    Button("100%") { ed.canvas?.resetZoom() }.buttonStyle(.panel).disabled(Swift.abs(ed.zoom - 1) < 0.01)
                     Stepper("Zoom", onIncrement: { zoom(1.25) }, onDecrement: { zoom(0.8) }).labelsHidden()
                 }
                 .frame(height: 42)
@@ -229,7 +232,7 @@ struct PagePill: View {
                 open = true
             }
             .popover(isPresented: $open, arrowEdge: .top) {
-                PageActions(ed: ed) { open = false }.padding(16).frame(width: 340)
+                PageActions(ed: ed) { open = false }.padding(16).frame(width: 372)
                     .environmentObject(Settings.shared).environmentObject(UIState.shared)
                     .presentationCompactAdaptation(.popover).popSurface()
             }

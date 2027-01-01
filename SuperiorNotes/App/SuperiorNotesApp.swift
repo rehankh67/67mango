@@ -276,10 +276,9 @@ struct RootView: View {
                     ui.modal = .place(id)
                 }
             }
-            else if url.pathExtension.lowercased() == "goodnotes" { GoodNotesImport.run([url], into: lib.currentFolder) }   // shared from GoodNotes
             else if url.pathExtension.lowercased() == "snbackup" { Backup.askRestore(url) }
-            // Word, PowerPoint, Excel, text, Notability, ZIPs… shared from another app
-            else if url.isFileURL, Convert.kind(url) != .unknown { ImportAny.run([url], into: lib.currentFolder) }
+            // Word, PowerPoint, Excel, text, another app's notes, ZIPs… shared from another app
+            else if url.isFileURL { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in lib.scan(); Task { await CollabShare.refreshFolders() }; LiveProfile.sendPending(); Recorder.addWaiting(); Spotlight.soon(); AutoBackup.catchUp() }

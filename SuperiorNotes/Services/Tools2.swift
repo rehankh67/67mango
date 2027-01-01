@@ -43,7 +43,7 @@ import UIKit
         if let ed = editor(it.id) { return open(ed) }
         return NotebookFile.update(it.url, closed)
     }
-    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "remoteKey", "awake",
+    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "templates", "remoteKey", "awake",
                                                "lockFree", "lockRatio", "quickItems", "toolbars", "tallBars", "lastInk", "presets", "cpen", "chl", "smart",
                                                "locked"]      // locks are only changed on the iPad, with Face ID
     static let lockedSettings: Set<String> = ["remoteOn", "remoteURL", "aiOff"]     // would cut this connection

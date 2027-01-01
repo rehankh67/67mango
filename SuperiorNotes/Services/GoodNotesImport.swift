@@ -13,6 +13,7 @@ final class ImportProgress: ObservableObject {
     @Published var done = 0
     @Published var total = 0
     @Published var current = ""
+    @Published var from = ""            // the app the notes are from, when it's one
     var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
 }
 
@@ -24,7 +25,7 @@ struct ImportBar: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(p.total > 0 ? "Importing from GoodNotes · \(p.done) of \(p.total)" : "Importing from GoodNotes…")
+                    Text("Importing" + (p.from.isEmpty ? "" : " from \(p.from)") + (p.total > 1 ? " · \(p.done) of \(p.total)" : "…"))
                         .font(.system(size: 14, weight: .semibold)).monospacedDigit()
                 }
                 ProgressView(value: p.fraction).progressViewStyle(.linear).tint(.accentColor)
@@ -34,7 +35,7 @@ struct ImportBar: View {
             .surface(in: RoundedRectangle(cornerRadius: UIK.panel, style: .continuous))
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Importing from GoodNotes, \(p.done) of \(p.total)")
+            .accessibilityLabel("Importing, \(p.done) of \(p.total)")
         }
     }
 }
@@ -65,7 +66,7 @@ enum GoodNotesImport {
         let prog = ImportProgress.shared
         guard !prog.active else { UIState.shared.say("An import is already running"); return }
         withAnimation(Motion.panel) { prog.active = true }
-        prog.done = 0; prog.total = 0; prog.current = ""
+        prog.done = 0; prog.total = 0; prog.current = ""; prog.from = "GoodNotes"
         Task.detached(priority: .userInitiated) {
             var st = Stats()
             // count first, so the bar can show "12 of 121"

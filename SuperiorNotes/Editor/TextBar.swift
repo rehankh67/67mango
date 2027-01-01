@@ -3,6 +3,7 @@ import SwiftUI
 /// Formatting bar over the text box being typed in.
 struct TextBar: View {
     @ObservedObject var ed: EditorController
+    var room: CGFloat = 2000            // how wide the page's screen is: two rows when one won't fit
     @EnvironmentObject var set: Settings
     @Environment(\.pal) var pal
     @State private var colors = false
@@ -11,7 +12,9 @@ struct TextBar: View {
         let d = ed.textDraft ?? PageObject(kind: "text")
         GlassEffectContainer(spacing: 6) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+                let rows = room < 900 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+                rows {
+                  HStack(spacing: 6) {
                     HStack(spacing: 0) {
                         Menu {
                             ForEach(TextStyle.fonts, id: \.0) { k, l in
@@ -42,6 +45,8 @@ struct TextBar: View {
                     }
                     .padding(.horizontal, 4).surface(in: Capsule())
 
+                  }
+                  HStack(spacing: 6) {
                     HStack(spacing: 0) {
                         Menu {
                             ForEach([("left", "Left", "text.alignleft"), ("center", "Centre", "text.aligncenter"), ("right", "Right", "text.alignright")], id: \.0) { k, l, ic in
@@ -62,6 +67,7 @@ struct TextBar: View {
                         Image(systemName: "checkmark").font(.system(size: 16, weight: .bold)).frame(width: 44, height: 44)
                     }
                     .appButton(prominent: true, circle: true).accessibilityLabel("Done")
+                  }
                 }
                 if colors {
                     HStack(spacing: 2) {

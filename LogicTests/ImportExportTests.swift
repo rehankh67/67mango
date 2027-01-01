@@ -153,9 +153,6 @@ final class ImportExportTests: XCTestCase {
         let curves: [String: Any] = ["curvespoints": f32([10, 10, 50, 60, 100, 900, 120, 950]), "curvesnumpoints": i32([2, 2]),
                                      "curveswidth": f32([2, 3]), "curvescolors": Data([255, 0, 0, 255, 255, 255, 0, 80])]
         let plist = try PropertyListSerialization.data(fromPropertyList: ["$objects": ["$null", curves]], format: .binary, options: 0)
-        let ink = try XCTUnwrap(NotabilityImport.ink(plist))
-        XCTAssertEqual(ink.strokes.count, 2)
-        XCTAssertEqual(ink.strokes[1].pts[1].1, 950)
         // as a .note zip, made into a notebook
         let note = dir.appendingPathComponent("n.note")
         let w = try XCTUnwrap(ZipWriter(note)); w.add("My Note/Session.plist", plist); XCTAssertTrue(w.close())

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Turns any document the iPad can read into a PDF, on the iPad: Word, PowerPoint, Excel (and the iWork and
 /// OpenDocument files WebKit can show), RTF, plain text, Markdown, CSV and web pages. PDFs and pictures pass through.
 enum Convert {
-    enum Kind: Equatable { case pdf, image, office, slides, sheet, rtf, text, markdown, csv, html, zip, goodnotes, notability, unknown }
+    enum Kind: Equatable { case pdf, image, office, slides, sheet, rtf, text, markdown, csv, html, zip, goodnotes, foreign, unknown }
     enum Fail: LocalizedError {
         case unreadable(String), empty(String)
         var errorDescription: String? {
@@ -27,7 +27,6 @@ enum Convert {
         case "pdf": return .pdf
         case "zip": return .zip
         case "goodnotes": return .goodnotes
-        case "note": return .notability
         case "rtf", "rtfd": return .rtf
         case "txt", "text", "log": return .text
         case "md", "markdown", "mdown": return .markdown
@@ -35,6 +34,7 @@ enum Convert {
         case "html", "htm", "webarchive": return .html
         default: break
         }
+        if ForeignKind.exts.contains(e) { return .foreign }
         if docExts.contains(e) { return .office }
         if slideExts.contains(e) { return .slides }
         if sheetExts.contains(e) { return .sheet }
@@ -47,7 +47,7 @@ enum Convert {
     /// file picker redraws (it was half the main thread's time while writing on the 2018 iPad Pro).
     static let types: [UTType] = {
         var t: [UTType] = [.pdf, .image, .rtf, .rtfd, .plainText, .commaSeparatedText, .tabSeparatedText, .html, .zip, .webArchive]
-        for e in docExts + slideExts + sheetExts + ["md", "markdown", "goodnotes", "note"] { if let x = UTType(filenameExtension: e) { t.append(x) } }
+        for e in docExts + slideExts + sheetExts + ["md", "markdown", "goodnotes"] + ForeignKind.exts { if let x = UTType(filenameExtension: e) { t.append(x) } }
         for id in ["org.openxmlformats.wordprocessingml.document", "org.openxmlformats.presentationml.presentation", "org.openxmlformats.spreadsheetml.sheet",
                    "com.microsoft.word.doc", "com.microsoft.powerpoint.ppt", "com.microsoft.excel.xls", "com.apple.iwork.pages.sffpages",
                    "com.apple.iwork.keynote.sffkey", "com.apple.iwork.numbers.sffnumbers", "net.daringfireball.markdown", "com.goodnotesapp.goodnotes.v5"] {

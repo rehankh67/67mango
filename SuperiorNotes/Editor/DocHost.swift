@@ -49,6 +49,9 @@ struct DocHost: View {
         return EdgeInsets(top: 0, leading: l, bottom: b, trailing: r)
     }
 
+    /// How far up the bars at the bottom sit: on a narrow screen they'd reach the clock and battery in the corner.
+    func low(_ w: CGFloat) -> CGFloat { (w < 900 ? 72 : 24) + ui.tabBottom }
+
     var selKey: String {
         guard let s = ed.sel else { return "" }
         // cheap on every redraw, even with thousands of strokes selected (Select all on a full page)
@@ -100,7 +103,7 @@ struct DocHost: View {
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
                     OnView(pulse: ed.vp) { moving, tick in
-                        TextBar(ed: ed).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
+                        TextBar(ed: ed, room: geo.size.width).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
                             .modifier(StepAside(hidden: moving))
                     }.transition(.opacity.combined(with: .scale(0.96)))
                 }
@@ -129,11 +132,11 @@ struct DocHost: View {
                 if ed.audioOpen {
                     AudioBar(ed: ed, player: ed.player).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { audioH = $0 }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 24 + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                        .padding(.bottom, low(geo.size.width)).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let u = ed.units {
                     UnitCard(ed: ed, text: u.text).id(u.id).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, (ed.audioOpen ? audioH + 36 : 24) + ui.tabBottom).transition(.move(edge: .bottom).combined(with: .opacity))
+                        .padding(.bottom, (ed.audioOpen ? audioH + 12 : 0) + low(geo.size.width)).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 // a copied picture: share it, save it, or put it on the page
                 if let cp = ed.copied {
@@ -313,10 +316,12 @@ struct CopiedCard: View {
 struct SelPlace: ViewModifier {
     let rect: CGRect
     let size: CGSize
+    /// Where the toolbars standing on the left end.
+    var left: CGFloat { max(8, UIState.shared.barFrames.filter { $0.height > $0.width && $0.midX < size.width / 2 }.map { $0.maxX + 8 }.max() ?? 8) }
     func body(content: Content) -> some View {
         // above the selection (below if no room), always fully on screen — never pushes or clips
         content.fixedSize()
-            .alignmentGuide(.leading) { d in -max(8, min(rect.midX - d.width / 2, size.width - d.width - 8)) }
+            .alignmentGuide(.leading) { d in -max(min(left, size.width - d.width - 8), min(rect.midX - d.width / 2, size.width - d.width - 8)) }
             .alignmentGuide(.top) { d in let top = rect.minY - d.height - 10; return -(top < 8 ? min(rect.maxY + 10, size.height - d.height - 8) : top) }
     }
 }

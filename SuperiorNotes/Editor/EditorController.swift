@@ -1836,7 +1836,7 @@ final class EditorController: ObservableObject {
         // after a booklet page, another booklet page (same size); after a normal page, the notebook's kind
         if let i, i >= 0, i < nb.pages.count, nb.pages[i].booklet { p.h = nb.pages[i].h; p.bs = 2; p.bk = true }
         let at = max(0, (i ?? (nb.pages.count - 1)) + 1)
-        if let i, i >= 0, i < nb.pages.count, nb.pages[i].pdf == nil { p.paper = nb.pages[i].paper }
+        if let i, i >= 0, i < nb.pages.count, nb.pages[i].pdf == nil, nb.pages[i].paper?.hasPrefix("cover:") != true { p.paper = nb.pages[i].paper }
         let meta = (nb.index, nb.comments)
         nb.pages.insert(p, at: min(at, nb.pages.count))
         for k in nb.index.indices where nb.index[k].page >= at { nb.index[k].page += 1 }
