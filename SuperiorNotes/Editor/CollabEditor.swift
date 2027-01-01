@@ -103,8 +103,8 @@ extension EditorController {
             guard m != self.lastMeta else { return }
             var op = m.changes(since: self.lastMeta ?? MetaOp())
             // which page, not only its number: someone may have added one before it
-            op.dc?.put = op.dc?.put?.map { var c = $0; c.pid = self.nb.pages[safe: c.page]?.id; return c }
-            op.di?.put = op.di?.put?.map { var e = $0; e.pid = self.nb.pages[safe: e.page]?.id; return e }
+            op.dc?.edit { $0.pid = self.nb.pages[safe: $0.page]?.id }
+            op.di?.edit { $0.pid = self.nb.pages[safe: $0.page]?.id }
             self.lastMeta = m
             self.collab?.send(CollabOp(by: Me.id, k: "m", m: op))
         }
@@ -191,8 +191,8 @@ extension EditorController {
         case "m":
             guard var m = op.m else { break }
             func here(_ pid: String?, _ n: Int) -> Int { pid.flatMap { p in nb.pages.firstIndex { $0.id == p } } ?? n }
-            m.dc?.put = m.dc?.put?.map { var c = $0; c.page = here(c.pid, c.page); c.pid = nil; return c }
-            m.di?.put = m.di?.put?.map { var e = $0; e.page = here(e.pid, e.page); e.pid = nil; return e }
+            m.dc?.edit { $0.page = here($0.pid, $0.page); $0.pid = nil }
+            m.di?.edit { $0.page = here($0.pid, $0.page); $0.pid = nil }
             let oldComments = nb.comments, oldTasks = nb.tasks ?? []
             if m.v == 2 {
                 // only what they changed; something of yours that hasn't gone out yet still will

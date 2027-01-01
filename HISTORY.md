@@ -261,6 +261,6 @@ name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact d
 - Logic tests 27 → 13 min: the simulator was started before the build and took the Mac's cores. Of 80 failed runs: 28 never got to the tests
   (simulator setup, Dec 1–4), 19 a test, 18 types, 6 syntax.
 - The second review's check of those fixes found ten more, all fixed: undoing a page step in a shared notebook put the whole old pages back over
-  everyone's newer ink (live since build 279; now `undoSharedPages`); ink and pictures changed by a page step never reached others; `F1 = 5 kN`
+  everyone's newer ink (live since sharing shipped, Dec 18; now `undoSharedPages`); ink and pictures changed by a page step never reached others; `F1 = 5 kN`
   read as a farad; a trashed, recreated and restored name could unshare the real notebook; page order could differ after moves at the same time;
   comments sent by page number landed one off (`pid`); `[ship]` in a message could be cancelled half-way (uploads are by hand, on main, now).

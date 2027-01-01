@@ -26,7 +26,7 @@ XcodeGen (`project.yml`), CocoaPods for Google ML Kit handwriting, a Cloudflare 
    (a quarter of all Mac time went to cancelled runs). Changes to `*.md` alone start nothing.
 3. Before pushing, look for what the compiler here can't see, the usual causes of a failed build: a computed property starting with
    `set.` (write `self.set.`), tuples without labels used as `.x`, main-actor calls from `Task.detached` or `nonisolated`, a `switch`
-   missing a new case, long expressions in a view body.
+   missing a new case, `x.a?.b = x.a?.b?.map…` (reads and changes `x.a` at once), long expressions in a view body.
 4. Merge to `main`. That also **deploys the worker** if `cloud/**` changed, before anyone has the new app: the server must keep
    working with the app version people have. `cloud/test.mjs` runs first.
 5. Ship only when he wants it: every upload emails all testers. By hand, on main only:

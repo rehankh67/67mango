@@ -147,6 +147,12 @@ struct ListDelta<T: Codable & Equatable & Identifiable>: Codable, Equatable wher
         cut = old.map(\.id).filter { !ids.contains($0) }.nilIfEmpty
         if put == nil && cut == nil { return nil }
     }
+    /// Changes every item that was put in.
+    mutating func edit(_ f: (inout T) -> Void) {
+        guard var l = put else { return }
+        for k in l.indices { f(&l[k]) }
+        put = l
+    }
     func applied(to l: [T]) -> [T] {
         let gone = Set(cut ?? []), new = Dictionary((put ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
         var seen = Set<String>()
