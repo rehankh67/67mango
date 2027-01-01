@@ -20,6 +20,7 @@ cmp -s SuperiorNotes/UI/SettingsIndex.swift /tmp/settings-index.$$ || say "Setti
 rm -f /tmp/settings-index.$$
 # a key that reached a tracked file (the repo is public)
 git grep -nIE -e '-----BEGIN [A-Z ]*PRIVATE KEY|workers\.dev/(mcp|up|dl|reports)/[A-Za-z0-9]{24,}' -- . ':!Tools/check.sh' && say "a secret is in the files above"
+if command -v node >/dev/null; then node Tools/addons_test.mjs || bad=1; fi       # the add-ons that come with the app: run every button, check the answers
 if [ -d cloud/node_modules ]; then (cd cloud && npx tsc) || bad=1; fi
 [ $bad = 0 ] && echo "All checks passed"
 exit $bad
