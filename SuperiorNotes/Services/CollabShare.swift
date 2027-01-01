@@ -197,7 +197,7 @@ extension EditorController {
             let G = 32 / 24.0
             let dx = (W * (1 - f) / 2 / G).rounded(.down) * G, newH = W * 18 / 24, dy = (max(0, newH - H * f) / 2 / G).rounded(.down) * G
             let mv: (Double, Double) -> (Double, Double) = { (x, y) in (x * f + dx, y * f + dy) }
-            nb.pages[i].strokes = nb.pages[i].strokes.map { Geo.xf($0, mv, sc: f, scaleWidth: true) }
+            nb.pages[i].strokes = Plots.sized(nb.pages[i].strokes.map { Geo.xf($0, mv, sc: f, scaleWidth: true) }, unit: 24)
             nb.pages[i].images = nb.pages[i].images.map { Geo.xf($0, mv, sc: f) }
             nb.pages[i].h = max(newH, H * f + dy * 2); nb.pages[i].bs = 24
             nb.comments = nb.comments.map { var c = $0; if c.page == i { c.y = c.y * f + dy; if let b = c.box, b.count == 4 { let a = mv(b[0], b[1]), e = mv(b[2], b[3]); c.box = [a.0, a.1, e.0, e.1] } }; return c }

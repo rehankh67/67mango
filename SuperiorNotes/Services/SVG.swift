@@ -21,6 +21,9 @@ enum SVG {
             o += "<rect x=\"\(n(m.x))\" y=\"\(n(m.y))\" width=\"\(n(m.w))\" height=\"\(n(m.h))\" rx=\"\(n(min(8, m.w * 0.04)))\" fill=\"\(m.fill!)\"/>\n"
         }
         for s in p.strokes where (ids?.contains(s.id) ?? true) && s.tool != "laser" && s.tool != "tape" && s.pts.count >= 3 {
+            if Plots.isPart(s), s.count < 2 { continue }       // (a curve with nothing inside its graph)
+            o += graphUnder(s)
+            defer { o += graphOver(s) }
             let P = s.pts
             var d = "", first = true, i = 0
             while i + 2 < P.count {
@@ -30,6 +33,7 @@ enum SVG {
             let col = s.color, wd = s.shape == true ? s.w : Double(StrokeDraw.pw(s, StrokeDraw.avgP(s)))
             let op = s.tool == "hl" ? " stroke-opacity=\"0.38\"" : (s.op ?? 1) < 0.99 ? " stroke-opacity=\"\(n(s.op ?? 1))\"" : ""
             let dash = s.dash == "dash" ? " stroke-dasharray=\"\(n(wd * 3)) \(n(wd * 2))\"" : s.dash == "dot" ? " stroke-dasharray=\"0.1 \(n(wd * 2))\"" : ""
+            if s.kind == "fill" { o += "<path d=\"\(d.trimmingCharacters(in: .whitespaces)) Z\" fill=\"\(s.color)\" fill-opacity=\"0.28\"/>\n"; continue }
             let fill = s.fl.map { "fill=\"\($0)\"" } ?? "fill=\"none\""
             o += "<path d=\"\(d.trimmingCharacters(in: .whitespaces))\" \(fill) stroke=\"\(col)\" stroke-width=\"\(n(wd))\" stroke-linecap=\"\(s.cap == "flat" ? "butt" : "round")\" stroke-linejoin=\"round\"\(op)\(dash)/>\n"
         }
@@ -41,6 +45,44 @@ enum SVG {
             }
         }
         return o + "</svg>\n"
+    }
+
+    /// A graph's grid, or its rings and spokes.
+    private static func graphUnder(_ s: Stroke) -> String {
+        guard s.kind == "axes", var g = s.geo, g.polar == true || g.grid == true else { return "" }
+        Shapes.normAxes(&g)
+        let u = g.u ?? 1
+        var d = ""
+        if g.polar == true {
+            let l = Shapes.polarLines(g)
+            for b in l.rings { let rx = (b[2] - b[0]) / 2, ry = (b[3] - b[1]) / 2, y = (b[1] + b[3]) / 2; d += "M\(n(b[0])) \(n(y)) A\(n(rx)) \(n(ry)) 0 1 0 \(n(b[2])) \(n(y)) A\(n(rx)) \(n(ry)) 0 1 0 \(n(b[0])) \(n(y)) " }
+            for q in l.spokes { d += "M\(n(q[0])) \(n(q[1])) L\(n(q[2])) \(n(q[3])) " }
+        } else { for q in Shapes.gridLines(g) { d += "M\(n(q[0])) \(n(q[1])) L\(n(q[2])) \(n(q[3])) " } }
+        guard !d.isEmpty else { return "" }
+        return "<path d=\"\(d.trimmingCharacters(in: .whitespaces))\" fill=\"none\" stroke=\"\(s.color)\" stroke-width=\"\(n(0.8 / u))\" stroke-opacity=\"0.25\"/>\n"
+    }
+    /// The numbers and names on a graph's axes; a curve's equation and marked points.
+    private static func graphOver(_ s: Stroke) -> String {
+        guard let g = s.geo else { return "" }
+        func text(_ t: String, _ x: Double, _ y: Double, _ size: Double, _ it: Bool) -> String {
+            "<text x=\"\(n(x))\" y=\"\(n(y + size * 0.95))\" font-family=\"-apple-system, Helvetica, sans-serif\" font-size=\"\(n(size))\" fill=\"\(s.color)\"\(it ? " font-style=\"italic\"" : "")>\(esc(t))</text>\n"
+        }
+        func size(_ t: String, _ z: Double, _ it: Bool) -> (w: Double, h: Double) {
+            let q = (t as NSString).size(withAttributes: [.font: it ? UIFont.italicSystemFont(ofSize: CGFloat(z)) : UIFont.systemFont(ofSize: CGFloat(z))]); return (Double(q.width), Double(q.height))
+        }
+        let u = g.u ?? 1
+        var o = ""
+        if s.kind == "axes", Shapes.hasLabels(g) { for l in Shapes.labels(g, measure: size) { o += text(l.text, l.x, l.y, l.size, l.italic) } }
+        guard s.kind == "plot" else { return o }
+        if let kp = g.kp {
+            var i = 0
+            while i + 3 < kp.count {
+                o += "<circle cx=\"\(n(kp[i]))\" cy=\"\(n(kp[i + 1]))\" r=\"\(n(2.6 / u))\" fill=\"\(s.color)\"/>\n"
+                o += text("(\(Plots.num(kp[i + 2])), \(Plots.num(kp[i + 3])))", kp[i] + 4 / u, kp[i + 1] - 15 / u, 10 / u, false); i += 4
+            }
+        }
+        if let la = g.la, la.count >= 2 { let t = Plots.label(g), z = size(t, 12 / u, true), at = Plots.labelSpot(la, w: z.w, h: z.h, u: u); o += text(t, at.x, at.y, 12 / u, true) }
+        return o
     }
 
     // MARK: import

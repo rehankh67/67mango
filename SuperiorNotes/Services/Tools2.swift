@@ -21,13 +21,16 @@ import UIKit
     nonisolated static func inside(_ b: [Double], _ r: [Double]) -> Bool { b[0] >= r[0] - 2 && b[1] >= r[1] - 2 && b[2] <= r[2] + 2 && b[3] <= r[3] + 2 }
     nonisolated static func fmt(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e9 ? String(Int(v)) : String(format: "%.2f", v) }
     nonisolated static func boxText(_ b: [Double]) -> String { b.map { String(Int($0.rounded())) }.joined(separator: ",") }
-    /// Curves follow their graph: re-plotted from the axes on the same page.
+    /// Graphs put right after a change to a page: curves, points and shading follow their axes, and nothing is left
+    /// without its graph.
     nonisolated static func replot(_ p: inout Page) {
-        let axes = Dictionary(p.strokes.filter { $0.kind == "axes" }.compactMap { s in s.geo?.gid.map { ($0, s.geo!) } }, uniquingKeysWith: { a, _ in a })
-        for k in p.strokes.indices where p.strokes[k].kind == "plot" {
-            if let gid = p.strokes[k].geo?.gid, let A = axes[gid] { p.strokes[k] = Plots.place(p.strokes[k], on: A) }
-        }
-        p.strokes = Plots.refillAll(p.strokes)
+        guard Plots.hasGraph(p.strokes) else { return }
+        let ss = Plots.sized(p.strokes, unit: p.bs ?? 1)
+        let axes = Dictionary(ss.filter { $0.kind == "axes" }.compactMap { s in s.geo?.gid.map { ($0, s.geo!) } }, uniquingKeysWith: { a, _ in a })
+        p.strokes = Plots.settle(ss.map { s in
+            guard s.kind == "plot", let A = axes[s.geo?.gid ?? ""] else { return s }
+            return Plots.place(s, on: A)
+        })
     }
     /// New page order for a closed notebook: bookmarks, index entries and comments follow their pages (those on
     /// a page that's gone go too).
@@ -136,14 +139,15 @@ import UIKit
                 if del {
                     let before = p.strokes.count + p.images.count
                     let gone = Set(p.strokes.filter { picked($0.id, Geo.ptsBox($0.pts)) && $0.kind == "axes" }.compactMap { $0.geo?.gid })
-                    p.strokes.removeAll { picked($0.id, Geo.ptsBox($0.pts)) || ($0.kind == "plot" && gone.contains($0.geo?.gid ?? "-")) }
+                    p.strokes.removeAll { picked($0.id, Geo.ptsBox($0.pts)) || (Plots.isPart($0) && gone.contains($0.geo?.gid ?? "-")) }
                     p.images.removeAll { picked($0.id, [$0.x, $0.y, $0.x + $0.w, $0.y + $0.h]) }
                     n = before - p.strokes.count - p.images.count
+                    replot(&p)
                     return
                 }
                 for k in p.strokes.indices where picked(p.strokes[k].id, Geo.ptsBox(p.strokes[k].pts)) {
                     var s = p.strokes[k]
-                    if dx != 0 || dy != 0, s.kind != "plot" { s = Geo.xf(s, { ($0 + dx, $1 + dy) }, sc: 1, scaleWidth: false) }
+                    if dx != 0 || dy != 0, !Plots.isPart(s) { s = Geo.xf(s, { ($0 + dx, $1 + dy) }, sc: 1, scaleWidth: false) }
                     if let col { s.color = col }
                     if let w { s.w = max(0.3, min(80, w)) }
                     if keep { s.ai = nil }
@@ -219,7 +223,7 @@ import UIKit
             guard let (it, _, i) = target(a) else { return .fail("Notebook or page not found.") }
             let ok = structural(it, open: { $0.dupPage(i); return true }, closed: { n in
                 var p = n.pages[i]; p.id = UID.make()
-                p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
+                p.strokes = Plots.copies(p.strokes)
                 p.images = p.images.map { var o = $0; o.id = UID.make(); return o }
                 var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); return true })
             return ok ? ToolResult(text: "Page \(i + 1) copied to page \(i + 2).") : .fail("Couldn't copy it.")
@@ -332,20 +336,21 @@ import UIKit
             guard let (it, _, i) = target(a), let x = num(a, "x"), let y = num(a, "y"), let w = num(a, "width"), let h = num(a, "height"), w > 20, h > 20 else { return .fail("Need the page and a box at least 20 wide and tall.") }
             var g = ShapeGeo(), polar = (a["polar"] as? Bool) == true
             if polar {
-                let R = abs(num(a, "xmax") ?? 5), side = min(w, h)
+                let R = max(abs(num(a, "xmax") ?? 5), 1e-6), side = min(w, h)
                 g.polar = true; g.xmin = -R; g.xmax = R; g.ymin = -R; g.ymax = R; g.xstep = num(a, "xstep") ?? max(R / 5, 0.1); g.ystep = g.xstep; g.tstep = 30
                 g.ox = x; g.xe = x + side; g.oy = y + side; g.ye = y; g.rings = true; g.angles = true
             } else {
                 g.xmin = num(a, "xmin") ?? 0; g.xmax = num(a, "xmax") ?? 10; g.ymin = num(a, "ymin") ?? 0; g.ymax = num(a, "ymax") ?? 10
                 guard g.xmax! > g.xmin!, g.ymax! > g.ymin! else { return .fail("xmax must be above xmin, and ymax above ymin.") }
-                g.xstep = num(a, "xstep") ?? MathStep.nice((g.xmax! - g.xmin!) * 4); g.ystep = num(a, "ystep") ?? MathStep.nice((g.ymax! - g.ymin!) * 4)
+                g.xstep = num(a, "xstep").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? Shapes.niceStep(g.xmax! - g.xmin!)
+                g.ystep = num(a, "ystep").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? Shapes.niceStep(g.ymax! - g.ymin!)
                 g.ox = x; g.xe = x + w; g.oy = y + h; g.ye = y; g.arrows = true
             }
             g.labels = (a["numbers"] as? Bool) ?? true; g.grid = (a["grid"] as? Bool) == true
             g.xname = str(a, "x_name"); g.yname = str(a, "y_name"); g.gid = UID.make()
             var base = Stroke(); base.color = color(a, "#1d1d1f"); base.w = 1.6; base.pts = [x, y, 0.5, x + w, y + h, 0.5]
             let s = Shapes.make(base, "axes", g)
-            return edit(it, page: i, "AI drew a graph") { $0.strokes.append(s) } ? ToolResult(text: "Graph id \(s.id) on page \(i + 1).") : .fail("Couldn't draw it.")
+            return edit(it, page: i, "AI drew a graph") { p in let u = p.bs ?? 1; p.strokes += Plots.sized([s], unit: u) } ? ToolResult(text: "Graph id \(s.id) on page \(i + 1).") : .fail("Couldn't draw it.")
         },
         ToolDef(name: "plot_equation", about: "Plot y = f(x) (or r = f(θ) on polar axes) on a graph. Write it like 2x^2 - 3x + 1, sin(x), sqrt(x), e^x, ln(x), abs(x), pi; x is θ on polar graphs. Optional from/to limit x (or θ). Returns the curve's id.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"], "graph": ["type": "string", "description": "Graph id from draw_graph or list_items (optional when the page has one graph)"],
@@ -360,12 +365,12 @@ import UIKit
             var g = ShapeGeo(); g.tpl = "custom"; g.expr = eq.hasPrefix("y=") || eq.hasPrefix("y =") || eq.hasPrefix("r=") || eq.hasPrefix("r =") ? String(eq.split(separator: "=", maxSplits: 1)[1]) : eq
             g.gid = A.gid; Settings.shared.t.graph.applyCurve(&g)
             if let d = a["degrees"] as? Bool { g.deg = d }
-            guard Plots.parse(g.expr ?? "", deg: g.deg == true) != nil else { return .fail("Couldn't read that equation. Use x, numbers, + - * / ^, ( ), sin cos tan asin acos atan sqrt abs ln log exp, pi, e.") }
+            guard Plots.parse(g.expr ?? "", deg: g.deg == true) != nil else { return .fail("Couldn't read that equation. Use x, numbers, + - * / ^, ( ), sin cos tan asin acos atan sec csc cot sinh cosh tanh sqrt cbrt abs ln log exp, pi, e.") }
             if A.polar == true { g.polar = true; g.t0 = num(a, "from") ?? 0; g.t1 = num(a, "to") ?? 2 * .pi }
             else { g.x0 = num(a, "from") ?? A.xmin; g.x1 = num(a, "to") ?? A.xmax }
-            var s = Stroke(); s.color = color(a, "#0a84ff"); s.w = 2; s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false; s.orig = "plot"
+            var s = Stroke(); s.color = color(a, "#0a84ff"); s.w = 2 / max(1, nb.pages[i].bs ?? 1); s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false; s.orig = "plot"
             s.pts = [0, 0, 0.5]; s = Plots.place(s, on: A)
-            guard s.pts.count >= 6 else { return .fail("Nothing of that curve falls inside the graph's ranges.") }
+            guard s.count >= 2 else { return .fail("Nothing of that curve falls inside the graph's ranges.") }
             return edit(it, page: i, "AI plotted") { $0.strokes.append(s) } ? ToolResult(text: "Curve id \(s.id) on graph \(ax.id).") : .fail("Couldn't plot it.")
         },
         ToolDef(name: "list_versions", about: "Earlier versions of a notebook that can be restored (kept every 15 minutes while it changes, then hourly, then daily).",
