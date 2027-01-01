@@ -408,8 +408,9 @@ extension Addon.Button {
         }
         if made.count > 1 || how == .tap { let g = "ad-\(a.id)-" + UID.make(); for s in made.indices { made[s].grp = g } }
         ed.canvas?.endTextEditing()
-        let before = ed.snap(i), gone = a.may("change") || a.trusted ? d.removes(ed.nb.pages[i].strokes, selected: ed.sel?.page == i ? ed.sel?.strokes ?? [] : []) : []
-        ed.clearSel(); ed.closeShape()
+        let gone = a.may("change") || a.trusted ? d.removes(ed.nb.pages[i].strokes, selected: ed.sel?.page == i ? ed.sel?.strokes ?? [] : []) : []
+        ed.clearSel(); ed.closeShape()          // (an edit still open becomes its own step first)
+        let before = ed.snap(i)
         ed.nb.pages[i].strokes.removeAll { gone.contains($0.id) }
         ed.nb.pages[i].strokes += made
         ed.push(i, before, label); ed.changed(); ed.canvas?.refresh(i)

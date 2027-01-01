@@ -25,6 +25,7 @@ extension EditorController {
         nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments
         // what goes with its pages: the paper they're on and a whiteboard's frames (left alone while it's shared)
         if nb.share == nil { nb.paper = old.paper; nb.frames = old.frames }
+        tidyIndex()
         shp = nil; clearSel()
         pushStructural(before, "Restored a version", meta: meta, frames: fr, paper: nb.paper == was ? nil : was)
         if nb.isBoard { boardBack(shown) } else { canvas?.rebuild() }

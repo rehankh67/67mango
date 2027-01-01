@@ -9,7 +9,9 @@ struct PenCfg: Codable, Equatable, Hashable {
     var taper: Bool? = nil       // thin start and end
     var name: String? = nil      // a preset's name (shown when you hold it and in the Pencil ring)
 }
-struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil; var name: String? = nil }
+struct HLCfg: Codable, Equatable, Hashable { var color = "#ffd60a"; var w = 22.0; var cap = "round"; var cm: Bool? = nil; var sym: String? = nil; var name: String? = nil
+    var ix: Bool? = nil          // highlighter: false = not filed in the index, even in a category's colour
+}
 struct EraserCfg: Codable, Equatable {
     var mode = "stroke"; var r = 14.0
     var back: Bool? = nil        // after each erase, back to the tool you had (nil = off)
@@ -298,7 +300,9 @@ struct GraphPrefs: Codable, Equatable {
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
-    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t); MarkerExport.on = t.exportMarker; NotebookFile.keepDays = t.keepDays } } }
+    @Published var t: ToolState { didSet { if t != oldValue { save(); Power.sync(t); MarkerExport.on = t.exportMarker; NotebookFile.keepDays = t.keepDays; if t.smart != oldValue.smart { renamed() } } } }
+    /// A highlighter category changed: entries in open notebooks take its new name.
+    private func renamed() { for e in UIState.shared.editors.allObjects where !e.gone && e.nb.smart == nil { e.categoriesChanged() } }
     private let key = "sn.tools.v1"
 
     init() {

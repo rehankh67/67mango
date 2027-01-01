@@ -31,36 +31,55 @@ struct PickRow: View {
     }
 }
 
+/// The highlighter's categories: each has a colour of its own and a name.
 struct RulesEditor: View {
     @Binding var rules: [SmartRule]
-    @Binding var on: Bool
+    var on: Binding<Bool>? = nil         // the app-wide switch (a notebook's own categories are always on)
     @EnvironmentObject var set: Settings
-    @Environment(\.pal) var pal
     var body: some View {
+        let used = Set(rules.map { $0.color.lowercased() }), swatches = set.t.hlSwatches(rules)
         VStack(alignment: .leading, spacing: 8) {
-            Check(label: "Smart highlighter", on: $on)
+            if let on { Check(label: "Smart highlighter", on: on) }
             // rows are bound by position with a bounds check, so deleting one can't crash a field still on screen
             ForEach(Array(rules.enumerated()), id: \.offset) { i, r in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 0) {
-                            ForEach(Ink.hlColors + set.t.chl, id: \.self) { c in
-                                Button { if i < rules.count { rules[i].color = c } } label: { Swatch(hex: c, on: r.color.lowercased() == c.lowercased(), size: 22) }.buttonStyle(.plain)
+                            ForEach(swatches, id: \.self) { c in
+                                let mine = r.color.lowercased() == c.lowercased()
+                                let taken = !mine && used.contains(c.lowercased())      // one colour, one category
+                                Button { recolor(i, c) } label: { Swatch(hex: c, on: mine, size: 22).frame(height: 44).opacity(taken ? 0.25 : 1) }
+                                    .buttonStyle(.plain).disabled(taken)
                             }
                         }
                     }
                     HStack {
-                        TextField("Category", text: Binding(get: { i < rules.count ? rules[i].label : "" }, set: { if i < rules.count { rules[i].label = $0 } }))
+                        TextField("Name", text: Binding(get: { i < rules.count ? rules[i].label : "" }, set: { if i < rules.count { rules[i].label = $0 } }))
                             .font(.system(size: 15))
-                            .padding(.horizontal, 12).padding(.vertical, 9).fieldBG()
+                            .padding(.horizontal, 12).frame(height: 40).fieldBG()
                         Button { if i < rules.count { rules.remove(at: i) } } label: {
-                            Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(Color.secondary).frame(width: 40, height: 40).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                            Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(Color.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Delete \(r.name)")
                     }
                 }
             }
-            Button { rules.append(SmartRule(color: Ink.hlColors[3], label: "")) } label: { Label("Add rule", systemImage: "plus") }.appButton().controlSize(.small)
+            Button { add() } label: { Label("Add category", systemImage: "plus") }.buttonStyle(.bordered)
+                .disabled(SmartRule.freeColor(rules, from: swatches) == nil)
         }
+    }
+    /// Highlights made in the old colour stay in this category.
+    func recolor(_ i: Int, _ c: String) {
+        guard i < rules.count else { return }
+        var l = rules
+        SmartRule.settle(&l); l[i].color = c
+        rules = l
+    }
+    func add() {
+        var l = rules
+        SmartRule.settle(&l)
+        guard let c = SmartRule.freeColor(l, from: set.t.hlSwatches(l)) else { return }
+        l.append(SmartRule(color: c, label: "", id: UID.make()))
+        rules = l
     }
 }
 
@@ -291,7 +310,7 @@ struct SettingsDialog: View {
             } header: { Text("New curves") }
         case "hl":
             Section { Sw("Snap to PDF text", "Highlights on a PDF follow its lines of text", Binding(get: { set.t.hlText != false }, set: { set.t.hlText = $0 })) } header: { Text("Highlighter") }
-            Section { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) } header: { Text("Index rules") } footer: { Text("Highlight with one of these colours and the writing under it goes into the notebook's index under that name.") }
+            Section { RulesEditor(rules: $set.t.smart, on: $set.t.smartOn) } header: { Text("Categories") } footer: { Text("Highlight with one of these colours and the writing under it goes into the notebook's index under that name.") }
         case "gestures":
             let acts = Self.gact(ai: !set.t.aiOff)
             Section {
@@ -467,7 +486,6 @@ struct NotebookSettingsDialog: View {
     @State private var only = false
     @State private var ov = false
     @State private var rules: [SmartRule] = []
-    @State private var rulesOn = true
 
     var body: some View {
         let ed = ui.editor
@@ -483,9 +501,9 @@ struct NotebookSettingsDialog: View {
                     Button { ed?.deletePage(i); ui.modal = nil } label: { Label("Delete page \(i + 1)", systemImage: "trash").foregroundStyle(Color(hex: "#ff453a")) }.appButton().controlSize(.small)
                 }
                 .padding(.top, 14)
-                H3(s: "Index rules")
-                Check(label: "Custom rules", on: $ov)
-                if ov { RulesEditor(rules: $rules, on: $rulesOn).padding(.top, 10) }
+                H3(s: "Highlighter categories")
+                Check(label: "Only for this notebook", on: $ov)
+                if ov { RulesEditor(rules: $rules).padding(.top, 10) }
                 HStack(spacing: 10) {
                     Button { ui.modal = .settings } label: { Label("App settings", systemImage: "gearshape") }.appButton().controlSize(.small)
                     Spacer()
@@ -511,8 +529,10 @@ struct NotebookSettingsDialog: View {
         guard let ed else { ui.modal = nil; return }
         // only when it was changed: saving a new name put this page's paper on every page
         if paper != was { ed.setPaper(paper, page: only ? i : nil) }
-        ed.nb.smart = ov ? rules.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty } : nil
+        ed.nb.smart = ov ? rules : nil
+        ed.categoriesChanged()
         ed.changed()
+        ed.objectWillChange.send()
         if let it = lib.items[id], name != it.name { ed.flush(); _ = lib.rename(id, to: name) }
         ui.modal = nil
     }

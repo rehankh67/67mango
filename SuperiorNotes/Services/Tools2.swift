@@ -221,11 +221,13 @@ import UIKit
         ToolDef(name: "duplicate_page", about: "Copy a page; the copy goes right after it.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"]], required: ["page"]) { a in
             guard let (it, _, i) = target(a) else { return .fail("Notebook or page not found.") }
+            let cats = Settings.shared.t.smart
             let ok = structural(it, open: { $0.dupPage(i); return true }, closed: { n in
+                n.adoptHighlights(n.smart ?? cats)
                 var p = n.pages[i]; p.id = UID.make()
                 (p.strokes, p.images) = Copies.of(p.strokes, p.images)
                 if n.isBoard { p.nm = n.freeBoardName((p.nm ?? "Board") + " copy") }
-                var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); return true })
+                var ps = n.pages; ps.insert(p, at: i + 1); reorder(&n, ps); follow(&n, cats); return true })
             return ok ? ToolResult(text: "Page \(i + 1) copied to page \(i + 2).") : .fail("Couldn't copy it.")
         },
         ToolDef(name: "set_paper", about: "Change the paper (background) of one page, or of the whole notebook when page is omitted. Papers: \(Ink.builtInPapers.map(\.0).joined(separator: ", ")).",
@@ -299,32 +301,33 @@ import UIKit
             let y = num(a, "y") ?? 0
             if let ed = editor(it.id) { ed.addBookmark(page: i, y: y, label: str(a, "label")); return ToolResult(text: "Bookmarked page \(i + 1).") }
             let ok = NotebookFile.update(it.url) { n in
-                let k = n.index.filter { $0.kind == "bookmark" }.count + 1
-                n.index.append(IndexEntry(page: i, y: y, label: str(a, "label") ?? "Bookmark \(k)", kind: "bookmark")); return true }
+                let label = str(a, "label") ?? IndexEntry.next("Bookmark", in: n.index, kind: "bookmark")
+                n.index.append(IndexEntry(page: i, y: y, label: label, kind: "bookmark")); return true }
             return ok ? ToolResult(text: "Bookmarked page \(i + 1).") : .fail("Couldn't change that notebook.")
         },
         ToolDef(name: "list_index", about: "A notebook's index: bookmarks, smart-highlighter entries and the comments, with pages.",
                 params: ["notebook": ["type": "string"]], required: []) { a in
             guard let it = doc(a) else { return .fail("Notebook not found.") }
             let nb = notebook(it)
-            var out = nb.index.sorted { ($0.page, $0.y) < ($1.page, $1.y) }.map { "- [\($0.kind)] id=\($0.id) page \($0.page + 1), y \(Int($0.y)): \($0.label)" }
+            let words = IndexText.all(nb, pkg: it.url, ocr: OCR.load(it.url))
+            var out: [String] = nb.index.sorted { ($0.page, $0.y) < ($1.page, $1.y) }.map { e in
+                let t = words[e.id].map { " — " + $0 } ?? ""
+                return "- [\(e.kind)] id=\(e.id) page \(e.page + 1), y \(Int(e.y)): \(e.label)\(t)"
+            }
             out += nb.comments.sorted { ($0.page, $0.y) < ($1.page, $1.y) }.map { "- [comment] id=\($0.id) page \($0.page + 1), y \(Int($0.y)): \($0.text)" }
             return ToolResult(text: out.isEmpty ? "No bookmarks, index entries or comments." : out.joined(separator: "\n"))
         },
         ToolDef(name: "delete_index_item", about: "Remove a bookmark, index entry or comment by its id (from list_index or list_items).",
                 params: ["notebook": ["type": "string"], "id": ["type": "string"]], required: ["id"]) { a in
             guard let it = doc(a), let id = str(a, "id") else { return .fail("Need the notebook and id.") }
-            func drop(_ n: inout Notebook) -> Bool {
-                let c = n.index.count + n.comments.count
-                n.index.removeAll { $0.id == id }; n.comments.removeAll { $0.id == id }
-                return n.index.count + n.comments.count < c
-            }
             if let ed = editor(it.id) {
-                guard drop(&ed.nb) else { return .fail("No item \(id).") }
-                ed.changed(); ed.canvas?.refreshMarks(); ed.canvas?.refreshPins()
+                if ed.nb.index.contains(where: { $0.id == id }) { ed.removeIndex(id) }
+                else if ed.nb.comments.contains(where: { $0.id == id }) { ed.cmDelete(id) }
+                else { return .fail("No item \(id).") }
+                ed.canvas?.refreshMarks()
                 return ToolResult(text: "Removed.")
             }
-            return NotebookFile.update(it.url, drop) ? ToolResult(text: "Removed.") : .fail("No item \(id).")
+            return NotebookFile.update(it.url, { $0.dropNote(id) }) ? ToolResult(text: "Removed.") : .fail("No item \(id).")
         },
         ToolDef(name: "draw_graph", about: "Draw graph axes in a box on a page (x, y = top-left, width, height in page units). Ranges and tick spacing are in graph units. Returns the graph's id for plot_equation. The user can then tap it to edit.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"],

@@ -156,7 +156,7 @@ enum ExportKit {
         func page(_ p: Int) -> Int { (order.first { $0.page == p }?.k ?? 0) + 1 }
         if !marks.isEmpty {
             s.append(NSAttributedString(string: "Bookmarks\n\n", attributes: h))
-            for m in marks { s.append(NSAttributedString(string: m.label.trimmingCharacters(in: .whitespaces), attributes: b)); s.append(NSAttributedString(string: "   page \(page(m.page))\n", attributes: g)) }
+            for m in marks { s.append(NSAttributedString(string: m.title.trimmingCharacters(in: .whitespaces), attributes: b)); s.append(NSAttributedString(string: "   page \(page(m.page))\n", attributes: g)) }
             s.append(NSAttributedString(string: "\n", attributes: b))
         }
         if !notes.isEmpty {
