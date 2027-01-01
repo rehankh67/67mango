@@ -172,6 +172,47 @@ jobs:
             crashes
             sim.log
 
+  mini:
+    # every screen on an iPad mini, upright and sideways: text and menus that don't fit show up here. Only on request
+    if: contains(github.event.head_commit.message, '[mini]')
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with: { simulator: true }
+      - name: Build for the iPad simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace SuperiorNotes.xcworkspace -scheme SuperiorNotes -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" sim.log
+      - name: Screenshots
+        run: |
+          mkdir -p shots
+          read RT DT <<< "$(python3 Tools/ci/pickdev.py "iPad mini (A17 Pro)" "iPad mini")"
+          UDID=$(xcrun simctl create mini "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" simbuild/Build/Products/Debug-iphonesimulator/SuperiorNotes.app
+          for way in tall wide; do
+            [ $way = tall ] && P=YES || P=NO
+            for s in library newnb settings setbars setrec setfiles setgest editor arrange more morepage pagemenu battery audio words pen hl marker eraser lasso select text shapebar shape axes cards index tutor timer peek export notebook; do
+              xcrun simctl terminate "$UDID" com.rehankh67.superiornotes 2>/dev/null || true
+              xcrun simctl launch "$UDID" com.rehankh67.superiornotes -SNSnap "$s" -SNTheme dark -SNPortrait $P
+              sleep 6
+              xcrun simctl io "$UDID" screenshot --type=jpeg "shots/$way-$s.jpg"
+            done
+          done
+          find ~/Library/Logs/DiagnosticReports -name "SuperiorNotes*" -exec cp {} shots/ \; 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mini
+          path: |
+            shots
+            sim.log
+
   m1:
     # memory and heavy-use test on M1 iPads and a lower-memory iPad: only on request
     if: (github.event_name == 'workflow_dispatch' && !inputs.ship) || contains(github.event.head_commit.message, '[m1]')

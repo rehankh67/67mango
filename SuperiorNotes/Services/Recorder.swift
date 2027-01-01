@@ -28,12 +28,38 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
     }
     private func interrupted(_ ended: Bool) {
-        guard let rec else { return }
-        if ended {
-            try? AVAudioSession.sharedInstance().setActive(true); paused = !rec.record()
-            if !paused, let p = pausedAt { pausedAt = nil; note { $0.clip.gaps = ($0.clip.gaps ?? []) + [p, Date().timeIntervalSince1970 - p] } }
-        } else { paused = true; pausedAt = pausedAt ?? Date().timeIntervalSince1970 }
+        guard rec != nil else { return }
+        if ended { if !held { resume() } } else { paused = true; pausedAt = pausedAt ?? Date().timeIntervalSince1970 }
     }
+    /// Pause and go on, by hand.
+    private var held = false
+    func hold() {
+        guard let rec else { return }
+        if paused { held = false; resume() } else { held = true; rec.pause(); paused = true; pausedAt = pausedAt ?? Date().timeIntervalSince1970 }
+    }
+    private func resume() {
+        guard let rec else { return }
+        try? AVAudioSession.sharedInstance().setActive(true); paused = !rec.record()
+        if !paused, let p = pausedAt { pausedAt = nil; let len = Date().timeIntervalSince1970 - p; lost += len; note { $0.clip.gaps = ($0.clip.gaps ?? []) + [p, len] } }
+    }
+    private var lost = 0.0                              // time spent paused
+    /// Seconds recorded so far.
+    var elapsed: Double { max(0, (pausedAt ?? Date().timeIntervalSince1970) - began.timeIntervalSince1970 - lost) }
+    @Published private(set) var marks: [Double] = []
+    func mark() { let t = elapsed; marks.append(t); note { $0.clip.marks = ($0.clip.marks ?? []) + [t] } }
+    // how loud it is, twice a second: the moving bars while recording and the picture of it afterwards
+    @Published private(set) var level: [Int] = []
+    private var peaks: [Int] = []
+    private var meter: Timer?
+    private func listen() {
+        guard let rec, !paused else { return }
+        rec.updateMeters()
+        let v = Int(max(0, min(1, (Double(rec.averagePower(forChannel: 0)) + 50) / 45)) * 100)
+        peaks.append(v)
+        if peaks.count > 1200 { peaks = stride(from: 0, to: peaks.count, by: 2).map { max(peaks[$0], peaks[min($0 + 1, peaks.count - 1)]) } ; every *= 2 }
+        if UIApplication.shared.applicationState == .active { level = Array((level + [v]).suffix(24)) }
+    }
+    private var every = 1, beat = 0                     // after an hour or so, one bar stands for more time
     private var pausedAt: Double?
     /// Changes the note kept next to the sound being recorded.
     private func note(_ f: (inout Waiting) -> Void) {
@@ -57,20 +83,27 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
             try s.setActive(true)
-            let r = try AVAudioRecorder(url: u, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000])
-            r.delegate = self
+            let kb = Settings.shared.t.recRate
+            let r = try AVAudioRecorder(url: u, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: kb <= 32 ? 24_000 : 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: kb * 1000])
+            r.delegate = self; r.isMeteringEnabled = true
             guard r.record() else { throw CocoaError(.fileWriteUnknown) }
             rec = r
         } catch {
             UIState.shared.say("Couldn't start recording"); return
         }
-        began = Date(timeIntervalSince1970: clip.start); paused = false; pausedAt = nil
+        began = Date(timeIntervalSince1970: clip.start); paused = false; pausedAt = nil; held = false; lost = 0; marks = []; level = []; peaks = []; every = 1; beat = 0
+        meter?.invalidate()
+        let m = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.beat += 1; if self.beat % self.every == 0 { self.listen() } } }
+        m.tolerance = 0.1; RunLoop.main.add(m, forMode: .common); meter = m
         if let d = try? JSONEncoder().encode(Waiting(item: ed.itemID, clip: clip)) { try? d.write(to: u.appendingPathExtension("json"), options: .atomic) }
         withAnimation(.snappy) { item = ed.itemID; ed.audioOpen = true }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
     func stop() {
         guard rec != nil else { return }
+        meter?.invalidate(); meter = nil
+        let p = AudioClip.squeeze(peaks, to: 160)
+        note { $0.clip.peaks = p.isEmpty ? nil : p }
         rec?.stop(); rec = nil
         withAnimation(.snappy) { item = nil }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -113,6 +146,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 if NotebookFile.isUnsaved(it.url) { continue }       // not written yet: the waiting copy stays until it is
             } else if !NotebookFile.update(it.url, { nb in nb.audio = (nb.audio ?? []).filter { $0.id != c.id } + [c]; return true }) { continue }
             try? fm.removeItem(at: sound); try? fm.removeItem(at: f)
+            Words.added(c, to: it.id)
         }
     }
 }
@@ -124,12 +158,11 @@ final class ClipPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var time = 0.0
     @Published var rate: Float = 1 { didSet { p?.rate = rate } }
-    @Published private(set) var reading = false           // making its transcript
     private var p: AVAudioPlayer?
     private var tick: Timer?
 
     func pick(_ c: AudioClip, _ ed: EditorController) {
-        stop(); clip = c; time = 0
+        stop(); clip = c; time = 0; self.ed = ed
         guard let d = Vault.read(ed.pkg.appendingPathComponent("audio").appendingPathComponent(c.file), in: ed.pkg), let a = try? AVAudioPlayer(data: d) else { p = nil; UIState.shared.say("That recording can't be played"); return }
         a.enableRate = true; a.prepareToPlay(); p = a
     }
@@ -137,12 +170,13 @@ final class ClipPlayer: ObservableObject {
     func play() {
         guard let p, Recorder.shared.item == nil else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio); try? AVAudioSession.sharedInstance().setActive(true)
-        p.rate = rate; playing = p.play()
+        p.rate = rate; playing = p.play(); trail = nil
         tick?.invalidate()
         tick = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let p = self.p else { return }
                 self.time = p.currentTime
+                self.follow()
                 if !p.isPlaying { self.pause() }
             }
         }
@@ -158,25 +192,81 @@ final class ClipPlayer: ObservableObject {
     func hear(_ at: Double, _ ed: EditorController) -> Bool {
         guard let c = (ed.nb.audio ?? []).first(where: { $0.at(at) != nil }), let t = c.at(at) else { return false }
         if clip?.id != c.id || p == nil { pick(c, ed) }
-        seek(t - 4); play()
+        seek(t - Settings.shared.t.recLead); play()
         return true
     }
-    /// What was said, read on the iPad and kept with the recording (search finds it).
-    func transcribe(_ ed: EditorController) async {
-        guard let c = clip, !reading else { return }
-        reading = true; defer { reading = false }
-        guard let d = Vault.read(ed.pkg.appendingPathComponent("audio").appendingPathComponent(c.file), in: ed.pkg) else { return }
+    /// The clip changed in the notebook (a name, marks, its words): the player shows it.
+    func refresh(_ c: AudioClip) { if clip?.id == c.id { clip = c } }
+
+    // MARK: the page follows
+    private weak var ed: EditorController?
+    private struct Spot { let t: Double; let page: Int; let box: [Double] }
+    private var trail: [Spot]?                           // what was written during this recording, in order
+    private var shown: Spot?
+    private func follow() {
+        guard Settings.shared.t.recFollow, let c = clip, let ed, !ed.gone else { return }
+        if trail == nil {
+            trail = ed.nb.pages.enumerated().flatMap { i, p in p.strokes.compactMap { s in s.at.flatMap { c.at($0) }.map { Spot(t: $0, page: i, box: Geo.bb(s)) } } }.sorted { $0.t < $1.t }
+            shown = nil
+        }
+        // written within the last half minute; quiet stretches leave the page alone
+        guard let now = trail?.last(where: { $0.t <= time }), time - now.t < 30 else { return }
+        // another page, or well away from what's been shown
+        if let s = shown, s.page == now.page, abs(s.box[1] - now.box[1]) < 260 { return }
+        shown = now
+        ed.canvas?.show(page: now.page, box: now.box)
+    }
+}
+
+/// What was said in recordings, written down on the iPad. It's only text, so it takes no room to speak of, and the
+/// reading is done when you ask, or by itself while the iPad charges.
+@MainActor
+final class Words: ObservableObject {
+    static let shared = Words()
+    @Published private(set) var busy: String?            // the recording being read
+    private struct Job: Codable, Equatable { var item: String; var clip: String }
+    private static let key = "sn.words.waiting"
+    private static var waiting: [Job] {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Job].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+    /// A recording was finished.
+    static func added(_ c: AudioClip, to item: String) {
+        let mode = Settings.shared.t.recWords
+        guard mode != "ask", OnDevice.allowed else { return }          // it asks for speech recognition the first time you ask for the words, never by itself
+        waiting = waiting.filter { $0.clip != c.id } + [Job(item: item, clip: c.id)]
+        Task { await shared.run(now: mode == "stop") }
+    }
+    /// Reads what's waiting: right away, or only while charging.
+    func run(now: Bool = false) async {
+        guard busy == nil, now || BatteryWatch.shared.charging, Recorder.shared.item == nil else { return }
+        while let j = Self.waiting.first {
+            Self.waiting.removeFirst()
+            guard let it = Library.shared.items[j.item] else { continue }
+            _ = try? await make(it.url, item: j.item, clip: j.clip, say: false)
+            guard now || BatteryWatch.shared.charging else { return }
+        }
+    }
+    /// Reads one recording now.
+    func read(_ c: AudioClip, _ ed: EditorController) async {
+        guard busy == nil else { UIState.shared.say("One recording at a time"); return }
+        do { if try await make(ed.pkg, item: ed.itemID, clip: c.id, say: true) == false { UIState.shared.say("No speech found in it") } }
+        catch { UIState.shared.say("Couldn't read it: \(error.localizedDescription)") }
+    }
+    private func make(_ pkg: URL, item: String, clip id: String, say: Bool) async throws -> Bool {
+        func open() -> EditorController? { UIState.shared.editors.allObjects.first { $0.itemID == item && !$0.gone } }
+        guard !Vault.isSealed(pkg) || Vault.key != nil, let c = (open()?.nb ?? NotebookFile.load(pkg)).audio?.first(where: { $0.id == id }), c.text == nil,
+              let d = Vault.read(pkg.appendingPathComponent("audio").appendingPathComponent(c.file), in: pkg) else { return true }
+        busy = id; defer { busy = nil }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UID.make() + ".aac")
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do {
-            try d.write(to: tmp, options: .completeFileProtection)
-            let cues = try await OnDevice.file(tmp) { s in UIState.shared.say(s) }
-            guard let k = ed.nb.audio?.firstIndex(where: { $0.id == c.id }) else { return }
-            let text = cues.map { VideoLinks.clock($0.s) + "  " + $0.t }.joined(separator: "\n")
-            guard !text.isEmpty else { UIState.shared.say("No speech found in it"); return }
-            ed.nb.audio![k].text = text; clip = ed.nb.audio![k]
-            ed.changed(); ed.objectWillChange.send()
-        } catch { UIState.shared.say("Couldn't read it: \(error.localizedDescription)") }
+        try d.write(to: tmp, options: .completeFileProtectionUnlessOpen)
+        let cues = try await OnDevice.file(tmp) { s in if say { UIState.shared.say(s) } }
+        let text = cues.map { VideoLinks.clock($0.s) + "  " + $0.t.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.hasSuffix("  ") }.joined(separator: "\n")
+        guard !text.isEmpty else { return false }
+        if let ed = open() { ed.editClip(id) { $0.text = text } }
+        else { _ = NotebookFile.update(pkg, { nb in guard let k = nb.audio?.firstIndex(where: { $0.id == id }) else { return false }; nb.audio![k].text = text; return true }) }
+        return true
     }
 }
 
@@ -189,64 +279,17 @@ extension EditorController {
         }.min { $0.0 < $1.0 }
         return near.flatMap { $0.0 <= 14 / unit(i) ? $0.1 : nil }
     }
+    func editClip(_ id: String, _ f: (inout AudioClip) -> Void) {
+        guard var c = nb.audio?.first(where: { $0.id == id }), let k = nb.audio?.firstIndex(where: { $0.id == id }) else { return }
+        f(&c); nb.audio![k] = c
+        player.refresh(c)
+        changed(); objectWillChange.send()
+    }
     func deleteClip(_ c: AudioClip) {
         player.stop()
         nb.audio?.removeAll { $0.id == c.id }; if nb.audio?.isEmpty == true { nb.audio = nil }
         try? FileManager.default.removeItem(at: pkg.appendingPathComponent("audio").appendingPathComponent(c.file))
         changed(); objectWillChange.send()
         if nb.audio == nil { audioOpen = false }
-    }
-}
-
-/// The recording and playing bar, at the bottom of the notebook.
-struct AudioBar: View {
-    @ObservedObject var ed: EditorController
-    @ObservedObject var player: ClipPlayer
-    @ObservedObject private var rec = Recorder.shared
-    @State private var words = false
-    @State private var deleting = false
-    var clips: [AudioClip] { ed.nb.audio ?? [] }
-    var body: some View {
-        HStack(spacing: 12) {
-            if rec.recording(ed.itemID) {
-                Circle().fill(.red).frame(width: 10, height: 10).opacity(rec.paused ? 0.3 : 1)
-                TimelineView(.periodic(from: .now, by: 1)) { c in
-                    Text(rec.paused ? "Paused" : VideoLinks.clock(max(0, c.date.timeIntervalSince(rec.began)))).font(.subheadline.weight(.semibold)).monospacedDigit().frame(minWidth: 54, alignment: .leading)
-                }
-                Button("Stop") { rec.stop() }.buttonStyle(.borderedProminent).tint(.red)
-            } else {
-                Menu {
-                    ForEach(clips) { c in Button("\(c.name) · \(VideoLinks.clock(c.dur))") { player.pick(c, ed) } }
-                    Divider()
-                    Button("New recording", systemImage: "mic") { Task { await rec.start(ed) } }
-                } label: { Label(player.clip?.name ?? "Recordings", systemImage: "waveform").lineLimit(1).frame(maxWidth: 150, alignment: .leading) }
-                Button { player.seek(player.time - 10) } label: { Image(systemName: "gobackward.10") }.accessibilityLabel("Back 10 seconds")
-                Button { if player.clip == nil, let c = clips.last { player.pick(c, ed) }; player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 24) }
-                    .accessibilityLabel(player.playing ? "Pause" : "Play")
-                Slider(value: Binding(get: { player.time }, set: { player.seek($0) }), in: 0...max(player.clip?.dur ?? 1, 1)).frame(width: 180).disabled(player.clip == nil)
-                Text(VideoLinks.clock(player.time)).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 46)
-                Menu {
-                    Picker("Speed", selection: $player.rate) { ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { Text(String(format: "%g×", $0)).tag($0) } }
-                    if let c = player.clip {
-                        if c.text != nil { Button("Show the words", systemImage: "text.quote") { words = true } }
-                        else { Button(player.reading ? "Reading…" : "Write down what was said", systemImage: "text.quote") { Task { await player.transcribe(ed) } }.disabled(player.reading) }
-                        Divider()
-                        Button("Delete recording", systemImage: "trash", role: .destructive) { deleting = true }
-                    }
-                } label: { Image(systemName: "ellipsis") }
-                .popover(isPresented: $words) {
-                    ScrollView { Text(player.clip?.text ?? "").font(.subheadline).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16) }
-                        .frame(width: 380, height: 420).presentationCompactAdaptation(.popover).popSurface()
-                }
-                .confirmationDialog("Delete this recording? This can't be undone.", isPresented: $deleting, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) { if let c = player.clip { ed.deleteClip(c) } }
-                }
-                Button { player.stop(); withAnimation(.snappy) { ed.audioOpen = false } } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }.accessibilityLabel("Close")
-            }
-        }
-        .font(.system(size: 16, weight: .semibold)).buttonStyle(.borderless)
-        .padding(.horizontal, 16).frame(height: 50)
-        .surface(in: Capsule())
-        .fixedSize()
     }
 }

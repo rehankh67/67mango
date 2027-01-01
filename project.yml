@@ -59,6 +59,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false   # one window: opening a file from another app reuses it instead of making another
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UTExportedTypeDeclarations:

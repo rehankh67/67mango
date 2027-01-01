@@ -5,9 +5,11 @@ import SwiftUI
 enum Snapshot {
     static func startIfNeeded() {
         guard let s = UserDefaults.standard.string(forKey: "SNSnap") else { return }
+        let tall = UserDefaults.standard.bool(forKey: "SNPortrait")
+        Settings.shared.t.turn = tall ? "portrait" : "landscape"
         func rotate() {
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeLeft)) { _ in }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: tall ? .portrait : .landscapeLeft)) { _ in }
                 scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
         }
@@ -25,6 +27,7 @@ enum Snapshot {
             case "folder": if let f = find("Physics 1") { lib.go(.library(f.id)) }
             case "newmenu", "library": lib.go(.library(nil))
             case "settings": ui.modal = .settings
+            case "setbars", "setrec", "setfiles", "setgest": SettingsDialog.first = ["setbars": "bars", "setrec": "rec", "setfiles": "files"][s] ?? "gestures"; ui.modal = .settings
             case "newnb": ui.modal = .newNotebook(parent: nil)
             case "customize": if let f = find("Physics 1") { ui.modal = .folder(type: .folder, parent: nil, edit: f.id) }
             case "group": if let g = find("Lab 4 — Projectile motion") { lib.openGroup(g.id) }
@@ -41,6 +44,18 @@ enum Snapshot {
                         case "pen": ed.fly = "tool"
                         case "hl": Settings.shared.t.tool = "hl"; ed.fly = "tool"
                         case "index": ed.fly = "index"
+                        case "arrange": ui.arranging = true
+                        case "more": ui.demo = "more"
+                        case "morepage": ui.demo = "morepage"
+                        case "pagemenu": ui.demo = "pagemenu"
+                        case "battery": ui.demo = "battery"
+                        case "marker": Settings.shared.t.tool = "marker"
+                        case "notebook": ui.modal = .notebookSettings(sc.id)
+                        case "audio", "words":
+                            var c = AudioClip(file: "demo.aac", start: Date().timeIntervalSince1970 - 4000, dur: 754, name: "Lecture 12, torsion")
+                            c.peaks = (0..<160).map { k in 20 + Int(60 * abs(sin(Double(k) / 7) * cos(Double(k) / 23))) }; c.marks = [92, 410]
+                            c.text = "0:00  Okay so last time we looked at circular shafts in pure torsion\n0:09  and the shear stress goes linearly from zero at the centre to its largest at the surface\n0:21  which is why a hollow shaft makes sense"
+                            ed.nb.audio = [c]; ed.audioOpen = true; ui.demo = s
                         case "tutor": ed.fly = "ai"
                         case "select":
                             Settings.shared.t.tool = "lasso"

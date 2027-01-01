@@ -162,7 +162,7 @@ enum UIK {
     /// Simple look's one fill: the colour the glass shows (its backing), so both looks match.
     static func solid(_ dark: Bool) -> Color { dark ? Color(white: 0.1) : Color.white }
     static func edge(_ dark: Bool) -> Color { dark ? Color.white.opacity(0.1) : Color.black.opacity(0.08) }
-    static let bar: CGFloat = 25      // toolbars on the screen grid: half their 50-pt width, so one-column bars have round ends
+    static var bar: CGFloat { ToolState.cell / 2 - 2 }      // toolbars on the screen grid: half their width (25), so one-column bars have round ends
     static let panel: CGFloat = 24    // panels and cards (AI & index box, side window, explorer, comments, equation panel)
     static let field: CGFloat = 12    // fields, chips and bubbles inside panels
 }

@@ -59,7 +59,7 @@ struct ToolState: Codable, Equatable {
         return Power.isSlow(m)
     }()
     func onSide(_ s: String) -> Bool { railPos == s || railPos2 == s }
-    var tool = "pen"
+    var tool = "pen" { didSet { if ToolState.isInk(tool) { lastInk = tool } } }
     var pen = PenCfg()
     var hl = HLCfg()
     var mk = HLCfg(color: "#1d1d1f", w: 8)     // the marker
@@ -118,8 +118,8 @@ struct ToolState: Codable, Equatable {
         mk = v(.mk, z.mk); exportMarker = v(.exportMarker, z.exportMarker); markerAdded = v(.markerAdded, z.markerAdded)
         sel = v(.sel, z.sel); wmode = v(.wmode, z.wmode); cpen = v(.cpen, z.cpen); chl = v(.chl, z.chl); presets = v(.presets, z.presets)
         theme = v(.theme, z.theme); xshapes = v(.xshapes, z.xshapes); gridsnap = v(.gridsnap, z.gridsnap)
-        cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railPos2 = v(.railPos2, z.railPos2); quickItems = v(.quickItems, z.quickItems); bars = v(.bars, z.bars)
-        toolbars = v(.toolbars, z.toolbars)
+        cols = v(.cols, z.cols); tabsPos = v(.tabsPos, z.tabsPos); railPos = v(.railPos, z.railPos); railPos2 = v(.railPos2, z.railPos2); quickItems = v(.quickItems, z.quickItems); bars = v(.bars, z.bars); presetRoom = v(.presetRoom, z.presetRoom); hud = v(.hud, z.hud); barSize = v(.barSize, z.barSize); barHold = v(.barHold, z.barHold); pillZoom = v(.pillZoom, z.pillZoom); tabName = v(.tabName, z.tabName); libSize = v(.libSize, z.libSize); recRate = v(.recRate, z.recRate); recWords = v(.recWords, z.recWords); recSkip = v(.recSkip, z.recSkip); recLead = v(.recLead, z.recLead); recFollow = v(.recFollow, z.recFollow); liteBelow = v(.liteBelow, z.liteBelow); lastInk = v(.lastInk, ToolState.isInk(tool) ? tool : z.lastInk)
+        toolbars = v(.toolbars, z.toolbars); tallBars = v(.tallBars, z.tallBars); turn = v(.turn, z.turn)
         // the marker arrived after your toolbars were set up: put it next to the highlighter, once
         if !markerAdded, var bars = toolbars, !bars.contains(where: { $0.items.contains("marker") }) {
             if let b = bars.firstIndex(where: { $0.items.contains("hl") }), let i = bars[b].items.firstIndex(of: "hl") { bars[b].items.insert("marker", at: i + 1) }
@@ -196,7 +196,25 @@ struct ToolState: Codable, Equatable {
     var graphs = true
     var starOnly = false
     var energy = false                    // battery monitor readout
- var bars: [String: GridRect] = [:]   // where each bar sits on the screen grid (cells)
+    var recRate = 64                      // recordings: kilobits a second (32 | 64 | 128)
+    var recWords = "charging"             // what was said gets written down: ask | charging | stop
+    var recSkip = 10                      // the player's skip buttons, in seconds
+    var recLead = 4.0                     // tapping writing plays from this many seconds before it
+    var recFollow = true                  // while playing, the page follows what you were writing
+    var barSize = "normal"                // toolbar buttons: small | normal | large
+    var barHold = 0.45                    // seconds holding a toolbar before arranging starts
+    var pillZoom = true                   // the zoom beside the page number
+    var tabName = "normal"                // how much of a name a tab shows: short | normal | long
+    var libSize = "normal"                // covers in the library: small | normal | large
+    /// A toolbar cell's side for the chosen button size (read by the grid and the buttons).
+    nonisolated(unsafe) private(set) static var cell: CGFloat = 54
+    static func sized(_ s: String) { cell = ["small": 46, "large": 62][s] ?? 54 }
+    var turn = "all"                      // which ways the screen may turn: all | landscape | portrait
+    var hud = HUDParts()                  // what the corner readout shows
+    var liteBelow = 20                    // Automatic lighter mode also turns on at this much battery (0 = never)
+    var presetRoom = 0                    // cells the presets take on a toolbar (0 = enough for the tool with the most)
+    var lastInk = "pen"                   // the last of pen, highlighter, marker: whose presets show while you erase or select
+    var bars: [String: GridRect] = [:]   // where each bar sits on the screen grid (cells)
     var aiFloat = true                    // Claude's writing floats above the page until you keep it
     var aiNatural = true                  // Claude writes and draws like a hand, not a font
     var fullScreen = true                 // hide the status bar; the corner readout shows the time and battery instead
@@ -214,14 +232,25 @@ struct ToolState: Codable, Equatable {
     var aiOutline = true                  // contents with levels, kept up to date
     var aiDescribe = true                 // descriptions under notebooks and pages                      // fix misreadings ("foo" → "for") using the other guesses and the sentence                  // library shows only starred things                     // an L drawn and held becomes a graph (off: just two lines)            // starred library items (ids are paths; kept in step on rename/move)
     var toolbars: [Toolbar]? = nil        // the toolbars and what's in each (nil = from the old single list, or the defaults)
+    var tallBars: [Toolbar]? = nil        // in portrait, when it has buttons of its own (nil = the same as in landscape)
+    /// The screen is in portrait (the toolbar grid keeps this right as the iPad turns).
+    nonisolated(unsafe) private(set) static var tall = false
+    static func turned(_ t: Bool) { if tall != t { tall = t } }
+    mutating func setBars(_ l: [Toolbar]) { if Self.tall, tallBars != nil { tallBars = l } else { toolbars = l; railItems = nil } }
+    mutating func forgetPlace(_ id: String) { for k in Self.tall && tallBars != nil ? ["tall:" + id] : [id, "split:" + id, "tall:" + id] { bars[k] = nil } }
     /// Every toolbar, cleaned up: no pencil, each button in one toolbar only, presets in one toolbar only, More always somewhere.
     var barList: [Toolbar] {
-        var list = toolbars ?? Toolbar.migrate(railItems)
+        var list = (Self.tall ? tallBars : nil) ?? toolbars ?? Toolbar.migrate(railItems)
         var seen = Set<String>()
         for j in list.indices { list[j].items = list[j].items.filter { $0 != "|" && $0 != "pencil" && RailItem.known($0) && seen.insert($0).inserted } }
         if !seen.contains("more"), !list.isEmpty { list[list.count - 1].items.append("more") }
         if list.isEmpty { list = Toolbar.defaults }
         return list
+    }
+    /// Cells the presets take on a toolbar with `others` more buttons (the same for every tool, see BarPlan.slots).
+    func presetSlots(others: Int, cells: Int) -> Int {
+        let l = railList, counts = [("pen", presets.pen.count), ("hl", presets.hl.count), ("marker", presets.mk.count)].filter { l.contains($0.0) }.map(\.1)
+        return BarPlan.slots(counts: counts, others: others, cells: cells, chosen: presetRoom)
     }
     /// Everything on any toolbar (for "is X on a toolbar?" checks).
     var railList: [String] { barList.flatMap(\.items).filter { !aiOff || $0 != "ai" } }

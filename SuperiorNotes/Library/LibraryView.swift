@@ -357,7 +357,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 60)
             }
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 22)], spacing: 34) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: ["small": 140, "large": 250][set.t.libSize] ?? 190), spacing: 22)], spacing: 34) {
                 ForEach(l) { it in Card(item: it, searching: !lib.query.isEmpty) }
             }
         }

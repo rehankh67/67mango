@@ -104,39 +104,149 @@ final class Energy: ObservableObject {
     }
 }
 
-/// The small readout in the corner. Tap for the full panel.
+/// How fast the battery drains, from the system's own level changes: nothing runs in between, so it's always on.
+@MainActor
+final class BatteryWatch: ObservableObject {
+    static let shared = BatteryWatch()
+    private var marks: [(t: Date, level: Float)] = []       // since it was last unplugged, newest last
+    @Published private(set) var perHour: Double?
+    @Published private(set) var level: Float = 0
+    @Published private(set) var charging = false
+    private init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in MainActor.assumeIsolated { BatteryWatch.shared.read() } }
+        }
+        read()
+    }
+    func read() {
+        let d = UIDevice.current
+        level = max(0, d.batteryLevel); charging = [.charging, .full].contains(d.batteryState)
+        Power.drained(level: level, charging: charging)
+        if charging { marks = []; perHour = nil; Task { await Words.shared.run() }; return }
+        let now = Date()
+        // the iPad slept in between: what it used then says nothing about writing
+        if let l = marks.last, now.timeIntervalSince(l.t) > 3600 { marks = [] }
+        marks.append((now, level)); if marks.count > 60 { marks.removeFirst() }
+        perHour = Self.drain(marks)
+    }
+    /// % per hour over the last two hours (nil until it dropped 2% over ten minutes).
+    nonisolated static func drain(_ m: [(t: Date, level: Float)]) -> Double? {
+        guard let b = m.last, let a = m.first(where: { b.t.timeIntervalSince($0.t) <= 7200 }) else { return nil }
+        let dt = b.t.timeIntervalSince(a.t), dl = Double(a.level - b.level) * 100
+        return dt >= 600 && dl >= 1.9 ? dl / (dt / 3600) : nil
+    }
+    static func span(_ hours: Double) -> String { let m = Int((hours * 60).rounded()); return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min" }
+    /// "3 h 20 min left", when it's known.
+    var left: String? {
+        guard !charging, let d = Energy.shared.drainPerHour ?? perHour, d > 0.2 else { return nil }
+        return Self.span(Double(level) * 100 / d)
+    }
+}
+
+/// The small readout in the corner: the time and the battery. Tap for what's running, hold for quick battery controls.
 struct EnergyHUD: View {
     @ObservedObject var e = Energy.shared
+    @ObservedObject private var b = BatteryWatch.shared
+    @EnvironmentObject var set: Settings
     var detail = true          // drain rate (battery monitor on); the CPU figure stays in the full panel
     var clock = false          // full screen: the time too, since the status bar is hidden
     @State private var open = false
+    @State private var menu = false
     var body: some View {
-        Button { open = true } label: {
-            HStack(spacing: 8) {
-                if clock {
-                    TimelineView(.everyMinute) { c in Text(c.date, format: .dateTime.hour().minute()) }
-                }
-                Image(systemName: symbol)
-                Text("\(Int((level * 100).rounded()))%")
-                if detail, let d = e.drainPerHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
+        let parts = set.t.hud
+        HStack(spacing: 8) {
+            if clock, parts.time {
+                TimelineView(.everyMinute) { c in Text(c.date, format: parts.h24 ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute().locale(Locale(identifier: "en_GB")) : .dateTime.hour().minute()) }
+                if parts.date { TimelineView(.everyMinute) { c in Text(c.date, format: .dateTime.weekday(.abbreviated).day()).foregroundStyle(.secondary) } }
             }
-            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-            .foregroundStyle(Color.primary)
-            .padding(.horizontal, 12).frame(height: 32)
-            .surface(in: Capsule())
+            if parts.icon || !(parts.percent || (clock && parts.time)) { Image(systemName: symbol).foregroundStyle(low ? Color.red : Color.primary) }
+            if parts.percent { Text("\(Int((b.level * 100).rounded()))%").foregroundStyle(low ? Color.red : Color.primary) }
+            if parts.left, let l = b.left { Text(l).foregroundStyle(.secondary) }
+            if detail, let d = e.drainPerHour ?? b.perHour { Text("−\(String(format: "%.1f", d))%/h").foregroundStyle(.secondary) }
         }
-        .buttonStyle(.plain)
+        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 12).frame(height: 32)
+        .surface(in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { open = true }
+        .onLongPressGesture(minimumDuration: 0.35) {
+            if set.t.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            menu = true
+        }
+        .popover(isPresented: $menu) {
+            BatteryMenu { menu = false; afterMenu { open = true } }
+                .environmentObject(Settings.shared).environmentObject(UIState.shared)
+                .presentationCompactAdaptation(.popover).popSurface()
+        }
         .sheet(isPresented: $open) { StatusSheet().presentationSizing(.form) }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in tick += 1 }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in tick += 1 }
+        .onReceive(UIState.shared.$demo) { d in if d == "battery" { menu = true } }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Battery controls") { menu = true }
     }
-    @State private var tick = 0
-    var level: Float { let _ = tick; let l = detail ? e.level : UIDevice.current.batteryLevel; return max(0, l) }
+    var low: Bool { b.level <= 0.1 && !b.charging && b.level > 0 }
     var symbol: String {
-        let _ = tick
-        if [.charging, .full].contains(UIDevice.current.batteryState) { return "battery.100.bolt" }
-        let l = level
+        if b.charging { return "battery.100.bolt" }
+        let l = b.level
         return l > 0.88 ? "battery.100" : l > 0.62 ? "battery.75" : l > 0.37 ? "battery.50" : l > 0.12 ? "battery.25" : "battery.0"
+    }
+}
+
+/// What the corner readout shows.
+struct HUDParts: Codable, Equatable {
+    var time = true, date = false, icon = true, percent = true, left = false, h24 = false
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self), z = HUDParts()
+        func v(_ k: CodingKeys, _ def: Bool) -> Bool { (try? c.decode(Bool.self, forKey: k)) ?? def }
+        time = v(.time, z.time); date = v(.date, z.date); icon = v(.icon, z.icon); percent = v(.percent, z.percent); left = v(.left, z.left); h24 = v(.h24, z.h24)
+    }
+}
+
+/// Hold the battery: how long it lasts and everything that makes it last longer.
+struct BatteryMenu: View {
+    let details: () -> Void
+    @EnvironmentObject var set: Settings
+    @EnvironmentObject var ui: UIState
+    @ObservedObject private var b = BatteryWatch.shared
+    @ObservedObject private var e = Energy.shared
+    @State private var bright = Double(UIScreen.main.brightness)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(Int((b.level * 100).rounded()))%").font(.system(size: 30, weight: .bold)).monospacedDigit()
+                Text(b.charging ? "Charging" : b.left.map { "About \($0) left" } ?? "Measuring how long it lasts").font(.system(size: 14)).foregroundStyle(.secondary)
+                Spacer()
+            }
+            Meter(used: Double(1 - b.level), total: 1)
+            if let d = e.drainPerHour ?? b.perHour { LabeledContent("Using", value: String(format: "%.1f%% per hour", d)).font(.system(size: 14)) }
+            HStack(spacing: 10) {
+                Image(systemName: "sun.min").foregroundStyle(.secondary)
+                Slider(value: $bright, in: 0.02...1).onChange(of: bright) { _, v in UIScreen.main.brightness = CGFloat(v) }.accessibilityLabel("Screen brightness")
+                Image(systemName: "sun.max").foregroundStyle(.secondary)
+            }
+            Toggle("Lighter mode", isOn: Binding(get: { Power.lite }, set: { set.t.lite = $0 ? "on" : Power.low || Power.hot ? "off" : "auto" }))
+            Toggle("Dark", isOn: Binding(get: { set.dark }, set: { set.t.theme = $0 ? "dark" : "light" }))
+            Toggle("Keep the screen on", isOn: Binding(get: { set.t.awakeMode != "off" }, set: { set.t.awakeMode = $0 ? "pencil" : "off" }))
+            Toggle("Measure this app", isOn: $set.t.energy)
+            Divider()
+            HStack {
+                Text("Show").font(.system(size: 14)).foregroundStyle(.secondary)
+                Spacer()
+                part("Time", \.time); part("Date", \.date); part("%", \.percent); part("Left", \.left)
+            }
+            Button("What's running") { details() }.buttonStyle(.bordered).frame(maxWidth: .infinity)
+        }
+        .font(.system(size: 16)).padding(16).frame(width: 320)
+    }
+    func part(_ l: String, _ k: WritableKeyPath<HUDParts, Bool>) -> some View {
+        let on = set.t.hud[keyPath: k]
+        return Button { set.t.hud[keyPath: k].toggle() } label: {
+            Text(l).font(.system(size: 13, weight: .semibold)).foregroundStyle(on ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 10).frame(height: 30).background(on ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.fill.tertiary), in: Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

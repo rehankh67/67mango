@@ -1808,7 +1808,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.size != lastSize { lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false }
+        if bounds.size != lastSize {
+            // the iPad turned, or the side window opened: stay at the same place in the notebook
+            let i = min(ctrl?.curPage ?? 0, max(0, pages.count - 1)), turned = lastSize.width > 0 && abs(lastSize.width - bounds.width) > 1 && !pages.isEmpty && ctrl?.nb.isBoard == false
+            func at() -> (top: CGFloat, k: CGFloat) { let f = content.convert(pages[i].frame, to: self); return (f.minY, max(f.width, 1)) }
+            let was = turned ? at() : (0, 1), y = contentOffset.y
+            lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false
+            if turned { let now = at(); contentOffset.y = min(max(0, contentSize.height - bounds.height), max(0, now.top + (y - was.0) / was.1 * now.k)) }
+        }
         centerContent()
         placeRuler()
         // a whiteboard opens zoomed in to its scale, and zooms out far enough to see all of it
@@ -1973,7 +1980,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     func layoutPages() {
         guard let c = ctrl, bounds.width > 0 else { return }
-        let pad = railPad, cols = Settings.shared.t.cols == 2 && !c.nb.isBoard ? 2 : 1, gap: CGFloat = ["tight": 10, "roomy": 44][Settings.shared.t.pageGap] ?? 22
+        let pad = railPad, cols = Settings.shared.t.cols == 2 && !c.nb.isBoard && bounds.width > bounds.height ? 2 : 1, gap: CGFloat = ["tight": 10, "roomy": 44][Settings.shared.t.pageGap] ?? 22
         let avail = bounds.width - pad.l - pad.r
         let W = floor(min((avail - gap * CGFloat(cols - 1)) / CGFloat(cols), cols == 1 ? 1000 : 760))
         guard W > 80 else { return }

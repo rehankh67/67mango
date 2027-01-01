@@ -256,7 +256,7 @@ struct Navigator: View {
         let marked = ed.nb.index.contains { $0.page == j && $0.kind == "bookmark" }
         return Button {
             if picking { if picked { chosen.remove(p.id) } else { chosen.insert(p.id) } }
-            else { ed.canvas?.jump(page: j, y: nil) }
+            else { ed.hop(to: j, y: nil) }
         } label: {
             VStack(spacing: 3) {
                 PageThumb(pkg: ed.pkg, nb: ed.nb, page: p, rev: ed.rev)
@@ -380,7 +380,7 @@ struct Navigator: View {
 
     func open(_ h: SearchHit) {
         if h.doc == ed.itemID {
-            if let p = h.page { ed.canvas?.jump(page: p, y: h.y.map { max(0, $0 - 60) }) }
+            if let p = h.page { ed.hop(to: p, y: h.y.map { max(0, $0 - 60) }) }
         } else {
             if let p = h.page { Jump.pending = (h.doc, p, h.y) }
             ed.fly = nil

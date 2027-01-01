@@ -365,6 +365,8 @@ enum OnDevice {
         try await ex.export(to: audio, as: .m4a)
         return try await file(audio, status: status)
     }
+    /// Speech recognition was allowed before, so it can be used without asking.
+    static var allowed: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
     /// What's said in a sound file, with when.
     @MainActor static func file(_ audio: URL, status: @escaping @MainActor (String) -> Void) async throws -> [Cue] {
         // permission (asked once)

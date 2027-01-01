@@ -144,6 +144,7 @@ final class EditorController: ObservableObject {
     var redoS: [UndoOp] = []
     weak var canvas: CanvasView?
     var prevTool = "pen"
+    var cameFrom: Int?                 // the page before the last jump
     // MARK: whiteboard
     /// A whiteboard page's scale (1 for notebook pages): pens, text and the eraser are sized for it.
     func unit(_ i: Int) -> Double { i < nb.pages.count ? max(1, nb.pages[i].bs ?? 1) : 1 }
@@ -1347,6 +1348,16 @@ final class EditorController: ObservableObject {
             push(i, before, "Paste"); changed(); canvas?.refresh(i)
         }
     }
+    /// Typed text onto the page, in the middle of what's on screen.
+    func dropText(_ s: String) {
+        let i = curPage
+        guard nb.pages.indices.contains(i), !viewOnly else { return }
+        let before = snap(i), u = unit(i), c = canvas?.visibleCenter(page: i)
+        var o = PageObject(kind: "text", x: nb.isBoard ? (c?.x ?? 400) - 250 / u : 60, y: max(20 / u, (c?.y ?? 200) - 120 / u), w: (nb.isBoard ? 500 : Double(Ink.PW) - 120) / u, h: 100 / u, text: s, size: t.text.size / u, color: t.text.color)
+        o.autoW = false; o.h = ObjectDraw.textHeight(o)
+        nb.pages[i].images.append(o)
+        push(i, before, "Added text"); canvas?.refresh(i)
+    }
     func selectAllOnPage(_ i: Int) {
         guard i < nb.pages.count else { return }
         let p = nb.pages[i]
@@ -2067,8 +2078,8 @@ final class EditorController: ObservableObject {
         case "pencil": tool("pen")      // the pencil tool was removed
         case "next": canvas?.jump(page: min(nb.pages.count - 1, cp + 1), y: nil)
         case "prev": canvas?.jump(page: max(0, cp - 1), y: nil)
-        case "firstpage": canvas?.jump(page: 0, y: nil)
-        case "lastpage": canvas?.jump(page: nb.pages.count - 1, y: nil)
+        case "firstpage": hop(to: 0)
+        case "lastpage": hop(to: nb.pages.count - 1)
         case "addpage": addPage(after: cp)
         case "selall": selectAllOnPage(cp)
         case "zoomio": canvas?.zoomToggle()

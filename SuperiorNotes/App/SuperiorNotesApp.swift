@@ -9,7 +9,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        .landscape   // landscape-only app
+        Self.allowed
+    }
+    /// Settings → Look → Screen turns.
+    @MainActor static var allowed: UIInterfaceOrientationMask {
+        switch Settings.shared.t.turn { case "landscape": return .landscape; case "portrait": return [.portrait, .portraitUpsideDown]; default: return .all }
+    }
+    /// The setting changed: turn now if the screen is a way it isn't allowed to be.
+    @MainActor static func turn() {
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes {
+            s.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            s.requestGeometryUpdate(.iOS(interfaceOrientations: allowed)) { _ in }
+        }
     }
 }
 
@@ -79,6 +90,7 @@ final class UIState: ObservableObject {
     @Published var picked: Set<String> = []
     @Published var renaming: String?
     var groupPick: Set<String> = []                      // items to put in the group being made
+    @Published var demo: String?                        // screenshots: a menu to open by itself
     @Published var arranging = false                     // moving and resizing bars on the grid
     @Published var aiOpen = false
     @Published var barFrames: [CGRect] = []               // where the bars are (screen coordinates): the page keeps clear
@@ -214,6 +226,7 @@ struct RootView: View {
             if [.charging, .full].contains(UIDevice.current.batteryState) { OCR.catchUp(); AutoBackup.catchUp() }
         }
         .onChange(of: set.t.energy) { _, on in Energy.shared.set(on) }
+        .onChange(of: set.t.turn) { AppDelegate.turn() }
         // a save that couldn't be written (no room left): say so, and say when it's fine again
         .onReceive(NotificationCenter.default.publisher(for: NotebookFile.saveTrouble).receive(on: DispatchQueue.main)) { n in
             if let u = n.object as? URL {
