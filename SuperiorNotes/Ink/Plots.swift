@@ -24,14 +24,21 @@ enum Plots {
     /// A small expression parser: + − × ÷ ^ |x|, implicit multiplication, sin cos tan (asin acos atan, sec csc cot, sinh
     /// cosh tanh) exp ln log sqrt cbrt abs, pi, e, x. With `deg`, trig functions take degrees and the inverse ones give
     /// degrees. Read the way it's written on paper: sin(x)^2 is (sin x)², sin 2x is sin(2x).
-    static func parse(_ src: String, deg: Bool = false) -> F? {
+    /// `defs`: what names in it stand for (see GraphDefs).
+    static func parse(_ src: String, deg: Bool = false, defs: [String: String] = [:]) -> F? { read(src, deg, defs, 0) }
+    /// An equation as the parser takes it: small letters, no spaces, no "y =".
+    static func plain(_ src: String) -> [Character] {
         var s = src.lowercased().filter { !$0.isWhitespace }
         for (a, b) in [("·", "*"), ("×", "*"), ("÷", "/"), ("−", "-"), ("–", "-"), ("⁻¹", "^(-1)"), ("²", "^(2)"), ("³", "^(3)"), ("π", "pi"), ("√", "sqrt"), ("theta", "x"), ("θ", "x")] {
             s = s.replacingOccurrences(of: a, with: b)
         }
         for p in ["y=", "r=", "f(x)=", "r(x)="] where s.hasPrefix(p) { s.removeFirst(p.count); break }
-        let c = Array(s)
-        guard !c.isEmpty else { return nil }
+        return Array(s)
+    }
+    private static func read(_ src: String, _ deg: Bool, _ defs: [String: String], _ deep: Int) -> F? {
+        let c = plain(src)
+        guard !c.isEmpty, deep < 12 else { return nil }          // (one that needs itself never ends)
+        let named = defs.keys.map { $0.hasSuffix("()") ? String($0.dropLast(2)) : $0 }.sorted { $0.count > $1.count }
         var i = 0, bars = 0
         struct Bad: Error {}
         func eat(_ ch: Character) -> Bool { if i < c.count && c[i] == ch { i += 1; return true }; return false }
@@ -72,7 +79,7 @@ enum Plots {
             if i < c.count, c[i] == "(" || c[i] == "|" { return try atom() }
             if eat("-") { let a = try inside(); return { -a($0) } }
             var num = digit(), v = try raised()
-            while digit() || has("x") || has("pi") || (num && has("(")) { num = digit(); let a = v, b = try raised(); v = { a($0) * b($0) } }
+            while digit() || has("x") || has("pi") || (i < c.count && !funcs.contains(where: has) && named.contains(where: has)) || (num && has("(")) { num = digit(); let a = v, b = try raised(); v = { a($0) * b($0) } }
             return v
         }
         func atom() throws -> F {
@@ -102,6 +109,11 @@ enum Plots {
             if has("pi") { i += 2; return { _ in .pi } }
             if eat("x") { return { $0 } }
             if eat("e") { return { _ in M_E } }
+            if let w = named.first(where: has) {
+                i += w.count
+                if i < c.count, c[i] == "(", let body = defs[w + "()"], let f = read(body, deg, defs, deep + 1) { let a = try atom(); return { f(a($0)) } }
+                if let e = defs[w], let f = read(e, deg, defs, deep + 1) { let v = f(0.37); guard v == f(5.81) || v.isNaN else { throw Bad() }; return { _ in v } }
+            }
             throw Bad()
         }
         do { let v = try expr(); guard i == c.count else { return nil }; _ = v(1); return v } catch { return nil }
@@ -141,7 +153,7 @@ enum Plots {
         case "rose": return { a * cos(b * $0) }
         case "card": return { a * (1 + cos($0)) }
         case "spiral": return { a * $0 }
-        default: return parse(g.expr ?? "", deg: deg) ?? { _ in .nan }
+        default: return parse(g.expr ?? "", deg: deg, defs: g.defs ?? [:]) ?? { _ in .nan }
         }
     }
 
@@ -310,6 +322,10 @@ enum Plots {
         guard var g = s.geo else { return s }
         var A = A0; Shapes.normAxes(&A)
         var n = s
+        if g.off == true {       // hidden: a single point in its corner, with nothing beside it
+            let m = Shapes.AxMap(g: A)
+            g.kp = nil; g.la = nil; n.geo = g; n.pts = [m.X(A.xmin!), m.Y(A.ymin!), StrokeDraw.avgP(s)]; return n
+        }
         g.u = A.u      // the marks beside it are sized like the graph's numbers
         n.pts = gen(g, A, StrokeDraw.avgP(s))
         if g.keyPts == true && g.polar != true {
@@ -348,7 +364,7 @@ enum Plots {
         let m = Shapes.AxMap(g: A), lo = A.ymin!, hi = A.ymax!, x0 = A.xmin!, x1 = A.xmax!, N = 300, eps = (hi - lo) * 1e-3
         let ya = Shapes.at0(A).ya
         let fs: [(F, Double, Double)] = curves.compactMap { c in
-            guard let cg = c.geo, cg.polar != true else { return nil }
+            guard let cg = c.geo, cg.polar != true, cg.off != true else { return nil }
             return (fn(cg), min(cg.x0 ?? x0, cg.x1 ?? x1), max(cg.x0 ?? x0, cg.x1 ?? x1))
         }
         // boundaries at one x: the edges (-1 bottom, -2 top), the x axis (-3) and each curve there (its index)
@@ -407,6 +423,11 @@ enum Plots {
     static let parts: Set<String> = ["plot", "pts", "fill"]
     static func isPart(_ s: Stroke) -> Bool { s.kind.map { parts.contains($0) } ?? false }
     static func inGraph(_ s: Stroke) -> Bool { s.kind == "axes" || isPart(s) }
+    /// A step changed something on a graph that sets its own ticks. (The usual case, a word written, is one quick look.)
+    static func graphChanged(_ a: [Stroke], _ b: [Stroke]) -> Bool {
+        guard b.contains(where: { $0.kind == "axes" && $0.geo?.auto == true }) else { return false }
+        return a.filter(inGraph) != b.filter(inGraph)
+    }
     static func hasGraph(_ ss: [Stroke]) -> Bool { ss.contains(where: inGraph) }
     /// Inside a shaded area (not just on its edge).
     static func shades(_ s: Stroke, _ x: Double, _ y: Double) -> Bool {
@@ -655,6 +676,8 @@ enum Plots {
         // ^2 and ^(2) → ², ^3 and ^(3) → ³ (not the 2 of ^25), 2*x → 2x
         let c = Array(s)
         func digit(_ k: Int) -> Bool { k >= 0 && k < c.count && (c[k].isNumber || c[k] == ".") }
+        /// A letter on its own (a variable, x or π), not the end of "sin".
+        func lone(_ k: Int) -> Bool { k >= 0 && k < c.count && c[k].isLetter && (k == 0 || !c[k - 1].isLetter) }
         var o = "", i = 0
         while i < c.count {
             if c[i] == "^", i + 1 < c.count {
@@ -664,6 +687,8 @@ enum Plots {
                 }
             }
             switch c[i] {
+            case "*" where i + 1 < c.count && c[i + 1].isLetter && (lone(i - 1) || (i >= 2 && c[i - 2] == "_")):       // ax, a sin(x)
+                if i + 2 < c.count, c[i + 2].isLetter { o += " " }
             case "*": if !(digit(i - 1) && i + 1 < c.count && (c[i + 1].isLetter || c[i + 1] == "(" || c[i + 1] == "√")) { o += "×" }
             case "/": o += "÷"
             case "-": o += "−"

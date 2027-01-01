@@ -103,6 +103,16 @@ enum Snapshot {
                             }
                             var el = Stroke(); el.pts = (0...40).flatMap { k -> [Double] in let a = Double(k) / 40 * 2 * .pi; return [620 + 80 * cos(a), 300 + 60 * sin(a), 0.5] }
                             if let r = Shapes.recognize(el.pts, force: false, ctx: ed.shapeCtx(0, el.pts, free: false), xshapes: false) { ed.commit(Shapes.make(el, r.0, r.1), page: 0) }
+                        case "graphpanel", "graphaxes":       // the graph panel, with variables
+                            ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
+                            ed.insertGraph()
+                            ed.nb.defs = [GraphDef(n: "a", e: "3.5"), GraphDef(n: "b", e: "0.8"), GraphDef(n: "c", e: "2a"), GraphDef(n: "f", e: "a*cos(b*x)", fn: true)]
+                            for (e, c) in [("a*sin(b*x)", "#2f6fe0"), ("x^(2)/c-5", "#e5322d"), ("f(x)+3", "#3cb54a")] {
+                                if let g = ed.panelGraph?.axes { ed.pickPart(0, g); AxisPanel(ed: ed).addEquation(g.geo!, e) }
+                                if var s = ed.shpStroke { s.color = c; ed.applyShape(s, commit: true) }
+                            }
+                            ed.openGraphPanel()
+                            if s == "graphaxes", let g = ed.panelGraph?.axes { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ed.pickPart(0, g); ui.demo = "graphaxes" } }
                         case "axes", "polaraxes":
                             ed.nb.pages[0].strokes.removeAll { $0.kind == "axes" || $0.kind == "plot" }
                             var st = Stroke(); st.pts = [300, 480, 0.5, 300, 600, 0.5, 300, 720, 0.5, 450, 720, 0.5, 600, 720, 0.5]

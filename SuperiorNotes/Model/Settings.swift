@@ -269,6 +269,7 @@ struct GraphPrefs: Codable, Equatable {
     var ticks: Bool? = nil, grid: Bool? = nil, names: Bool? = nil, fs: Double? = nil      // new graphs: tick marks, grid lines, axis names, number size
     var deg: Bool? = nil, eqLabel: Bool? = nil, keyPts: Bool? = nil                      // new curves: degrees, equation shown, key points marked
     var live: Bool? = nil, fit: Bool? = nil                                              // curves change while typing; drawn curves become equations
+    var auto: Bool? = nil                                                                // new graphs: ticks set themselves (nil = on)
     var scribbleFill: Bool? = nil                                                        // a scribble inside a graph shades the area it's in (nil = on)
     /// New curves start with these.
     func applyCurve(_ g: inout ShapeGeo) {
@@ -287,13 +288,14 @@ struct GraphPrefs: Codable, Equatable {
         if let v = pia { g.pia = v }
         if !polar, let v = pix { g.pix = v }
         if let v = rings { g.rings = v }
-        if !polar { if let v = xstep { g.xstep = v }; if let v = ystep { g.ystep = v } }
+        g.auto = auto != false ? true : nil
+        if g.auto != true, !polar { if let v = xstep { g.xstep = v }; if let v = ystep { g.ystep = v } }
         if polar, let v = tstep { g.tstep = v }
     }
     mutating func learn(_ g: ShapeGeo) {
         labels = g.labels; angles = g.angles; pia = g.pia; rings = g.rings; ticks = g.ticks; fs = g.fs
         if g.polar != true { grid = g.grid; names = !(g.xname ?? "").isEmpty || !(g.yname ?? "").isEmpty }
-        if g.polar == true { tstep = g.tstep } else { arrows = g.arrows; pix = g.pix; xstep = g.xstep; ystep = g.ystep }
+        if g.polar == true { tstep = g.tstep } else { arrows = g.arrows; pix = g.pix; if g.auto != true { xstep = g.xstep; ystep = g.ystep } }
     }
 }
 

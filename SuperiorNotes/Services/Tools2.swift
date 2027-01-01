@@ -354,13 +354,14 @@ import UIKit
                 g.ystep = num(a, "ystep").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? Shapes.niceStep(g.ymax! - g.ymin!)
                 g.ox = x; g.xe = x + w; g.oy = y + h; g.ye = y; g.arrows = true
             }
+            if a["xstep"] == nil, a["ystep"] == nil { g.auto = true; g = Shapes.autoSteps(g) }
             g.labels = (a["numbers"] as? Bool) ?? true; g.grid = (a["grid"] as? Bool) == true
             g.xname = str(a, "x_name"); g.yname = str(a, "y_name"); g.gid = UID.make()
             var base = Stroke(); base.color = color(a, "#1d1d1f"); base.w = 1.6; base.pts = [x, y, 0.5, x + w, y + h, 0.5]
             let s = Shapes.make(base, "axes", g)
             return edit(it, page: i, "AI drew a graph") { p in let u = p.bs ?? 1; p.strokes += Plots.sized([s], unit: u) } ? ToolResult(text: "Graph id \(s.id) on page \(i + 1).") : .fail("Couldn't draw it.")
         },
-        ToolDef(name: "plot_equation", about: "Plot y = f(x) (or r = f(θ) on polar axes) on a graph. Write it like 2x^2 - 3x + 1, sin(x), sqrt(x), e^x, ln(x), abs(x), pi; x is θ on polar graphs. Optional from/to limit x (or θ). Returns the curve's id.",
+        ToolDef(name: "plot_equation", about: "Plot y = f(x) (or r = f(θ) on polar axes) on a graph. Write it like 2x^2 - 3x + 1, sin(x), sqrt(x), e^x, ln(x), abs(x), pi; x is θ on polar graphs. The notebook's own graph variables and functions (a, f(x)) work too. Optional from/to limit x (or θ). Returns the curve's id.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"], "graph": ["type": "string", "description": "Graph id from draw_graph or list_items (optional when the page has one graph)"],
                          "equation": ["type": "string"], "from": ["type": "number"], "to": ["type": "number"], "color": ["type": "string"],
                          "degrees": ["type": "boolean", "description": "Trig functions take degrees (default: the user's setting)"]], required: ["equation"]) { a in
@@ -373,7 +374,10 @@ import UIKit
             var g = ShapeGeo(); g.tpl = "custom"; g.expr = eq.hasPrefix("y=") || eq.hasPrefix("y =") || eq.hasPrefix("r=") || eq.hasPrefix("r =") ? String(eq.split(separator: "=", maxSplits: 1)[1]) : eq
             g.gid = A.gid; Settings.shared.t.graph.applyCurve(&g)
             if let d = a["degrees"] as? Bool { g.deg = d }
-            guard Plots.parse(g.expr ?? "", deg: g.deg == true) != nil else { return .fail("Couldn't read that equation. Use x, numbers, + - * / ^, ( ), sin cos tan asin acos atan sec csc cot sinh cosh tanh sqrt cbrt abs ln log exp, pi, e.") }
+            let names = GraphDefs.map(nb.defs ?? []), new = GraphDefs.missing(g.expr ?? "", names)
+            guard new.isEmpty else { return .fail("No value for \(new.joined(separator: ", ")). " + (names.isEmpty ? "This notebook has no variables: put numbers in." : "This notebook's variables: \(names.map { "\($0.key) = \($0.value)" }.sorted().joined(separator: ", ")).")) }
+            let used = GraphDefs.used(g.expr ?? "", names); g.defs = used.isEmpty ? nil : used
+            guard Plots.parse(g.expr ?? "", deg: g.deg == true, defs: used) != nil else { return .fail("Couldn't read that equation. Use x, numbers, + - * / ^, ( ), sin cos tan asin acos atan sec csc cot sinh cosh tanh sqrt cbrt abs ln log exp, pi, e.") }
             if A.polar == true { g.polar = true; g.t0 = num(a, "from") ?? 0; g.t1 = num(a, "to") ?? 2 * .pi }
             else { g.x0 = num(a, "from") ?? A.xmin; g.x1 = num(a, "to") ?? A.xmax }
             var s = Stroke(); s.color = color(a, "#0a84ff"); s.w = 2 / max(1, nb.pages[i].bs ?? 1); s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false; s.orig = "plot"

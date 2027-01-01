@@ -185,6 +185,9 @@ struct ShapeGeo: Codable, Equatable {
     var fit: String?, src: String?, r2: Double?, ext: Bool?       // a fitted curve: the fit (lin quad cubic exp pow log sin best), its points' id, R², drawn past the points
     var fitK: String?                                             // what "best" picked
     var from: String?, to: String?, head: Bool?                   // connector: the items it joins (ids), arrowhead at the end
+    var defs: [String: String]?                                   // curve: what the names in its equation stand for ("a" → "2", "f()" → "sin(x)")
+    var off: Bool?                                                // curve: hidden for now
+    var auto: Bool?                                               // axes: the tick steps set themselves
     var u: Double?                                                // graph on a booklet page or whiteboard: the page's scale (numbers, ticks and arrows are that much smaller)
 }
 
@@ -421,6 +424,7 @@ struct Notebook: Codable {
     var tasks: [TaskItem]? = nil        // shared: who's doing what
     var timer: Double? = nil            // shared whiteboard: when the group's timer ends (seconds since 1970)
     var title: String? = nil            // shared: its name, for the people who join
+    var defs: [GraphDef]? = nil         // variables and functions every graph here can use
     var audio: [AudioClip]? = nil       // sound recorded while writing (files in the package's audio folder)
 
     /// A new page the way this notebook makes them (its size, booklet or not): the first page of a new notebook.
@@ -508,6 +512,7 @@ struct Notebook: Codable {
         timer = c.opt(Double.self, .timer)
         title = c.opt(String.self, .title)
         audio = c.opt([AudioClip].self, .audio)
+        defs = c.opt([GraphDef].self, .defs)
     }
     var isBoard: Bool { board == true }
 }

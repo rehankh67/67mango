@@ -2083,7 +2083,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let free = Settings.shared.t.freePan
         let ex = free ? bounds.width * 0.5 : 0, ey = free ? bounds.height * 0.5 : 0
         let ox = max(0, (bounds.width - w) / 2) + ex
-        if abs(contentInset.left - ox) > 0.5 { contentInset.left = ox; contentInset.right = ox }
+        let rx = max(ox, sideRoom)        // (beside the graph panel the page can be moved clear of it)
+        if abs(contentInset.left - ox) > 0.5 || abs(contentInset.right - rx) > 0.5 { contentInset.left = ox; contentInset.right = rx }
         // no free room above the first page: it sat half a screen below the tab bar (free room stays at the
         // sides and below the last page, where it's for writing near an edge)
         // ...but zoomed out the page's own top margin shrinks with it and the page slid under the tab bar:
@@ -3102,6 +3103,22 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         centerContent()
         let maxY = contentSize.height - bounds.height + contentInset.bottom
         setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, contentOffset.y + need)), animated: true)
+    }
+    /// How much of the right side the graph panel covers.
+    private var sideRoom: CGFloat = 0
+    /// The graph panel opened, closed or changed its width: the open graph moves out from under it.
+    func clearOfPanel() {
+        guard !isMirror, let c = ctrl else { return }
+        let edge = c.sideX.map { convert(CGPoint(x: $0, y: 0), from: nil).x - contentOffset.x } ?? bounds.width
+        sideRoom = max(0, bounds.width - edge)
+        centerContent()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let c = self.ctrl, c.sideX != nil, let r = c.graphRect else { return }
+            let need = min(r.maxX + 18 - edge, max(0, r.minX - 110))
+            guard need > 1 else { return }
+            let most = self.contentSize.width - self.bounds.width + self.contentInset.right
+            self.setContentOffset(CGPoint(x: min(most, self.contentOffset.x + need), y: self.contentOffset.y), animated: true)
+        }
     }
     /// Room over the open graph for its settings card: the page scrolls down when there's none above it (or up, when the
     /// graph is at the very top, so the card goes under it).

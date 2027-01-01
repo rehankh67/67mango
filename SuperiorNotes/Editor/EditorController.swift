@@ -30,6 +30,7 @@ struct UndoOp {
     /// One stroke added at the end (writing), kept on its own: undoing takes it away, redoing puts it back. Keeping the
     /// page's whole list of strokes for every stroke written was over 100 MB on a full page.
     var one: One? = nil
+    var defs: [GraphDef]? = nil, hasDefs = false      // the notebook's variables, when the step changed them
     struct One { var page: Int; var stroke: Stroke; var at: Int; var put: Bool }
 }
 
@@ -85,7 +86,7 @@ final class EditorController: ObservableObject {
     var zoom: CGFloat { get { pulse.zoom } set { if pulse.zoom != newValue { pulse.zoom = newValue } } }
     @Published var sel: Selection?
     var presetsEdit = false            // the brush panel opens with its presets list in edit mode
-    @Published var fly: String? { didSet { if fly == "ai" && Power.aiOff { fly = nil; UIState.shared.say("AI is turned off in Settings") } } }   // tool | index | clip | hist | ai
+    @Published var fly: String? { didSet { if fly == "ai" && Power.aiOff { fly = nil; UIState.shared.say("AI is turned off in Settings") }; if fly == "ai" || fly == "index", graphSide { graphSide = false } } }   // tool | index | clip | hist | ai
     let pulse = DocPulse()
     var rev: Int { get { pulse.rev } set { pulse.rev = newValue } }
     @Published var chatRev = 0              // the AI conversation updated (streaming text): the AI panel scrolls and redraws
@@ -119,6 +120,17 @@ final class EditorController: ObservableObject {
     @Published var shpRect: CGRect?
     /// The open graph's box on screen (its axes, also while one of its curves is open): menus sit around it.
     @Published var graphRect: CGRect?
+    /// The graph panel is open at the side (one thing there at a time: the AI window, the index or this).
+    @Published var graphSide = false { didSet { if graphSide, fly == "ai" || fly == "index" { fly = nil } } }
+    var sideOpen: Bool { graphSide || fly == "ai" || fly == "index" }
+    /// Where the graph panel starts on screen, when it's on the right: menus and cards stay clear of it.
+    @Published var sideX: CGFloat?
+    /// The graph the panel was last on (page, its id).
+    var graphAt: (page: Int, gid: String)?
+    /// The notebook's variables before a slider drag, with the pages it changed.
+    var defDrag: (defs: [GraphDef]?, pages: [Int: (Int, [Stroke], [PageObject])])?
+    /// The variables before the step being made now (it goes into that step).
+    var defsWas: [GraphDef]??
     /// Presenting a whiteboard's frames: which one is on screen.
     @Published var presenting: Int?
     // MARK: sharing (CollabEditor.swift)
@@ -616,7 +628,7 @@ final class EditorController: ObservableObject {
     /// Notes which pages an edit touched (for the journal).
     func touched(_ pages: [Int]) { for i in pages where i < nb.pages.count { dirtyPages.insert(nb.pages[i].id) }; justTouched = true }
     private var justTouched = false     // the change being reported was to pages (the journal can hold it)
-    private var metaPending = false     // a change the journal can't hold is waiting for the full save
+    var metaPending = false     // a change the journal can't hold is waiting for the full save
     private func scheduleJournal() {
         guard !dirtyPages.isEmpty, !gone else { return }
         let now = Date()
@@ -750,9 +762,11 @@ final class EditorController: ObservableObject {
     func push(_ befores: [(Int, [Stroke], [PageObject])], _ label: String, cost: Int? = nil) {
         // connectors follow what they join, whatever moved it
         for b in befores where fixConnectors(b.0) { canvas?.refresh(b.0) }
+        for b in befores where b.0 < nb.pages.count && Plots.graphChanged(b.1, nb.pages[b.0].strokes) && retick(b.0) { canvas?.refresh(b.0) }
         followMarks(befores.map { $0.0 })
         touched(befores.map { $0.0 })
         var op = UndoOp(pages: befores, label: label, t: Date(), cost: cost ?? undoCost(befores))
+        if let d = defsWas { op.defs = d; op.hasDefs = true; defsWas = nil; metaPending = true }
         if collab != nil, !remoteApplying { op.delta = shareStep(befores) }
         undoS.append(op)
         trimUndo()
@@ -764,6 +778,8 @@ final class EditorController: ObservableObject {
     private func pushAdded(_ i: Int, _ label: String) {
         if nb.pages[i].strokes.last?.tool == "hl" { followMarks([i]) }
         guard let s = nb.pages[i].strokes.last else { return }
+        // a curve drawn on a graph may change its ticks: the step then holds the page
+        if Plots.inGraph(s) { push([(i, Array(nb.pages[i].strokes.dropLast()), nb.pages[i].images)], label); return }
         let at = nb.pages[i].strokes.count - 1
         if fixConnectors(i) { canvas?.refresh(i) }      // (they follow what they join: put right again on their own)
         touched([i])
@@ -828,6 +844,7 @@ final class EditorController: ObservableObject {
             followMarks(back.compactMap { d in nb.pages.firstIndex { $0.id == d.p } })
             collab?.send(CollabOp(by: Me.id, k: "d", d: back.map { shareable($0.wire) }.filter { !$0.isEmpty }))
             var inv = UndoOp(pages: [], label: op.label, t: op.t); inv.delta = back
+            swapDefs(op, &inv)
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
             dropSel(); undoN = undoS.count; redoN = redoS.count
             refreshOpenShape()
@@ -880,11 +897,18 @@ final class EditorController: ObservableObject {
             touched(op.pages.map { $0.0 })
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
+        swapDefs(op, &inv)
         if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
         dropSel()
         refreshOpenShape()
         undoN = undoS.count; redoN = redoS.count
         changed()
+    }
+    /// The variables go back with the curves that use them.
+    private func swapDefs(_ op: UndoOp, _ inv: inout UndoOp) {
+        guard op.hasDefs else { return }
+        inv.defs = nb.defs; inv.hasDefs = true
+        nb.defs = op.defs; metaPending = true
     }
     func undo() { Counters.add("undo"); settleEdits(); restore(redo: false) }
     private var aiIDs: Set<String> { Set(nb.marks.map(\.id)).union(nb.draw.map(\.id)) }
@@ -998,6 +1022,7 @@ final class EditorController: ObservableObject {
         canvas?.endTextEditing()
         canvas?.cutOffDrag(); mirror?.cutOffDrag()
         finishShape()
+        finishDefs()
         closeEdits { _ in true }
     }
     /// A drag, an erase or a live shape edit that was never finished gets its Undo step now. `same`: whether page `i` is
@@ -1787,7 +1812,7 @@ final class EditorController: ObservableObject {
     func axesByID(_ i: Int, _ gid: String?) -> Stroke? { guard let gid else { return nil }; return nb.pages[i].strokes.first { $0.kind == "axes" && $0.geo?.gid == gid } }
     /// Builds a plotted-curve stroke on its axes.
     func plotStroke(_ base: Stroke, _ g: ShapeGeo, _ i: Int) -> Stroke {
-        var s = base; s.kind = "plot"; s.geo = g; s.shape = true; s.closed = false
+        var s = base; s.kind = "plot"; s.geo = withDefs(g); s.shape = true; s.closed = false
         if let A = axesByID(i, g.gid)?.geo { s = Plots.place(s, on: A) }
         if s.raw == nil { s.raw = base.pts }
         if s.orig == nil { s.orig = "plot" }
@@ -1831,6 +1856,7 @@ final class EditorController: ObservableObject {
         if k == "axes" {
             t.graph.apply(&g, polar: g.polar == true)      // graphs start the way you last set one up
             Shapes.suitSteps(&g)                           // (with steps that suit this one)
+            if g.auto == true { g.u = unit(i) > 1 ? unit(i) : nil; g = Shapes.autoSteps(g) }
             g.u = unit(i) > 1 ? unit(i) : nil
         }
         if k == "plot" { t.graph.applyCurve(&g) }                         // curves: equation shown, points marked, as set
@@ -1849,7 +1875,10 @@ final class EditorController: ObservableObject {
             nb.pages[b.0].strokes.removeAll { $0.id == p.id }
         }
         canvas?.endLiveShape(b.0)
-        if nb.pages[b.0].strokes != b.1 || nb.pages[b.0].images != b.2 { push(b.0, b, shapeLabel) }
+        if nb.pages[b.0].strokes != b.1 || nb.pages[b.0].images != b.2 {
+            if let g = shpStroke?.geo, shpStroke?.kind == "plot" { adoptDefs(from: g) }
+            push(b.0, b, shapeLabel)
+        }
     }
     /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
     func openShape(_ id: String) {
@@ -1884,6 +1913,7 @@ final class EditorController: ObservableObject {
         clearSel()
         shp = ShapeSel(page: i, id: s.id); eqOpen = true
         canvas?.refreshShape()
+        showGraph()
     }
     /// Selects what's under a point (finger hold): a shape, graph, picture or text box — and, with `anyInk`,
     /// any stroke. Returns false when there's nothing it may select there.
@@ -1903,6 +1933,7 @@ final class EditorController: ObservableObject {
             shp = ShapeSel(page: i, id: st.id)
             eqOpen = st.kind == "axes" || st.kind == "plot" || st.kind == "pts"
             canvas?.refreshShape()
+            if eqOpen { showGraph() }
             return true
         }
         closeShape()
@@ -2038,7 +2069,10 @@ final class EditorController: ObservableObject {
             touched += nb.pages[i].strokes.filter { $0.kind == "fill" && $0.geo?.gid == gid }
         }
         if commit { canvas?.endLiveShape(i) } else { canvas?.showLiveShape(i, touched) }
-        if commit, let b = shapeBefore { push(i, b, label); shapeBefore = nil }
+        if commit, let b = shapeBefore {
+            if nw.kind == "plot", let g = nw.geo { adoptDefs(from: g) }        // a new name in the equation: a slider for it
+            push(i, b, label); shapeBefore = nil
+        }
         canvas?.refreshShape()
     }
     func shapeAction(_ a: String) {

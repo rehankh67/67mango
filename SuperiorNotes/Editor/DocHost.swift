@@ -46,6 +46,7 @@ struct DocHost: View {
         }
         // the side window: the magnifier stays beside it, over the notebook only
         if ui.peek, ui.peekWidth > 0 { r = max(r, ui.peekWidth + 12) }
+        if let x = ed.sideX { r = max(r, size.width - (x - origin.x) + 12) }
         return EdgeInsets(top: 0, leading: l, bottom: b, trailing: r)
     }
 
@@ -61,6 +62,8 @@ struct DocHost: View {
 
     var editor: some View {
         GeometryReader { geo in
+            // what's left of the screen beside the graph panel
+            let room = CGSize(width: ed.sideX.map { max(320, min(geo.size.width, $0 - geo.frame(in: .global).minX - 6)) } ?? geo.size.width, height: geo.size.height)
             ZStack(alignment: .topLeading) {
                 CanvasHost(ctrl: ed).ignoresSafeArea(edges: .bottom)
                 if ed.framing { FrameBar(ed: ed).frame(maxHeight: .infinity, alignment: .bottom).transition(.move(edge: .bottom)) }
@@ -77,7 +80,7 @@ struct DocHost: View {
                         .transition(.opacity)
                 }
                 // open comments: cards down the margin beside their markers, never on top of each other
-                ForEach(marginCards(geo.size), id: \.id) { m in
+                ForEach(marginCards(room), id: \.id) { m in
                     // they step aside while the page moves and come back beside their markers when it stops
                     OnView(pulse: ed.vp) { moving, _ in
                         CommentPop(ed: ed, id: m.id).fixedSize(horizontal: false, vertical: true).modifier(StepAside(hidden: moving))
@@ -90,25 +93,25 @@ struct DocHost: View {
                         OnView(pulse: ed.vp) { _, _ in CropOverlay(ed: ed, obj: o, rect: r.insetBy(dx: 8 * ed.zoom, dy: 8 * ed.zoom), size: geo.size) }.id(id)      // (the selection's margin grows with the zoom)
                     } else {
                         OnView(pulse: ed.vp) { moving, tick in
-                            SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: geo.size, tick: tick))
+                            SelBar(ed: ed).modifier(StickyPlace(key: selKey, rect: r, size: room, tick: tick))
                                 .modifier(StepAside(hidden: moving))
                         }.transition(.opacity.combined(with: .scale(0.96)))
                     }
                 }
                 if let r = ed.shpRect, let sh = ed.shp, !["axes", "plot", "pts"].contains(ed.shpStroke?.kind ?? "") {
                     OnView(pulse: ed.vp) { moving, tick in
-                        ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: geo.size, tick: tick))
+                        ShapeBar(ed: ed).modifier(StickyPlace(key: sh.id, rect: r, size: room, tick: tick))
                             .modifier(StepAside(hidden: moving))
                     }.transition(.opacity.combined(with: .scale(0.96)))
                 }
                 if let r = ed.textRect, let d = ed.textDraft {
                     OnView(pulse: ed.vp) { moving, tick in
-                        TextBar(ed: ed, room: geo.size.width).modifier(StickyPlace(key: d.id, rect: r, size: geo.size, tick: tick))
+                        TextBar(ed: ed, room: room.width).modifier(StickyPlace(key: d.id, rect: r, size: room, tick: tick))
                             .modifier(StepAside(hidden: moving))
                     }.transition(.opacity.combined(with: .scale(0.96)))
                 }
                 // graphs: the settings card sits on top of the graph; a curve's card and the points card dock under it
-                if ed.shp != nil, let kind = ed.shpStroke?.kind, ["axes", "plot", "pts"].contains(kind), let gr = ed.graphRect ?? ed.shpRect {
+                if !ed.graphSide, ed.shp != nil, let kind = ed.shpStroke?.kind, ["axes", "plot", "pts"].contains(kind), let gr = ed.graphRect ?? ed.shpRect {
                     OnView(pulse: ed.vp) { moving, tick in
                         Group {
                             // (not StickyPlace: the graph grows under the card when its ranges change, and the card has to get out of its way)
@@ -180,15 +183,16 @@ struct DocHost: View {
         .onChange(of: set.t.cols) { ed.canvas?.layoutPages() }
         .onChange(of: set.t.freePan) { ed.canvas?.centerContent() }
         .onChange(of: ed.cmOpens.isEmpty) { ed.canvas?.refreshPins() }
-        // one panel on the right at a time: opening the AI window or the index closes the side window, and back
-        .onChange(of: ed.fly) { _, f in
-            guard ed.hasRail, f == "ai" || f == "index", ui.peek else { return }
+        // one panel at the side at a time: the AI window, the index or the graph panel closes the side window, and back
+        .onChange(of: ed.sideOpen) { _, o in
+            guard ed.hasRail, o, ui.peek else { return }
             withAnimation(Motion.panel) { ui.peek = false }
         }
         .onChange(of: ui.peek) { _, p in
-            guard ed.hasRail, p, ed.fly == "ai" || ed.fly == "index" else { return }
-            withAnimation(Motion.panel) { ed.fly = nil }
+            guard ed.hasRail, p, ed.sideOpen else { return }
+            withAnimation(Motion.panel) { if ed.graphSide { ed.graphSide = false } else { ed.fly = nil } }
         }
+        .onChange(of: ed.sideX) { ed.canvas?.clearOfPanel() }
         .onChange(of: ed.fly) { old, new in
             ed.canvas?.refreshMarks()
             if (old == "ai") != (new == "ai") { withAnimation(.snappy) { ed.canvas?.layoutPages() } }

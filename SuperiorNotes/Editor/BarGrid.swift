@@ -186,7 +186,7 @@ struct BarGrid: View {
             }
             // a touch the system took away changes nothing
             .onChange(of: live) { _, l in if !l { DispatchQueue.main.async { if !live, lift != nil { settle() } } } }
-            .onChange(of: ui.arranging) { _, a in settle(); steps = []; if a, let e = editor, e.fly != nil { e.fly = nil } }
+            .onChange(of: ui.arranging) { _, a in settle(); steps = []; if a, let e = editor { if e.fly != nil { e.fly = nil }; if e.graphSide { e.graphSide = false } } }
             .onAppear { publish(g, m) }
             .onChange(of: frameKey(m, g.size)) { publish(g, m) }
         }
@@ -585,14 +585,23 @@ struct AISlot: View {
                     .glassRect(UIK.panel)
                     .transition(Motion.slide(onRight ? .trailing : .leading))
             }
+            else if ed.graphSide {
+                GraphPanel(ed: ed).glassRect(UIK.panel)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in if onRight, ed.sideX != x { ed.sideX = x } }
+                    .onDisappear { ed.sideX = nil }
+                    .transition(Motion.slide(onRight ? .trailing : .leading))
+            }
             else if ui.arranging {
                 RoundedRectangle(cornerRadius: 18).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                    .overlay(Text("AI and index").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
+                    .overlay(Text("AI, index and graphs").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
             } else { Color.clear.allowsHitTesting(false) }
         }
-        // a grip on the inner edge: drag it to make the AI window or the index wider or narrower
+        .overlay(alignment: onRight ? .trailing : .leading) {
+            if !ed.sideOpen, ed.hasRail, !ui.peek, !ui.arranging, !ed.graphs(ed.curPage).isEmpty { GraphTab(ed: ed, onRight: onRight).offset(x: onRight ? 12 : -12).transition(.opacity) }
+        }
+        // a grip on the inner edge: drag it to make what's here wider or narrower
         .overlay(alignment: onRight ? .leading : .trailing) {
-            if ed.fly == "ai" || ed.fly == "index" {
+            if ed.sideOpen {
                 Capsule().fill(Color.secondary.opacity(0.55)).frame(width: 5, height: 46)
                     .frame(width: 22).frame(maxHeight: .infinity).contentShape(Rectangle())
                     .offset(x: onRight ? -11 : 11)
@@ -608,9 +617,10 @@ struct AISlot: View {
                     .accessibilityAdjustableAction { dir in resize(min(maxWidth, max(4, width + (dir == .increment ? 1 : -1)))) }
             }
         }
-        .animation(Motion.panel, value: ed.fly == "ai" || ed.fly == "index")
-        .onAppear { let o = ed.fly == "ai" || ed.fly == "index"; if ui.aiOpen != o { ui.aiOpen = o } }
-        .onChange(of: ed.fly) { _, f in let o = f == "ai" || f == "index"; if ui.aiOpen != o { ui.aiOpen = o }; if f == "ai" { ed.aiUnread = 0 } }
+        .animation(Motion.panel, value: ed.sideOpen)
+        .onAppear { if ui.aiOpen != ed.sideOpen { ui.aiOpen = ed.sideOpen } }
+        .onChange(of: ed.sideOpen) { _, o in if ui.aiOpen != o { ui.aiOpen = o } }
+        .onChange(of: ed.fly) { _, f in if f == "ai" { ed.aiUnread = 0 } }
     }
 }
 
