@@ -208,10 +208,16 @@ extension EditorController {
     }
 
     // MARK: align, distribute, group, lock
+    /// What's selected, a graph counted once (its curves go where it goes).
+    private func wholes(_ s: Selection) -> [String] {
+        let ss = nb.pages[s.page].strokes.filter { s.strokes.contains($0.id) }
+        let gids = Set(ss.filter { $0.kind == "axes" }.compactMap { $0.geo?.gid })
+        return ss.filter { !(Plots.isPart($0) && gids.contains($0.geo?.gid ?? "")) }.map(\.id) + Array(s.objects)
+    }
     /// Lines the selected items up: left, center, right, top, middle or bottom.
     func alignSel(_ how: String) {
         guard let s = sel, s.strokes.count + s.objects.count >= 2 else { return }
-        let i = s.page, ids = Array(s.strokes) + Array(s.objects)
+        let i = s.page, ids = wholes(s)
         let boxes = ids.compactMap { id in itemBox(i, id).map { (id, $0) } }
         guard boxes.count >= 2 else { return }
         let L = boxes.map { $0.1[0] }.min()!, R = boxes.map { $0.1[2] }.max()!, T = boxes.map { $0.1[1] }.min()!, B = boxes.map { $0.1[3] }.max()!
@@ -231,7 +237,7 @@ extension EditorController {
     /// Even gaps between the selected items, across or down.
     func distributeSel(horizontal: Bool) {
         guard let s = sel, s.strokes.count + s.objects.count >= 3 else { UIState.shared.say("Select three or more"); return }
-        let i = s.page, ids = Array(s.strokes) + Array(s.objects)
+        let i = s.page, ids = wholes(s)
         let boxes = ids.compactMap { id in itemBox(i, id).map { (id, $0) } }.sorted { horizontal ? $0.1[0] < $1.1[0] : $0.1[1] < $1.1[1] }
         guard boxes.count >= 3 else { return }
         let a = horizontal ? 0 : 1, total = boxes.reduce(0) { $0 + $1.1[a + 2] - $1.1[a] }
@@ -302,6 +308,9 @@ extension EditorController {
     /// What a selection really holds: whole groups, and nothing locked.
     nonisolated static func widen(_ p: Page, _ ss: Set<String>, _ os: Set<String>) -> (Set<String>, Set<String>) {
         var s2 = Set(ss.filter { id in p.strokes.first { $0.id == id }?.lk != true }), o2 = Set(os.filter { id in p.images.first { $0.id == id }?.lk != true })
+        // a graph is one thing: its curves, points and shading come with its axes
+        let gids = Set(p.strokes.filter { $0.kind == "axes" && s2.contains($0.id) }.compactMap { $0.geo?.gid })
+        if !gids.isEmpty { for s in p.strokes where Plots.isPart(s) { if let g = s.geo?.gid, gids.contains(g) { s2.insert(s.id) } } }
         let groups = Set(p.strokes.filter { s2.contains($0.id) }.compactMap(\.grp) + p.images.filter { o2.contains($0.id) }.compactMap(\.grp))
         if !groups.isEmpty {
             for s in p.strokes where s.lk != true { if let g = s.grp, groups.contains(g) { s2.insert(s.id) } }

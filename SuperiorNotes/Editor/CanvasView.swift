@@ -1637,7 +1637,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         holdT?.cancel(); forceT?.cancel()
         cur = nil; fingerLasso = nil; loopCand = nil; snapped = nil
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
-        c.shp = nil
+        c.shp = nil; c.shapeBefore = nil
         // pages that look the same keep their drawn tiles (adding one page used to throw away and redraw every page)
         var was = Dictionary(pages.map { ($0.tiles.snap.page.id, $0) }, uniquingKeysWith: { a, _ in a })
         pages.forEach { $0.removeFromSuperview() }
@@ -2338,18 +2338,21 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // nearest handle within ~30pt on screen, whatever the zoom
         var best: (Int, String, Double, Double)?, bd = max(26, 32 / zoomScale)
         var mid: (Double, Double)?
-        let dots = Settings.shared.t.dotsOn(s.kind == "axes" || s.kind == "plot" ? "graph" : "shape")
-        for h in (dots ? c.handles(s, page: sh.page) : []) {
+        let graph = Plots.inGraph(s), dots = Settings.shared.t.dotsOn(graph ? "graph" : "shape")
+        if s.kind == "pts" { bd = max(14, 18 / zoomScale) }        // a tap further off than this is a new point
+        for h in (dots || s.kind == "pts" ? c.handles(s, page: sh.page) : []) {
             if h.0 == "m" { mid = (h.1, h.2) }
             let hx = CGFloat(h.1) * kk, hy = CGFloat(h.2) * kk
             let d = hypot(p.x - hx, p.y - hy) * (h.0 == "m" ? 1.15 : 1)   // corners and edges win ties with the move handle
-            if d < bd { bd = d; best = (sh.page, h.0, 0, 0) }
+            // (a graph's dots keep their distance from the finger: they used to jump under it)
+            let ox = Double((hx - p.x) / kk), oy = Double((hy - p.y) / kk)
+            if d < bd { bd = d; best = (sh.page, h.0, graph ? ox : 0, graph ? oy : 0) }
         }
         if let b = best, b.1 == "m", let m = mid { return (b.0, "m", m.0 - Double(p.x / kk), m.1 - Double(p.y / kk)) }
         if best != nil { return best }
         // anywhere on the shape: move it, keeping the shape where it was under the finger
         let bb = Geo.bb(s), x = Double(p.x / kk), y = Double(p.y / kk), pad = Double(14 / zoomScale / kk)
-        if let m = mid, x > bb[0] - pad, x < bb[2] + pad, y > bb[1] - pad, y < bb[3] + pad, s.kind != "axes", s.kind != "plot" {
+        if let m = mid, x > bb[0] - pad, x < bb[2] + pad, y > bb[1] - pad, y < bb[3] + pad, !graph {
             return (sh.page, "m", m.0 - x, m.1 - y)
         }
         return nil
@@ -2480,7 +2483,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             cur = .handle(page: h.0, base: base, key: h.1, ux: h.2, uy: h.3); c.snapDragBegin()
             return
         }
-        if c.shp != nil { c.closeShape() }
+        // with the points card open, the Pencil on its graph adds points (the card used to close at the first touch)
+        fitting = pageAt(pt).map { c.fitting($0.0, Double($0.1.x), Double($0.1.y)) } ?? false
+        if c.shp != nil, !fitting { c.closeShape() }
         if let sh = selHit(t), sh.0, let s = c.sel {
             let resize = sh.1
             cur = .move(base: s, strokes: c.selStrokes, objs: c.selObjects, start: t.location(in: pages[s.page]), resize: resize)
@@ -2505,7 +2510,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         }
         c.clearSel()
         updateLiveScale(writing: true)     // the live layer covers what's on screen now (cheap when it already does)
-        let tool = c.t.tool == "pencil" ? "pen" : c.t.tool      // the pencil tool was removed
+        let tool = c.t.tool == "pencil" ? "pen" : fitting && !["pen", "hl", "marker"].contains(c.t.tool) ? "fit" : c.t.tool      // the pencil tool was removed
         switch tool {
         case "text": c.beginText(i, x: Double(p.x), y: Double(p.y)); cur = nil
         case "lasso": cur = .lasso(page: i, poly: [Double(p.x), Double(p.y)])
@@ -2551,6 +2556,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
 
     // MARK: hold to snap a shape
     var addonHold: Addons.HoldResult?
+    private var fitting = false            // this touch began on the graph whose points card is open
     var placeStart: (Int, CGPoint)?
     func armHold() {
         if Addons.shared.drawMode != nil || edge != nil { holdT?.cancel(); return }      // an add-on is reading your strokes, or the ruler keeps them straight
@@ -2681,8 +2687,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             }
         case .handle(let i, let base, let key, let ux, let uy):
             let pv = pages[i], k = pv.bounds.width / Ink.PW, p = t.location(in: pv)
-            // for the move handle, (ux, uy) is the finger's offset from the shape's middle
-            let x = Double(p.x / k) + (key == "m" ? ux : 0), y = Double(p.y / k) + (key == "m" ? uy : 0)
+            // (ux, uy) is the finger's offset from the shape's middle (the move handle) or from a graph's dot
+            let x = Double(p.x / k) + ux, y = Double(p.y / k) + uy
             let cur = c.shpStroke ?? base
             c.applyShape(c.moved(cur, key, x, y, page: i), commit: false)
         }
@@ -2736,7 +2742,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         snapped = nil
         switch cu {
         case .handle:
-            if let s = c.shpStroke { c.applyShape(s, commit: true) }
+            // (a tap on a dot changes nothing, so it's not an Undo step)
+            if let s = c.shpStroke, c.shapeBefore != nil { c.applyShape(s, commit: true) }
         case .ink(let i, _) where wasSnapped == "addon":
             let h = addonHold; addonHold = nil
             pages[i].live.extra = []; pages[i].live.stroke = nil; pages[i].live.predicted = []
@@ -2761,6 +2768,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if c.collab != nil { c.sendLive(nil, page: i) }
             // points for a fit: with the points card open, a Pencil tap on its graph drops a point there
             if c.fitDot(i, s) { pv.live.setNeedsDisplay(); return }
+            if fitting, !["pen", "pencil", "hl", "marker"].contains(c.t.tool) { pv.live.setNeedsDisplay(); return }      // (the eraser or Select isn't a pen because of it)
             // the laser is never kept: it fades away a moment after the Pencil lifts
             if s.tool == "laser" { pv.live.addLaser(s); return }
             // circle, then tap inside → select what was circled
@@ -2890,6 +2898,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // a video link opens the video at its moment (with the text tool, it edits like any text)
         if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y)), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
+        // with the points card open, a tap on its graph adds a point there
+        if c.fitting(i, Double(p.x), Double(p.y)) { var s = Stroke(); s.pts = [Double(p.x), Double(p.y), 0.5]; _ = c.fitDot(i, s); return }
         // a graph or one of its lines: its menu (a tap anywhere else closes an open shape)
         if let g = c.graphTap(i, Double(p.x), Double(p.y)) { c.openGraph(i, g); return }
         // a finger tap never selects ink (that's a hold on a shape now); it only closes an open shape
@@ -2934,7 +2944,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if c.shpRect != nil { c.shpRect = nil }; if c.graphRect != nil { c.graphRect = nil }; roomBelowGraph(0); return
         }
         let pv = pages[sh.page], k = pv.bounds.width / Ink.PW
-        if s.kind != nil, Settings.shared.t.dotsOn(s.kind == "axes" || s.kind == "plot" ? "graph" : "shape") {
+        if s.kind != nil, Settings.shared.t.dotsOn(Plots.inGraph(s) ? "graph" : "shape") {
             let hs = c.handles(s, page: sh.page)
             pv.live.handles = hs.filter { $0.0 != "m" }.map { CGPoint(x: $0.1, y: $0.2) }
             pv.live.moveHandle = hs.first { $0.0 == "m" }.map { CGPoint(x: $0.1, y: $0.2) }
@@ -2946,7 +2956,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let vis = pv.convert(r, to: self).offsetBy(dx: -contentOffset.x, dy: -contentOffset.y)
         if c.shpRect != vis && !quiet { c.shpRect = vis }
         // the graph's whole box (its axes), for the menus that sit above and below it
-        let ax: Stroke? = s.kind == "axes" ? s : s.kind == "plot" || s.kind == "fill" ? c.axesByID(sh.page, s.geo?.gid) : nil
+        let ax: Stroke? = s.kind == "axes" ? s : Plots.isPart(s) ? c.axesByID(sh.page, s.geo?.gid) : nil
         if let a = ax, let g0 = a.geo {
             var g = g0; Shapes.normAxes(&g)
             let gb = Shapes.box("axes", g)
@@ -2970,6 +2980,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         centerContent()
         let maxY = contentSize.height - bounds.height + contentInset.bottom
         setContentOffset(CGPoint(x: contentOffset.x, y: min(maxY, contentOffset.y + need)), animated: true)
+    }
+    /// Room over the open graph for its settings card: the page scrolls down when there's none above it (or up, when the
+    /// graph is at the very top, so the card goes under it).
+    func roomAboveGraph(_ h: CGFloat) {
+        guard !isMirror, h > 0, let r = ctrl?.graphRect else { return }
+        let need = 20 + h - r.minY
+        guard need > 1, r.maxY + 10 + h + 8 > bounds.height else { return }
+        if contentOffset.y - need >= -contentInset.top { setContentOffset(CGPoint(x: contentOffset.x, y: contentOffset.y - need), animated: true) } else { roomBelowGraph(h) }
     }
     var fingerLasso: (Int, [Double])?
     /// A finger hold: on a shape (or a picture or text box) it selects it — any ink too, with "Selects anything"

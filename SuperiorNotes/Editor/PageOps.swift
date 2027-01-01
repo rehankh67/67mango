@@ -51,7 +51,7 @@ extension EditorController {
             out.append(p)
             if ids.contains(p.id) {
                 var c = p; c.id = UID.make()
-                c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
+                c.strokes = Plots.copies(c.strokes)
                 c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
                 out.append(c)
             }
@@ -227,7 +227,7 @@ enum PageTransfer {
         var out: [Page] = []
         for var p in pages {
             p.id = UID.make()
-            p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
+            p.strokes = Plots.copies(p.strokes)
             p.images = p.images.map { o in
                 var o = o; o.id = UID.make()
                 if let b = o.blob {
@@ -295,7 +295,7 @@ extension EditorController {
         nb.pages[i].images.removeAll { s.objects.contains($0.id) }
         nb.pages[j].strokes += ss
         nb.pages[j].images += os
-        syncPlots(i); syncPlots(j)
+        syncPlots(i); syncPlots(j); settleGraphs(i); settleGraphs(j)
         canvas?.endLiveShape(i)
         canvas?.refresh(i); canvas?.refresh(j)
         push([b0, b1], "Moved to page \(j + 1)")
