@@ -32,7 +32,7 @@ Found a bug? Tap the **ladybug** button (library header or tab bar), describe wh
 
 - **Swift + SwiftUI** with UIKit for the page canvas, iPadOS 26, Liquid Glass throughout
 - **XcodeGen** generates the Xcode project from `project.yml`
-- **GitHub Actions**: every push to `main` builds the app and uploads it to TestFlight
+- **GitHub Actions**: every push builds the app; uploads to TestFlight are started on purpose, after the tests pass
 - **Cloudflare Worker** (`cloud/`): the Claude connector, file uploads, and problem reports
 
 ```
@@ -50,4 +50,4 @@ Tools/ci/     build checks (glass style lint)
 
 ## Developing
 
-See [HANDOFF.md](HANDOFF.md) for the build flow, design rules and recent changes.
+See [HANDOFF.md](HANDOFF.md) for the build flow and the rules the code keeps to, and [HISTORY.md](HISTORY.md) for what changed and why.
