@@ -93,7 +93,8 @@ struct ShapeStyle: View {
                 }
             }
             Text("Line width").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            SafeSlider(value: w ?? s?.w ?? 2, lo: 0.5, hi: 12, curve: 1.6, live: { w = $0 }, done: { v in ed.shapeRestyle(width: v); w = nil })
+            let u = ed.shp.map { ed.unit($0.page) } ?? 1       // (a whiteboard's widths, as they look on screen)
+            SafeSlider(value: w ?? (s?.w ?? 2 / u) * u, lo: 0.5, hi: 12, curve: 1.6, live: { w = $0 }, done: { v in ed.shapeRestyle(width: v / u); w = nil })
             if ["rect", "ellipse", "poly"].contains(s?.kind ?? "") || (s?.kind == nil && s?.shape == true) {
                 Text("Fill").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), spacing: 6) {

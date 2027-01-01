@@ -67,6 +67,7 @@ extension EditorController {
                 var p = Page(); p.paper = nb.pages[i].paper
                 nb.pages.insert(p, at: i + 1); i += 1; y = 40
             }
+            if ids.isEmpty, !nb.isBoard { y = min(y, nb.pages[i].height - 20 - h) }      // (the first one: its bottom was cut off by the page's edge)
             y = max(10, y)
             var o = PageObject(kind: "image", x: Geo.clamp((W - w) / 2, 4, W - w - 4), y: y, w: w, h: h, blob: name)
             if let bm { o.src = bm; o.srcPage = k; o.srcAt = mod; o.srcName = source?.lastPathComponent }
@@ -75,6 +76,7 @@ extension EditorController {
             y += h + 14 / u
         }
         pushStructural(before, live ? "Added live picture" : "Added picture")
+        if nb.pages.count != before.count { canvas?.rebuild() }      // pages were added: until they're on screen, writing went onto the wrong one
         firstPage = min(firstPage, nb.pages.count - 1)
         tempLasso(); select(firstPage, [], ids)
     }

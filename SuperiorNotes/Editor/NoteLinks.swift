@@ -71,8 +71,9 @@ extension EditorController {
             let c = canvas?.visibleCenter(page: cp)
             withAnimation(.snappy) { units = UnitCalc(text: "", page: cp, x: c?.x ?? 300, y: c?.y ?? 300) }; return
         }
-        var at = UnitCalc(text: "", page: s.page, x: s.box[2] + 12, y: s.box[1])
-        if at.x > Double(Ink.PW) - 120 { at.x = s.box[0]; at.y = s.box[3] + 8 }
+        let u = unit(s.page)
+        var at = UnitCalc(text: "", page: s.page, x: s.box[2] + 12 / u, y: s.box[1])
+        if at.x > Double(Ink.PW) - 120 / u { at.x = s.box[0]; at.y = s.box[3] + 8 / u }
         let typed = selObjects.compactMap { $0.kind == "text" ? $0.text : nil }.joined(separator: " ")
         Task { @MainActor in
             at.text = typed.isEmpty ? (await readSel() ?? "").replacingOccurrences(of: "\n", with: " ") : typed
@@ -81,8 +82,11 @@ extension EditorController {
     }
     func putUnits(_ t: String) {
         guard let c = units, c.page < nb.pages.count else { return }
-        let before = snap(c.page), u = unit(c.page), size = 18 / u
-        nb.pages[c.page].images.append(PageObject(kind: "text", x: min(c.x, Double(Ink.PW) - 100 / u), y: c.y, w: max(120, Double(t.count) * 11) / u, h: size * 1.35, text: t, size: size, color: self.t.pen.color))
+        let before = snap(c.page), u = unit(c.page), size = 18 / u, W = Double(Ink.PW), w = min(W, max(120, Double(t.count) * 11) / u)
+        // all of it on the page (a long answer beside the margin ran off the edge, one under the last line off the bottom)
+        var o = PageObject(kind: "text", x: Geo.clamp(c.x, 0, W - w), y: c.y, w: w, h: size * 1.35, text: t, size: size, color: self.t.pen.color)
+        o.h = ObjectDraw.textHeight(o); o.y = Geo.clamp(c.y, 0, max(0, nb.pages[c.page].height - o.h))
+        nb.pages[c.page].images.append(o)
         push(c.page, before, "Added answer"); canvas?.refresh(c.page)
     }
 }

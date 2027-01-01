@@ -9,7 +9,7 @@ struct TextBar: View {
     @State private var colors = false
 
     var body: some View {
-        let d = ed.textDraft ?? PageObject(kind: "text")
+        let d = ed.textDraft ?? PageObject(kind: "text"), u = ed.textEditing.map { ed.unit($0.page) } ?? 1      // (sizes as they look on a normal page)
         GlassEffectContainer(spacing: 6) {
             VStack(alignment: .leading, spacing: 6) {
                 let rows = room < 900 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
@@ -28,9 +28,9 @@ struct TextBar: View {
                         }
                         .accessibilityLabel("Font")
                         sep
-                        icon("minus") { ed.canvas?.textSet { $0.size = max(8, ($0.size ?? 18) - 1) } }.accessibilityLabel("Smaller")
-                        Text("\(Int(d.size ?? 18))").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary).frame(width: 26)
-                        icon("plus") { ed.canvas?.textSet { $0.size = min(96, ($0.size ?? 18) + 1) } }.accessibilityLabel("Larger")
+                        icon("minus") { ed.canvas?.textSet { $0.size = max(8, ($0.size ?? 18 / u) * u - 1) / u } }.accessibilityLabel("Smaller")
+                        Text("\(Int(((d.size ?? 18 / u) * u).rounded()))").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary).frame(width: 26)
+                        icon("plus") { ed.canvas?.textSet { $0.size = min(96, ($0.size ?? 18 / u) * u + 1) / u } }.accessibilityLabel("Larger")
                     }
                     .padding(.horizontal, 4).surface(in: Capsule())
 
