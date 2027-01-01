@@ -146,7 +146,7 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 if NotebookFile.isUnsaved(it.url) { continue }       // not written yet: the waiting copy stays until it is
             } else if !NotebookFile.update(it.url, { nb in nb.audio = (nb.audio ?? []).filter { $0.id != c.id } + [c]; return true }) { continue }
             try? fm.removeItem(at: sound); try? fm.removeItem(at: f)
-            Words.added(c, to: it.id)
+            Spoken.added(c, to: it.id)
         }
     }
 }
@@ -221,8 +221,8 @@ final class ClipPlayer: ObservableObject {
 /// What was said in recordings, written down on the iPad. It's only text, so it takes no room to speak of, and the
 /// reading is done when you ask, or by itself while the iPad charges.
 @MainActor
-final class Words: ObservableObject {
-    static let shared = Words()
+final class Spoken: ObservableObject {
+    static let shared = Spoken()
     @Published private(set) var busy: String?            // the recording being read
     private struct Job: Codable, Equatable { var item: String; var clip: String }
     private static let key = "sn.words.waiting"

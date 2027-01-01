@@ -6,7 +6,7 @@ struct AudioBar: View {
     @ObservedObject var ed: EditorController
     @ObservedObject var player: ClipPlayer
     @ObservedObject private var rec = Recorder.shared
-    @ObservedObject private var words = Words.shared
+    @ObservedObject private var words = Spoken.shared
     @EnvironmentObject var set: Settings
     @State private var panel: Panel? = UIState.shared.demo == "words" ? .words : nil
     @State private var find = ""

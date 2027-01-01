@@ -123,7 +123,7 @@ final class BatteryWatch: ObservableObject {
         let d = UIDevice.current
         level = max(0, d.batteryLevel); charging = [.charging, .full].contains(d.batteryState)
         Power.drained(level: level, charging: charging)
-        if charging { marks = []; perHour = nil; Task { await Words.shared.run() }; return }
+        if charging { marks = []; perHour = nil; Task { await Spoken.shared.run() }; return }
         let now = Date()
         // the iPad slept in between: what it used then says nothing about writing
         if let l = marks.last, now.timeIntervalSince(l.t) > 3600 { marks = [] }
