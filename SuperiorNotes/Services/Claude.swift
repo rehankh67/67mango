@@ -65,6 +65,7 @@ Leave out "sheet" or "draw" when not needed.
 
     static func post(_ body: [String: Any]) async throws -> String {
         // everything goes through the AI service chosen in Settings; an old Anthropic key still works if that isn't set up
+        if Power.aiOff { throw AI.Failure.setup("AI is off in Settings.") }
         let key = await Settings.shared.apiKey
         if await AI.ready || key.isEmpty { return try await cloud(body) }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)

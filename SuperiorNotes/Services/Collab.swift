@@ -367,7 +367,7 @@ final class CollabClient: ObservableObject {
     }
     private func sendRaw(_ j: [String: Any]) {
         guard let t = task, let d = try? JSONSerialization.data(withJSONObject: j), let s = String(data: d, encoding: .utf8) else { return }
-        t.send(.string(s)) { [weak self] e in if e != nil { DispatchQueue.main.async { self?.dropped() } } }
+        t.send(.string(s)) { [weak self] e in if e != nil { DispatchQueue.main.async { if let self, self.task === t { self.dropped() } } } }      // (an old link's failure isn't this one's)
     }
     private func handle(_ j: [String: Any]) {
         switch j["t"] as? String {

@@ -7,9 +7,10 @@ enum ImportAny {
     enum Sort { case goodnotes, app, zip, folder, file }
     /// How an import went.
     struct Tally {
-        var made = 0, failed: [String] = [], lost: [String: Int] = [:], apps: Set<String> = [], last: String?
+        var made = 0, failed: [String] = [], why: String?, lost: [String: Int] = [:], apps: Set<String> = [], last: String?
         var left: String { lost.sorted { $0.value > $1.value }.prefix(4).map { "\($0.value) \($0.value == 1 && $0.key.hasSuffix("s") ? String($0.key.dropLast()) : $0.key)" }.joined(separator: ", ") }
         var line: String {
+            if made == 0, failed.count == 1, let why { return why }
             guard made > 0 else { return failed.isEmpty ? "Nothing to import there" : "\(failed[0]) couldn't be read" + (failed.count > 1 ? ", nor \(failed.count - 1) more" : "") }
             return "Imported \(made) notebook\(made == 1 ? "" : "s")" + (apps.count == 1 ? " from \(apps.first!)" : "") + (failed.isEmpty ? "" : " · \(failed.count) couldn't be read") + (lost.isEmpty ? "" : " · left out \(left)")
         }
@@ -64,7 +65,9 @@ enum ImportAny {
         switch await sort(u) {
         case .folder: await folder(u, into: pid, &t)
         case .zip: await unzip(u, into: pid, &t)
-        case .file: if let id = await one(u, into: pid) { t.made += 1; t.last = id } else { t.failed.append(u.lastPathComponent) }
+        case .file:
+            reason = nil
+            if let id = await one(u, into: pid) { t.made += 1; t.last = id } else { t.why = reason; t.failed.append(u.lastPathComponent) }
         case .goodnotes:
             let dir = lib.dir(for: pid)
             let n = await Task.detached(priority: .userInitiated) { () -> Int in
@@ -103,6 +106,8 @@ enum ImportAny {
         lib.scan()
     }
 
+    /// Why the last file couldn't be read, in words ("it has a password"), for when it was the only one.
+    @MainActor private static var reason: String?
     /// One file → one notebook. Returns its id.
     @MainActor static func one(_ u: URL, into pid: String?) async -> String? {
         let ui = UIState.shared
@@ -115,6 +120,7 @@ enum ImportAny {
             OfficeExtras.apply(it.url, original: u)
             return id
         } catch {
+            reason = error.localizedDescription
             ui.say(error.localizedDescription); return nil
         }
     }

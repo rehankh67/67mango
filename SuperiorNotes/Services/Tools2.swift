@@ -43,7 +43,7 @@ import UIKit
         if let ed = editor(it.id) { return open(ed) }
         return NotebookFile.update(it.url, closed)
     }
-    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "templates", "remoteKey", "awake",
+    static let hiddenSettings: Set<String> = ["markerAdded", "bars", "railItems", "starred", "templates", "remoteKey", "awake", "hand",
                                                "lockFree", "lockRatio", "quickItems", "toolbars", "tallBars", "lastInk", "presets", "cpen", "chl", "smart",
                                                "locked"]      // locks are only changed on the iPad, with Face ID
     static let lockedSettings: Set<String> = ["remoteOn", "remoteURL", "aiOff"]     // would cut this connection
@@ -231,13 +231,15 @@ import UIKit
             let pg = int(a, "page").map { $0 - 1 }
             let ok = structural(it, open: { $0.setPaper(paper, page: pg); return true }, closed: { n in
                 if let p = pg { guard p >= 0, p < n.pages.count else { return false }; n.pages[p].paper = paper }
-                else { n.paper = paper; for k in n.pages.indices where n.pages[k].pdf == nil { n.pages[k].paper = nil } }
+                else { n.paper = paper; for k in n.pages.indices where n.pages[k].pdf == nil && n.pages[k].paper?.hasPrefix("cover:") != true { n.pages[k].paper = nil } }
                 return true })
             return ok ? ToolResult(text: "Paper set to \(paper)" + (pg.map { " on page \($0 + 1)." } ?? " for the notebook.")) : .fail("Couldn't change it.")
         },
         ToolDef(name: "delete_notebook", about: "Move a notebook (or folder) to Recently Deleted, where it stays 30 days. restore_deleted brings it back.",
                 params: ["notebook": ["type": "string"]], required: ["notebook"]) { a in
-            guard let it = doc(a) ?? str(a, "notebook").flatMap({ q in lib.items.values.first { $0.name.lowercased() == q.lowercased() } }) else { return .fail("Not found.") }
+            // only the one it names: a close match ("HW 1" finding "HW 10") or the one on screen would be the wrong one gone
+            guard let q = str(a, "notebook"), let it = lib.items[q] ?? lib.items.values.first(where: { $0.name.lowercased() == q.lowercased() || $0.id.lowercased() == q.lowercased() }),
+                  !Locks.blocked(it.id) else { return .fail("Not found. Give its exact name or id (list_notebooks).") }
             lib.trashWithUndo([it.id])
             return ToolResult(text: "Moved \(it.name) to Recently Deleted.")
         },
@@ -527,7 +529,6 @@ enum SettingsDocs {
         "awakeMode": "keep the screen on: pencil | always | off",
         "haptics": "small taps you feel when shapes snap",
         "holdTime": "how long to hold to snap a shape: fast | normal | slow",
-        "hand": "writing hand (panels open on the other side): right | left",
         "lastSize": "page size for new notebooks",
         "graph": "graph defaults: labels (numbers), arrows, ticks, grid, names (axis names), fs (number size), pix (x in π), deg (trig in degrees), eqLabel (equation on curves), keyPts (mark intercepts and turning points), live (curves update while typing), fit (drawn curves become equations), scribbleFill (a scribble in a graph shades the enclosed area), xstep, ystep, tstep",
         "graphs": "an L drawn and held becomes a graph",

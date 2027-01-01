@@ -558,7 +558,7 @@ struct ItemMenu: View {
             Button("New notebook from this", systemImage: "doc.badge.plus") { NewNotebookDialog.from = item.id; ui.modal = .newNotebook(parent: item.parent) }
             Button(lib.isTemplate(item.id) ? "Remove from templates" : "Use as a template", systemImage: lib.isTemplate(item.id) ? "square.dashed" : "doc.on.doc.fill") { lib.toggleTemplate(item.id) }
         }
-        if item.type == .notebook {
+        if item.type == .notebook && !Settings.shared.t.aiOff {
             Button("Name with AI", systemImage: Icon.sf("spark")) { Task { await Naming.name(item.id) } }
         }
         if item.type == .notebook || item.type == .folder {

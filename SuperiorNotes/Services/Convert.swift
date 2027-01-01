@@ -8,10 +8,11 @@ import UniformTypeIdentifiers
 enum Convert {
     enum Kind: Equatable { case pdf, image, office, slides, sheet, rtf, text, markdown, csv, html, zip, goodnotes, foreign, unknown }
     enum Fail: LocalizedError {
-        case unreadable(String), empty(String)
+        case unreadable(String), empty(String), password(String)
         var errorDescription: String? {
             switch self {
             case .unreadable(let n): return "\(n) couldn't be opened"
+            case .password(let n): return "\(n) has a password. Save a copy without it, then import that"
             case .empty(let n): return "\(n) came out empty: this iPad can't read that kind of file here. Export it as PDF from its app first"
             }
         }
@@ -75,6 +76,7 @@ enum Convert {
         let data: Data
         switch kind(src) {
         case .pdf:
+            if let d = PDFDocument(url: copy), d.isLocked { throw Fail.password(name) }
             try FileManager.default.copyItem(at: copy, to: out); return out
         case .image:
             guard let d = try? Data(contentsOf: copy), let img = UIImage.downsampled(d), let u = Capture.pdf([img], name: name) else { throw Fail.unreadable(name) }

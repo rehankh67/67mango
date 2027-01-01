@@ -69,10 +69,14 @@ enum Exporter {
         if o.marks, !splits(nb, pages, o), !nb.index.isEmpty || !(Brain.load(pkg)?.outline ?? []).isEmpty, let doc = PDFDocument(url: tmp), outline(doc, nb, pkg: pkg, pages: pages) {
             let t2 = tmp.appendingPathExtension("o")
             defer { try? fm.removeItem(at: t2) }
-            if doc.write(to: t2) { _ = try? fm.replaceItemAt(url, withItemAt: t2); return true }
+            if doc.write(to: t2) { return place(t2, at: url) }
         }
-        if fm.fileExists(atPath: url.path) { return (try? fm.replaceItemAt(url, withItemAt: tmp)) != nil }
-        return (try? fm.moveItem(at: tmp, to: url)) != nil
+        return place(tmp, at: url)
+    }
+    private static func place(_ made: URL, at url: URL) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) { return (try? fm.replaceItemAt(url, withItemAt: made)) != nil }
+        return (try? fm.moveItem(at: made, to: url)) != nil
     }
 
     /// Booklet pages exported as two pages each (bookmarks would point at the wrong pages, so they're left out then).
@@ -148,25 +152,25 @@ enum Exporter {
 
     /// The contents (AI outline) and index as PDF bookmarks. False when there's nothing to add.
     private static func outline(_ doc: PDFDocument, _ nb: Notebook, pkg: URL, pages: [Int]) -> Bool {
-        let scale: CGFloat = 612 / Ink.PW
+        func scale(_ page: Int) -> CGFloat { pdfWidth(nb.pages[page], half: false) / Ink.PW }
         let aiOutline = Brain.load(pkg)?.outline ?? []
         guard !nb.index.isEmpty || !aiOutline.isEmpty else { return false }
         let root = PDFOutline()
         // contents first, nested by level
         var parents: [Int: PDFOutline] = [0: root]
         for h in aiOutline {
-            guard let j = pages.firstIndex(of: h.page), let pg = doc.page(at: j) else { continue }
+            guard nb.pages.indices.contains(h.page), let j = pages.firstIndex(of: h.page), let pg = doc.page(at: j) else { continue }
             let ol = PDFOutline(); ol.label = h.title
-            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: pg.bounds(for: .mediaBox).height - CGFloat(h.y) * scale))
+            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: pg.bounds(for: .mediaBox).height - CGFloat(h.y) * scale(h.page)))
             let parent = parents[h.level - 1] ?? parents[0]!
             parent.insertChild(ol, at: parent.numberOfChildren)
             parents[h.level] = ol
         }
         for e in nb.index.sorted(by: { ($0.page, $0.y) < ($1.page, $1.y) }) {
-            guard let j = pages.firstIndex(of: e.page), let pg = doc.page(at: j) else { continue }
+            guard nb.pages.indices.contains(e.page), let j = pages.firstIndex(of: e.page), let pg = doc.page(at: j) else { continue }
             let ol = PDFOutline(); ol.label = e.label
             let h = pg.bounds(for: .mediaBox).height
-            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: h - CGFloat(e.y) * scale))
+            ol.destination = PDFDestination(page: pg, at: CGPoint(x: 0, y: h - CGFloat(e.y) * scale(e.page)))
             root.insertChild(ol, at: root.numberOfChildren)
         }
         doc.outlineRoot = root
@@ -183,9 +187,13 @@ enum Exporter {
     /// Keeps "Name.pdf" next to the notebook in Files so it's ready to upload anywhere.
     static func writeSibling(_ nb: Notebook, pkg: URL) {
         let et = Energy.begin(); defer { Energy.end("PDF copy in Files", et) }
+        // closed, then renamed, deleted or locked before this got here: no copy (it was left behind in Files at the old name)
+        func stale() -> Bool { !FileManager.default.fileExists(atPath: pkg.path) || Vault.isSealed(pkg) }
+        if stale() { return }
         let u = pkg.pdfCopy, read = readings(pkg)       // (taken first: what's read while it's drawn isn't in it)
         if !patch(nb, pkg: pkg, u) { pdfFile(nb, pkg: pkg, pages: Array(nb.pages.indices), o: ExportOptions(), to: u) }
-        guard !Vault.isSealed(pkg), let at = u.changedAt else { return }
+        if stale() { try? FileManager.default.removeItem(at: u); return }       // …or while it was being made
+        guard let at = u.changedAt else { return }
         lastLock.lock(); last = [u.path: (at, nb, read)]; lastLock.unlock()
     }
     /// The notebook as it was when its PDF copy was last made (only the newest one: its ink is shared with the editor's).
@@ -235,6 +243,7 @@ enum ZipExport {
     @MainActor static func make(root: String?) async -> URL? {
         let lib = Library.shared
         let base = safe(root.flatMap { lib.items[$0]?.name } ?? "Superior Notes")
+        for e in UIState.shared.editors.allObjects where !e.gone { e.flush() }      // what was just written is in it
         // snapshot the tree on the main actor
         struct Job { var path: String; var url: URL; var link: String?; var isDoc: Bool }
         var jobs: [Job] = [], dirs: [String] = []
@@ -259,7 +268,7 @@ enum ZipExport {
             for j in jobs {
                 let dest = top.appendingPathComponent(j.path)
                 if j.isDoc {
-                    let nb = NotebookFile.load(j.url)
+                    let nb = NotebookFile.loadSettled(j.url)
                     autoreleasepool { _ = Exporter.pdfFile(nb, pkg: j.url, pages: Array(nb.pages.indices), o: ExportOptions(), to: dest) }
                 } else if let l = j.link {
                     try? "[InternetShortcut]\r\nURL=\(l)\r\n".write(to: dest, atomically: true, encoding: .utf8)
@@ -269,7 +278,7 @@ enum ZipExport {
             var out: URL?, err: NSError?
             NSFileCoordinator().coordinate(readingItemAt: top, options: .forUploading, error: &err) { zipped in
                 let final = tmp.appendingPathComponent(base + ".zip")
-                try? fm.copyItem(at: zipped, to: final); out = final
+                if (try? fm.copyItem(at: zipped, to: final)) != nil { out = final }
             }
             return out
         }.value

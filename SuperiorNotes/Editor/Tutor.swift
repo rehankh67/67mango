@@ -367,7 +367,7 @@ struct AssistantView: View {
                     .foregroundStyle(Color.primary)
                 }
                 Spacer()
-                Button { ed.clearAgent() } label: { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }.buttonStyle(.plain).accessibilityLabel("New chat")
+                Button { ed.clearAgent() } label: { Image(systemName: "square.and.pencil").frame(width: 30, height: 30) }.buttonStyle(.plain).disabled(ed.agentBusy).accessibilityLabel("New chat")
                 Button { ed.fly = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary).frame(width: 30, height: 30) }.buttonStyle(.plain)
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)

@@ -99,18 +99,22 @@ enum ExportKit {
         var bare = o; bare.ink = false; bare.hl = false
         let base = Exporter.pdf(nb, pkg: pkg, pages: pages, o: bare)
         guard let doc = PDFDocument(data: base) else { return base }
-        let s: CGFloat = 612 / Ink.PW
-        for (k, i) in pages.enumerated() where i < nb.pages.count {
+        for (k, i, side) in sheets(nb, pages, o) {
             guard let pg = doc.page(at: k) else { continue }
             let H = pg.bounds(for: .mediaBox).height
-            for st in nb.pages[i].strokes where st.ai == nil && st.tool != "tape" && st.tool != "marker" && st.pts.count >= 6 && ((st.tool == "hl" && o.hl) || (st.tool != "hl" && o.ink)) {
+            // a booklet page is twice as wide, or each half is a page of its own
+            let s: CGFloat = side != nil ? 612 / CGFloat(Page.fold) : Exporter.pdfWidth(nb.pages[i], half: false) / Ink.PW
+            let x0 = CGFloat(side ?? 0) * CGFloat(Page.fold)
+            for st in nb.pages[i].strokes where st.ai == nil && st.tool != "tape" && st.tool != "marker" && st.pts.count >= 3 && ((st.tool == "hl" && o.hl) || (st.tool != "hl" && o.ink)) {
                 var xs: [CGFloat] = [], ys: [CGFloat] = []
                 // highlights without the Pencil's jitter (as drawn in the app): the raw points came out jagged
-                let P = st.tool == "hl" ? Geo.cleanHL(st.pts, w: st.w) : st.pts
+                let P = st.tool == "hl" && st.pts.count >= 6 ? Geo.cleanHL(st.pts, w: st.w) : st.pts
                 var j = 0
-                while j + 2 < P.count { xs.append(CGFloat(P[j]) * s); ys.append(H - CGFloat(P[j + 1]) * s); j += 3 }
+                while j + 2 < P.count { xs.append((CGFloat(P[j]) - x0) * s); ys.append(H - CGFloat(P[j + 1]) * s); j += 3 }
+                if xs.count == 1 { xs.append(xs[0] + 0.1); ys.append(ys[0]) }       // a dot (on an i, a full stop)
                 guard xs.count >= 2 else { continue }
                 let pad = CGFloat(st.w) * s + 2
+                if side != nil, xs.max()! + pad < 0 || xs.min()! - pad > 612 { continue }       // it's on the other half
                 let r = CGRect(x: xs.min()! - pad, y: ys.min()! - pad, width: xs.max()! - xs.min()! + 2 * pad, height: ys.max()! - ys.min()! + 2 * pad)
                 let a = PDFAnnotation(bounds: r, forType: .ink, withProperties: nil)
                 let path = UIBezierPath()
@@ -125,8 +129,17 @@ enum ExportKit {
         }
         return doc.dataRepresentation() ?? base
     }
+    /// The PDF's pages in order: which page of the notebook each one is, and which half when booklet pages are split.
+    static func sheets(_ nb: Notebook, _ pages: [Int], _ o: ExportOptions) -> [(k: Int, page: Int, side: Int?)] {
+        var out: [(k: Int, page: Int, side: Int?)] = []
+        for i in pages where i < nb.pages.count {
+            let sides: [Int?] = nb.pages[i].booklet && o.splitBk == true ? [0, 1] : [nil]
+            for side in sides { out.append((k: out.count, page: i, side: side)) }
+        }
+        return out
+    }
     /// Pages at the end listing every comment and bookmark with its page.
-    static func appendList(_ pdf: Data, nb: Notebook, pages: [Int]) -> Data {
+    static func appendList(_ pdf: Data, nb: Notebook, pages: [Int], o: ExportOptions = ExportOptions()) -> Data {
         let marks = nb.index.filter { pages.contains($0.page) }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
         let notes = nb.comments.filter { pages.contains($0.page) && !$0.text.isEmpty }.sorted { ($0.page, $0.y) < ($1.page, $1.y) }
         guard !marks.isEmpty || !notes.isEmpty, let doc = PDFDocument(data: pdf) else { return pdf }
@@ -134,7 +147,8 @@ enum ExportKit {
         let h: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 18)]
         let b: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12)]
         let g: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: UIColor.gray]
-        func page(_ p: Int) -> Int { (pages.firstIndex(of: p) ?? 0) + 1 }
+        let order = sheets(nb, pages, o)
+        func page(_ p: Int) -> Int { (order.first { $0.page == p }?.k ?? 0) + 1 }
         if !marks.isEmpty {
             s.append(NSAttributedString(string: "Bookmarks\n\n", attributes: h))
             for m in marks { s.append(NSAttributedString(string: m.label.trimmingCharacters(in: .whitespaces), attributes: b)); s.append(NSAttributedString(string: "   page \(page(m.page))\n", attributes: g)) }
@@ -333,6 +347,8 @@ enum AutoExport {
 
 /// Everything (notebooks with their versions, pictures and PDFs, folders, settings) in one .snbackup file, and back.
 enum Backup {
+    /// Open notebooks save first, so what was just written is in the backup.
+    @MainActor static func flushOpen() { for e in UIState.shared.editors.allObjects where !e.gone { e.saveNow() } }
     /// The settings, without the connector's key (whoever has it can read and change your notebooks).
     @MainActor static func settingsData() -> Data {
         var t = Settings.shared.t; t.remoteKey = ""
@@ -373,6 +389,7 @@ enum Backup {
     }
     @MainActor static func make() {
         let root = Library.shared.root, settings = settingsData()
+        flushOpen()
         UIState.shared.say("Making a backup…")
         Task.detached(priority: .userInitiated) {
             let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
@@ -396,22 +413,23 @@ enum Backup {
             guard let d = try? Data(contentsOf: u, options: .alwaysMapped), let es = Zip.entries(d) else {
                 await MainActor.run { UIState.shared.say("That backup couldn't be opened") }; return
             }
-            var n = 0
+            var n = 0, bad = 0
             for e in es where e.name.hasPrefix("library/") && !e.name.hasSuffix("/") {
                 let rel = String(e.name.dropFirst("library/".count))
-                guard !rel.contains("..") else { continue }
+                    guard !rel.split(separator: "/").contains("..") else { continue }       // (a name can end with a dot: "Lab 1..snote")
                 let f = dest.appendingPathComponent(rel)
                 try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if autoreleasepool(invoking: { Zip.extract(d, e, to: f) }), rel.hasSuffix("notebook.json") { n += 1 }
+                if autoreleasepool(invoking: { Zip.extract(d, e, to: f) }) { if f.lastPathComponent == "notebook.json" { n += 1 } }
+                else { bad += 1; try? FileManager.default.removeItem(at: f) }       // (half a file would open as a damaged notebook)
             }
-            let count = n
+            let count = n, missing = bad
             await MainActor.run {
                 lib.scan()
                 // encrypted notebooks in the backup are locked here too
-                let sealed = lib.items.values.filter { $0.url.path.hasPrefix(dest.path) && FileManager.default.fileExists(atPath: $0.url.appendingPathComponent(".sealed").path) }
+                let sealed = lib.items.values.filter { $0.url.path.hasPrefix(dest.path + "/") && FileManager.default.fileExists(atPath: $0.url.appendingPathComponent(".sealed").path) }
                 for it in sealed where !Settings.shared.t.locked.contains(it.id) { Settings.shared.t.locked.append(it.id) }
                 lib.scan()
-                UIState.shared.say("Restored \(count) notebook\(count == 1 ? "" : "s") into \(dest.lastPathComponent)")
+                UIState.shared.say("Restored \(count) notebook\(count == 1 ? "" : "s") into \(dest.lastPathComponent)" + (missing == 0 ? "" : ". \(plural(missing, "file")) couldn't be restored: free up space and restore it again"))
             }
         }
     }

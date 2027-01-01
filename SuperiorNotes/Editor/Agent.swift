@@ -49,6 +49,10 @@ extension EditorController {
                 let live = lv.at
                 let said = AI.text(msg).trimmingCharacters(in: .whitespacesAndNewlines)
                 let calls = (msg["tool_calls"] as? [[String: Any]]) ?? []
+                if said.isEmpty && calls.isEmpty {
+                    // nothing came back: say so (an empty turn kept in the chat also made the next question fail)
+                    agent.append(AgentLine(role: "error", text: "No answer came back. Try again, or pick another model.")); break
+                }
                 var keep: [String: Any] = ["role": "assistant", "content": said.isEmpty ? NSNull() : said]
                 if !calls.isEmpty { keep["tool_calls"] = calls }
                 agentMsgs.append(keep)

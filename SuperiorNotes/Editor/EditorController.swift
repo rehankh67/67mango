@@ -676,6 +676,8 @@ final class EditorController: ObservableObject {
     /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
     func backgrounded() {
         guard !gone, !NotebookFile.isBroken(pkg), FileManager.default.fileExists(atPath: pkg.path) else { return }
+        // the page you're on, in case the app is closed from here (it only noted it when you left the notebook)
+        if !inPeek || hasRail { LastPage.set(pkg, cp) }
         // iOS gives the app time to finish: the save first, then the thumbnail and the PDF copy
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
@@ -701,7 +703,7 @@ final class EditorController: ObservableObject {
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
-        if !inPeek || hasRail { LastPage.set(pkg, cp) }
+        if !inPeek || hasRail, FileManager.default.fileExists(atPath: pkg.path) { LastPage.set(pkg, cp) }      // (renamed or deleted: its old place remembers nothing)
         saveNow()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
         // nothing changed since the PDF copy and thumbnail were made: nothing to redo (closing used to re-read the
@@ -1954,7 +1956,7 @@ final class EditorController: ObservableObject {
     func setPaper(_ p: String, page: Int?) {
         if let page, page >= nb.pages.count { return }
         if let page { nb.pages[page].paper = p == nb.paper ? nil : p }
-        else { nb.paper = p; for k in nb.pages.indices where nb.pages[k].pdf == nil { nb.pages[k].paper = nil } }
+        else { nb.paper = p; for k in nb.pages.indices where nb.pages[k].pdf == nil && nb.pages[k].paper?.hasPrefix("cover:") != true { nb.pages[k].paper = nil } }     // (a cover stays a cover)
         changed()
         canvas?.rebuild()
     }

@@ -261,7 +261,9 @@ struct RootView: View {
         .onOpenURL { url in
             if let inv = CollabShare.invite(url) { ui.invite = inv; return }
             if Quick.handle(url) { return }
-            if url.pathExtension == "snote" { lib.scan(); if let it = lib.items.values.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { lib.openDoc(it.id) } }
+            if url.pathExtension == "snote" { lib.scan(); let at = url.resolvingSymlinksInPath().path; if let it = lib.items.values.first(where: { $0.url.resolvingSymlinksInPath().path == at }) { lib.openDoc(it.id) }
+                // one from somewhere else (AirDrop, iCloud Drive): a copy comes in, then ask where it should live
+                else if let id = lib.bringIn(url, to: lib.currentFolder) { ui.modal = .place(id) } else { ui.say("That notebook couldn't be opened") } }
             // a PDF from another app: put it where you are, then ask where it should live
             else if url.pathExtension.lowercased() == "pdf", let id = lib.importPDF(url, in: lib.currentFolder) {
                 // the copy iOS put in Documents/Inbox isn't needed once imported

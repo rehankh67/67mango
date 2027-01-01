@@ -331,6 +331,11 @@ struct PeekLayer: View {
         .onChange(of: lib.tabs) { _, _ in takeOffer() }
         .onChange(of: ui.peek) { _, on in if on { takeOffer() } }
         .onChange(of: ui.peekOpen) { _, p in if let p { src = .doc(p); ui.peekOpen = nil } }
+        // the notebook shown here was renamed or moved: it stays (the window went empty)
+        .onReceive(NotificationCenter.default.publisher(for: .snMoved)) { n in
+            guard let a = n.userInfo?["from"] as? String, let b = n.userInfo?["to"] as? String, let id = shownID, id == a || id.hasPrefix(a + "/") else { return }
+            src = .doc(b + String(id.dropFirst(a.count)))
+        }
         .onChange(of: ui.peekVideo) { _, u in if let u { src = .video(u); ui.peekVideo = nil } }
         .onChange(of: ui.peekWeb) { _, u in if let u { src = .web(u); ui.peekWeb = nil } }
     }
