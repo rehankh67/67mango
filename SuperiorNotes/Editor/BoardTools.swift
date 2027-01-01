@@ -346,7 +346,7 @@ extension EditorController {
     var boardColors: [String] {
         guard let p = nb.pages[safe: curPage] else { return [] }
         var seen: [String] = []
-        for c in p.strokes.map(\.color) + p.strokes.compactMap(\.fl) + p.images.compactMap(\.fill) {
+        for c in p.strokes.map(\.color) + p.strokes.compactMap { $0.fl.map { String($0.prefix(7)) } } + p.images.compactMap(\.fill) {
             let k = c.lowercased(); if !seen.contains(k) { seen.append(k) }; if seen.count >= 16 { break }
         }
         return seen

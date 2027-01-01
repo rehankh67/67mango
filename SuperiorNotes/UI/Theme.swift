@@ -22,14 +22,14 @@ extension EnvironmentValues {
 extension Color {
     init(hex: String) {
         let (r, g, b) = Hex.rgb(hex)
-        self.init(red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
+        self.init(red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, opacity: Hex.alpha(hex))
     }
 }
 
 extension UIColor {
     convenience init(hex: String, alpha: CGFloat = 1) {
         let (r, g, b) = Hex.rgb(hex)
-        self.init(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: alpha)
+        self.init(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: alpha * CGFloat(Hex.alpha(hex)))
     }
     var hexString: String {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -43,8 +43,14 @@ enum Hex {
         var s = h.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") { s.removeFirst() }
         if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
+        if s.count == 8 { s = String(s.prefix(6)) }        // #rrggbbaa: the last two are how see-through it is
         let n = Int(s, radix: 16) ?? 0
         return ((n >> 16) & 255, (n >> 8) & 255, n & 255)
+    }
+    /// 1 unless the colour carries its own see-through part (#rrggbbaa).
+    static func alpha(_ h: String) -> Double {
+        let s = h.trimmingCharacters(in: .whitespaces).drop { $0 == "#" }
+        return s.count == 8 ? Double(Int(s.suffix(2), radix: 16) ?? 255) / 255 : 1
     }
     /// shade() from the prototype: a>0 mixes toward white, a<0 toward black.
     static func shade(_ h: String, _ a: Double) -> String {

@@ -288,7 +288,7 @@ struct AddonPreview: View {
             for s in strokes where s.pts.count >= 6 {
                 var p = Path(); p.move(to: CGPoint(x: s.pts[0], y: s.pts[1]))
                 for q in stride(from: 3, to: s.pts.count, by: 3) { p.addLine(to: CGPoint(x: s.pts[q], y: s.pts[q + 1])) }
-                if let f = s.fl { let base = Color(hex: String(f.prefix(7))); ctx.fill(p, with: .color(f.count == 9 ? base.opacity(Double(Int(f.suffix(2), radix: 16) ?? 255) / 255) : base)) }
+                if let f = s.fl { ctx.fill(p, with: .color(Color(hex: f))) }
                 let dash: [CGFloat] = s.dash == "dash" ? [s.w * 4, s.w * 3] : s.dash == "dot" ? [0.1, s.w * 2.2] : []
                 // ink that's white on dark paper still has to show on this white card
                 let c = Hex.lum(s.color) > 0.85 ? Color.black : Color(hex: s.color)

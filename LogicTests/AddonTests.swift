@@ -176,4 +176,19 @@ import CryptoKit
         let a = Geo.bounds(w.map { var s = Stroke(); s.pts = $0; return s }, []), b = Geo.bounds(c.map { var s = Stroke(); s.pts = $0; return s }, [])
         XCTAssertEqual(a[2] - a[0], b[2] - b[0], accuracy: 0.01); XCTAssertEqual(b[0], -b[2], accuracy: 4)
     }
+    /// A see-through fill (#rrggbbaa) is the same colour, only lighter: it came out solid green on the page.
+    func testSeeThroughFills() {
+        let a = Hex.rgb("#0f6cbd29"), b = Hex.rgb("#0f6cbd")
+        XCTAssertTrue(a == b); XCTAssertEqual(Hex.alpha("#0f6cbd29"), 41.0 / 255, accuracy: 0.001); XCTAssertEqual(Hex.alpha("#0f6cbd"), 1); XCTAssertEqual(Hex.alpha("#fff"), 1)
+        var s = Stroke(); s.tool = "pen"; s.shape = true; s.closed = true; s.color = "#0f6cbd"; s.w = 1; s.fl = "#0f6cbd29"
+        s.pts = [10, 10, 0.7, 90, 10, 0.7, 90, 90, 0.7, 10, 90, 0.7, 10, 10, 0.7]
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        let im = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: f).image { c in
+            UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100)); StrokeDraw.draw(s, ctx: c.cgContext)
+        }
+        var px = [UInt8](repeating: 0, count: 4)
+        let one = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        one.draw(im.cgImage!, in: CGRect(x: -50, y: -50, width: 100, height: 100))
+        XCTAssertGreaterThan(px[2], px[0]); XCTAssertGreaterThan(px[0], 190)        // pale blue
+    }
 }

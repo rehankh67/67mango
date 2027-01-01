@@ -1,5 +1,5 @@
 /*addon
-{"id":"thermo","name":"Thermo and fluids","symbol":"auto:turbine","version":1,
+{"id":"thermo","name":"Thermo and fluids","symbol":"flame","version":1,
 "about":"Devices, system boundaries, heat and work arrows, and whole cycles with numbered states. Also P–v and T–s axes, a pipe that solves Bernoulli, and the ideal gas law.",
 "buttons":[
  {"name":"System boundary","symbol":"auto","function":"boundary","place":true,"group":"System"},

@@ -1,5 +1,5 @@
 /*addon
-{"id":"diffeq","name":"Differential equations","symbol":"auto:field","version":1,
+{"id":"diffeq","name":"Differential equations","symbol":"waveform.path","version":1,
 "about":"Type an equation and get its slope field with solution curves, a phase portrait, the motion of a spring and mass, or an Euler table worked out row by row.",
 "buttons":[
  {"name":"Slope field","symbol":"auto","function":"field","group":"Draw","fields":[

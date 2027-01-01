@@ -1,5 +1,5 @@
 /*addon
-{"id":"control","name":"Control systems","symbol":"auto:loop","version":1,
+{"id":"control","name":"Control systems","symbol":"arrow.triangle.2.circlepath","version":1,
 "about":"Block diagrams with your own transfer functions, a feedback loop with its closed form, the step response with overshoot and settling time, and a pole map.",
 "buttons":[
  {"name":"Block","symbol":"auto","function":"block","place":true,"group":"Parts"},

@@ -1,5 +1,5 @@
 /*addon
-{"id":"pagekit","name":"Page kit","symbol":"auto:header","version":1,"can":["read"],
+{"id":"pagekit","name":"Page kit","symbol":"doc.text","version":1,"can":["read"],
 "about":"A heading with your name, course and date, boxes around answers, checklists, note layouts and dividers. It remembers your name and course.",
 "buttons":[
  {"name":"Heading","symbol":"auto","function":"header","at":"page","group":"Top of the page","fields":[{"key":"name","name":"Your name","value":"","keep":true},{"key":"course","name":"Course","value":"","keep":true},{"key":"title","name":"Title","value":"","hint":"Homework 4"},{"key":"date","name":"Date it","kind":"switch","value":"1"},{"key":"num","name":"Page number","kind":"switch","value":"1"}]},

@@ -34,7 +34,7 @@ enum SVG {
             let op = s.tool == "hl" ? " stroke-opacity=\"0.38\"" : (s.op ?? 1) < 0.99 ? " stroke-opacity=\"\(n(s.op ?? 1))\"" : ""
             let dash = s.dash == "dash" ? " stroke-dasharray=\"\(n(wd * 3)) \(n(wd * 2))\"" : s.dash == "dot" ? " stroke-dasharray=\"0.1 \(n(wd * 2))\"" : ""
             if s.kind == "fill" { o += "<path d=\"\(d.trimmingCharacters(in: .whitespaces)) Z\" fill=\"\(s.color)\" fill-opacity=\"0.28\"/>\n"; continue }
-            let fill = s.fl.map { "fill=\"\($0)\"" } ?? "fill=\"none\""
+            let fill = s.fl.map { "fill=\"\($0.prefix(7))\"" + (Hex.alpha($0) < 1 ? " fill-opacity=\"\(n(Hex.alpha($0)))\"" : "") } ?? "fill=\"none\""
             o += "<path d=\"\(d.trimmingCharacters(in: .whitespaces))\" \(fill) stroke=\"\(col)\" stroke-width=\"\(n(wd))\" stroke-linecap=\"\(s.cap == "flat" ? "butt" : "round")\" stroke-linejoin=\"round\"\(op)\(dash)/>\n"
         }
         for m in objs where m.kind == "text" {
