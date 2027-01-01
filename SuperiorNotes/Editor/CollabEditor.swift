@@ -22,6 +22,7 @@ extension EditorController {
         lastMeta = metaNow
         ShareStore.shared.update(room) { $0.item = itemID }
         c.connect()
+        Task { await fetchMissingBlobs() }         // pictures that didn't come down when it was joined
     }
     func detachCollab() { collab?.close(); collab = nil }
 

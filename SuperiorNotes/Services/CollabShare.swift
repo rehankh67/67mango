@@ -26,7 +26,8 @@ enum CollabShare {
         let rec = ShareRec(room: room, kind: "n", role: "owner", token: owner, edit: j["edit"], view: j["view"], key: keyS, item: ed.itemID,
                            name: Library.shared.items[ed.itemID]?.name ?? "Notebook")
         ShareStore.shared.put(rec)
-        try await uploadFiles(pkg: ed.pkg, room: room, token: owner, key: key)
+        // a picture that didn't go up: not shared after all (trying again gave a link to an empty room)
+        do { try await uploadFiles(pkg: ed.pkg, room: room, token: owner, key: key) } catch { ShareStore.shared.remove(room); ed.nb.share = nil; throw error }
         guard let snap = try? JSONEncoder().encode(ed.sharedCopy()), let sealed = Seal.seal(snap, key),
               await CollabClient.http("PUT", "room/\(room)/snap?seq=0", token: owner, body: sealed) != nil else {
             ShareStore.shared.remove(room); ed.nb.share = nil

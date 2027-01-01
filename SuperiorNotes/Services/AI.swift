@@ -49,11 +49,14 @@ enum AI {
 
     /// One chat request (OpenAI format). Returns the assistant message and usage.
     static func chat(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, json: Bool = false, maxTokens: Int = 4000, model: String? = nil, purpose: String = "Other") async throws -> ([String: Any], Usage) {
+        // off is off, whatever asked
+        if Power.aiOff { throw Failure.setup("AI is off in Settings.") }
         let (b, k, m, pid) = await MainActor.run { (base, key(), model ?? Settings.shared.t.cloudModel, provider.id) }
         guard !b.isEmpty else { throw Failure.setup("Choose an AI service in Settings → AI.") }
         guard !m.isEmpty else { throw Failure.setup("Choose a model in Settings → AI.") }
         guard !k.isEmpty || pid == "custom" else { throw Failure.setup("Add your \(pid == "openrouter" ? "OpenRouter" : "AI") key in Settings → AI.") }
-        var req = URLRequest(url: URL(string: b + "/chat/completions")!)
+        guard let u = URL(string: b + "/chat/completions") else { throw Failure.setup("The AI service's address in Settings → AI isn't a web address.") }
+        var req = URLRequest(url: u)
         req.httpMethod = "POST"; req.timeoutInterval = 240
         if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -74,22 +77,28 @@ enum AI {
             let msg = ((j?["error"] as? [String: Any])?["message"] as? String) ?? String(data: data, encoding: .utf8) ?? ""
             throw Failure.http(code, String(msg.prefix(300)))
         }
-        guard let msg = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) else { throw Failure.bad }
-        let u = j?["usage"] as? [String: Any]
-        let usage = Usage(prompt: (u?["prompt_tokens"] as? Int) ?? 0, completion: (u?["completion_tokens"] as? Int) ?? 0, cost: (u?["cost"] as? NSNumber)?.doubleValue)
+        guard let msg = ((j?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) else { throw refused(j) ?? Failure.bad }
+        let used = j?["usage"] as? [String: Any]
+        let usage = Usage(prompt: (used?["prompt_tokens"] as? Int) ?? 0, completion: (used?["completion_tokens"] as? Int) ?? 0, cost: (used?["cost"] as? NSNumber)?.doubleValue)
         await MainActor.run {
             if let c = usage.cost { spent += c }
             Ledger.add(purpose, cost: usage.cost, tokens: usage.prompt + usage.completion)
         }
         return (msg, usage)
     }
+    /// An error sent as an ordinary answer (OpenRouter does, when the model behind it fails or is out of credit).
+    static func refused(_ j: [String: Any]?) -> Failure? {
+        guard let e = j?["error"], !(e is NSNull) else { return nil }
+        let o = e as? [String: Any], msg = (o?["message"] as? String) ?? (e as? String) ?? "No reason given"
+        return .http((o?["code"] as? NSNumber)?.intValue ?? 0, String(msg.prefix(300)))
+    }
     /// The same request, streamed: onText gets the reply as it's written. Tool calls are pieced together from
     /// the stream; returns the whole message at the end, like chat().
     static func stream(_ messages: [[String: Any]], tools: [[String: Any]]? = nil, maxTokens: Int = 4000, purpose: String = "Other",
                        onText: @escaping @MainActor (String) -> Void) async throws -> ([String: Any], Usage) {
         let (b, k, m, pid) = await MainActor.run { (base, key(), Settings.shared.t.cloudModel, provider.id) }
-        guard !b.isEmpty, !m.isEmpty, !k.isEmpty || pid == "custom" else { return try await chat(messages, tools: tools, maxTokens: maxTokens, purpose: purpose) }
-        var req = URLRequest(url: URL(string: b + "/chat/completions")!)
+        guard !Power.aiOff, !b.isEmpty, !m.isEmpty, !k.isEmpty || pid == "custom", let u = URL(string: b + "/chat/completions") else { return try await chat(messages, tools: tools, maxTokens: maxTokens, purpose: purpose) }
+        var req = URLRequest(url: u)
         req.httpMethod = "POST"; req.timeoutInterval = 240
         if !k.isEmpty { req.setValue("Bearer \(k)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -112,6 +121,7 @@ enum AI {
             let d = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if d == "[DONE]" { break }
             guard let j = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any] else { continue }
+            if let why = refused(j) { throw why }
             if let u = j["usage"] as? [String: Any] {
                 usage = Usage(prompt: (u["prompt_tokens"] as? Int) ?? 0, completion: (u["completion_tokens"] as? Int) ?? 0, cost: (u["cost"] as? NSNumber)?.doubleValue)
             }

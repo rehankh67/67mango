@@ -33,7 +33,7 @@ struct ToolDef {
     static var lib: Library { Library.shared }
     static func str(_ a: [String: Any], _ k: String) -> String? { (a[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
     static func num(_ a: [String: Any], _ k: String) -> Double? { (a[k] as? NSNumber)?.doubleValue ?? (a[k] as? String).flatMap(Double.init) }
-    static func int(_ a: [String: Any], _ k: String) -> Int? { num(a, k).map { Int($0) } }
+    static func int(_ a: [String: Any], _ k: String) -> Int? { num(a, k).flatMap { $0.isFinite && Swift.abs($0) < 1e12 ? Int($0) : nil } }
 
     /// A notebook by id, exact name, or the closest name. Falls back to the one open on screen.
     static func doc(_ a: [String: Any]) -> Item? {
@@ -348,7 +348,7 @@ struct ToolDef {
             var at = 0
             let ok = NotebookFile.update(it.url) { nb in
                 let p = nb.newPage()
-                at = min(int(a, "after") ?? nb.pages.count, nb.pages.count)
+                at = max(0, min(int(a, "after") ?? nb.pages.count, nb.pages.count))
                 nb.pages.insert(p, at: at); return true
             }
             return ok ? ToolResult(text: "Added page \(at + 1).") : .fail("Couldn't change that notebook.")
@@ -357,6 +357,7 @@ struct ToolDef {
                 params: ["name": ["type": "string"], "folder": ["type": "string"], "open": ["type": "boolean"]], required: ["name"]) { a in
             guard let name = str(a, "name") else { return .fail("Need a name.") }
             let pid = str(a, "folder").flatMap { f in lib.items.values.first { ($0.type == .folder || $0.type == .group) && ($0.name.lowercased() == f.lowercased() || $0.id == f) }?.id }
+            if let f = str(a, "folder"), pid == nil { return .fail("No folder called \(f).") }
             guard let id = lib.newNotebook(name, in: pid, paper: nil) else { return .fail("Couldn't make it.") }
             if (a["open"] as? Bool) == true { lib.openDoc(id) }
             return ToolResult(text: "Made \(id).")
@@ -418,12 +419,7 @@ struct ToolDef {
                 let nb = notebook(it)
                 var pages = Array(nb.pages.indices)
                 if let spec = str(a, "pages") {
-                    var pick: [Int] = []
-                    for r in spec.split(separator: ",") {
-                        let ends = r.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-                        if ends.count == 2, ends[0] <= ends[1] { pick += Array(ends[0]...ends[1]).map { $0 - 1 } } else if let n = ends.first { pick.append(n - 1) }
-                    }
-                    pages = pick.filter { nb.pages.indices.contains($0) }
+                    pages = ExportDialog.parse(spec, count: nb.pages.count)
                     if pages.isEmpty { return .fail("No such pages.") }
                 }
                 Exports.cache[key] = Exporter.pdf(nb, pkg: it.url, pages: pages, o: ExportOptions()).base64EncodedString()
@@ -444,8 +440,8 @@ struct ToolDef {
         ToolDef(name: "move", about: "Move a notebook into a folder (folder empty = top of the library).", params: ["notebook": ["type": "string"], "folder": ["type": "string"]], required: ["notebook"]) { a in
             guard let it = doc(a) else { return .fail("Not found.") }
             let pid = str(a, "folder").flatMap { f in lib.items.values.first { ($0.type == .folder || $0.type == .group) && ($0.name.lowercased() == f.lowercased() || $0.id == f) }?.id }
-            lib.move(it.id, to: pid)
-            return ToolResult(text: "Moved.")
+            if let f = str(a, "folder"), pid == nil { return .fail("No folder called \(f).") }       // (it went to the top of the library)
+            return ToolResult(text: "Moved: it's \(lib.move(it.id, to: pid) ?? it.id) now.")
         },
         ToolDef(name: "add_comment", about: "Pin a comment in the margin of a page at height y.",
                 params: ["notebook": ["type": "string"], "page": ["type": "integer"], "y": ["type": "number"], "text": ["type": "string"]], required: ["text"]) { a in
