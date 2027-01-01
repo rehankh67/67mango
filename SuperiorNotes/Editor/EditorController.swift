@@ -901,6 +901,7 @@ final class EditorController: ObservableObject {
         moveBefore = nil; shapeBefore = nil; eraseBefores = [:]
         for o in open {
             guard !remoteApplying, o.list.allSatisfy({ same($0.0) && $0.0 < nb.pages.count }) else { changed(); continue }
+            for b in o.list { canvas?.endLiveShape(b.0) }
             if o.list.contains(where: { b in nb.pages[b.0].strokes != b.1 || nb.pages[b.0].images != b.2 }) { push(o.list, o.label) }
         }
     }
@@ -1688,8 +1689,16 @@ final class EditorController: ObservableObject {
 
     func closeShape() {
         // a change still open gets its Undo step (writing with the Pencil while an equation was half typed closed it without one)
-        if let b = shapeBefore { shapeBefore = nil; if b.0 < nb.pages.count { push(b.0, b, "Shape edited") } }
+        endShapeEdit()
         shp = nil; eqOpen = false; canvas?.refreshShape()
+    }
+    /// The live copy goes back onto the page (left behind, it stayed on screen after the shape was erased or deleted).
+    private func endShapeEdit() {
+        guard let b = shapeBefore else { return }
+        shapeBefore = nil
+        guard b.0 < nb.pages.count else { return }
+        canvas?.endLiveShape(b.0)
+        push(b.0, b, "Shape edited")
     }
     /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
     func openShape(_ id: String) {
@@ -1870,7 +1879,7 @@ final class EditorController: ObservableObject {
         switch a {
         case "x": closeShape()
         case "del":
-            if let b = shapeBefore { shapeBefore = nil; push(sh.page, b, "Shape edited") }
+            endShapeEdit()
             let before = snap(sh.page)
             nb.pages[sh.page].strokes.removeAll { $0.id == s.id }
             if let gid = s.geo?.gid, s.kind == "axes" || s.kind == "plot" { nb.pages[sh.page].strokes = Plots.refill(nb.pages[sh.page].strokes, gid: gid) }
