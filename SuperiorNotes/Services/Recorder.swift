@@ -109,12 +109,17 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         Self.addWaiting()
     }
-    /// The notebook was renamed or moved while recording.
+    /// The notebook was renamed or moved: the recording going on, and finished ones still waiting to go in (a locked
+    /// notebook's, or one in Recently Deleted), go with it.
     func moved(_ old: String, to new: String) {
-        guard let i = item, i == old || i.hasPrefix(old + "/") else { return }
-        let now = new + i.dropFirst(old.count)
-        item = now
-        note { $0.item = now }
+        func now(_ i: String) -> String? { i == old || i.hasPrefix(old + "/") ? new + String(i.dropFirst(old.count)) : nil }
+        if let i = item, let n = now(i) { item = n }
+        for f in (try? FileManager.default.contentsOfDirectory(at: Self.dir, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "json" {
+            guard let d = try? Data(contentsOf: f), var w = try? JSONDecoder().decode(Waiting.self, from: d), let n = now(w.item) else { continue }
+            w.item = n
+            if let e = try? JSONEncoder().encode(w) { try? e.write(to: f, options: .atomic) }
+        }
+        Spoken.moved { now($0) ?? $0 }
     }
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
         Task { @MainActor in Recorder.shared.stop(); UIState.shared.say("Recording stopped: the iPad may be out of space") }
@@ -230,6 +235,8 @@ final class Spoken: ObservableObject {
         get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Job].self, from: $0) } ?? [] }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
     }
+    /// Recordings waiting to be read stay with their notebooks.
+    static func moved(_ f: (String) -> String) { let l = waiting, n = l.map { Job(item: f($0.item), clip: $0.clip) }; if n != l { waiting = n } }
     /// A recording was finished.
     static func added(_ c: AudioClip, to item: String) {
         let mode = Settings.shared.t.recWords

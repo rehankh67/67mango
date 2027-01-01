@@ -165,7 +165,7 @@ struct DocThumb: View {
             else { Color(hex: "#fdfcf2") }
         }
         .frame(width: (height * Ink.PW / Ink.PH).rounded(), height: height)
-        .task(id: item.modified) {
+        .task(id: "\(item.modified.timeIntervalSince1970)|\(Locks.isLocked(item.id))|\(Locks.blocked(item.id))") {       // (again when a lock comes off)
             if Locks.blocked(item.id) { return }      // a locked notebook's preview isn't read or made
             let u = item.url, mod = item.modified
             let key = "\(u.path)|\(mod.timeIntervalSince1970)" as NSString

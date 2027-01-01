@@ -33,6 +33,36 @@ struct FolderMeta: Codable {
 struct LinkMeta: Codable { var url: String; var note: String?; var created: Date? }
 struct DocMeta: Codable { var pages: Int; var isPDF: Bool; var created: Date? }
 
+/// A name as a file name: what the disk won't take is changed, and nothing it would hide or refuse gets through.
+enum FileNames {
+    /// Room is left for the ending, " copy 12" and the id Recently Deleted puts in front (a file name is 255 bytes at most).
+    static let most = 200
+    static func clean(_ name: String) -> String {
+        var t = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix(".") { t = "_" + t }          // a file starting with a dot is hidden: the notebook would be gone from the library
+        t = String(t.prefix(most))
+        while bytes(t) > most { t.removeLast() }
+        t = t.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "Untitled" : t
+    }
+    /// Its length on disk, where an accent is a letter of its own ("é" is three bytes).
+    static func bytes(_ s: String) -> Int { s.decomposedStringWithCanonicalMapping.utf8.count }
+    /// A folder can't end like a notebook or a link, or it would be read as one.
+    static func folder(_ name: String) -> String {
+        let t = clean(name), e = (t as NSString).pathExtension
+        return e == "snote" || e == "snlink" ? String(t.dropLast(e.count + 1)) + " " + e : t
+    }
+    /// Folder order the way folders are nested: everything in "Physics" comes before "Physics 2".
+    static func before(_ a: String, _ b: String) -> Bool {
+        let x = a.split(separator: "/"), y = b.split(separator: "/")
+        for (p, q) in zip(x, y) where p != q { return String(p).localizedStandardCompare(String(q)) == .orderedAscending }
+        return x.count < y.count
+    }
+}
+/// Told when something in the library gets a new id (`from`, `to`): a rename or a move.
+extension Notification.Name { static let snMoved = Notification.Name("sn.moved") }
+
 @MainActor
 final class Library: ObservableObject {
     static let shared = Library()
@@ -154,8 +184,7 @@ final class Library: ObservableObject {
 
     // MARK: creating
     func unique(_ name: String, ext: String?, in dir: URL) -> URL {
-        let clean = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespaces)
-        let base = clean.isEmpty ? "Untitled" : clean
+        let base = ext == nil ? FileNames.folder(name) : FileNames.clean(name)
         func mk(_ n: String) -> URL { ext.map { dir.appendingPathComponent(n).appendingPathExtension($0) } ?? dir.appendingPathComponent(n) }
         var u = mk(base); var i = 2
         while fm.fileExists(atPath: u.path) { u = mk("\(base) \(i)"); i += 1 }
@@ -187,9 +216,10 @@ final class Library: ObservableObject {
             if s.booklet { nb.pageBk = true }
             nb.pages = nb.pages.map { _ in nb.newPage() }
         }
-        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { noRoom(); return nil }
     }
 
+    private func noRoom() { UIState.shared.say("Couldn't make the notebook. This iPad may be out of space.") }
     /// A whiteboard: one dotted board about eight screens wide and six tall, that quietly makes more room as you write
     /// toward an edge (so it feels endless). More boards can be added; they're the notebook's pages.
     func newBoard(_ name: String, in pid: String?) -> String? {
@@ -197,7 +227,7 @@ final class Library: ObservableObject {
         var nb = Notebook()
         nb.board = true; nb.paper = "dots"; nb.named = name != "Untitled whiteboard"
         nb.pages = [Page.board("Board 1")]
-        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { noRoom(); return nil }
     }
 
     @discardableResult
@@ -206,7 +236,22 @@ final class Library: ObservableObject {
         defer { if access { src.stopAccessingSecurityScopedResource() } }
         let u = unique(name ?? src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
         do { try NotebookFile.createPDF(at: u, from: src, paper: folderPaper(pid) ?? "eng"); scan(); return rel(u) }
-        catch { try? fm.removeItem(at: u); UIState.shared.say("Import failed"); return nil }   // no half-made notebook left behind
+        catch {
+            try? fm.removeItem(at: u)          // no half-made notebook left behind
+            UIState.shared.say((error as? Convert.Fail)?.errorDescription ?? "Import failed"); return nil
+        }
+    }
+
+    /// A notebook package from outside the library, copied in.
+    func bringIn(_ src: URL, to pid: String?) -> String? {
+        let a = src.startAccessingSecurityScopedResource(); defer { if a { src.stopAccessingSecurityScopedResource() } }
+        guard [NotebookFile.mainName, NotebookFile.backupName].contains(where: { fm.fileExists(atPath: src.appendingPathComponent($0).path) }) else { return nil }
+        let u = unique(src.deletingPathExtension().lastPathComponent, ext: "snote", in: dir(for: pid))
+        guard (try? fm.copyItem(at: src, to: u)) != nil else { try? fm.removeItem(at: u); return nil }
+        if src.path.contains("/Documents/Inbox/") { try? fm.removeItem(at: src) }
+        let id = rel(u)
+        if Vault.isSealed(u), !Locks.isLocked(id) { Settings.shared.t.locked.append(id) }       // an encrypted one is locked here too
+        scan(); return id
     }
 
     @discardableResult
@@ -217,6 +262,8 @@ final class Library: ObservableObject {
     }
 
     // MARK: editing
+    /// The file ending of an item's kind (none for folders: "Lab 1.2" has no ending, it's all name).
+    private func ending(_ t: ItemType) -> String? { t == .link ? "snlink" : t == .notebook || t == .pdf ? "snote" : nil }
     @discardableResult
     /// Saves an open editor inside `id` and stops it writing to the old location.
     private func openEditors(_ id: String) -> [EditorController] {
@@ -224,7 +271,11 @@ final class Library: ObservableObject {
     }
     /// Before a package moves: open editors save, and every write on its way finishes (one that lands afterwards would
     /// make the old folder again).
-    private func release(_ id: String) { openEditors(id).forEach { $0.flush() }; NotebookFile.queue.sync {} }
+    private func release(_ id: String) {
+        // (the page it's on is noted too: it opens again there, under its new name)
+        for e in openEditors(id) { if !e.inPeek || e.hasRail { LastPage.set(e.pkg, e.cp) }; e.flush() }
+        NotebookFile.queue.sync {}
+    }
     /// The PDF next to a notebook goes where the notebook went.
     private func moveCopy(_ from: URL, _ to: URL) {
         if from.pathExtension == "snote", fm.fileExists(atPath: from.pdfCopy.path) { try? fm.moveItem(at: from.pdfCopy, to: to.pdfCopy) }
@@ -241,8 +292,10 @@ final class Library: ObservableObject {
     }
     func rename(_ id: String, to name: String) -> String? {
         guard let it = items[id], !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let ext = ending(it.type)
+        // the name it has already (it became "HW 3 2": its own file was in the way)
+        if (ext == nil ? FileNames.folder(name) : FileNames.clean(name)) == it.name { return id }
         release(id)
-        let ext: String? = it.type == .notebook || it.type == .pdf ? "snote" : it.type == .link ? "snlink" : nil
         let dest = unique(name, ext: ext, in: it.url.deletingLastPathComponent())
         do {
             try fm.moveItem(at: it.url, to: dest)
@@ -257,18 +310,24 @@ final class Library: ObservableObject {
             scan(); return nid
         } catch { return nil }
     }
-    func move(_ id: String, to pid: String?) {
-        guard let it = items[id] else { return }
+    /// Its id afterwards (a new one when it moved; its name can change too, when that one is taken there).
+    @discardableResult func move(_ id: String, to pid: String?) -> String? {
+        guard let it = items[id] else { return nil }
         let target = dir(for: pid)
-        if target.standardizedFileURL == it.url.deletingLastPathComponent().standardizedFileURL { return }
-        if target.path.hasPrefix(it.url.path + "/") { return }
+        if target.standardizedFileURL == it.url.deletingLastPathComponent().standardizedFileURL { return id }
+        if target.path == it.url.path || target.path.hasPrefix(it.url.path + "/") { return id }
         release(id)
-        let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
-        let dest = unique(ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent, ext: ext, in: target)
-        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return }; followed(it.url, dest)
+        let hidden = Locks.blocked(id)
+        let dest = unique(it.name, ext: ending(it.type), in: target)
+        guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return id }; followed(it.url, dest)
         retire(id)
         moveCopy(it.url, dest)
-        remap(id, to: rel(dest)); scan()
+        let nid = rel(dest)
+        remap(id, to: nid)
+        // out of a locked folder without unlocking it: it's still encrypted, so it stays locked (it looked damaged)
+        if hidden, !Locks.isLocked(nid) { Settings.shared.t.locked.append(nid) }
+        scan()
+        return nid
     }
     func delete(_ id: String) {
         guard let it = items[id] else { return }
@@ -277,6 +336,7 @@ final class Library: ObservableObject {
         let side = it.url.pdfCopy
         if it.url.pathExtension == "snote", fm.fileExists(atPath: side.path) { try? fm.removeItem(at: side) }
         Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
+        Settings.shared.t.locked.removeAll { $0 == id || $0.hasPrefix(id + "/") }       // (a new notebook with this name isn't locked)
         tabs.removeAll { $0 == id || $0.hasPrefix(id + "/") }
         // don't stay inside something that no longer exists
         func inside(_ x: String?) -> Bool { guard let x else { return false }; return x == id || x.hasPrefix(id + "/") }
@@ -291,11 +351,18 @@ final class Library: ObservableObject {
     }
     func duplicate(_ id: String) {
         guard let it = items[id] else { return }
-        let ext = it.url.pathExtension.isEmpty ? nil : it.url.pathExtension
-        let base = (ext == nil ? it.url.lastPathComponent : it.url.deletingPathExtension().lastPathComponent) + " copy"
-        let dest = unique(base, ext: ext, in: it.url.deletingLastPathComponent())
+        guard !Locks.blocked(id) else { UIState.shared.say("Unlock “\(it.name)” to duplicate it"); return }
+        let dest = unique(it.name + " copy", ext: ending(it.type), in: it.url.deletingLastPathComponent())
+        openEditors(id).forEach { $0.flush() }          // what was just written goes into the copy
         NotebookFile.queue.sync {}      // a save still on its way goes into the copy
-        try? fm.copyItem(at: it.url, to: dest)
+        guard (try? fm.copyItem(at: it.url, to: dest)) != nil else {
+            try? fm.removeItem(at: dest)        // (no half of one left behind)
+            UIState.shared.say("Couldn't duplicate “\(it.name)”. This iPad may be out of space."); return
+        }
+        // locked ones in a folder stay locked in its copy
+        let nid = rel(dest), l = Settings.shared.t.locked
+        let more = l.filter { $0.hasPrefix(id + "/") }.map { nid + String($0.dropFirst(id.count)) }.filter { !l.contains($0) }
+        if !more.isEmpty { Settings.shared.t.locked += more }
         try? fm.removeItem(at: dest.appendingPathComponent(NotebookFile.versionsName))     // the copy starts its own history
         // a copy of a shared notebook is your own: it doesn't join the share
         if it.type == .notebook { NotebookFile.queue.async { NotebookFile.updateNow(dest) { nb in guard nb.share != nil else { return false }; nb.share = nil; nb.uid = nil; nb.tasks = nil; return true } } }
@@ -317,6 +384,7 @@ final class Library: ObservableObject {
         if ns != st { Settings.shared.t.starred = ns }
         let tp = Settings.shared.t.templates, nt = tp.map { $0 == old ? new : $0.hasPrefix(old + "/") ? new + String($0.dropFirst(old.count)) : $0 }
         if nt != tp { Settings.shared.t.templates = nt }
+        NotificationCenter.default.post(name: .snMoved, object: nil, userInfo: ["from": old, "to": new])
     }
 
     // MARK: templates
@@ -326,8 +394,9 @@ final class Library: ObservableObject {
     func newFrom(_ id: String, _ name: String, in pid: String?) -> String? {
         guard let it = items[id], it.type == .notebook || it.type == .pdf, !Locks.blocked(id) else { return nil }
         let u = unique(name, ext: "snote", in: dir(for: pid))
+        openEditors(id).forEach { $0.flush() }
         NotebookFile.queue.sync {}      // a save still on its way goes into the copy
-        guard (try? fm.copyItem(at: it.url, to: u)) != nil else { return nil }
+        guard (try? fm.copyItem(at: it.url, to: u)) != nil else { try? fm.removeItem(at: u); return nil }
         for f in [NotebookFile.versionsName, "audio"] { try? fm.removeItem(at: u.appendingPathComponent(f)) }
         let old = it.name, shown = u.deletingPathExtension().lastPathComponent
         // opening it waits for this
@@ -341,7 +410,7 @@ final class Library: ObservableObject {
     func newNotebook(_ name: String, in pid: String?, _ k: Starter, paper: String?, size: PaperSize? = nil, count: Int? = nil, cover: String? = nil) -> String? {
         let u = unique(name, ext: "snote", in: dir(for: pid))
         let nb = k.make(name: name, paper: paper ?? folderPaper(pid) ?? Settings.shared.t.lastPaper, h: size?.h ?? Double(Ink.PH), booklet: size?.booklet ?? false, count: count ?? k.count ?? 1, cover: cover)
-        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { return nil }
+        do { try NotebookFile.create(at: u, nb); scan(); return rel(u) } catch { noRoom(); return nil }
     }
 
     // MARK: stars
@@ -359,6 +428,8 @@ final class Library: ObservableObject {
         var parent: String?          // where it came from
         var deleted: Date
         var kind: String             // folder | group | notebook | pdf | link
+        var locks: [String]? = nil   // what in it was locked and starred ("" is the thing itself): comes back with it
+        var stars: [String]? = nil
     }
     var trashDir: URL { root.appendingPathComponent(".Trash", isDirectory: true) }
     private var trashIndexURL: URL { trashDir.appendingPathComponent("index.json") }
@@ -375,14 +446,18 @@ final class Library: ObservableObject {
     func trash(_ id: String) -> Trashed? {
         guard let it = items[id] else { return nil }
         try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
-        let fname = UID.make() + "-" + it.url.lastPathComponent
+        let last = it.url.lastPathComponent, ext = ending(it.type)
+        let fname = UID.make() + (FileNames.bytes(last) > 235 ? ext.map { "." + $0 } ?? "" : "-" + last)      // (a file name is 255 bytes at most)
         let dest = trashDir.appendingPathComponent(fname)
+        // recording for it: the sound goes in first (the microphone stayed on, with nowhere to stop it)
+        if let r = Recorder.shared.item, r == id || r.hasPrefix(id + "/") { Recorder.shared.stop() }
         release(id); retire(id)       // open editors save first, then stop writing
         guard (try? fm.moveItem(at: it.url, to: dest)) != nil else { return nil }
-        followed(it.url, dest); ShareStore.shared.moved(id, to: rel(dest))
+        followed(it.url, dest); ShareStore.shared.moved(id, to: rel(dest)); Recorder.shared.moved(id, to: rel(dest))
         moveCopy(it.url, dest)
         var l = trashed()
-        let entry = Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue)
+        func under(_ l: [String]) -> [String]? { let m = l.filter { $0 == id || $0.hasPrefix(id + "/") }.map { String($0.dropFirst(id.count)) }; return m.isEmpty ? nil : m }
+        let entry = Trashed(id: fname, name: it.name, parent: it.parent, deleted: Date(), kind: it.type.rawValue, locks: under(Settings.shared.t.locked), stars: under(Settings.shared.t.starred))
         l.append(entry)
         saveTrash(l)
         Settings.shared.t.starred.removeAll { $0 == id || $0.hasPrefix(id + "/") }
@@ -393,19 +468,26 @@ final class Library: ObservableObject {
     func trashWithUndo(_ ids: [String]) {
         let done = ids.compactMap { trash($0) }
         guard !done.isEmpty else { return }
-        UIState.shared.say(done.count == 1 ? "Deleted “\(done[0].name)”" : "Deleted \(done.count) items", action: ("Undo", { [weak self] in for t in done { self?.restore(t) } }))
+        UIState.shared.say(done.count == 1 ? "Deleted “\(done[0].name)”" : "Deleted \(done.count) items", action: ("Undo", { [weak self] in for t in done.reversed() { self?.restore(t) } }))      // (a folder before what was taken out of it)
     }
     func restore(_ t: Trashed) {
         let src = trashDir.appendingPathComponent(t.id)
         let parentURL = t.parent.flatMap { items[$0]?.url } ?? root
-        let ext = src.pathExtension.isEmpty ? nil : src.pathExtension
-        let base = ext == nil ? t.name : t.name
-        let dest = unique(base, ext: ext, in: parentURL)
+        let dest = unique(t.name, ext: ItemType(rawValue: t.kind).flatMap { ending($0) }, in: parentURL)
         NotebookFile.queue.sync {}
         guard (try? fm.moveItem(at: src, to: dest)) != nil else { return }
-        followed(src, dest); ShareStore.shared.moved(rel(src), to: rel(dest))
+        let id = rel(dest)
+        followed(src, dest); ShareStore.shared.moved(rel(src), to: id); Recorder.shared.moved(rel(src), to: id)
         moveCopy(src, dest)
+        let locks = (t.locks ?? []).map { id + $0 }.filter { !Settings.shared.t.locked.contains($0) }, stars = (t.stars ?? []).map { id + $0 }.filter { !isStarred($0) }
+        if !locks.isEmpty { Settings.shared.t.locked += locks }
+        if !stars.isEmpty { Settings.shared.t.starred += stars }
         saveTrash(trashed().filter { $0.id != t.id }); scan()
+        // one that's still encrypted with no lock to open it by (its locked folder is gone): it gets its own
+        if Vault.key == nil {
+            let lost = allDocs.filter { ($0.id == id || $0.id.hasPrefix(id + "/")) && !Locks.isLocked($0.id) && Vault.isSealed($0.url) }.map(\.id)
+            if !lost.isEmpty { Settings.shared.t.locked += lost }
+        }
     }
     func purge(_ t: Trashed) {
         let src = trashDir.appendingPathComponent(t.id)

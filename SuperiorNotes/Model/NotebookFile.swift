@@ -313,9 +313,28 @@ enum NotebookFile {
     }
 
     static func create(at u: URL, _ nb: Notebook) throws {
+        let was = FileManager.default.fileExists(atPath: u.path)
         try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         mark(u, broken: false)       // a new notebook where a broken one used to be
-        save(nb, at: u)
+        guard save(nb, at: u) else {
+            // no room left: say so now, not an empty package that opens as a damaged notebook
+            if !was { try? FileManager.default.removeItem(at: u) }
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+    }
+    /// An earlier version is going back into a notebook that can't be read (on the queue): the unreadable files are kept
+    /// under another name first, and then it can be saved again. False when they couldn't be kept, or it's only locked.
+    static func mend(_ u: URL) -> Bool {
+        guard isBroken(u) else { return true }
+        guard !Vault.isSealed(u) || Vault.key != nil else { return false }
+        let fm = FileManager.default, t = Int(Date().timeIntervalSince1970)
+        for (k, n) in [mainName, backupName].enumerated() {
+            let f = u.appendingPathComponent(n)
+            guard fm.fileExists(atPath: f.path) else { continue }
+            guard (try? fm.copyItem(at: f, to: u.appendingPathComponent("notebook.unreadable-\(t)\(k == 0 ? "" : "-before").json"))) != nil else { return false }
+        }
+        mark(u, broken: false)
+        return true
     }
 
     static func createPDF(at u: URL, from src: URL, paper: String) throws {
@@ -324,6 +343,8 @@ enum NotebookFile {
         let dest = u.appendingPathComponent("source.pdf")
         try FileManager.default.copyItem(at: src, to: dest)
         guard let doc = CGPDFDocument(dest as CFURL) else { throw CocoaError(.fileReadCorruptFile) }
+        // it has a password: its pages can't be read (it came in as one empty page)
+        if doc.isEncrypted, !doc.isUnlocked, !doc.unlockWithPassword("") { throw Convert.Fail.password(src.deletingPathExtension().lastPathComponent) }
         var nb = Notebook()
         nb.isPDF = true; nb.paper = paper; nb.named = true
         nb.pages = (0..<doc.numberOfPages).compactMap { i in
@@ -335,7 +356,7 @@ enum NotebookFile {
         if nb.pages.isEmpty { nb.pages = [Page()] }
         // other apps' ink, highlights and notes, the PDF's contents and its links come along, editable
         if let pk = PDFDocument(url: dest) { PDFExtras.apply(&nb, doc: pk) }
-        save(nb, at: u)
+        guard save(nb, at: u) else { throw CocoaError(.fileWriteOutOfSpace) }
         if let pk = PDFDocument(url: dest) {
             // one page at a time: a long PDF's pages (and their text) would otherwise all stay in memory
             let texts = (0..<pk.pageCount).map { i in autoreleasepool { pk.page(at: i)?.string ?? "" } }

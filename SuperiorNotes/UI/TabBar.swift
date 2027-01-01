@@ -32,9 +32,7 @@ extension DropInfo {
 enum TabActions {
     /// The dragged notebook moved into (or out of) a group: its id changes, the tab follows.
     static func move(_ id: String, to pid: String?, lib: Library) -> String {
-        let before = lib.tabs
-        lib.move(id, to: pid)
-        return lib.tabs.first { !before.contains($0) } ?? id
+        lib.move(id, to: pid) ?? id
     }
     static func group(of id: String, _ lib: Library) -> Item? {
         lib.items[id]?.parent.flatMap { lib.items[$0] }.flatMap { $0.type == .group ? $0 : nil }
@@ -157,7 +155,8 @@ struct TabBar: View {
 
     private var active: String? { if case .doc(let id) = lib.view { return id }; return nil }
     /// Where a notebook made from the tab bar goes: with the one you're in, else the folder you were last in.
-    private var newHome: String? { active.flatMap { lib.items[$0]?.parent } ?? lib.lastFolder }
+    /// (One at the top of the library has no folder: the new one goes to the top too, not to the folder visited last.)
+    private var newHome: String? { if let a = active.flatMap({ lib.items[$0] }) { return a.parent }; return lib.lastFolder }
     @Namespace private var hl     // one highlight that slides from tab to tab
     @State private var sideOver = false
 
@@ -337,7 +336,7 @@ struct GroupCluster: View {
             .background(over ? Color.accentColor.opacity(0.25) : .clear, in: Capsule())
             .contentShape(.contextMenuPreview, Capsule())
             .onDrop(of: [.plainText], delegate: TabDrop(over: $over, act: { id in withAnimation(.snappy) { TabActions.drop(id, into: group, lib: lib) } },
-                                                        pages: { _ in if let src = PageDrag.pkg, let first = lib.kids(group.id).first(where: { $0.type == .notebook }) { PageTransfer.copy(PageDrag.pages, from: src, to: first.id) } }))
+                                                        pages: { _ in if let src = PageDrag.pkg, let first = members.first(where: { $0.type == .notebook }) { PageTransfer.copy(PageDrag.pages, from: src, to: first.id) } }))
             .contextMenu { groupMenu }
             .popover(isPresented: $panel, arrowEdge: .top) {
                 GroupPanel(group: group, active: active, importPDF: { panel = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { importing = true } })
@@ -395,6 +394,11 @@ struct GroupDot: View {
 
 /// A group at a glance: everything in it (open any, close its tab), add to it, and change it.
 struct GroupPanel: View {
+    /// Notebooks, then PDFs, then links, each by name ("HW 2" before "HW 10").
+    static func listed(_ l: [Item]) -> [Item] {
+        func rank(_ t: ItemType) -> Int { t == .notebook ? 0 : t == .pdf ? 1 : 2 }
+        return l.filter(\.isDoc).sorted { a, b in rank(a.type) != rank(b.type) ? rank(a.type) < rank(b.type) : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+    }
     let group: Item
     let active: String?
     var importPDF: () -> Void = {}
@@ -402,7 +406,7 @@ struct GroupPanel: View {
     @EnvironmentObject var ui: UIState
     var body: some View {
         let gc = Color(hex: lib.groupColor(group))
-        let items = lib.kids(group.id).filter(\.isDoc).sorted { ($0.type == .notebook ? 0 : $0.type == .pdf ? 1 : 2, $0.name) < ($1.type == .notebook ? 0 : $1.type == .pdf ? 1 : 2, $1.name) }
+        let items = Self.listed(lib.kids(group.id))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Ic(name: group.symbol ?? "group", size: 16, weight: .bold).foregroundStyle(gc)

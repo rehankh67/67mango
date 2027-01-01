@@ -345,7 +345,7 @@ struct MoveDialog: View {
     var body: some View {
         let first = lib.items[ids.first ?? ""]
         let inside: (String) -> Bool = { t in ids.contains { t == $0 || t.hasPrefix($0 + "/") } }
-        let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        let targets: [Item?] = [nil] + lib.items.values.filter { ($0.type == .folder || $0.type == .group) && !inside($0.id) }.sorted { FileNames.before($0.id, $1.id) }
         let hint: Item? = {
             guard ids.count == 1, let a = AICache.shared.info[ids[0]] else { return nil }
             let words = Set(Words.split(([a.title] + a.tags).joined(separator: " ")).filter { $0.count >= 3 })
@@ -390,10 +390,11 @@ struct MoveDialog: View {
         .onAppear { if ids.count == 1 { target = first?.parent } }
     }
     func go() {
-        let name = lib.items[ids.first ?? ""]?.name
-        for id in ids { lib.move(id, to: target) }
+        // (by the id it has now: one with the same name there made this open that one instead)
+        var at: String?
+        for id in ids { let n = lib.move(id, to: target); if at == nil { at = n } }
         ui.picked = []; ui.picking = false; ui.modal = nil
-        if placing, let n = (lib.items.values.first { $0.parent == target && $0.name == name }) { lib.openDoc(n.id) }
+        if placing, let at, lib.items[at] != nil { lib.openDoc(at) }
     }
 }
 

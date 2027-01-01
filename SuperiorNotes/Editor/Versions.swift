@@ -4,6 +4,18 @@ extension EditorController {
     /// Puts an earlier version back as one Undo step. The notebook as it was is kept as a version first.
     @discardableResult func restoreVersion(_ v: NotebookFile.Version) -> Bool {
         guard let old = NotebookFile.loadVersion(v), !old.pages.isEmpty else { return false }
+        if NotebookFile.isBroken(pkg) {
+            // the notebook itself couldn't be read: the version becomes the notebook (nothing was ever saved over the broken one)
+            let u = pkg
+            guard NotebookFile.queue.sync(execute: { NotebookFile.mend(u) }) else { return false }
+            shp = nil; clearSel()
+            nb = old; undoS = []; redoS = []; undoN = 0; redoN = 0
+            pdf = NotebookFile.pdf(pkg)
+            curPage = min(curPage, nb.pages.count - 1)
+            changed(); flush()
+            canvas?.rebuild()
+            return true
+        }
         flush()
         let u = pkg, n = nb.pages.count
         NotebookFile.queue.sync { NotebookFile.snapshot(u, pages: n, force: true) }
@@ -24,7 +36,7 @@ extension Library {
         let dest = unique("\(it.name) (\(f.string(from: v.date)))", ext: "snote", in: it.url.deletingLastPathComponent())
         let fm = FileManager.default
         NotebookFile.queue.sync {}
-        guard (try? fm.copyItem(at: it.url, to: dest)) != nil else { return nil }
+        guard (try? fm.copyItem(at: it.url, to: dest)) != nil else { try? fm.removeItem(at: dest); return nil }
         for n in [NotebookFile.versionsName, NotebookFile.journalName] { try? fm.removeItem(at: dest.appendingPathComponent(n)) }
         var nb = old; nb.named = true
         let ok = NotebookFile.queue.sync { NotebookFile.save(nb, at: dest) }
@@ -35,8 +47,15 @@ extension Library {
     func restoreClosed(_ id: String, _ v: NotebookFile.Version) -> Bool {
         guard let it = items[id], let old = NotebookFile.loadVersion(v) else { return false }
         let u = it.url
-        NotebookFile.queue.sync { NotebookFile.snapshot(u, pages: NotebookFile.load(u).pages.count, force: true) }
-        return NotebookFile.update(u) { nb in nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments; return true }
+        return NotebookFile.queue.sync { () -> Bool in
+            let now = NotebookFile.read(u)
+            // it can't be read: what's there is kept aside and the version takes its place
+            if now.state == .broken { return NotebookFile.mend(u) && NotebookFile.save(old, at: u) }
+            NotebookFile.snapshot(u, pages: now.nb.pages.count, force: true)
+            var nb = now.nb
+            nb.pages = old.pages; nb.index = old.index; nb.comments = old.comments
+            return NotebookFile.save(nb, at: u)
+        }
     }
 }
 

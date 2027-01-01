@@ -45,7 +45,7 @@ struct FolderColors: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Folder.colors, id: \.0) { c in
-                Button { color = c.0 } label: { Swatch(hex: c.1, on: color == c.0).frame(maxWidth: .infinity) }.buttonStyle(.plain).accessibilityLabel(c.0.capitalized)
+                Button { color = c.0 } label: { Swatch(hex: c.1, on: Folder.hex(color).lowercased() == c.1).frame(maxWidth: .infinity) }.buttonStyle(.plain).accessibilityLabel(c.0.capitalized)
             }
             ColorPicker("Any colour", selection: Binding(get: { Color(hex: Folder.hex(color)) }, set: { color = UIColor($0).hexString }), supportsOpacity: false).labelsHidden().frame(maxWidth: .infinity)
         }
@@ -310,7 +310,9 @@ struct FolderDialog: View {
             if let it = lib.items[e], nm != it.name, let nid = lib.rename(e, to: nm) { id = nid }
             lib.setMeta(id, m); return
         }
-        let id = lib.newFolder(nm, in: parent, meta: m), moving = candidates.map(\.id).filter(picked.contains)
+        let id = lib.newFolder(nm, in: parent, meta: m), here = candidates.map(\.id)
+        // (picked from search, they can be in other folders: those come too)
+        let moving = here.filter(picked.contains) + picked.subtracting(here).filter { lib.items[$0] != nil }.sorted()
         for s in starts {
             let t = s.name.trimmingCharacters(in: .whitespaces), what = t.isEmpty ? (s.group ? "Untitled group" : "Untitled notebook") : t
             if s.group { _ = lib.newFolder(what, in: id, meta: FolderMeta(type: "group", color: color)) }
