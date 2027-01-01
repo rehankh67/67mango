@@ -52,6 +52,7 @@ struct FNote {
     var title = ""
     var pages: [FPage] = []
     var pdfs: [String: Data] = [:]
+    var sounds: [(name: String, data: Data)] = []
     var lost: [String: Int] = [:]       // what couldn't come along, by kind
     mutating func lose(_ what: String, _ n: Int = 1) { if n > 0 { lost[what, default: 0] += n } }
     var inkCount: Int { pages.reduce(0) { $0 + $1.ink.count } }
@@ -131,6 +132,8 @@ enum Foreign {
     static func json(_ d: Data) -> Any? { try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) }
     /// A number that JSON may hold as an Int, a Double or a word.
     static func num(_ v: Any?) -> Double? { guard !(v is Bool) || v is NSNumber else { return nil }; if let n = v as? NSNumber { let d = n.doubleValue; return ok(d) ? d : nil }; return (v as? String).flatMap(Double.init).flatMap { ok($0) ? $0 : nil } }
+    /// A colour kept as one whole number, 0xAARRGGBB (negative in some files).
+    static func argb(_ v: Any?) -> FColor? { ((v as? Int).map(Int64.init) ?? (v as? NSNumber)?.int64Value).map { FColor(argb: UInt32(truncatingIfNeeded: $0)) } }
     /// "data:image/png;base64,…"
     static func dataURL(_ s: String) -> Data? { s.range(of: "base64,").flatMap { Data(base64Encoded: String(s[$0.upperBound...]), options: .ignoreUnknownCharacters) } }
 
