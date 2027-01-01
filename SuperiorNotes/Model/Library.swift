@@ -330,7 +330,8 @@ final class Library: ObservableObject {
         guard (try? fm.copyItem(at: it.url, to: u)) != nil else { return nil }
         for f in [NotebookFile.versionsName, "audio"] { try? fm.removeItem(at: u.appendingPathComponent(f)) }
         let old = it.name, shown = u.deletingPathExtension().lastPathComponent
-        NotebookFile.queue.sync { NotebookFile.updateNow(u) { nb in
+        // opening it waits for this
+        NotebookFile.queue.async { NotebookFile.updateNow(u) { nb in
             nb.share = nil; nb.uid = nil; nb.tasks = nil; nb.audio = nil; nb.chat = []; nb.comments = []; nb.named = true
             _ = Starter.renamed(&nb, from: old, to: shown); return true
         } }

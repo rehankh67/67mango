@@ -33,7 +33,7 @@ struct Navigator: View {
             HStack(spacing: 8) {
                 Text(lib.items[ed.itemID]?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(ed.nb.pages.count) pages").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondary)
+                Text("\(ed.nb.pages.count) page\(ed.nb.pages.count == 1 ? "" : "s")").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.secondary)
                 Button { withAnimation(Motion.panel) { ed.fly = nil } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                 }

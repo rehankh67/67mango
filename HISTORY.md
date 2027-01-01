@@ -264,3 +264,16 @@ name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact d
   everyone's newer ink (live since sharing shipped, Dec 18; now `undoSharedPages`); ink and pictures changed by a page step never reached others; `F1 = 5 kN`
   read as a farad; a trashed, recreated and restored name could unshare the real notebook; page order could differ after moves at the same time;
   comments sent by page number landed one off (`pid`); `[ship]` in a message could be cancelled half-way (uploads are by hand, on main, now).
+
+## Round of Jan 1 2027
+- Arrange rewritten: drag straight away, overlaps can't happen (`BarPlan`), undo, a − on every button, corner resize. Hold any toolbar to start.
+  Presets take the same number of cells for every tool, so switching pens never moves the other buttons.
+- ••• is one panel with two tabs (Notebook, Page) and only shows tools that aren't on a toolbar. Hold the page number: the same page actions and a slider.
+  Hold the battery: how long it lasts, brightness, lighter mode, what the corner shows.
+- Recordings: pause, marks, waveform, list, page follows, words on the iPad (`Spoken`, one at a time, only while charging unless asked).
+- Portrait, with its own toolbars if wanted. Checked on iPad mini screenshots both ways (`[mini]`).
+- New notebook: starts as class notes, homework, lab report, logbook, week plan, to do, whiteboard or any notebook kept as a template; covers; names that carry on
+  ("HW 4"). New group: starts with a set of notebooks, its website, any colour. The keyboard no longer opens by itself there: it hid the choices.
+- Importers rewritten and added: Notability (.note and the newer .ntb), OneNote .one, Noteful, Samsung Notes, CollaNote, Flexcil, Nebo, reMarkable, Xournal++,
+  Excalidraw, tldraw, Rnote, InkML, Saber, PencilKit. Tested off the Mac on about 180 public sample files and on thousands of damaged ones. Not read: .onepkg
+  (needs LZX), BOOX, Noteastic, Stylus Labs Write, pictures in Nebo, vector pictures in Rnote, equations in OneNote. White ink on dark paper turns black.

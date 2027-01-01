@@ -127,7 +127,7 @@ enum Starter: String, CaseIterable, Identifiable {
             let old = best[stem]
             best[stem] = (max(n, old?.n ?? 0), max(s[r].hasPrefix("0") ? s[r].count : 0, old?.wide ?? 0), min(i, old?.at ?? i))
         }
-        let months = Set(Calendar(identifier: .gregorian).shortMonthSymbols.map { $0.lowercased() })
+        let months = Set((Calendar.current.shortMonthSymbols + Calendar.current.monthSymbols).map { $0.lowercased() })
         return best.filter { k, _ in !months.contains(k.split(separator: " ").last.map { $0.lowercased() } ?? "") }.sorted { $0.value.at < $1.value.at }.prefix(most).map { k, v in
             let d = String(v.n + 1); return k + String(repeating: "0", count: max(0, v.wide - d.count)) + d
         }

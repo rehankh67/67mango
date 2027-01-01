@@ -4,10 +4,14 @@ Read this first: what the project is, how Rehan wants it worked on, and the rule
 way they are, round by round, is in HISTORY.md (search it, don't read it through). Menus and collaboration designs: DESIGN-menus.md.
 
 ## The app
-Native SwiftUI + UIKit notes app for iPad (GoodNotes replacement), iPadOS 26+, landscape only, one window. Project made by
+Native SwiftUI + UIKit notes app for iPad (GoodNotes replacement), iPadOS 26+, portrait and landscape, one window. Project made by
 XcodeGen (`project.yml`), CocoaPods for Google ML Kit handwriting, a Cloudflare Worker in `cloud/`. The repo is **public**.
 - `Model/` notebooks, files, library, settings, encryption. `Ink/` drawing and geometry, no UI. `Editor/` the canvas
   (`CanvasView`: PageTiles + LiveLayer per page), `EditorController`, `DocHost` (chrome), `BarGrid` (toolbars), sharing.
+- Toolbars: `Model/BarPlan` (arithmetic only), `Editor/BarGrid` (drawing and dragging), `Editor/Arrange`. Portrait can have its own set (`tall:` keys).
+- Importing: everything goes through `ImportAny.run`/`item`. Other apps' notes: `Services/Foreign` (plain Foundation readers → `FNote` → `ForeignImport.build`);
+  a file's kind is told by its insides (`ForeignKind.of`). Credits in THIRD-PARTY.md.
+- New notebooks: `Model/Starter` (layouts, covers, names), `UI/Create` (the sheets). A cover is a page whose paper is `cover:style:#colour`.
 - `Library/`, `UI/` (theme, settings, modals, tabs). `Services/` import/export, search, handwriting, AI, connector, backup.
 - `App/` start-up, shortcuts, and the test modes (`-SNSnap …`). `Widget/` the Home Screen widget.
 - `cloud/` `index.ts` the Claude connector (`/mcp/<key>`, `/up`, `/f/<token>` downloads, `/report`), `room.ts` shared notebooks.
@@ -33,7 +37,7 @@ XcodeGen (`project.yml`), CocoaPods for Google ML Kit handwriting, a Cloudflare 
    `gh workflow run build.yml --ref main -f ship=true`. It runs the logic tests first and doesn't upload if one fails (a speed budget can fail
    on a busy Mac: look, then `gh run rerun <id> --failed`).
 - Other jobs by tag in the newest commit's message: `[mem]` memory and CPU profile (after any change to drawing or caching), `[m1]` heavy
-  use, `[robot]` UI robot, `[screens]` every screen in dark and light. `feedback.yml` by hand: TestFlight crash logs.
+  use, `[robot]` UI robot, `[screens]` every screen in dark and light, `[mini]` every screen on an iPad mini, upright and sideways. `feedback.yml` by hand: TestFlight crash logs.
 - Version stays **1.1** (1.0.134 would sort above 1.0); the build number is the run number.
 - The upload archives unsigned and signs on export (archiving signed made a certificate per run until Apple's limit).
 - After changing Settings: `python3 Tools/settings_index.py`. New settings also go in `SettingsDocs.about` (Tools2.swift).
@@ -75,7 +79,7 @@ and the `dsym-<build>` artifact.
 
 ## Not checked on a real iPad yet
 Recording sound (and a call in the middle), the widget and its signing on upload, nightly backup, ruler with fingers and Pencil, Pencil Pro
-roll, two iPads editing the same pages offline, opening where you left off, Notability import on a real file, video transcripts.
+roll, two iPads editing the same pages offline, opening where you left off, video transcripts, dragging in Arrange, turning the iPad while writing, recordings written down as words.
 
 ## Known, not done
 - Your own iPads don't sync by themselves (share the notebook with yourself meanwhile). Needs a design of its own.
