@@ -145,7 +145,8 @@ extension Shapes {
                 let score = abs(log2(gap / ideal)) + odd - 0.9 * hit
                 if best == nil || score < best!.1 - 1e-9 { best = (s, score) }
             }
-            return best?.0 ?? (pi ? niceStep(span) : niceStep(span))
+            // no room for a number at every tick: the fewest ticks there can be (the numbers are thinned out when drawn)
+            return best?.0 ?? list.filter { span / $0 >= 1.999 }.max() ?? niceStep(span)
         }
         if g.polar == true {
             let R = abs(g.xmax!)

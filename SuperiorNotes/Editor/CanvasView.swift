@@ -3114,7 +3114,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         centerContent()
         DispatchQueue.main.async { [weak self] in
             guard let self, let c = self.ctrl, c.sideX != nil, let r = c.graphRect else { return }
-            let need = min(r.maxX + 18 - edge, max(0, r.minX - 110))
+            let need = min(r.maxX + 96 - edge, max(0, r.minX - 110))        // (with room for the equations written beside it)
             guard need > 1 else { return }
             let most = self.contentSize.width - self.bounds.width + self.contentInset.right
             self.setContentOffset(CGPoint(x: min(most, self.contentOffset.x + need), y: self.contentOffset.y), animated: true)

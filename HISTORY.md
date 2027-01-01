@@ -288,6 +288,10 @@ name it with `python3 Tools/symbolize.py rec.txt <dsym dir>` using CI artifact d
 - New: Statics, Beams and stress, Differential equations, Thermo and fluids, Control systems, Tables and plots, Formulas and units, Logic gates, Page kit
   (took over Date stamp and Box the title). Their answers are checked in `Tools/addons_answers.mjs`.
 - Presets from how you write (`Habits`): after an import, or Settings → Library. At most four per tool, needs enough strokes, never changes anything by itself.
+- Graph panel at the side (`GraphPanel`, `GraphEditing`): equations, points, axes, and variables and functions for the whole notebook (`Notebook.defs`). Pulled out by a tab at the edge, or by tapping a graph on a wide screen. One thing at the side at a time: AI, index, graph panel, side window.
+- A curve keeps what its names stand for (`ShapeGeo.defs`), so it draws the same when it's copied, shared or exported. A slider drag is one Undo step for every page it changes.
+- New graphs pick their own tick steps (`geo.auto`, `Shapes.autoSteps`) from their size and from what's on them; worked out in `push`, never while writing. A step picked by hand stays. Older graphs keep theirs.
+- `#rrggbbaa` colours were read wrong everywhere (see-through fills came out solid in another colour).
 - Bug sweep by area, about 100 fixed. The ones that matter most when reading old code:
   - New pages: one place decides what a page looks like (`Notebook.newPage(at:like:)`): like the page beside it. Twelve places each had their own idea.
   - Highlighter categories: a category was only a colour, and the default ones used colours that weren't in the swatches, so nothing was filed. Highlights

@@ -354,6 +354,7 @@ struct AxisPanel: View {
                 }
             }
             }
+            .layoutPriority(1)
         }
     }
     /// Tick spacing for both axes at once, or each on its own.

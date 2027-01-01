@@ -81,7 +81,7 @@ import XCTest
         let ed = graph(["a*x"], [GraphDef(n: "a", e: "2"), GraphDef(n: "b", e: "3*a"), GraphDef(n: "c", e: "1")])
         ed.removeDef("a"); XCTAssertEqual(ed.defs.count, 3, "one that's in use stays"); ed.removeDef("c"); XCTAssertEqual(ed.defs.count, 2)
         ed.renameDef("a", to: "b"); XCTAssertEqual(ed.defs.first?.n, "a"); ed.renameDef("a", to: "m")
-        XCTAssertEqual(ed.defs.map(\.n), ["m", "b"]); XCTAssertEqual(ed.defs[1].e, "3m"); XCTAssertEqual(curves(ed)[0].geo?.expr, "m*x"); XCTAssertEqual(Plots.fn(curves(ed)[0].geo!)(2), 4)
+        XCTAssertEqual(ed.defs.map(\.n), ["m", "b"]); XCTAssertEqual(ed.defs[1].e, "3*m"); XCTAssertEqual(curves(ed)[0].geo?.expr, "m*x"); XCTAssertEqual(Plots.fn(curves(ed)[0].geo!)(2), 4)
         ed.undo(); XCTAssertEqual(curves(ed)[0].geo?.expr, "a*x"); XCTAssertEqual(ed.defs.first?.n, "a")
     }
     func testHiddenCurves() {
