@@ -32,7 +32,8 @@ struct UndoOp {
 struct ShapeSel: Equatable { var page: Int; var id: String }
 struct CmPin: Equatable, Identifiable { var id: String; var pt: CGPoint; var color: String; var ink: Bool }
 
-struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var src: URL? = nil; var t = Date() }   // src: folder holding the pictures' files
+struct ClipData { var ss: [Stroke]; var ims: [PageObject]; var image: UIImage?; var src: URL? = nil; var t = Date()   // src: folder holding the pictures' files
+                  var u = 1.0 }     // the scale of the page it came from (a whiteboard's units are bigger on screen)
 
 /// The notebook's contents changed: ink added or erased, a page added, undo. This fires on every
 /// stroke, so it lives apart from the editor's other state: only views that show the notebook's
@@ -96,7 +97,8 @@ final class EditorController: ObservableObject {
     @Published var canUndo = false
     @Published var canRedo = false
     var pull: CGFloat = 0               // overscroll for pull-to-add-page (drawn by the canvas itself)
-    @Published var textEditing: (page: Int, obj: PageObject)?
+    @Published var textEditing: (page: Int, obj: PageObject)? { didSet { textOn = textEditing.flatMap { nb.pages[safe: $0.page]?.id } } }
+    private var textOn: String?              // the page being typed on, by id: its number can change while you type
     @Published var textDraft: PageObject?    // style of the box being typed in (for the text bar)
     @Published var textRect: CGRect?         // where it is on screen
     @Published var selRect: CGRect?        // selection box in the editor's coordinates, for the floating bar
@@ -230,8 +232,7 @@ final class EditorController: ObservableObject {
         guard nb.isBoard, i < nb.pages.count else { return }
         let before = nb.pages, meta = (nb.index, nb.comments), fr = nb.frames
         var p = nb.pages[i]; p.id = UID.make()
-        p.strokes = p.strokes.map { var s = $0; s.id = UID.make(); return s }
-        p.images = p.images.map { var o = $0; o.id = UID.make(); return o }
+        (p.strokes, p.images) = Copies.of(p.strokes, p.images)
         p.nm = uniqueBoardName((p.nm ?? "Board") + " copy")
         nb.pages.insert(p, at: i + 1)
         nb.frames = Self.shiftFrames(nb.frames, from: i + 1, by: 1)
@@ -328,9 +329,9 @@ final class EditorController: ObservableObject {
     func toggleMag() {
         if magOn { magOn = false; magHidden = false; magWork?.cancel(); mag = nil; canvas?.showMagBox(nil); return }
         if mirror != nil { UIState.shared.say("Close the split view first"); return }
-        let i = cp, w = 240.0, h = 110.0
+        let i = cp, w = 240.0 / unit(i), h = 110.0 / unit(i)
         let v: (x: Double, y: Double) = canvas?.visibleCenter(page: i) ?? (400, 300)
-        var m = Mag(page: i, x: v.x - w / 2, y: v.y - h / 2 - 120, w: w, h: h)
+        var m = Mag(page: i, x: v.x - w / 2, y: v.y - h / 2 - 120 / unit(i), w: w, h: h)
         clampMag(&m)
         if let r = rows(i) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
         mag = m; magOn = true; magHidden = false
@@ -343,11 +344,12 @@ final class EditorController: ObservableObject {
     /// The paper's rows (first line, spacing), so the box lands on whole rows of lined and squared paper.
     func rows(_ i: Int) -> (Double, Double)? {
         guard i < nb.pages.count else { return nil }
+        let u = unit(i)
         switch nb.pages[i].paper ?? nb.paper {
-        case "lined": return (112, 32)
-        case "college", "legal": return (112, 24)
-        case "grid", "dots": return (0, 32)
-        case "eng": return (Paper.ENG.top, Paper.ENG.g)
+        case "lined": return (112 / u, 32 / u)
+        case "college", "legal": return (112 / u, 24 / u)
+        case "grid", "dots": return (0, 32 / u)
+        case "eng": return (Paper.ENG.top / u, Paper.ENG.g / u)
         default: return nil
         }
     }
@@ -382,8 +384,8 @@ final class EditorController: ObservableObject {
     func magNewLine() {
         guard var m = mag else { return }
         magWork?.cancel()
-        let step = rows(m.page)?.1 ?? 32
-        m.x = 20
+        let step = rows(m.page)?.1 ?? 32 / unit(m.page)
+        m.x = 20 / unit(m.page)
         m.y += max(step, (m.h * 0.5 / step).rounded() * step)
         if let r = rows(m.page) { m.y = r.0 + ((m.y - r.0) / r.1).rounded() * r.1 }
         clampMag(&m)
@@ -470,7 +472,7 @@ final class EditorController: ObservableObject {
         guard i < nb.pages.count else { return nil }
         let cover = tapeCover
         return nb.pages[i].strokes.last { s in
-            (s.tool == "tape" || (s.tool == "hl" && cover.contains(s.color.lowercased()))) && Geo.hits(s, x, y, s.w / 2 + 3)
+            (s.tool == "tape" || (s.tool == "hl" && cover.contains(s.color.lowercased()))) && Geo.hits(s, x, y, s.w / 2 + 3 / unit(i))
         }
     }
     func toggleTape(_ s: Stroke, page i: Int) {
@@ -490,14 +492,16 @@ final class EditorController: ObservableObject {
     }
 
     /// Double-tapped a tool: the tool to go back to once the stroke is done.
-    var oneShot: String?
+    var oneShot: String? { didSet { oneShotTool = oneShot == nil ? nil : t.tool } }
+    private var oneShotTool: String?         // the tool that was double-tapped
     /// A stroke is done: a double-tapped tool goes back to the tool from before, and so does the eraser when its
     /// "Back to my tool after erasing" switch is on (however it was picked: toolbar, Pencil double-tap, gesture).
     func endOneShot() {
         if let back = oneShot {
+            let was = oneShotTool
             oneShot = nil
-            if t.tool != back { prevTool = t.tool; set.t.tool = back }
-            return
+            // (another tool was picked since, from the ring or a preset: that one stays)
+            if was == t.tool { if t.tool != back { prevTool = t.tool; set.t.tool = back }; return }
         }
         if t.tool == "eraser", t.er.back == true {
             let back = prevTool != "eraser" && (ToolState.isInk(prevTool) || ["pencil", "lasso", "text", "tape"].contains(prevTool)) ? prevTool : "pen"
@@ -665,6 +669,8 @@ final class EditorController: ObservableObject {
     func flush() {
         saveTask?.cancel()
         guard !gone else { return }
+        keepTyping()
+        saveTask?.cancel()
         firstChange = nil; structural = false; metaPending = false; dirtyPages = []; journalTask?.cancel(); journalFirst = nil
         let snapshot = nb, u = pkg, r = rev, seq = collab?.seq
         let ok = Self.saveQ.sync { FileManager.default.fileExists(atPath: u.path) ? NotebookFile.saveOrHold(snapshot, at: u) : true }
@@ -676,6 +682,7 @@ final class EditorController: ObservableObject {
     /// up to date too (before, it only updated when you left the notebook — switch apps and it kept the old version).
     func backgrounded() {
         guard !gone, !NotebookFile.isBroken(pkg), FileManager.default.fileExists(atPath: pkg.path) else { return }
+        keepTyping()
         // iOS gives the app time to finish: the save first, then the thumbnail and the PDF copy
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(bg) }
@@ -701,6 +708,7 @@ final class EditorController: ObservableObject {
     }
     /// Leaving the notebook: save, thumbnail, PDF copy next to it, handwriting index.
     func close() {
+        canvas?.endTextEditing()       // a text box still open is kept (it was written back after the last save, and lost)
         if !inPeek || hasRail { LastPage.set(pkg, cp) }
         saveNow()
         guard !gone, FileManager.default.fileExists(atPath: pkg.path) else { return }
@@ -774,7 +782,7 @@ final class EditorController: ObservableObject {
         if op.structural != nil, collab != nil || op.after != nil {
             let inv = undoSharedPages(op)
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
-            sel = nil; undoN = undoS.count; redoN = redoS.count
+            dropSel(); undoN = undoS.count; redoN = redoS.count
             structural = true; changed()
             return
         }
@@ -784,7 +792,8 @@ final class EditorController: ObservableObject {
             collab?.send(CollabOp(by: Me.id, k: "d", d: back.map { shareable($0.wire) }.filter { !$0.isEmpty }))
             var inv = UndoOp(pages: [], label: op.label, t: op.t); inv.delta = back
             if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
-            sel = nil; undoN = undoS.count; redoN = redoS.count
+            dropSel(); undoN = undoS.count; redoN = redoS.count
+            refreshOpenShape()
             changed()
             return
         }
@@ -815,11 +824,12 @@ final class EditorController: ObservableObject {
             for (i, _, _) in op.pages where i < nb.pages.count { canvas?.refresh(i) }
         }
         if redo { undoS.append(inv); trimUndo() } else { redoS.append(inv) }
-        sel = nil
+        dropSel()
+        refreshOpenShape()
         undoN = undoS.count; redoN = redoS.count
         changed()
     }
-    func undo() { Counters.add("undo"); restore(redo: false) }
+    func undo() { Counters.add("undo"); settleEdits(); restore(redo: false) }
     /// Points of ink only this undo step keeps alive: strokes the page no longer has, or whose points
     /// changed. Unchanged strokes share their memory with the page, so they cost nothing extra.
     private func undoCost(_ ps: [(Int, [Stroke], [PageObject])]) -> Int {
@@ -871,7 +881,40 @@ final class EditorController: ObservableObject {
         push(i, before, "Remove AI writing"); changed(); canvas?.refresh(i)
         UIState.shared.say("Removed", action: ("Undo", { [weak self] in self?.undo() }))
     }
-    func redo() { restore(redo: true) }
+    func redo() { settleEdits(); restore(redo: true) }
+    /// Undo or Redo in the middle of something (typing in a text box, dragging a shape, an equation half typed): what it
+    /// changed so far becomes a step of its own first. Its old copy of the page used to stay behind and become some later
+    /// step's "before", so undoing that one took away everything written in between.
+    private func settleEdits() {
+        canvas?.endTextEditing()
+        canvas?.cutOffDrag(); mirror?.cutOffDrag()
+        closeEdits { _ in true }
+    }
+    /// A drag, an erase or a live shape edit that was never finished gets its Undo step now. `same`: whether page `i` is
+    /// still the page it was; if one isn't, the change stays (and is saved) without a step.
+    func closeEdits(_ same: (Int) -> Bool) {
+        guard moveBefore != nil || shapeBefore != nil || !eraseBefores.isEmpty else { return }
+        var open: [(list: [(Int, [Stroke], [PageObject])], label: String)] = []
+        if let b = moveBefore { open.append((list: [b], label: "Moved")) }
+        if let b = shapeBefore { open.append((list: [b], label: "Shape edited")) }
+        if !eraseBefores.isEmpty { open.append((list: Array(eraseBefores.values), label: "Erased")) }
+        moveBefore = nil; shapeBefore = nil; eraseBefores = [:]
+        for o in open {
+            guard !remoteApplying, o.list.allSatisfy({ same($0.0) && $0.0 < nb.pages.count }) else { changed(); continue }
+            if o.list.contains(where: { b in nb.pages[b.0].strokes != b.1 || nb.pages[b.0].images != b.2 }) { push(o.list, o.label) }
+        }
+    }
+    /// The open shape's handles and menu follow it after Undo or Redo (they stayed where it had been), and go if it's gone.
+    private func refreshOpenShape() {
+        guard shp != nil else { return }
+        if shpStroke == nil { closeShape() } else { canvas?.refreshShape() }
+    }
+    /// The selection goes, its box on the page with it, and Select hands back the tool you had (see `clearSel`).
+    func dropSel() {
+        if cropping != nil { cropping = nil }
+        if sel != nil { sel = nil; canvas?.refreshSel(); mirror?.refreshSel() }
+        if let r = selReturn { selReturn = nil; if t.tool == "lasso" { set.t.tool = r } }
+    }
 
     // MARK: ink
     /// PDF words on a page (nil while they load; the page refreshes when ready).
@@ -927,8 +970,8 @@ final class EditorController: ObservableObject {
     /// Rules tuned in Tools/scribble-check (tune2.py) on the user's own notebooks: real scratch-outs must erase,
     /// letters written over a line or next to other letters (Σ, M, W, cursive "ng") must not.
     func scribbleErase(_ P: [Double], page i: Int, tool: String = "pen") -> Bool {
-        guard let shape = Geo.scribbleShape(P) else { return false }
-        let pool = tool == "marker" || tool == "hl" ? nb.pages[i].strokes.filter { $0.tool == tool } : nb.pages[i].strokes
+        guard let shape = Geo.scribbleShape(P, least: 10 / unit(i)) else { return false }
+        let pool = nb.pages[i].strokes.filter { $0.lk != true && (tool == "marker" || tool == "hl" ? $0.tool == tool : true) }      // (locked ink stays)
         let cut = Geo.scribbleCut(pool, P)
         guard !cut.remove.isEmpty else { return false }
         // only when drawn on top of that ink: letters written on empty paper never erase anything
@@ -1070,7 +1113,7 @@ final class EditorController: ObservableObject {
                 var c = 0, j = 0
                 while j < s.pts.count { if inside(s.pts[j], s.pts[j + 1]) { c += 1 }; j += 3 }
                 let n = s.count
-                if c == 0 { out.append(s); continue }
+                if c == 0 || s.lk == true { out.append(s); continue }       // (locked ink isn't cut either)
                 if c == n { out.append(s); selIDs.insert(s.id); continue }
                 let r = Geo.splitBy(s, inside)
                 out += r.outs + r.ins; r.ins.forEach { selIDs.insert($0.id) }; split = true
@@ -1094,7 +1137,8 @@ final class EditorController: ObservableObject {
             // page, PDF and all). The PDF's own words come along for Copy text / Highlight in its menu.
             var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
             var j = 0; while j + 1 < poly.count { x0 = min(x0, poly[j]); x1 = max(x1, poly[j]); y0 = min(y0, poly[j + 1]); y1 = max(y1, poly[j + 1]); j += 2 }
-            guard x1 - x0 > 12, y1 - y0 > 12 else { return }
+            let least = 12 / unit(i)
+            guard x1 - x0 > least, y1 - y0 > least else { return }
             sel = Selection(page: i, strokes: [], objects: [], box: [x0, y0, x1, y1], tx: tx.isEmpty ? nil : tx, area: true); canvas?.refresh(i)
         }
     }
@@ -1179,17 +1223,33 @@ final class EditorController: ObservableObject {
         push(s.page, before, "Cropped")
         select(s.page, [], [id]); canvas?.refresh(s.page)
     }
+    /// Whether the selection has anything a colour or line width can change (ink or typed text).
+    var canStyleSel: Bool {
+        guard let s = sel, s.page < nb.pages.count else { return false }
+        return !s.strokes.isEmpty || nb.pages[s.page].images.contains { $0.kind == "text" && s.objects.contains($0.id) }
+    }
     /// Recolours and/or rescales the line width of the selected strokes (one undo step).
     func restyleSel(color: String?, scale: Double?) {
-        guard let s = sel, s.page < nb.pages.count, !s.strokes.isEmpty else { return }
-        let before = snap(s.page)
+        guard let s = sel, s.page < nb.pages.count, canStyleSel else { return }
+        let before = snap(s.page), u = unit(s.page)
         nb.pages[s.page].strokes = nb.pages[s.page].strokes.map { st in
             guard s.strokes.contains(st.id) else { return st }
             var n = st
             if let color, st.tool != "pencil" { n.color = color }
-            if let scale, scale.isFinite { n.w = Geo.clamp(st.w * scale, 0.3, 80) }
+            if let scale, scale.isFinite { n.w = Geo.clamp(st.w * scale, 0.3 / u, 80) }
             return n
         }
+        // typed text takes the colour too (picking one for a selected text box did nothing)
+        if let color {
+            nb.pages[s.page].images = nb.pages[s.page].images.map { o in
+                guard o.kind == "text", s.objects.contains(o.id) else { return o }
+                var n = o; n.color = color
+                let runs = (o.runs ?? []).compactMap { r -> TextRun? in var x = r; x.c = nil; return x.b == nil && x.i == nil && x.u == nil ? nil : x }
+                n.runs = runs.isEmpty ? nil : runs
+                return n
+            }
+        }
+        guard nb.pages[s.page].strokes != before.1 || nb.pages[s.page].images != before.2 else { return }
         push(s.page, before, color != nil ? "Recoloured" : "Line width")
         canvas?.refresh(s.page)
     }
@@ -1241,11 +1301,16 @@ final class EditorController: ObservableObject {
     }
     /// Moves or resizes the selection. Called live while dragging; `done` records undo.
     var moveBefore: (Int, [Stroke], [PageObject])?
-    func transformSel(dx: Double, dy: Double, scale: Double, from base: Selection, baseStrokes: [Stroke], baseObjs: [PageObject], done: Bool) {
+    func transformSel(dx: Double, dy: Double, scale: Double, from base: Selection, baseStrokes: [Stroke], baseObjs: [PageObject], done: Bool, resize: Bool = false, record: Bool = true) {
         let i = base.page
         if moveBefore == nil { moveBefore = snap(i); selSnapState = (false, false) }
         var dx = dx, dy = dy
-        if scale == 1 { (dx, dy) = selSnapped(i, base.box, dx, dy) }
+        // (a resize at exactly its own size, like a Pencil pressed harder before it moves, is still a resize: as a move
+        // it snapped to the grid and left the sliding picture behind, which then stayed under the resized ink)
+        if scale == 1, !resize {
+            (dx, dy) = selSnapped(i, base.box, dx, dy)
+            if done, record { (dx, dy) = Self.keptOn(base.box, dx, dy, height: nb.pages[i].height, room: 24 / unit(i), strokes: baseStrokes, objs: baseObjs) }
+        }
         // keep the result on a sensible scale (no runaway sizes from extreme drags)
         let bw = max(base.box[2] - base.box[0], 1), bh = max(base.box[3] - base.box[1], 1)
         let scale = Geo.clamp(scale, max(0.02, 4 / max(bw, bh)), min(20, 4000 / max(bw, bh)))
@@ -1255,7 +1320,7 @@ final class EditorController: ObservableObject {
         let scaleW = t.wmode == "scale"
         // a plain move: slide a picture of the selection (Select All on a full page used to rebuild and
         // redraw thousands of strokes every frame); the strokes themselves move once, on release
-        if !done && scale == 1, let cv = canvas, cv.slideSnapshot(i, strokes: baseStrokes, objs: baseObjs, box: base.box, dx: dx, dy: dy) {
+        if !done && scale == 1 && !resize, let cv = canvas, cv.slideSnapshot(i, strokes: baseStrokes, objs: baseObjs, box: base.box, dx: dx, dy: dy) {
             let b = base.box
             sel?.box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]
             cv.refreshSel()
@@ -1275,7 +1340,18 @@ final class EditorController: ObservableObject {
             if canvas?.hasSnapshot(i) == true { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.dropSnapshot(i) }
             canvas?.endLiveShape(i)
         } else { canvas?.showLiveShape(i, Array(ms.values), objs: Array(mo.values)); canvas?.refreshSel() }
-        if done, let mb = moveBefore { syncPlots(i); canvas?.refresh(i); push(i, mb, scale == 1 ? "Moved" : "Resized"); moveBefore = nil }
+        if done, let mb = moveBefore {
+            syncPlots(i); canvas?.refresh(i)
+            if record { push(i, mb, scale == 1 ? "Moved" : "Resized") }      // (not when it goes on to another page: that's one step together)
+            moveBefore = nil
+        }
+    }
+    /// A selection let go past the page's edge keeps a little of itself on the page: all the way off, it couldn't be seen
+    /// or picked up again. Marker ink is allowed beside the page.
+    nonisolated static func keptOn(_ b: [Double], _ dx: Double, _ dy: Double, height: Double, room: Double, strokes: [Stroke], objs: [PageObject]) -> (Double, Double) {
+        guard b.count == 4, !objs.isEmpty || strokes.contains(where: { $0.tool != "marker" }) else { return (dx, dy) }
+        let mx = min(room, b[2] - b[0]), my = min(room, b[3] - b[1])
+        return (Geo.clamp(dx, mx - b[2], Double(Ink.PW) - mx - b[0]), Geo.clamp(dy, my - b[3], height - my - b[1]))
     }
 
     /// Reads the selected handwriting (both engines) and hands back the text.
@@ -1300,18 +1376,21 @@ final class EditorController: ObservableObject {
     /// Swaps the selected handwriting for typed text in the same place (undo brings the ink back).
     func convertSelToText() {
         Task { @MainActor in
-            guard let s = sel, let t = await readSel() else { UIState.shared.say("Couldn’t read that"); return }
-            let i = s.page, before = snap(i)
+            guard let s = sel, let pid = nb.pages[safe: s.page]?.id, let t = await readSel() else { UIState.shared.say("Couldn’t read that"); return }
+            // (reading takes a moment: the page may have moved or gone, and the ink with it)
+            guard let i = nb.pages.firstIndex(where: { $0.id == pid }) else { return }
+            let before = snap(i), u = unit(i)
             let ink = nb.pages[i].strokes.filter { s.strokes.contains($0.id) }
+            guard !ink.isEmpty else { return }
             let hgt = ink.map { Geo.ptsBox($0.pts) }.map { $0[3] - $0[1] }.sorted()
-            let size = max(12, min(40, (hgt.isEmpty ? 18 : hgt[hgt.count / 2]) * 0.75))
-            var o = PageObject(kind: "text", x: s.box[0], y: s.box[1], w: max(60, s.box[2] - s.box[0]), h: max(size * 1.3, s.box[3] - s.box[1]),
+            let size = max(12 / u, min(40 / u, (hgt.isEmpty ? 18 / u : hgt[hgt.count / 2]) * 0.75))
+            var o = PageObject(kind: "text", x: s.box[0], y: s.box[1], w: max(60 / u, s.box[2] - s.box[0]), h: max(size * 1.3, s.box[3] - s.box[1]),
                                text: t, size: size, color: ink.first?.color ?? self.t.text.color)
             o.autoW = false
             nb.pages[i].strokes.removeAll { s.strokes.contains($0.id) }
             nb.pages[i].images.append(o)
             push(i, before, "Convert to text")
-            sel = nil
+            dropSel()
             canvas?.refresh(i)
         }
     }
@@ -1323,13 +1402,13 @@ final class EditorController: ObservableObject {
         nb.pages[s.page].strokes.removeAll { s.strokes.contains($0.id) }
         nb.pages[s.page].images.removeAll { s.objects.contains($0.id) }
         push(s.page, before, "Deleted")
-        sel = nil
+        dropSel()
         canvas?.refresh(s.page)
     }
 
     @discardableResult func copy(quiet: Bool = false) -> ClipData? {
         guard let s = sel else { return nil }
-        let c = ClipData(ss: selStrokes, ims: selObjects, image: selImage(ink: true, page: s.page), src: pkg.appendingPathComponent("images", isDirectory: true))
+        let c = ClipData(ss: selStrokes, ims: selObjects, image: selImage(ink: true, page: s.page), src: pkg.appendingPathComponent("images", isDirectory: true), u: unit(s.page))
         Self.clips.insert(c, at: 0)
         if Self.clips.count > 12 { Self.clips.removeLast() }
         UIPasteboard.general.image = c.image
@@ -1344,7 +1423,10 @@ final class EditorController: ObservableObject {
         if let s = UIPasteboard.general.string, !s.isEmpty {
             let before = snap(i)
             let size = t.text.size / unit(i)
-            nb.pages[i].images.append(PageObject(kind: "text", x: x, y: y, w: max(120, Double(Ink.PW) - 40 - x), h: size * 1.35 * Double(s.split(separator: "\n").count + 1), text: s, size: size, color: t.text.color))
+            let u = unit(i), w = nb.isBoard ? min(500 / u, max(120 / u, Double(Ink.PW) - x - 40 / u)) : max(120, Double(Ink.PW) - 40 - x)
+            var o = PageObject(kind: "text", x: x, y: y, w: w, h: size * 1.35, text: s, size: size, color: t.text.color)
+            o.h = ObjectDraw.textHeight(o)      // (long lines wrap: counted by line breaks, only the top of the box could be tapped)
+            nb.pages[i].images.append(o)
             push(i, before, "Paste"); changed(); canvas?.refresh(i)
         }
     }
@@ -1365,7 +1447,7 @@ final class EditorController: ObservableObject {
         select(i, Set(p.strokes.map(\.id)), Set(p.images.map(\.id)))
     }
     func cut() { copy(quiet: true); delSel(); UIState.shared.say("Cut") }
-    func dup() { guard sel != nil else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil), atView: false) }
+    func dup() { guard let s = sel else { return }; paste(ClipData(ss: selStrokes, ims: selObjects, image: nil, u: unit(s.page)), atView: false) }
     func paste(_ c: ClipData? = nil, atView: Bool = true, at spot: (Int, Double, Double)? = nil, page pg: Int? = nil) {
         guard let data = c ?? Self.clips.first, !(data.ss.isEmpty && data.ims.isEmpty) else { return }
         // the page you're looking at (pasting after scrolling used to land back on the copied selection's page);
@@ -1374,19 +1456,25 @@ final class EditorController: ObservableObject {
         guard i >= 0 else { return }
         let before = snap(i)
         let b = Geo.bounds(data.ss, data.ims)
-        var dx = 24.0, dy = 24.0
+        var dx = 24 / unit(i), dy = dx
         if let s = spot { dx = s.1 - (b[0] + b[2]) / 2; dy = s.2 - (b[1] + b[3]) / 2 }
         else if atView, let cv = canvas {
             let ctr = cv.visibleCenter(page: i)
             dx = Geo.clamp(ctr.x, 40, Double(Ink.PW) - 40) - (b[0] + b[2]) / 2
             dy = Geo.clamp(ctr.y, 40, nb.pages[i].height - 40) - (b[1] + b[3]) / 2
         }
-        let f: (Double, Double) -> (Double, Double) = { ($0 + dx, $1 + dy) }
+        // from a whiteboard to a page or back: the same size on screen (pasted as it was, a word from a page was screens wide)
+        let r = data.u / unit(i), sc = abs(r - 1) < 1e-6 ? 1 : r, mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2
+        let f: (Double, Double) -> (Double, Double) = { x, y in
+            if sc == 1 { return (x + dx, y + dy) }
+            return (mx + (x - mx) * sc + dx, my + (y - my) * sc + dy)
+        }
+        let new = Copies.of(data.ss, data.ims)
         // pasted axes get a new identity, and pasted curves follow their pasted axes
         var gids: [String: String] = [:]
         for s in data.ss where s.kind == "axes" { if let g = s.geo?.gid { gids[g] = UID.make() } }
-        let ss = data.ss.map { s -> Stroke in
-            var n = Geo.xf(s, f, sc: 1, scaleWidth: false); n.id = UID.make()
+        let ss = new.0.map { s -> Stroke in
+            var n = Geo.xf(s, f, sc: sc, scaleWidth: sc != 1)
             if let g = n.geo?.gid, let ng = gids[g] { n.geo?.gid = ng }
             return n
         }
@@ -1397,7 +1485,7 @@ final class EditorController: ObservableObject {
             let srcPkg = src.deletingLastPathComponent()
             for o in data.ims { if let b = o.blob { Vault.copy(src.appendingPathComponent(b), in: srcPkg, to: mine.appendingPathComponent(b), in: pkg) } }
         }
-        let ims = data.ims.map { o -> PageObject in var n = Geo.xf(o, f, sc: 1); n.id = UID.make(); return n }
+        let ims = new.1.map { Geo.xf($0, f, sc: sc) }
         nb.pages[i].strokes += ss; nb.pages[i].images += ims
         syncPlots(i)
         push(i, before, "Pasted")
@@ -1453,7 +1541,7 @@ final class EditorController: ObservableObject {
         guard let sh = shp, let s = shpStroke, sh.page < nb.pages.count else { return nil }
         var ss = [s]
         if s.kind == "axes", let gid = s.geo?.gid { ss += nb.pages[sh.page].strokes.filter { $0.id != s.id && $0.geo?.gid == gid } }
-        return ClipData(ss: ss, ims: [], image: nil, src: pkg.appendingPathComponent("images", isDirectory: true))
+        return ClipData(ss: ss, ims: [], image: nil, src: pkg.appendingPathComponent("images", isDirectory: true), u: unit(sh.page))
     }
     func shapeCopy() {
         guard let c = shapeClip, let sh = shp else { return }
@@ -1487,7 +1575,7 @@ final class EditorController: ObservableObject {
     func shapeRestyle(color: String? = nil, width: Double? = nil, dash: String? = nil) {
         guard var n = shpStroke else { return }
         if let c = color { n.color = c }
-        if let w = width { n.w = max(0.3, w) }
+        if let w = width, let sh = shp { n.w = max(0.3 / unit(sh.page), w) }
         if let d = dash { n.dash = d == "solid" ? nil : d }
         applyShape(n, commit: true, label: "Shape restyled")
     }
@@ -1541,7 +1629,7 @@ final class EditorController: ObservableObject {
         let pg = pgrid(i)
         let on = t.gridsnap && !free
         // drawn curves inside a graph become equations unless that's switched off
-        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs)
+        return Shapes.Ctx(gr: on ? (ax.flatMap { $0.geo.map(Shapes.axisGrid) } ?? pg) : nil, paperGrid: on ? pg : nil, axes: t.graph.fit == false ? nil : ax, free: free, graphs: t.graphs, unit: unit(i))
     }
     func axesAt(_ i: Int, _ x: Double, _ y: Double) -> Stroke? {
         nb.pages[i].strokes.last { s in
@@ -1598,7 +1686,11 @@ final class EditorController: ObservableObject {
     }
     var shpStroke: Stroke? { guard let s = shp, s.page < nb.pages.count else { return nil }; return nb.pages[s.page].strokes.first { $0.id == s.id } }
 
-    func closeShape() { shp = nil; eqOpen = false; canvas?.refreshShape() }
+    func closeShape() {
+        // a change still open gets its Undo step (writing with the Pencil while an equation was half typed closed it without one)
+        if let b = shapeBefore { shapeBefore = nil; if b.0 < nb.pages.count { push(b.0, b, "Shape edited") } }
+        shp = nil; eqOpen = false; canvas?.refreshShape()
+    }
     /// Opens another shape on the same page (a curve from its graph's panel, or the graph from a curve's).
     func openShape(_ id: String) {
         guard let sh = shp else { return }
@@ -1635,11 +1727,13 @@ final class EditorController: ObservableObject {
     /// any stroke. Returns false when there's nothing it may select there.
     func selectAt(_ i: Int, _ x: Double, _ y: Double, anyInk: Bool = false) -> Bool {
         guard i < nb.pages.count else { return false }
-        if let o = nb.pages[i].images.last(where: { x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) {
+        // (locked things are passed over: a locked shape used to open with its handles, ready to be moved)
+        if let o = nb.pages[i].images.last(where: { $0.lk != true && x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) {
             closeShape(); select(i, [], [o.id]); return true
         }
-        let hit = nb.pages[i].strokes.last(where: { (anyInk || $0.kind != nil) && Geo.hits($0, x, y, 16 + $0.w / 2) }) ?? axesAt(i, x, y)
-        guard let st = hit else { return false }
+        let tol = 16 / unit(i)
+        let hit = nb.pages[i].strokes.last(where: { $0.lk != true && (anyInk || $0.kind != nil) && Geo.hits($0, x, y, tol + $0.w / 2) }) ?? axesAt(i, x, y)
+        guard let st = hit, st.lk != true else { return false }
         // shapes, graphs and curves reopen their own menu
         if st.kind != nil {
             clearSel()
@@ -1776,6 +1870,7 @@ final class EditorController: ObservableObject {
         switch a {
         case "x": closeShape()
         case "del":
+            if let b = shapeBefore { shapeBefore = nil; push(sh.page, b, "Shape edited") }
             let before = snap(sh.page)
             nb.pages[sh.page].strokes.removeAll { $0.id == s.id }
             if let gid = s.geo?.gid, s.kind == "axes" || s.kind == "plot" { nb.pages[sh.page].strokes = Plots.refill(nb.pages[sh.page].strokes, gid: gid) }
@@ -1926,8 +2021,7 @@ final class EditorController: ObservableObject {
         guard i < nb.pages.count else { return }
         let before = nb.pages, meta = (nb.index, nb.comments)
         var c = nb.pages[i]; c.id = UID.make()
-        c.strokes = c.strokes.map { var s = $0; s.id = UID.make(); return s }
-        c.images = c.images.map { var o = $0; o.id = UID.make(); return o }
+        (c.strokes, c.images) = Copies.of(c.strokes, c.images)
         nb.pages.insert(c, at: i + 1)
         for k in nb.index.indices where nb.index[k].page > i { nb.index[k].page += 1 }
         for k in nb.comments.indices where nb.comments[k].page > i { nb.comments[k].page += 1 }
@@ -1967,15 +2061,16 @@ final class EditorController: ObservableObject {
 
     // MARK: objects
     /// A picture on the page: centred where you are (or where you held your finger), then selected to move/resize/crop.
-    func addImage(_ img: UIImage, page: Int? = nil, at spot: CGPoint? = nil) {
+    func addImage(_ img: UIImage, page: Int? = nil, at spot: CGPoint? = nil, width: Double? = nil) {
         guard img.size.width > 0, img.size.height > 0, let name = NotebookFile.storeImage(pkg, img) else { UIState.shared.say("Couldn't add that picture"); return }
-        let i = min(page ?? cp, nb.pages.count - 1), H = nb.pages[i].height
+        let i = min(page ?? cp, nb.pages.count - 1), H = nb.pages[i].height, u = unit(i)
         // screenshots are big: a snippet starts at half the page width at most
-        var w = min(Double(Ink.PW) * (spot == nil ? 0.6 : 0.5), Double(img.size.width)), h = w * Double(img.size.height / img.size.width)
-        if h > H * 0.6 { h = H * 0.6; w = h * Double(img.size.width / img.size.height) }
+        var w = width ?? min(Double(Ink.PW) * (spot == nil ? 0.6 : 0.5), Double(img.size.width)) / u, h = w * Double(img.size.height / img.size.width)
+        let tall = nb.isBoard ? 500 / u : H * 0.6       // (a whiteboard is many screens tall)
+        if h > tall { h = tall; w = h * Double(img.size.width / img.size.height) }
         let cy = spot.map { Double($0.y) } ?? Double(canvas?.visibleCenter(page: i).y ?? H / 2)
-        let cx = spot.map { Double($0.x) } ?? Double(Ink.PW) / 2
-        let o = PageObject(kind: "image", x: Geo.clamp(cx - w / 2, 10, Double(Ink.PW) - w - 10), y: Geo.clamp(cy - h / 2, 10, H - h - 10), w: w, h: h, blob: name)
+        let cx = spot.map { Double($0.x) } ?? (nb.isBoard ? canvas?.visibleCenter(page: i).x ?? 400 : Double(Ink.PW) / 2)
+        let o = PageObject(kind: "image", x: Geo.clamp(cx - w / 2, 10 / u, Double(Ink.PW) - w - 10 / u), y: Geo.clamp(cy - h / 2, 10 / u, H - h - 10 / u), w: w, h: h, blob: name)
         let before = snap(i)
         nb.pages[i].images.append(o)
         push(i, before, "Added image")
@@ -2005,8 +2100,9 @@ final class EditorController: ObservableObject {
         tempLasso()
         select(i, [], ids)
     }
-    func textAt(_ i: Int, _ x: Double, _ y: Double) -> PageObject? {
-        nb.pages[i].images.reversed().first { $0.kind == "text" && x >= $0.x - 4 && x <= $0.x + $0.w + 4 && y >= $0.y - 4 && y <= $0.y + $0.h + 4 }
+    /// `locked`: a locked one too (to follow its link; it doesn't open for typing).
+    func textAt(_ i: Int, _ x: Double, _ y: Double, locked: Bool = false) -> PageObject? {
+        nb.pages[i].images.reversed().first { $0.kind == "text" && (locked || $0.lk != true) && x >= $0.x - 4 && x <= $0.x + $0.w + 4 && y >= $0.y - 4 && y <= $0.y + $0.h + 4 }
     }
     func beginText(_ i: Int, x: Double, y: Double) {
         // save whatever is being typed first, so it isn't written into the new box
@@ -2018,17 +2114,32 @@ final class EditorController: ObservableObject {
         if t.text.grid, let g = pgrid(i) {
             px = g.ox + ((px - g.ox) / g.gx).rounded() * g.gx; py = g.oy + ((py - g.oy) / g.gy).rounded() * g.gy
         }
-        var o = PageObject(kind: "text", x: px, y: py, w: 40, h: size * 1.3, text: "", size: size, color: t.text.color)
+        // all of it on the page: tapped at the right edge, the box hung off it and the text went with it
+        let u = unit(i)
+        px = Geo.clamp(px, 0, Double(Ink.PW) - 100 / u); py = Geo.clamp(py, 0, max(0, nb.pages[i].height - size * 1.3))
+        var o = PageObject(kind: "text", x: px, y: py, w: 40 / u, h: size * 1.3, text: "", size: size, color: t.text.color)
         o.font = t.text.font == "system" ? nil : t.text.font
         o.autoW = true
         textEditing = (i, o)
         canvas?.editText(i, o)
     }
     func endText(_ edited: PageObject) {
-        guard let te = textEditing else { return }
-        let i = te.page
+        guard textEditing != nil else { return }
+        let on = textOn
         textEditing = nil
-        guard i < nb.pages.count else { return }
+        // (by id: with a page added or deleted above it, the text went onto whichever page had its number now)
+        guard let i = nb.pages.firstIndex(where: { $0.id == on }) else { return }
+        putText(edited, page: i)
+        canvas?.refresh(i)
+    }
+    /// What's typed so far goes onto the page while the box stays open: before an export, a copy or a save that has to have
+    /// everything (the app going to the background may be the last it hears).
+    func keepTyping() {
+        guard textEditing != nil, let d = canvas?.textNow(), let i = nb.pages.firstIndex(where: { $0.id == textOn }) else { return }
+        guard !(d.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        putText(d, page: i)
+    }
+    private func putText(_ edited: PageObject, page i: Int) {
         let before = snap(i)
         var n = edited
         let raw = n.text ?? ""
@@ -2049,7 +2160,6 @@ final class EditorController: ObservableObject {
                 if old != n { nb.pages[i].images = nb.pages[i].images.map { $0.id == n.id ? n : $0 }; push(i, before, "Edited text") }
             } else { nb.pages[i].images.append(n); push(i, before, "Added text") }
         }
-        canvas?.refresh(i)
     }
 
     // MARK: gestures (configurable in settings)

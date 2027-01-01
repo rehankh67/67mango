@@ -37,14 +37,7 @@ extension EditorController {
         guard let im = UIImage(systemName: symbol, withConfiguration: cfg)?.withTintColor(UIColor(hex: t.pen.color), renderingMode: .alwaysOriginal) else { return }
         let r = UIGraphicsImageRenderer(size: im.size).image { _ in im.draw(at: .zero) }
         let (cx, cy) = boardCenter
-        addImage(r, page: curPage, at: CGPoint(x: cx, y: cy))
-        // icons start small
-        if let k = nb.pages[safe: curPage]?.images.indices.last {
-            let o = nb.pages[curPage].images[k], w = 60 / bu, h = w * o.h / max(o.w, 1e-9)
-            nb.pages[curPage].images[k].x = cx - w / 2; nb.pages[curPage].images[k].y = cy - h / 2
-            nb.pages[curPage].images[k].w = w; nb.pages[curPage].images[k].h = h
-            canvas?.refresh(curPage)
-        }
+        addImage(r, page: curPage, at: CGPoint(x: cx, y: cy), width: 60 / bu)       // icons start small
     }
 
     // MARK: templates
@@ -212,7 +205,7 @@ extension EditorController {
     func alignSel(_ how: String) {
         guard let s = sel, s.strokes.count + s.objects.count >= 2 else { return }
         let i = s.page, ids = Array(s.strokes) + Array(s.objects)
-        let boxes = ids.compactMap { id in itemBox(i, id).map { (id, $0) } }
+        let boxes = unitBoxes(i, ids)
         guard boxes.count >= 2 else { return }
         let L = boxes.map { $0.1[0] }.min()!, R = boxes.map { $0.1[2] }.max()!, T = boxes.map { $0.1[1] }.min()!, B = boxes.map { $0.1[3] }.max()!
         var moves: [String: (Double, Double)] = [:]
@@ -226,13 +219,42 @@ extension EditorController {
             default: moves[id] = (0, (T + B) / 2 - (b[1] + b[3]) / 2)
             }
         }
-        moveItems(i, moves, label: "Aligned")
+        moveItems(i, withGroups(i, moves), label: "Aligned")
+    }
+    /// The boxes of some items, a group counting as one thing (its first member stands for it): lining up two groups
+    /// used to line up every piece inside them, which took the groups apart.
+    private func unitBoxes(_ i: Int, _ ids: [String]) -> [(String, [Double])] {
+        let g = groupsOn(i)
+        var at: [String: Int] = [:], out: [(String, [Double])] = []
+        for id in ids {
+            guard let b = itemBox(i, id) else { continue }
+            if let k = g[id], let n = at[k] {
+                let a = out[n].1; out[n].1 = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+            } else { if let k = g[id] { at[k] = out.count }; out.append((id, b)) }
+        }
+        return out
+    }
+    /// Everything in a group moves like the member that stands for it.
+    private func withGroups(_ i: Int, _ moves: [String: (Double, Double)]) -> [String: (Double, Double)] {
+        let g = groupsOn(i)
+        var by: [String: (Double, Double)] = [:], out = moves
+        for (id, m) in moves { if let k = g[id] { by[k] = m } }
+        guard !by.isEmpty else { return moves }
+        for (id, k) in g { if let m = by[k] { out[id] = m } }
+        return out
+    }
+    /// Which group each grouped thing on a page is in (not the locked ones: they don't move).
+    private func groupsOn(_ i: Int) -> [String: String] {
+        var g: [String: String] = [:]
+        for s in nb.pages[i].strokes where s.lk != true { if let k = s.grp { g[s.id] = k } }
+        for o in nb.pages[i].images where o.lk != true { if let k = o.grp { g[o.id] = k } }
+        return g
     }
     /// Even gaps between the selected items, across or down.
     func distributeSel(horizontal: Bool) {
         guard let s = sel, s.strokes.count + s.objects.count >= 3 else { UIState.shared.say("Select three or more"); return }
         let i = s.page, ids = Array(s.strokes) + Array(s.objects)
-        let boxes = ids.compactMap { id in itemBox(i, id).map { (id, $0) } }.sorted { horizontal ? $0.1[0] < $1.1[0] : $0.1[1] < $1.1[1] }
+        let boxes = unitBoxes(i, ids).sorted { horizontal ? $0.1[0] < $1.1[0] : $0.1[1] < $1.1[1] }
         guard boxes.count >= 3 else { return }
         let a = horizontal ? 0 : 1, total = boxes.reduce(0) { $0 + $1.1[a + 2] - $1.1[a] }
         let span = boxes.last!.1[a + 2] - boxes.first!.1[a], gap = (span - total) / Double(boxes.count - 1)
@@ -242,7 +264,7 @@ extension EditorController {
             moves[id] = horizontal ? (d, 0) : (0, d)
             at += b[a + 2] - b[a] + gap
         }
-        moveItems(i, moves, label: "Spaced evenly")
+        moveItems(i, withGroups(i, moves), label: "Spaced evenly")
     }
     /// Moves items by their offsets (curves move with their graph), as one Undo step; the selection follows.
     func moveItems(_ i: Int, _ moves: [String: (Double, Double)], label: String) {
@@ -301,7 +323,8 @@ extension EditorController {
     func hasLocked(_ i: Int) -> Bool { guard let p = nb.pages[safe: i] else { return false }; return p.strokes.contains { $0.lk == true } || p.images.contains { $0.lk == true } }
     /// What a selection really holds: whole groups, and nothing locked.
     nonisolated static func widen(_ p: Page, _ ss: Set<String>, _ os: Set<String>) -> (Set<String>, Set<String>) {
-        var s2 = Set(ss.filter { id in p.strokes.first { $0.id == id }?.lk != true }), o2 = Set(os.filter { id in p.images.first { $0.id == id }?.lk != true })
+        // (the locked ones first: looking each id up in the page took seconds for Select all on a full page)
+        var s2 = ss.subtracting(p.strokes.filter { $0.lk == true }.map(\.id)), o2 = os.subtracting(p.images.filter { $0.lk == true }.map(\.id))
         let groups = Set(p.strokes.filter { s2.contains($0.id) }.compactMap(\.grp) + p.images.filter { o2.contains($0.id) }.compactMap(\.grp))
         if !groups.isEmpty {
             for s in p.strokes where s.lk != true { if let g = s.grp, groups.contains(g) { s2.insert(s.id) } }
@@ -364,5 +387,28 @@ extension EditorController {
         }
         try? store.commit()
         UIState.shared.say(n == 1 ? "Added 1 date to Calendar" : "Added \(n) dates to Calendar")
+    }
+}
+
+/// Copies of things on a page: new ids, and whatever refers to another thing (a group, an arrow between two things, a fit's
+/// points) refers to the copies. A copied group kept its group, so picking the copy up took the original along; an arrow on
+/// a duplicated page had nothing to hold on to and went at the next change.
+enum Copies {
+    static func of(_ ss: [Stroke], _ os: [PageObject]) -> ([Stroke], [PageObject]) {
+        var ids: [String: String] = [:], groups: [String: String] = [:]
+        for s in ss { ids[s.id] = UID.make(); if let g = s.grp, groups[g] == nil { groups[g] = UID.make() } }
+        for o in os { ids[o.id] = UID.make(); if let g = o.grp, groups[g] == nil { groups[g] = UID.make() } }
+        let strokes = ss.map { s -> Stroke in
+            var n = s; n.id = ids[s.id] ?? UID.make(); n.grp = s.grp.flatMap { groups[$0] }
+            if s.geo?.from != nil || s.geo?.to != nil {
+                // an arrow copied without both of the things it joins is a plain arrow
+                let a = s.geo?.from.flatMap { ids[$0] }, b = s.geo?.to.flatMap { ids[$0] }
+                n.geo?.from = b == nil ? nil : a; n.geo?.to = a == nil ? nil : b
+            }
+            if let p = s.geo?.src, let q = ids[p] { n.geo?.src = q }
+            return n
+        }
+        let objects = os.map { o -> PageObject in var n = o; n.id = ids[o.id] ?? UID.make(); n.grp = o.grp.flatMap { groups[$0] }; return n }
+        return (strokes, objects)
     }
 }

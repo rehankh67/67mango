@@ -1390,11 +1390,21 @@ final class InkGesture: UIGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // a second finger while a finger drags (a selection, or drawing with a finger): it's a two-finger gesture —
         // the drag ends where it is, so a two-finger hold on a selection can duplicate it, a two-finger tap undo, etc.
+        // (a line a finger had only just started isn't ink: it left a dot at every pinch, and a two-finger Undo undid that dot)
         if let held = touch, held.type == .direct, touches.contains(where: { $0.type == .direct && $0 != held }) {
-            canvas?.inkEnded(held, event, cancelled: false)
+            canvas?.inkEnded(held, event, cancelled: canvas?.justStarted == true)
             canvas?.writing(false)
             touch = nil
             state = .ended
+            return
+        }
+        // the Pencil lands while a finger (or the palm) is drawing: the Pencil writes, what the hand drew goes
+        if let held = touch, held.type == .direct, let c = canvas, let p = touches.first(where: { $0.type == .pencil }), c.accepts(p) {
+            c.inkEnded(held, event, cancelled: true)
+            touch = p
+            Awake.shared.pencil(); if Settings.shared.t.hz120 { c.writing(true) }
+            state = .changed
+            c.inkBegan(p, event)
             return
         }
         guard touch == nil, let t = touches.first, touches.count == 1, let c = canvas, c.accepts(t) else {
@@ -1427,7 +1437,11 @@ final class InkGesture: UIGestureRecognizer {
         state = .cancelled
     }
     override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) { canvas?.estimatedUpdate(touches) }
-    override func reset() { touch = nil; canvas?.writing(false) }
+    override func reset() {
+        // switched off in the middle of a stroke (reading only): no end came for it
+        if touch != nil { touch = nil; canvas?.cutOff() }
+        canvas?.writing(false)
+    }
 }
 
 /// The 120 Hz request's target (does nothing: asking is the point).
@@ -1634,6 +1648,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         defer { if !Self.syncing, let t = twin { Self.syncing = true; t.rebuild(); Self.syncing = false } }
         // anything in progress refers to page numbers that are about to change
         endTextEditing()
+        c.closeEdits { i in i < pages.count && i < c.nb.pages.count && pages[i].tiles.snap.page.id == c.nb.pages[i].id }
         holdT?.cancel(); forceT?.cancel()
         cur = nil; fingerLasso = nil; loopCand = nil; snapped = nil
         if c.curPage >= c.nb.pages.count { c.curPage = max(0, c.nb.pages.count - 1) }
@@ -1751,8 +1766,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func refreshFloat(_ i: Int) {
         guard let c = ctrl, i < pages.count, i < c.nb.pages.count else { return }
         let pv = pages[i], pg = c.nb.pages[i]
-        let fs = pg.strokes.filter { $0.ai != nil }, fo = pg.images.filter { $0.ai != nil }
-        if fs.map(\.id) != pv.live.floating.map(\.id) || fo.map(\.id) != pv.live.floatObjs.map(\.id) || fs != pv.live.floating {
+        // (not the ones being dragged: they showed where they had been as well)
+        let shown = pv.tiles.snap
+        let fs = pg.strokes.filter { $0.ai != nil && !shown.hideStrokes.contains($0.id) }, fo = pg.images.filter { $0.ai != nil && !shown.hideObjs.contains($0.id) }
+        if fs != pv.live.floating || fo != pv.live.floatObjs {
             pv.live.floating = fs; pv.live.floatObjs = fo; pv.live.pkg = c.pkg; pv.live.setNeedsDisplay()
         }
         var groups: [String: [Double]] = [:], order: [String] = []
@@ -1814,6 +1831,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             func at() -> (top: CGFloat, k: CGFloat) { let f = content.convert(pages[i].frame, to: self); return (f.minY, max(f.width, 1)) }
             let was = turned ? at() : (0, 1), y = contentOffset.y
             lastSize = bounds.size; baseW = 0; layoutPages(); magPlaced = false
+            // (turned to landscape, a ruler near the bottom was left off the screen)
+            rulerAt = CGPoint(x: min(max(rulerAt.x, 20), max(20, bounds.width - 20)), y: min(max(rulerAt.y, 20), max(20, bounds.height - 20)))
             if turned { let now = at(); contentOffset.y = min(max(0, contentSize.height - bounds.height), max(0, now.top + (y - was.0) / was.1 * now.k)) }
         }
         centerContent()
@@ -2021,6 +2040,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         content.transform = CGAffineTransform(scaleX: z, y: z)
         content.frame.origin = .zero
         contentSize = CGSize(width: bounds.width * z, height: y * z)
+        rescaleText()
         stylePull()
         refreshSel()
         refreshPins()
@@ -2389,8 +2409,10 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
         if g === ink || o === ink {
             // a finger on the page (dragging a selection) mustn't block the multi-finger taps and holds
+            // or, drawing with a finger, scrolling and zooming with two (a pan never starts while the finger draws: gestureRecognizerShouldBegin)
             let other = g === ink ? o : g
-            return ink.touch?.type != .pencil && [twoG, threeG, dtap2G, dtap3G, hold2G, hold3G].contains { $0 === other }
+            let multi: [UIGestureRecognizer?] = [twoG, threeG, dtap2G, dtap3G, hold2G, hold3G, panGestureRecognizer, pinchGestureRecognizer]
+            return ink.touch?.type != .pencil && multi.contains { $0 === other }
         }
         return true
     }
@@ -2495,7 +2517,9 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         UIState.shared.editor = c; if c.fly != nil { c.fly = nil }
         InkStats.shared.watch(c); InkStats.shared.watch(c.pulse); InkStats.shared.watch(UIState.shared); InkStats.shared.watch(Settings.shared)
         // circle, then a finger tap inside → select what was circled
-        if let lc = loopCand, c.t.loopSel, Date().timeIntervalSince(lc.t) < 3, let h = pageAt(pt), h.0 == lc.page,
+        // (the Pencil's tap is told apart from writing when it lifts, in inkEnded: here, a word started inside the circle was
+        // taken for a tap, and both it and the circle went)
+        if t.type == .direct, let lc = loopCand, c.t.loopSel, Date().timeIntervalSince(lc.t) < 3, let h = pageAt(pt), h.0 == lc.page,
            Geo.pip(lc.poly, Double(h.1.x), Double(h.1.y)) {
             loopCand = nil
             if c.circleSelect(page: lc.page, loop: lc.id, poly: lc.poly) {
@@ -2581,7 +2605,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             return true
         }
         // five or more back-and-forth legs is a scratch-out, not a shape: leave it for scribble-to-erase
-        if c.t.scribble, !c.t.xshapes, let sh = Geo.scribbleShape(s.pts), !sh.loopy, sh.legs >= 5 { return true }
+        if c.t.scribble, !c.t.xshapes, let sh = Geo.scribbleShape(s.pts, least: 10 / c.unit(i)), !sh.loopy, sh.legs >= 5 { return true }
         let ctx = c.shapeCtx(i, s.pts, free: false)
         guard let r = Shapes.recognize(s.pts, force: force, ctx: ctx, xshapes: c.t.xshapes) else { return false }
         let ns = c.shapeFrom(s, r.0, r.1, page: i)
@@ -2675,7 +2699,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if resize {
                 let w0 = base.box[2] - base.box[0], h0 = base.box[3] - base.box[1]
                 let sc = max(0.1, max((w0 + dx) / max(w0, 1), (h0 + dy) / max(h0, 1)))
-                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: false)
+                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: false, resize: true)
             } else {
                 c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: false)
             }
@@ -2757,12 +2781,21 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             edge = nil
             pv.live.predicted = []
             pv.live.stroke = nil
+            if c.collab != nil { c.sendLive(nil, page: i) }      // (a cancelled one too: it stayed on everyone else's screen)
             if cancelled { pv.live.setNeedsDisplay(); return }
-            if c.collab != nil { c.sendLive(nil, page: i) }
             // points for a fit: with the points card open, a Pencil tap on its graph drops a point there
             if c.fitDot(i, s) { pv.live.setNeedsDisplay(); return }
             // the laser is never kept: it fades away a moment after the Pencil lifts
             if s.tool == "laser" { pv.live.addLaser(s); return }
+            // a tap with the tape tool isn't a strip (it left an invisible sliver): on tape it lifts it, like a finger's
+            if s.tool == "tape" {
+                let b = Geo.ptsBox(s.pts)
+                if max(b[2] - b[0], b[3] - b[1]) < 4 / c.unit(i) {
+                    pv.live.setNeedsDisplay()
+                    if let tp = c.tapeAt(i, s.pts[0], s.pts[1]) { c.toggleTape(tp, page: i) }
+                    return
+                }
+            }
             // circle, then tap inside → select what was circled
             if let lc = loopCand, c.t.loopSel, s.tool == "pen" || s.tool == "pencil", lc.page == i, Date().timeIntervalSince(lc.t) < 3, s.count < 12 {
                 let b = Geo.ptsBox(s.pts)
@@ -2776,7 +2809,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
                     }
                 }
             }
-            if !ruled, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts), c.scribbleFill(s, page: i) {
+            if !ruled, Addons.shared.drawMode == nil, s.tool == "pen" || s.tool == "pencil", Geo.isScribble(s.pts, least: 10 / c.unit(i)), c.scribbleFill(s, page: i) {
                 if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
                 loopCand = nil; pv.live.setNeedsDisplay(); return
             }
@@ -2810,24 +2843,61 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             let pv = pages[base.page], k = pv.bounds.width / Ink.PW
             let p = t.location(in: pv)
             let dx = Double((p.x - start.x) / k), dy = Double((p.y - start.y) / k)
-            if abs(dx) < 0.5 && abs(dy) < 0.5 && !resize {
-                // barely moved: put everything back where it was
+            // (the resize dot only tapped: nothing changed, so no step either)
+            if abs(dx) < 0.5 && abs(dy) < 0.5 && (!resize || c.moveBefore == nil) {
+                // barely moved: put everything back where it was (the sliding picture is on the main view, also from the magnifier)
                 c.moveBefore = nil
-                if hasSnapshot(base.page) { c.sel?.box = base.box; endLiveShape(base.page); refreshSel() }
+                if let cv = c.canvas, cv.hasSnapshot(base.page) { c.sel?.box = base.box; cv.endLiveShape(base.page); cv.refreshSel(); refreshSel() }
                 return
             }
             if resize {
                 let w0 = base.box[2] - base.box[0], h0 = base.box[3] - base.box[1]
                 let sc = max(0.1, max((w0 + dx) / max(w0, 1), (h0 + dy) / max(h0, 1)))
-                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: true)
+                c.transformSel(dx: 0, dy: 0, scale: sc, from: base, baseStrokes: ss, baseObjs: os, done: true, resize: true)
             } else {
-                c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: true)
                 // let go over another page: the selection moves onto that page, where you dropped it
-                if !cancelled, let hit = pageAt(t.location(in: content)), hit.0 != base.page, hit.0 < pages.count {
-                    let fi = pages[base.page].frame, fj = pages[hit.0].frame, kk = fi.width / Ink.PW
-                    if kk > 0 { c.moveSelection(to: hit.0, dx: Double((fi.minX - fj.minX) / kk), dy: Double((fi.minY - fj.minY) / kk)) }
+                let fi = pages[base.page].frame, kk = fi.width / Ink.PW
+                if !cancelled, kk > 0, c.sel != nil, let hit = pageAt(t.location(in: content)), hit.0 != base.page, hit.0 < pages.count {
+                    let fj = pages[hit.0].frame, from = c.moveBefore ?? c.snap(base.page)
+                    c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: true, record: false)
+                    c.moveSelection(to: hit.0, dx: Double((fi.minX - fj.minX) / kk), dy: Double((fi.minY - fj.minY) / kk), from: from)
+                } else {
+                    c.transformSel(dx: dx, dy: dy, scale: 1, from: base, baseStrokes: ss, baseObjs: os, done: true)
                 }
             }
+        }
+    }
+
+    /// A finger's line that has hardly moved yet (a second finger landing turns it into a gesture).
+    var justStarted: Bool {
+        guard case .ink(let i, let s)? = cur, i < pages.count, snapped == nil else { return false }
+        let b = Geo.ptsBox(s.pts), k = Double(pages[i].bounds.width / Ink.PW * zoomScale)
+        return max(b[2] - b[0], b[3] - b[1]) * k < 24
+    }
+    /// What's in progress stops without an end: its gesture was switched off. What it changed is kept as a step.
+    func cutOff() {
+        holdT?.cancel(); forceT?.cancel(); snapped = nil; edge = nil; placeStart = nil
+        for p in pages {
+            p.live.stroke = nil; p.live.predicted = []; p.live.extra = []; p.live.lasso = []; p.live.eraser = nil
+            p.live.setNeedsDisplay()
+        }
+        cutOffDrag()
+        if cur != nil { cur = nil; ctrl?.closeEdits { _ in true } }
+    }
+    /// A selection or shape being dragged stays where the page has it, and the drag is over.
+    func cutOffDrag() {
+        guard let c = ctrl, let cu = cur, pageOK(cu) else { return }
+        switch cu {
+        case .move(let base, _, _, _, let resize):
+            cur = nil
+            if !resize { c.sel?.box = base.box }        // (a plain move only slides a picture until it's let go)
+            c.canvas?.endLiveShape(base.page)
+            c.closeEdits { _ in true }
+        case .handle(let i, _, _, _, _):
+            cur = nil
+            c.canvas?.endLiveShape(i)
+            c.closeEdits { _ in true }
+        default: break
         }
     }
 
@@ -2888,7 +2958,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // a table: the cell opens for editing (the lasso still picks the table up to move it)
         if c.t.tool != "lasso", let o = c.sheetAt(i, Double(p.x), Double(p.y)) { c.tapSheet(i, o, Double(p.x), Double(p.y)); return }
         // a video link opens the video at its moment (with the text tool, it edits like any text)
-        if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y)), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
+        if c.t.tool != "text", let o = c.textAt(i, Double(p.x), Double(p.y), locked: true), let l = o.link, let u = URL(string: l) { UIState.shared.openVideo(u); return }
         if c.t.tool == "text" || c.textAt(i, Double(p.x), Double(p.y)) != nil { c.beginText(i, x: Double(p.x), y: Double(p.y)); return }
         // a graph or one of its lines: its menu (a tap anywhere else closes an open shape)
         if let g = c.graphTap(i, Double(p.x), Double(p.y)) { c.openGraph(i, g); return }
@@ -3056,7 +3126,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         case "eraser": r = CGFloat(c.t.er.r / c.unit(i)); col = "#3c3c43"
         case "hl": r = CGFloat(c.t.hl.w / 2 / c.unit(i)); col = c.t.hl.color
         case "pen": r = CGFloat(max(1.5, c.t.pen.w * 0.6) / c.unit(i)); col = c.t.pen.color
-        case "laser": r = 4; col = "#ff3b30"
+        case "laser": r = CGFloat(4 / c.unit(i)); col = "#ff3b30"
         default: clearHover(); return
         }
         let was = pages[i].live.hoverRect
@@ -3132,7 +3202,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func editText(_ i: Int, _ o: PageObject) {
         guard i < pages.count else { return }
         let pv = pages[i], k = pv.bounds.width / Ink.PW
-        let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(40, o.w) * k, height: max(o.h, (o.size ?? 18) * 1.4) * k))
+        let least = 40 / textUnit(i)
+        let tv = UITextView(frame: CGRect(x: o.x * k, y: o.y * k, width: max(least, o.w) * k, height: max(o.h, (o.size ?? 18) * 1.4) * k))
         tv.backgroundColor = UIColor(hex: "#0a84ff", alpha: 0.05)
         tv.layer.borderColor = UIColor(hex: "#0a84ff").cgColor; tv.layer.borderWidth = 1; tv.layer.cornerRadius = 4
         tv.textContainerInset = .zero; tv.textContainer.lineFragmentPadding = 0
@@ -3144,7 +3215,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         tv.typingAttributes = TextStyle.typing(tv.attributedText.length > 0 ? tv.attributedText.attributes(at: tv.attributedText.length - 1, effectiveRange: nil) : [:], o, k)
         tv.delegate = self
         pv.addSubview(tv)
-        textView = tv; textDraft = o; textPage = i
+        textView = tv; textDraft = o; textPage = i; textAtK = k
         let mv = TextGrip(kind: .move), wd = TextGrip(kind: .width)
         mv.onDrag = { [weak self] d, end in self?.moveText(d, end) }
         wd.onDrag = { [weak self] d, end in self?.widenText(d, end) }
@@ -3159,6 +3230,20 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     private var grips: [TextGrip] = []
     private var gripStart: CGRect = .zero
 
+    /// A whiteboard's or booklet's scale: sizes below are for a normal page.
+    private func textUnit(_ i: Int) -> Double { ctrl?.unit(i) ?? 1 }
+    private var textAtK: CGFloat = 1          // the page's width (as `textK`) the open box is laid out for
+    /// The pages changed size while you type (the iPad turned, the side window opened): the box goes with its page. It
+    /// stayed where it was on screen, so it came out moved, and wider or narrower, when you finished.
+    private func rescaleText() {
+        guard let tv = textView, let d = textDraft, textAtK > 0, textPage < pages.count else { return }
+        let k = textK, f = k / textAtK
+        guard k > 0, abs(f - 1) > 0.0001 else { return }
+        textAtK = k
+        tv.frame = CGRect(x: tv.frame.minX * f, y: tv.frame.minY * f, width: tv.frame.width * f, height: tv.frame.height * f)
+        if d.fill != nil { let p = CGFloat(d.pad ?? 0) * k; tv.textContainerInset = UIEdgeInsets(top: p, left: p, bottom: p, right: p) }
+        restyleText()
+    }
     private var textK: CGFloat { textPage < pages.count ? pages[textPage].bounds.width / Ink.PW : 1 }
 
     /// Grows the box to fit: wider until the margin (for boxes that haven't been sized by hand), then taller.
@@ -3169,12 +3254,15 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             var m = d; m.text = tv.text
             m.runs = TextStyle.runs(tv.attributedText, base: d)
             // an empty box still has room to see and tap; it grows with the text up to the margin
-            let floor = (tv.text ?? "").isEmpty ? 140.0 : 40.0
-            let w = min(max(floor, TextStyle.naturalWidth(m)), max(40, Double(Ink.PW) - Double(tv.frame.minX / k) - 20))
+            let u = textUnit(textPage)
+            let floor = ((tv.text ?? "").isEmpty ? 140.0 : 40.0) / u
+            let w = min(max(floor, TextStyle.naturalWidth(m)), max(40 / u, Double(Ink.PW) - Double(tv.frame.minX / k) - 20 / u))
             tv.frame.size.width = CGFloat(w) * k
         }
         let fit = tv.sizeThatFits(CGSize(width: tv.bounds.width, height: .greatestFiniteMagnitude))
-        tv.frame.size.height = max(fit.height, CGFloat(d.size ?? 18) * 1.3 * k)
+        // (a sticky note stays the card it is: it shrank to a strip around one line while you typed)
+        let card: CGFloat = d.fill != nil ? tv.bounds.width * 0.62 : 0
+        tv.frame.size.height = max(fit.height, CGFloat(d.size ?? 18) * 1.3 * k, card)
         placeGrips()
         if kbOverlap > 0 { keepTextVisible() }
     }
@@ -3214,7 +3302,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         guard let tv = textView else { return }
         guard let d else { gripStart = tv.frame; textDraft?.autoW = false; return }
         let k = textK
-        tv.frame.size.width = min(max(40 * k, gripStart.width + d.x), Ink.PW * k - tv.frame.minX)
+        tv.frame.size.width = min(max(40 * k / CGFloat(textUnit(textPage)), gripStart.width + d.x), Ink.PW * k - tv.frame.minX)
         fitText()
     }
 
@@ -3312,12 +3400,18 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     func textViewDidChange(_ tv: UITextView) {
         if tv.markedTextRange == nil, tv.textStorage.length > 0 { restyleText() } else { fitText() }
     }
-    func textViewDidEndEditing(_ tv: UITextView) {
-        let k = textK
+    /// The open box as it is now: its text, place and width.
+    private func typed(_ tv: UITextView) -> PageObject {
+        let k = textAtK
         var o = textDraft ?? PageObject(kind: "text")
         o.x = Double(tv.frame.minX / k); o.y = Double(tv.frame.minY / k); o.w = Double(tv.frame.width / k)
         o.text = tv.textStorage.string
         o.runs = TextStyle.runs(tv.textStorage, base: o)
+        return o
+    }
+    func textNow() -> PageObject? { textView.map(typed) }
+    func textViewDidEndEditing(_ tv: UITextView) {
+        let o = typed(tv)
         tv.removeFromSuperview(); grips.forEach { $0.removeFromSuperview() }; grips = []
         if textView === tv { textView = nil; textDraft = nil }
         refreshTextRect()
