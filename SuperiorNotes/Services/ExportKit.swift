@@ -14,9 +14,11 @@ enum ExportKit {
         guard i < nb.pages.count else { return [] }
         let p = nb.pages[i]
         var out: [Block] = []
-        for e in nb.index where e.page == i { out.append(Block(y: e.y - 0.5, text: e.label.trimmingCharacters(in: .whitespaces), kind: .heading, level: e.label.hasPrefix("  ") ? 2 : 1)) }
+        for e in nb.index where e.page == i { out.append(Block(y: down(p, e.box?.first, e.y) - 0.5, text: e.label.trimmingCharacters(in: .whitespaces), kind: .heading, level: e.label.hasPrefix("  ") ? 2 : 1)) }
         // handwriting lines, joined into paragraphs when they follow each other closely
-        let lines = (ocr[p.id]?.lines ?? []).filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }.sorted { $0.box[1] < $1.box[1] }
+        let lines = (ocr[p.id]?.lines ?? []).filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty && $0.box.count >= 4 }
+            .map { l -> OCRLine in var l = l; l.box[3] = down(p, l.box[0], l.box[3]); l.box[1] = down(p, l.box[0], l.box[1]); return l }
+            .sorted { $0.box[1] < $1.box[1] }
         var para: [OCRLine] = []
         func flush() { if let f = para.first { out.append(Block(y: f.box[1], text: para.map(\.text).joined(separator: " "), kind: .text)); para = [] } }
         for l in lines {
@@ -25,16 +27,19 @@ enum ExportKit {
         }
         flush()
         for o in p.images where o.ai == nil {
-            if o.kind == "text", let t = o.text, !t.isEmpty { out.append(Block(y: o.y, text: t, kind: .typed)) }
-            if o.kind == "sheet", let s = o.sheet { out.append(Block(y: o.y, text: markdownTable(s), kind: .table)) }
+            if o.kind == "text", let t = o.text, !t.isEmpty { out.append(Block(y: down(p, o.x, o.y), text: t, kind: .typed)) }
+            if o.kind == "sheet", let s = o.sheet { out.append(Block(y: down(p, o.x, o.y), text: markdownTable(s), kind: .table)) }
         }
         if let k = p.pdf, k < pdfText.count {
             let t = pdfText[k].trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty { out.append(Block(y: -1, text: t, kind: .typed)) }
         }
-        for c in nb.comments where c.page == i && !c.text.isEmpty { out.append(Block(y: c.y + 0.1, text: c.text, kind: .comment)) }
+        for c in nb.comments where c.page == i && !c.text.isEmpty { out.append(Block(y: down(p, c.box?.first, c.y) + 0.1, text: c.text, kind: .comment)) }
         return out.sorted { $0.y < $1.y }
     }
+    /// How far down something is in reading order: a booklet's right page comes after all of its left one (the two were
+    /// read across, line by line).
+    static func down(_ p: Page, _ x: Double?, _ y: Double) -> Double { p.booklet && (x ?? 0) >= Page.fold ? y + p.height : y }
     static func markdownTable(_ s: SheetData) -> String {
         guard s.rows > 0 else { return "" }
         let n = s.cols
@@ -230,7 +235,7 @@ enum ExportKit {
                 case .heading: body += para(b.text, b.level == 1 ? "Heading2" : "Heading2")
                 case .comment: body += para("💬 " + b.text, "Quote")
                 case .table:
-                    if let o = nb.pages[i].images.first(where: { $0.kind == "sheet" && abs($0.y - b.y) < 0.01 }), let s = o.sheet { body += table(s) }
+                    if let o = nb.pages[i].images.first(where: { $0.kind == "sheet" && abs(down(nb.pages[i], $0.x, $0.y) - b.y) < 0.01 }), let s = o.sheet { body += table(s) }
                 default: body += para(b.text)
                 }
             }

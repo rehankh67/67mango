@@ -83,7 +83,8 @@ enum Exporter {
     static func pdfWidth(_ p: Page, half: Bool) -> CGFloat { p.booklet && !half ? 1224 : 612 }
 
     private static func render(_ nb: Notebook, pkg: URL, pages: [Int], o: ExportOptions, _ ctx: UIGraphicsPDFRendererContext) {
-        let src = nb.isPDF ? NotebookFile.pdf(pkg) : nil
+        // (any notebook can hold PDF pages: one that didn't start as a PDF exported them blank)
+        let src = pages.contains(where: { nb.pages[safe: $0]?.pdf != nil }) ? NotebookFile.pdf(pkg) : nil
         let ocr = o.ink ? OCR.load(pkg) : [:]
         for i in pages where i < nb.pages.count {
           let p = nb.pages[i]
