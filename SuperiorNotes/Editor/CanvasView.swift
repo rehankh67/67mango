@@ -2275,6 +2275,12 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     /// Centre of the visible area in a page's units.
+    /// The part of a page that's on screen, in page units.
+    func visibleRect(page i: Int) -> CGRect {
+        guard i < pages.count, pages[i].bounds.width > 0 else { return CGRect(x: 0, y: 0, width: Ink.PW, height: 1000) }
+        let k = pages[i].bounds.width / Ink.PW, r = convert(CGRect(origin: contentOffset, size: bounds.size), to: pages[i]).intersection(pages[i].bounds)
+        return r.isNull ? CGRect(x: 0, y: 0, width: Ink.PW, height: pages[i].bounds.height / k) : CGRect(x: r.minX / k, y: r.minY / k, width: r.width / k, height: r.height / k)
+    }
     func visibleCenter(page i: Int) -> (x: Double, y: Double) {
         guard i < pages.count else { return (400, 500) }
         let p = convert(CGPoint(x: contentOffset.x + bounds.width / 2, y: contentOffset.y + bounds.height / 2), to: pages[i])
@@ -2552,6 +2558,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     // MARK: hold to snap a shape
     var addonHold: Addons.HoldResult?
     var placeStart: (Int, CGPoint)?
+    private var ghostKey: [CGFloat] = []
     func armHold() {
         if Addons.shared.drawMode != nil || edge != nil { holdT?.cancel(); return }      // an add-on is reading your strokes, or the ruler keeps them straight
         holdT?.cancel(); forceT?.cancel()
@@ -2571,7 +2578,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
     }
 
     @discardableResult
-    func snapShape(force: Bool) -> Bool {
+    func snapShape(force: Bool, asked: Bool = false) -> Bool {
         guard let c = ctrl, case .ink(let i, let s)? = cur, snapped == nil else { return true }
         // add-ons first (circuit parts…): held at the end of a stroke, it turns into their clean symbol
         if !force, Addons.shared.holdHooks, s.tool == "pen", let h = Addons.shared.onHold(s.pts, base: s, page: i, editor: c) {
@@ -2579,6 +2586,20 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             pages[i].live.stroke = nil; pages[i].live.predicted = []; pages[i].live.extra = h.strokes; pages[i].live.setNeedsDisplay()
             if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
             return true
+        }
+        // an add-on that isn't the app's own answers from outside: wait for it a moment, then carry on without it
+        if !force, !asked, Addons.shared.slowHold, s.tool == "pen" {
+            let id = s.id, n = s.pts.count
+            Task { @MainActor [weak self] in
+                let h = await Addons.shared.askHold(s.pts, base: s, page: i, editor: c)
+                // still the same stroke, still held there
+                guard let self, self.snapped == nil, case .ink(let j, let now)? = self.cur, j == i, now.id == id, now.pts.count <= n + 9, i < self.pages.count else { return }
+                guard let h else { self.snapShape(force: false, asked: true); return }
+                self.addonHold = h; self.snapped = "addon"
+                self.pages[i].live.stroke = nil; self.pages[i].live.predicted = []; self.pages[i].live.extra = h.strokes; self.pages[i].live.setNeedsDisplay()
+                if c.t.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            }
+            return false
         }
         // five or more back-and-forth legs is a scratch-out, not a shape: leave it for scribble-to-erase
         if c.t.scribble, !c.t.xshapes, let sh = Geo.scribbleShape(s.pts), !sh.loopy, sh.legs >= 5 { return true }
@@ -2602,6 +2623,14 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         let t0 = CACurrentMediaTime()
         InkStats.shared.touch(late: t0 - t.timestamp)
         defer { InkStats.shared.add(.moved, CACurrentMediaTime() - t0) }
+        // a part being placed shows under the pen, turned the way you drag
+        if let s = placeStart, let c = ctrl, s.0 < pages.count {
+            let pv = pages[s.0], k = pv.bounds.width / Ink.PW, q = t.location(in: pv), e2 = CGPoint(x: q.x / k, y: q.y / k), d = hypot(e2.x - s.1.x, e2.y - s.1.y)
+            let deg = d > 24 ? (Double(atan2(e2.y - s.1.y, e2.x - s.1.x)) * 180 / .pi / 45).rounded() * 45 : 0
+            let at = d > 24 ? CGPoint(x: (s.1.x + e2.x) / 2, y: (s.1.y + e2.y) / 2) : s.1
+            if ghostKey != [at.x, at.y, deg] { ghostKey = [at.x, at.y, deg]; pv.live.extra = Addons.shared.ghost(at: at, page: s.0, editor: c, angle: deg); pv.live.setNeedsDisplay() }
+            return
+        }
         guard let c = ctrl, let cu = cur, pageOK(cu) else { return }
         let all = e.coalescedTouches(for: t) ?? [t]
         InkStats.shared.samples(all.count)
@@ -2719,6 +2748,7 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
         // placing a part: a tap puts it level; a drag lays it along the drag (snapped to 0°, 45°, 90°…), centred between
         if let s = placeStart, let c = ctrl {
             placeStart = nil
+            if s.0 < pages.count { pages[s.0].live.extra = []; pages[s.0].live.setNeedsDisplay() }
             guard !cancelled, s.0 < pages.count else { return }
             let pv = pages[s.0], k = pv.bounds.width / Ink.PW, q = t.location(in: pv)
             let e2 = CGPoint(x: q.x / k, y: q.y / k), d = hypot(e2.x - s.1.x, e2.y - s.1.y)
@@ -2792,11 +2822,8 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if LiveLayer.vector(s) { pv.live.hold(s) } else { pv.live.committed.append(s) }
             c.commit(s, page: i)
             if Addons.shared.holdHooks { Addons.shared.noteStroke(s.id, page: i, doc: c.itemID) }
-            if s.tool == "pen" || s.tool == "pencil", Addons.shared.hooks, Addons.shared.onStroke(s, page: i, editor: c) {
-                pv.live.committed.removeAll { $0.id == s.id }; pv.live.letGo([s.id])
-                loopCand = nil; pv.live.setNeedsDisplay(); return
-            }
             loopCand = c.t.loopSel && (s.tool == "pen" || s.tool == "pencil") && Geo.isLoop(s.pts) ? (i, s.id, stride(from: 0, to: s.pts.count, by: 3).flatMap { [s.pts[$0], s.pts[$0 + 1]] }, Date()) : nil
+            if s.tool == "pen" || s.tool == "pencil", Addons.shared.hooks { Addons.shared.onStroke(s, page: i, editor: c) }
             pv.handOff([s.id])
             pv.live.setNeedsDisplay()
         case .erase:
@@ -3030,12 +3057,16 @@ final class CanvasView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerD
             if n > 1 { pageItems.append(UIAction(title: "Delete page", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in c.deletePages([pid]) }) }
             items.append(UIMenu(title: "Page \(i + 1)", image: UIImage(systemName: "doc"), children: pageItems))
         }
-        let adds = Addons.shared.list.filter { $0.on }.flatMap { a in (a.buttons ?? []).prefix(6).map { (a, $0) } }
+        let adds = Addons.shared.list.filter { $0.on && !($0.buttons ?? []).isEmpty }
         if !adds.isEmpty {
-            items.append(UIMenu(title: "Add-ons", image: UIImage(systemName: "puzzlepiece.extension"), children: adds.map { a, b in
-                UIAction(title: b.name, image: AddonIcon.uiImage(b.symbol)) { _ in
-                    _ = Addons.shared.run(a, function: b.function, args: ["notebook": c.itemID, "page": i + 1, "x": Double(p.x), "y": Double(p.y)])
-                }
+            // one menu per add-on; a part goes where you held
+            items.append(UIMenu(title: "Add-ons", image: UIImage(systemName: "puzzlepiece.extension"), children: adds.map { a in
+                UIMenu(title: a.name, image: AddonIcon.uiImage(a.icon), children: (a.buttons ?? []).map { b in
+                    UIAction(title: b.name + ((b.fields ?? []).isEmpty ? "" : "…"), image: AddonIcon.uiImage(a.icon(b))) { _ in
+                        if b.place == true { Addons.shared.pending = .init(addon: a.id, function: b.function, name: b.name); Addons.shared.place(at: CGPoint(x: p.x, y: p.y), page: i, editor: c) }
+                        else { Addons.shared.press(a, b.function) }
+                    }
+                })
             }))
         }
         return UIMenu(children: items)

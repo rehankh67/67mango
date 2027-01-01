@@ -209,6 +209,7 @@ struct LibraryView: View {
             .padding(.horizontal, 4)
             .glass(Capsule())
             .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
+            .onReceive(UIState.shared.$demo) { if $0 == "addons" { showStore = true } }
             // straight into a fresh notebook with your usual paper and size
             Button { quickWrite() } label: {
                 Group {

@@ -10,11 +10,41 @@ struct AddonIcon: View {
             PartGlyph(part: String(symbol.dropFirst(5)))
                 .stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                 .frame(width: 24, height: 18)
+        } else if symbol.hasPrefix("auto:") {
+            if let im = Self.uiImage(symbol) { Image(uiImage: im) } else { Image(systemName: "puzzlepiece.extension") }
         } else {
-            Image(systemName: symbol)
+            Image(systemName: UIImage(systemName: symbol) == nil ? "puzzlepiece.extension" : symbol)
         }
     }
+    /// Little pictures of what a button draws ("auto:<add-on>:<function>"), drawn once.
+    @MainActor private static var drawn: [String: UIImage] = [:]
+    @MainActor static func forget(_ id: String) { for k in drawn.keys where k.hasPrefix("auto:\(id):") { drawn[k] = nil } }
+    @MainActor private static func picture(_ symbol: String) -> UIImage? {
+        if let im = drawn[symbol] { return im }
+        let k = symbol.split(separator: ":").map(String.init)
+        guard k.count == 3, let a = Addons.shipped[k[1]] else { return nil }
+        let nb = Notebook()
+        var input = AddonInput(icon: nb)
+        // a form's drawing, with what the form starts with
+        for f in (a.buttons ?? []).first(where: { $0.function == k[2] })?.fields ?? [] { input.arg[f.key] = f.value ?? "" }
+        guard let d = Addons.shared.drawNow(a, k[2], input), !d.strokes.isEmpty else { return nil }
+        let b = Geo.bounds(d.strokes, []), w = max(1, b[2] - b[0]), h = max(1, b[3] - b[1]), W = 32.0, H = 24.0, s = min((W - 3) / w, (H - 3) / h), lw = 1.5
+        let im = UIGraphicsImageRenderer(size: CGSize(width: W, height: H)).image { r in
+            let c = r.cgContext; c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(UIColor.black.cgColor)
+            c.translateBy(x: (W - w * s) / 2 - b[0] * s, y: (H - h * s) / 2 - b[1] * s)
+            for t in d.strokes where t.pts.count >= 6 {
+                c.beginPath(); c.move(to: CGPoint(x: t.pts[0] * s, y: t.pts[1] * s))
+                for q in stride(from: 3, to: t.pts.count, by: 3) { c.addLine(to: CGPoint(x: t.pts[q] * s, y: t.pts[q + 1] * s)) }
+                let small = w * s < 1 || w > 400
+                c.setLineWidth(small ? 1 : min(lw, max(0.9, t.w * s * 2)))
+                if let f = t.fl, f.count == 7, f != "#ffffff" { c.setFillColor(UIColor.black.cgColor); c.drawPath(using: .fillStroke) } else { c.strokePath() }
+            }
+        }.withRenderingMode(.alwaysTemplate)
+        drawn[symbol] = im
+        return im
+    }
     @MainActor static func uiImage(_ symbol: String) -> UIImage? {
+        if symbol.hasPrefix("auto:") { return picture(symbol) }
         if symbol.hasPrefix("draw:") {
             let r = ImageRenderer(content: PartGlyph(part: String(symbol.dropFirst(5))).stroke(Color.black, style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)).frame(width: 24, height: 18))
             r.scale = 3

@@ -80,6 +80,13 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - snbackup
+          - UTTypeIdentifier: com.rehankh67.superiornotes.addon
+            UTTypeDescription: Superior Notes add-on
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - snaddon
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.gingerlabs.notability.note
             UTTypeDescription: Notability note
@@ -160,6 +167,11 @@ targets:
             LSHandlerRank: Owner
             LSItemContentTypes:
               - com.rehankh67.superiornotes.backup
+          - CFBundleTypeName: Superior Notes add-on
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.rehankh67.superiornotes.addon
           - CFBundleTypeName: Document
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate

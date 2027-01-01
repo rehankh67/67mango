@@ -921,7 +921,7 @@ struct FlyPanel: View {
                 switch kind {
                 case "index": IndexFly(ed: ed)
                 case "clip": ClipFly(ed: ed)
-                case "addons": AddonFly(ed: ed)
+                case "addons": AddonPanel(ed: ed)
                 case "hist": HistFly(ed: ed)
                 default: toolFly
                 }
@@ -1818,69 +1818,6 @@ struct FlyPopover: ViewModifier {
     }
 }
 
-/// The add-ons palette: every add-on's buttons as a grid of symbols, one tap each.
-struct AddonFly: View {
-    @ObservedObject var ed: EditorController
-    @ObservedObject var adds = Addons.shared
-    @State private var showStore = false
-    @Environment(\.pal) var pal
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            let on = adds.list.filter(\.on)
-            if on.isEmpty { Text("No add-ons turned on.").font(.system(size: 13)).foregroundStyle(Color.secondary) }
-            Button { showStore = true } label: { Label("Get more add-ons", systemImage: "puzzlepiece.extension") }.font(.system(size: 13, weight: .semibold))
-                .sheet(isPresented: $showStore) { AddonStore().presentationSizing(.page) }
-            ForEach(on) { a in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        AddonIcon(symbol: a.symbol).foregroundStyle(Color.accentColor)
-                        Text(a.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.secondary)
-                        Spacer()
-                        if let bs = a.buttons, !bs.isEmpty {
-                            // pin it: as its own toolbar on the page
-                            Button { var x = a; x.toolbar = !(a.toolbar == true); adds.save(x) } label: {
-                                Label(a.toolbar == true ? "On page" : "Pin as toolbar", systemImage: a.toolbar == true ? "pin.fill" : "pin")
-                            }
-                            .font(.system(size: 12, weight: .semibold)).buttonStyle(.bordered).tint(a.toolbar == true ? .green : .accentColor).controlSize(.small)
-                        }
-                        if a.button && a.watchesStrokes {
-                            let active = adds.drawMode == a.id
-                            Button(active ? "Drawing on" : "Draw mode") { Addons.shared.press(a) }
-                                .font(.system(size: 12, weight: .semibold)).buttonStyle(.bordered).tint(active ? .green : .accentColor).controlSize(.small)
-                        }
-                    }
-                    if let bs = a.buttons, !bs.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 6)], spacing: 6) {
-                            ForEach(bs, id: \.self) { b in
-                                Button { Addons.shared.press(a, b.function) } label: {
-                                    VStack(spacing: 4) {
-                                        AddonIcon(symbol: b.symbol).font(.system(size: 18)).frame(height: 22)
-                                        Text(b.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                                    }
-                                    .foregroundStyle(Color.primary).frame(maxWidth: .infinity).frame(height: 56)
-                                    .fieldBG()
-                                }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    let key = "addon:\(a.id):\(b.function)"
-                                    if Settings.shared.t.quickList.contains(key) {
-                                        Button("Remove from the Pencil ring", systemImage: "minus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList.filter { $0 != key } }
-                                    } else {
-                                        Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] }
-                                    }
-                                }
-                            }
-                        }
-                        Text("Hold a button to add it to the Pencil ring.").font(.system(size: 11)).foregroundStyle(Color.secondary)
-                    }
-                }
-            }
-        }
-        .frame(width: 320)
-    }
-}
-
-
 /// Squeeze or double-tap the Pencil (Settings → Gestures): a ring of glass buttons around the pencil tip —
 /// tools, presets, actions and add-on buttons, in the order you set (Toolbars → Quick ring).
 struct QuickMenu: View {
@@ -1978,7 +1915,7 @@ struct QuickFace: View {
         } else if k.hasPrefix("addon:") {
             let b = k.split(separator: ":").map(String.init)
             let a = Addons.shared.list.first { $0.id == b[1] }
-            AddonIcon(symbol: (a?.buttons ?? []).first { $0.function == b[2] }?.symbol ?? a?.symbol ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
+            AddonIcon(symbol: a.flatMap { x in (x.buttons ?? []).first { $0.function == b[2] }.map { x.icon($0) } ?? x.icon } ?? "puzzlepiece").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
         } else if ["ai", "image", "addpage"].contains(k) {
             Image(systemName: k == "ai" ? "bubble.left.and.text.bubble.right" : k == "image" ? "photo" : "doc.badge.plus").font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary)
         } else {
@@ -2010,34 +1947,31 @@ struct AddonBar: View {
     func cell(_ b: Addon.Button) -> some View {
         let on = adds.pending?.addon == a.id && adds.pending?.function == b.function
         // the same button as the main toolbars: size, highlight and colours
-        return RailButton(on: on) { AddonIcon(symbol: b.symbol).font(.system(size: 17, weight: .medium)) } action: { Addons.shared.press(a, b.function) }
+        return RailButton(on: on) { AddonIcon(symbol: a.icon(b)).font(.system(size: 17, weight: .medium)) } action: { Addons.shared.press(a, b.function) }
         .accessibilityLabel(b.name)
-        .contextMenu {
-            Text(b.name)
-            let key = "addon:\(a.id):\(b.function)"
-            if !Settings.shared.t.quickList.contains(key) { Button("Add to the Pencil ring", systemImage: "plus.circle") { Settings.shared.t.quickItems = Settings.shared.t.quickList + [key] } }
-        }
+        .contextMenu { AddonButtonMenu(a: a, b: b) }
     }
     var menu: some View {
         Menu {
             if cols * rows == 1 {
                 ForEach(a.buttons ?? [], id: \.function) { b in
-                    Button { Addons.shared.press(a, b.function) } label: { Label { Text(b.name) } icon: { if let im = AddonIcon.uiImage(b.symbol) { Image(uiImage: im) } } }
+                    Button { Addons.shared.press(a, b.function) } label: { Label { Text(b.name) } icon: { if let im = AddonIcon.uiImage(a.icon(b)) { Image(uiImage: im) } } }
                 }
                 Divider()
-                Button("Show all its buttons", systemImage: "rectangle.expand.vertical") { resize?(min(10, (a.buttons ?? []).count + 1), 1) }
+                Button("Show all its buttons", systemImage: "rectangle.expand.vertical") { resize?(min(10, a.barButtons.count + 1), 1) }
             } else {
                 Button("Condense to one tile", systemImage: "square.on.square") { resize?(1, 1) }
             }
-            Button("Hide this toolbar", systemImage: "pin.slash") { var x = a; x.toolbar = false; Addons.shared.save(x) }
+            Button("All buttons and settings…", systemImage: "puzzlepiece.extension") { AddonPanel.pick = a.id; if case .doc(let id) = Library.shared.view { Tools.editor(id)?.fly = "addons" } }
+            Button("Hide this toolbar", systemImage: "pin.slash") { Addons.shared.change(a.id) { $0.toolbar = false } }
         } label: {
-            AddonIcon(symbol: a.symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
+            AddonIcon(symbol: a.icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary).frame(width: BarGrid.cell - 2, height: BarGrid.cell - 2).contentShape(Rectangle())
         }
         .accessibilityLabel(a.name)
     }
     var body: some View {
         var views: [AnyView] = [AnyView(menu)]
-        if cols * rows > 1 { for b in a.buttons ?? [] { views.append(AnyView(cell(b))) } }
+        if cols * rows > 1 { for b in a.barButtons { views.append(AnyView(cell(b))) } }
         return BarCells(views: views, cols: cols, rows: rows, arrow: arrow)
     }
 }

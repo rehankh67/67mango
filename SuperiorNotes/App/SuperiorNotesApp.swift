@@ -277,6 +277,8 @@ struct RootView: View {
                 }
             }
             else if url.pathExtension.lowercased() == "snbackup" { Backup.askRestore(url) }
+            // an add-on someone sent: you see what it does before it's added
+            else if url.pathExtension.lowercased() == "snaddon" { Addons.shared.open(url); if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) } }
             // Word, PowerPoint, Excel, text, another app's notes, ZIPs… shared from another app
             else if url.isFileURL { ImportAny.run([url], into: lib.currentFolder) }
             else if url.scheme == "https" || url.scheme == "http" { Importer.link(url.absoluteString, folder: lib.currentFolder, open: true) }
@@ -285,6 +287,7 @@ struct RootView: View {
         // a notebook picked in the iPad's search
         .onContinueUserActivity(CSSearchableItemActionType) { a in if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Quick.open(id) } }
         .onReceive(NotificationCenter.default.publisher(for: .snIndexed)) { _ in Spotlight.soon() }
+        .modifier(AddonReviewHost())
         .sheet(item: $ui.invite) { inv in JoinSheet(invite: inv).environmentObject(lib).environmentObject(ui) }
         .sheet(isPresented: Binding(get: { ui.shareItem != nil }, set: { if !$0 { ui.shareItem = nil } })) {
             if let id = ui.shareItem { ShareSheet(itemID: id).environmentObject(lib).environmentObject(ui) }

@@ -365,11 +365,11 @@ struct StatusSheet: View {
                     if on.isEmpty { Text("No add-ons on").foregroundStyle(.secondary) }
                     ForEach(on) { a in
                         HStack(spacing: 10) {
-                            AddonIcon(symbol: a.symbol).frame(width: 24).foregroundStyle(Color.accentColor)
+                            AddonIcon(symbol: a.icon).frame(width: 24).foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.name)
                                 Text([a.watchesHold ? "turns held strokes into parts" : nil, a.watchesStrokes ? "reads every stroke" : nil,
-                                      (a.buttons ?? []).isEmpty ? nil : "\((a.buttons ?? []).count) buttons", a.edited == true ? "changed by you or an AI" : nil,
+                                      (a.buttons ?? []).isEmpty ? nil : "\((a.buttons ?? []).count) buttons", a.trusted ? nil : "runs sealed off",
                                       adds.drawMode == a.id ? "drawing mode on" : nil].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary)
                             }

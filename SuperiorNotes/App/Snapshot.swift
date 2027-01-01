@@ -28,6 +28,9 @@ enum Snapshot {
             case "newmenu", "library": lib.go(.library(nil))
             case "settings": ui.modal = .settings
             case "setbars", "setrec", "setfiles", "setgest": SettingsDialog.first = ["setbars": "bars", "setrec": "rec", "setfiles": "files"][s] ?? "gestures"; ui.modal = .settings
+            case "addonlist": ui.demo = "addons"
+            case "addonreview":
+                if var a = Addons.shipped["logic"] { a.id = "gates_mine"; a.name = "My gates"; a.builtin = nil; a.from = "A file: gates.snaddon"; a.can = ["read"]; Addons.shared.offer(a, quiet: false) }
             case "newnb": ui.modal = .newNotebook(parent: nil)
             case "newgroup": ui.modal = .folder(type: .group, parent: nil, edit: nil)
             case "newfolder": ui.modal = .folder(type: .folder, parent: nil, edit: nil)
@@ -49,6 +52,20 @@ enum Snapshot {
                         guard let ed = ui.editor else { return }
                         switch s {
                         case "pen": ed.fly = "tool"
+                        case "addons": AddonPanel.pick = "circuits2"; Addons.shared.change("circuits2") { $0.toolbar = true }; ed.fly = "addons"
+                        case "addonform": Addons.shared.form = .init(addon: "beams", function: "sm"); ed.fly = "addons"
+                        case "addonpage":       // a few drawings on a page, as they come out
+                            ed.addPage(after: ed.curPage)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                                for (id, fn, x, y) in [("circuits2", "circuit", 60.0, 60.0), ("beams", "sm", 400.0, 60.0), ("diffeq", "field", 60.0, 480.0), ("formulas", "convert", 60.0, 860.0)] {
+                                    guard let a = Addons.shipped[id], let b = a.buttons?.first(where: { $0.function == fn }) else { continue }
+                                    var i = AddonInput(ed, page: ed.cp); for f in b.fields ?? [] { i.arg[f.key] = f.value ?? "" }
+                                    guard var d = Addons.shared.drawNow(a, fn, i) else { continue }
+                                    let q = Geo.bounds(d.strokes, []), k = min(1, 330 / (q[2] - q[0]))
+                                    for s in d.strokes.indices { for j in stride(from: 0, to: d.strokes[s].pts.count, by: 3) { d.strokes[s].pts[j] = x + (d.strokes[s].pts[j] - q[0]) * k; d.strokes[s].pts[j + 1] = y + (d.strokes[s].pts[j + 1] - q[1]) * k }; d.strokes[s].w *= k }
+                                    Addons.shared.put(d, of: a, label: b.name, page: ed.cp, editor: ed, how: .page)
+                                }
+                            }
                         case "hl": Settings.shared.t.tool = "hl"; ed.fly = "tool"
                         case "index": ed.fly = "index"
                         case "arrange": ui.arranging = true

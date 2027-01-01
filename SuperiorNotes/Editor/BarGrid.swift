@@ -109,7 +109,7 @@ struct BarGrid: View {
         case "ai": return GridRect(x: 0, y: 1, w: 6, h: max(4, m.rows - 3), r: true)
         case let r where r.hasPrefix("rail"): return GridRect(x: 2, y: 1, w: 1, h: 5)
         default:
-            let n = (adds.list.first { "addon:" + $0.id == id }?.buttons?.count ?? 5) + 1
+            let n = (adds.list.first { "addon:" + $0.id == id }?.barButtons.count ?? 5) + 1
             let w = min(n, m.cols - 8)
             return GridRect(x: (m.cols - w) / 2, y: 0, w: w, h: 1, b: true)
         }
@@ -495,7 +495,7 @@ struct StatusPill: View {
         HStack(spacing: 8) {
             if let id = adds.drawMode, let a = adds.list.first(where: { $0.id == id }) {
                 Button { Addons.shared.press(a) } label: {
-                    HStack(spacing: 6) { AddonIcon(symbol: a.symbol).foregroundStyle(.green); Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor) }
+                    HStack(spacing: 6) { AddonIcon(symbol: a.icon).foregroundStyle(.green); Text("Done").fontWeight(.bold).foregroundStyle(Color.accentColor) }
                         .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6).glass(Capsule())
                 }
                 .buttonStyle(.plain)
